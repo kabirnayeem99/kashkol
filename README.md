@@ -6,7 +6,7 @@
 
 A small ebook library for macOS. Books stay plain files in one folder.
 
-<img src="docs/library.webp" alt="Library">
+<img src="docs/all-books.webp" alt="Library">
 
 <img src="docs/reader.webp" width="49%" alt="Reading Dracula"> <img src="docs/reader-urdu.webp" width="49%" alt="Reading Ghalib in Nastaliq">
 
