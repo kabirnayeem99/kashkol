@@ -1,6 +1,16 @@
+<div align="center">
+
+<img src="docs/icon.png" width="128" alt="Kashkol icon">
+
 # Kashkol (کشکول)
 
 A small ebook library for macOS. Books stay plain files in one folder.
+
+<img src="docs/library.webp" alt="Library">
+
+<img src="docs/reader.webp" width="49%" alt="Reading Dracula"> <img src="docs/reader-urdu.webp" width="49%" alt="Reading Ghalib in Nastaliq">
+
+</div>
 
 - Reads EPUB, FB2, MOBI (CREngine) and PDF (PDFKit), with highlights and notes
 - Sends books to KOReader over Wi-Fi, and syncs reading progress and highlights back
@@ -22,4 +32,4 @@ Needs macOS 15, Xcode, Rust and `brew install xcodegen`.
 
 ## License
 
-GPL v3. Third-party code: [vendor/README.md](vendor/README.md).
+GPL v3. Third-party code: [vendor/README.md](vendor/README.md). The books shown are in the public domain, most from [Standard Ebooks](https://standardebooks.org).
