@@ -1,17 +1,23 @@
-use kashkol_core::{DeviceListener, DevicePhase, DeviceService, DeviceSettings, DeviceState};
+use kashkol_core::{
+    DeviceListener, DevicePhase, DeviceService, DeviceSettings, DeviceState, Sending,
+};
 use kashkol_library::{Library, ReadingStatus};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-struct Listener(AtomicU32);
+struct Listener(AtomicU32, Mutex<Vec<Sending>>);
 
 impl DeviceListener for Listener {
-    fn device_changed(&self, _: DeviceState) {}
+    fn device_changed(&self, state: DeviceState) {
+        if let Some(sending) = state.sending {
+            self.1.lock().unwrap().push(sending);
+        }
+    }
     fn library_changed(&self) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
@@ -79,6 +85,19 @@ fn send_read_and_sync() {
     let state = wait(&service, "send", |s| ready(s) && s.books.len() == 2);
     assert_eq!(state.books[0].book_id, Some(ids[0]));
     assert!(state.error.unwrap().contains("Cannot"));
+    assert_eq!(state.sending, None);
+    {
+        let seen = listener.1.lock().unwrap();
+        let last = seen.last().unwrap();
+        assert_eq!(
+            (last.finished, last.total, last.sent, last.failed),
+            (true, 3, 2, 1)
+        );
+        assert!(seen.iter().any(|s| s.title == "Second" && s.sent == 1));
+        // A book counts only after the device has read it
+        assert!(seen.iter().all(|s| s.part == 0.0 || s.sent < 2));
+        assert!(seen.windows(2).all(|w| w[0].sent <= w[1].sent));
+    }
     assert!(inbox.join("گلستان - سعدی.fb2").exists());
 
     service.eject().unwrap();

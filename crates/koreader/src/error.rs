@@ -20,6 +20,24 @@ pub enum Error {
     InvalidBook { path: String, reason: String },
     #[error("could not read the KOReader progress file: {0}")]
     Sidecar(String),
+    #[error("the e-reader cannot be reached ({0}). It has to be awake and on the same Wi-Fi, with KOReader open and its SSH server on")]
+    NotReachable(String),
+    #[error("the e-reader does not accept the key. Add the public key to settings/SSH/authorized_keys in its koreader folder")]
+    KeyRefused,
+    #[error("this is not the e-reader that Kashkol knows, or KOReader was installed afresh on it. If you know why, choose Forget This E-reader in Settings, then connect again")]
+    IdentityChanged,
+    #[error("{0}")]
+    Setup(String),
     #[error("waiting for a device was cancelled")]
     Stopped,
+}
+
+impl Error {
+    /// Trying again cannot help until something is changed
+    pub fn is_lasting(&self) -> bool {
+        matches!(
+            self,
+            Self::KeyRefused | Self::IdentityChanged | Self::Setup(_)
+        )
+    }
 }

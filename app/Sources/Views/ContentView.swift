@@ -20,12 +20,14 @@ struct ContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @AppStorage("showDetails") private var showDetails = true
+    @State private var isSearching = false
+    @FocusState private var typesSearch: Bool
 
     var body: some View {
         @Bindable var model = model
         Group {
             if model.core == nil {
-                WelcomeView()
+                if model.isStarting { Color.clear } else { WelcomeView() }
             } else {
                 NavigationSplitView {
                     Sidebar().navigationSplitViewColumnWidth(min: 190, ideal: 220)
@@ -37,7 +39,18 @@ struct ContentView: View {
                         }
                         .toolbar { MainToolbar(showDetails: $showDetails) }
                 }
-                .searchable(text: $model.query, placement: .toolbar, prompt: "Title, author, tag or series")
+                .searchable(
+                    text: $model.query, isPresented: $isSearching, placement: .toolbar,
+                    prompt: model.searchScope == .library ? "Title, author, tag or series" : "Words in your books"
+                )
+                .searchScopes($model.searchScope, activation: .onSearchPresentation) {
+                    Text("Library").tag(SearchScope.library)
+                    Text("Inside Books").tag(SearchScope.inside)
+                }
+                .searchFocused($typesSearch)
+                .onSubmit(of: .search) { Task { await model.goToResults() } }
+                .onChange(of: model.searchAsked) { (isSearching, typesSearch) = (true, true) }
+                .onChange(of: isSearching) { if !isSearching, model.query.isEmpty { model.searchScope = .library } }
             }
         }
         .alerts(of: model, reader: nil)
@@ -52,10 +65,15 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        switch model.filter {
-        case .device: DeviceView()
-        case .suggestions: SuggestionsView()
-        default: BrowserView()
+        if model.searchScope == .inside {
+            InsideView()
+        } else {
+            switch model.filter {
+            case .device: DeviceView()
+            case .suggestions: SuggestionsView()
+            case .ereader(let root): EReaderView(root: root).id(root)
+            default: BrowserView()
+            }
         }
     }
 }
@@ -85,19 +103,25 @@ private struct SheetContent: View {
 
 struct WelcomeView: View {
     @Environment(AppModel.self) private var model
+    @State private var firstTime: Bool?
+    @State private var isDragging = false
 
     var body: some View {
         VStack(spacing: 18) {
-            Text("کشکول").font(.system(size: 64, weight: .medium))
+            BowlScene(picture: "bowl-plain", isDragging: isDragging).padding(.bottom, -14)
+            if let firstTime { WrittenName(write: firstTime, height: 76) } else { Color.clear.frame(height: 76) }
             Text("Kashkol keeps your books as plain files in one folder.")
                 .font(.title3).foregroundStyle(.secondary)
             Button("Choose a Folder for Your Books…") { chooseLibrary(model) }
-                .buttonStyle(.borderedProminent).controlSize(.large)
+                .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
             Text("You can import your calibre library afterwards. It is copied, never changed.")
                 .font(.callout).foregroundStyle(.secondary)
         }
-        .padding(40)
+        .padding(.horizontal, 40)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DragWatcher(isDragging: $isDragging))
+        .onAppear { if firstTime == nil { firstTime = WrittenName.takeFirstTime() } }
     }
 }
 
@@ -120,14 +144,15 @@ struct Sidebar: View {
                     Label("Duplicates", systemImage: "square.on.square").badge(model.duplicateIDs.count).tag(BrowseFilter.duplicates)
                 }
             }
-            Section("KOReader") {
-                Label(model.device?.name ?? "Device", systemImage: "ipad.landscape")
+            Section("Devices") {
+                KOReaderRow()
                     .badge(model.device?.books.count ?? 0)
                     .tag(BrowseFilter.device)
                     .dropDestination(for: BookID.self) { dropped, _ in
                         model.send(dropped.map(\.id))
                         return true
                     }
+                EReaderRows()
                 Label("AI Suggestions", systemImage: "sparkles").badge(model.proposals.count).tag(BrowseFilter.suggestions)
             }
             facets("Authors", model.authors, $authorsOpen, "person") { .author($0) }
@@ -159,8 +184,9 @@ struct MainToolbar: ToolbarContent {
     var body: some ToolbarContent {
         @Bindable var model = model
         ToolbarItemGroup(placement: .primaryAction) {
-            Button("Add Books", systemImage: "plus") { choose(files: true) { model.add($0) } }
+            Button("Add Books", systemImage: "plus") { chooseBooks(model) }
                 .help("Add books, or drop them on the window")
+            SearchHelpButton()
             Menu("Tools", systemImage: "wrench.and.screwdriver") { ToolButtons(model: model, books: model.selectedBooks) }
                 .help("Tools for the selected books")
             Button("Send to KOReader", systemImage: "paperplane") { model.send(model.selectedBooks.map(\.id)) }
@@ -168,26 +194,38 @@ struct MainToolbar: ToolbarContent {
                 .help("Send the selected books to KOReader")
             WirelessButton()
             Menu("Sort", systemImage: "arrow.up.arrow.down") {
-                Picker("Sort by", selection: $model.sort) {
-                    Text("Title").tag(SortField.title)
-                    Text("Author").tag(SortField.author)
-                    Text("Series").tag(SortField.series)
-                    Text("Date Added").tag(SortField.added)
-                    Text("Published").tag(SortField.pubdate)
-                    Text("Rating").tag(SortField.rating)
-                    Text("Last Read").tag(SortField.lastRead)
-                    Text("Progress").tag(SortField.percent)
-                    Text("Pages").tag(SortField.pages)
-                }
-                .pickerStyle(.inline)
-                Toggle("Descending", isOn: $model.descending)
+                SortChoices(model: model)
             }
+            .help("Sort the books")
             Picker("View", selection: $showAsList) {
                 Label("Covers", systemImage: "square.grid.2x2").tag(false)
                 Label("List", systemImage: "list.bullet").tag(true)
             }
             .pickerStyle(.segmented)
+            .help("Covers or a list")
             Button("Details", systemImage: "sidebar.right") { showDetails.toggle() }
+                .help(showDetails ? "Hide the details" : "Show the details")
+        }
+    }
+}
+
+/// With a button, where the e-reader can be reached from here
+struct KOReaderRow: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("sshHost") private var host = ""
+
+    var body: some View {
+        HStack {
+            Label(model.device?.name ?? "KOReader", systemImage: "ipad.landscape")
+            if model.device == nil, !host.isEmpty {
+                Spacer()
+                Button("Connect") {
+                    model.filter = .device
+                    Task { await model.startSSH() }
+                }
+                .controlSize(.small)
+                .help("Connect to the e-reader by SSH")
+            }
         }
     }
 }
@@ -202,6 +240,7 @@ struct WirelessButton: View {
 
     private var status: String {
         guard let device = model.device else { return "Wireless is off. Click to let KOReader connect." }
+        if device.overSsh { return "\(device.name.map { "\($0) is connected" } ?? "Connecting") by SSH. Click to disconnect." }
         return device.name.map { "\($0) is connected. Click to switch off." } ?? "Waiting for KOReader. Click to switch off."
     }
 
@@ -226,8 +265,10 @@ struct JobBar: View {
     var body: some View {
         if let job = model.job {
             HStack(spacing: 12) {
-                if job.total > 0 {
-                    ProgressView(value: Double(job.done), total: Double(job.total)).frame(width: 160)
+                if let voyage = job.voyage {
+                    BoatStrip(voyage: voyage, fraction: job.fraction ?? Double(job.done) / Double(max(job.total, 1)))
+                } else if job.total > 0 {
+                    ProgressView(value: job.fraction ?? Double(job.done) / Double(job.total)).frame(width: 160)
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -235,11 +276,13 @@ struct JobBar: View {
                 Text(job.current).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if job.total > 0 { Text("\(job.done) / \(job.total)").monospacedDigit().foregroundStyle(.secondary) }
-                Button(job.isCancelled ? "Stopping…" : "Stop") { job.cancel() }.disabled(job.isCancelled)
+                Button(job.isCancelled ? "Stopping…" : "Stop") { job.cancel() }.keyboardShortcut(".").disabled(job.isCancelled)
             }
             .padding(.horizontal, 16).padding(.vertical, 9)
             .background(.bar)
             .overlay(alignment: .top) { Divider() }
+        } else {
+            VoyageBar()
         }
     }
 }
@@ -267,7 +310,7 @@ struct ReportView: View {
             }
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                DoneButton { dismiss() }
             }
         }
         .padding(20)

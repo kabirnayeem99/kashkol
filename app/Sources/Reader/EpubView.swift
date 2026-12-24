@@ -8,7 +8,10 @@ final class EpubView: NSView {
     }
 
     private unowned let pages: EpubPages
+    let turner = PageTurner()
     private var image: CGImage?
+    private var drawn = Data()
+    private var shownPage = 0
     private var imageScale: CGFloat = 1
     private var marks: [Mark] = []
     private var paper = PaperColor.light
@@ -21,6 +24,7 @@ final class EpubView: NSView {
     init(_ pages: EpubPages) {
         self.pages = pages
         super.init(frame: .zero)
+        turner.source = pages
         wantsLayer = true
         progress.style = .spinning
         progress.controlSize = .regular
@@ -62,6 +66,7 @@ final class EpubView: NSView {
         back.sizeToFit()
         back.setFrameOrigin(CGPoint(x: 12, y: bounds.height - back.frame.height - 10))
         guard bounds.size != lastSize, bounds.width > 100 else { return }
+        turner.stop()
         pages.layOut(after: lastSize == .zero ? .milliseconds(60) : .milliseconds(250))
         lastSize = bounds.size
     }
@@ -109,23 +114,41 @@ final class EpubView: NSView {
 
     @objc private func goBack() { pages.goBack() }
 
-    func show(_ picture: EpubPicture, marks: [Mark], paper: PaperColor) {
-        let info = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
-        guard let provider = CGDataProvider(data: picture.pixels as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
-        image = CGImage(
-            width: Int(picture.width), height: Int(picture.height), bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: Int(picture.width) * 4,
-            space: space, bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
-        )
+    func show(_ picture: EpubPicture, of number: Int, marks: [Mark], paper: PaperColor) {
+        guard let new = Picture.image(picture.pixels, width: Int(picture.width), height: Int(picture.height), info: Picture.opaque) else { return }
+        (image, drawn) = (new, picture.pixels)
+        shownPage = number
         imageScale = pixels?.scale ?? 2
         (self.marks, self.paper) = (marks, paper)
         needsDisplay = true
+        turner.pageShown()
+    }
+
+    /// What is on screen, nil if that is not yet the page asked about
+    func snapshot(of number: Int) -> CGImage? {
+        guard image != nil, shownPage == number else { return nil }
+        return snapshot(drawn, marks: marks, selected: selected, paper: paper)
+    }
+
+    /// Another page, as it would look
+    func snapshot(_ picture: EpubPicture, marks: [Mark], paper: PaperColor) -> CGImage? {
+        snapshot(picture.pixels, marks: marks, selected: [], paper: paper)
+    }
+
+    /// Nil if the picture is not of the view's size, as right after a change of it
+    private func snapshot(_ page: Data, marks: [Mark], selected: [CGRect], paper: PaperColor) -> CGImage? {
+        guard let scale = pixels?.scale else { return nil }
+        return Picture.draw(size: bounds.size, scale: scale, over: page) { paint($0, marks, selected, paper) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        context.setFillColor((image == nil ? pages.paperColor : paper).background.cgColor)
+        guard let image else {
+            context.setFillColor(pages.paperColor.background.cgColor)
+            return context.fill(bounds)
+        }
+        context.setFillColor(paper.background.cgColor)
         context.fill(bounds)
-        guard let image else { return }
         let size = CGSize(width: CGFloat(image.width) / imageScale, height: CGFloat(image.height) / imageScale)
         context.saveGState()
         context.translateBy(x: 0, y: size.height)
@@ -133,6 +156,17 @@ final class EpubView: NSView {
         context.interpolationQuality = .none
         context.draw(image, in: CGRect(origin: .zero, size: size))
         context.restoreGState()
+        paint(context, marks, selected, paper)
+        if isDimmed {
+            context.setBlendMode(.normal)
+            context.setFillColor(paper.background.withAlphaComponent(0.75).cgColor)
+            context.fill(bounds)
+        }
+    }
+
+    /// The highlights and the selection, over the page
+    private func paint(_ context: CGContext, _ marks: [Mark], _ selected: [CGRect], _ paper: PaperColor) {
+        context.saveGState()
         context.setBlendMode(paper == .dark ? .screen : .multiply)
         func fill(_ boxes: [CGRect], _ rgb: SIMD3<Double>) {
             let c = paper == .dark ? rgb * 0.42 : rgb
@@ -141,11 +175,7 @@ final class EpubView: NSView {
         }
         for mark in marks { fill(mark.boxes, mark.color) }
         fill(selected, [0.68, 0.82, 1])
-        if isDimmed {
-            context.setBlendMode(.normal)
-            context.setFillColor(paper.background.withAlphaComponent(0.75).cgColor)
-            context.fill(bounds)
-        }
+        context.restoreGState()
     }
 
     private var downAt: CGPoint?
@@ -158,6 +188,7 @@ final class EpubView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        turner.stop()
         let point = convert(event.locationInWindow, from: nil)
         let hadSelection = pages.selection != nil || pages.clickedHighlight != nil
         pages.clearSelection()
@@ -219,6 +250,7 @@ final class EpubView: NSView {
     private var lastTurn = Date.distantPast
 
     override func scrollWheel(with event: NSEvent) {
+        if turner.scroll(event) { return }
         if event.phase == .began || event.phase == .mayBegin { (swiped, turned) = (0, false) }
         let isSideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
         let delta = isSideways ? event.scrollingDeltaX * (pages.isRightToLeft ? -1 : 1) : event.scrollingDeltaY

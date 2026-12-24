@@ -107,7 +107,7 @@ fn protocol() {
     assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
     assert_eq!(init["id"], "a");
     let tools = ask(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 7);
     assert_eq!(
         ask(json!({"jsonrpc": "2.0", "id": 1, "method": "x"}))["error"]["code"],
         -32601
@@ -126,4 +126,46 @@ fn protocol() {
         )
         .unwrap();
     assert_eq!(out.iter().filter(|c| **c == b'\n').count(), 1);
+}
+
+#[test]
+fn searching_inside_books() {
+    let (_temp, library, id) = library("inside");
+    let server = McpServer::new(library.clone());
+    let query = json!({"query": "nightingale"});
+    let (answer, failed) = call(&server, "search_inside_books", query.clone());
+    assert!(!failed, "{answer}");
+    assert_eq!(answer["books"], json!([]));
+    assert!(answer["note"]
+        .as_str()
+        .unwrap()
+        .starts_with("1 books are not indexed"));
+
+    let job = library.books_to_index().unwrap().remove(0);
+    let section = kashkol_library::TextSection {
+        chapter: "Spring".into(),
+        page: None,
+        text: "The nightingale sings in the rose garden.".into(),
+    };
+    library.index_text(&job.sha256, vec![section]).unwrap();
+    for args in [
+        query,
+        json!({"query": "rose gard", "book_id": id, "limit": 5}),
+    ] {
+        let (answer, failed) = call(&server, "search_inside_books", args);
+        assert!(!failed, "{answer}");
+        assert_eq!(answer.get("note"), None);
+        let book = &answer["books"][0];
+        assert_eq!(
+            (&book["book_id"], &book["matching_passages"]),
+            (&json!(id), &json!(1))
+        );
+        assert_eq!(book["passages"][0]["chapter"], "Spring");
+        assert_eq!(
+            book["passages"][0]["text"],
+            "The nightingale sings in the rose garden."
+        );
+    }
+    let (_, failed) = call(&server, "search_inside_books", json!({}));
+    assert!(failed);
 }

@@ -122,7 +122,7 @@ struct DeleteView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ids.count == 1 ? "Delete this book?" : "Delete \(ids.count) books?").font(.title2.bold())
-            Text("The files move to the hidden folder .library/trash inside your library. They stay on your device.")
+            Text("The files move to the hidden folder .library/trash inside your library. Copies on an e-reader stay there.")
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()
@@ -131,7 +131,9 @@ struct DeleteView: View {
                     model.delete(Set(ids))
                     dismiss()
                 }
-                .keyboardShortcut(.defaultAction)
+                // Not Return, which is pressed too easily
+                .keyboardShortcut(.delete)
+                .help("Command-Delete")
             }
         }
         .padding(20)

@@ -5,18 +5,26 @@ struct DeviceView: View {
     @State private var selection: Set<String> = []
     @State private var confirmDelete = false
     @AppStorage("showAsList") private var showAsList = false
+    @AppStorage("sshHost") private var host = ""
 
     var body: some View {
         Group {
             if let device = model.device {
-                if device.name != nil { connected(device) } else { waiting(device) }
+                if device.name != nil { connected(device) } else if device.overSsh { reaching(device) } else { waiting(device) }
             } else {
                 ContentUnavailableView {
-                    Label("Wireless Is Off", systemImage: "wifi.slash")
+                    Label("Not Connected", systemImage: "wifi.slash")
                 } description: {
-                    Text("Switch it on to let KOReader connect to Kashkol. Quit calibre first, as KOReader would find it instead.")
+                    Text("With Wireless on, KOReader connects to Kashkol from its calibre menu. Quit calibre first, as KOReader would find it instead.\n\nWith SSH, Kashkol connects to KOReader, which only needs its SSH server on.")
                 } actions: {
-                    Button("Switch On Wireless") { Task { await model.startDevice() } }.buttonStyle(.borderedProminent)
+                    HStack {
+                        Button("Switch On Wireless") { Task { await model.startDevice() } }
+                        if host.isEmpty {
+                            SettingsLink { Text("Set Up SSH…") }
+                        } else {
+                            Button("Connect by SSH") { Task { await model.startSSH() } }
+                        }
+                    }
                 }
             }
         }
@@ -41,6 +49,28 @@ struct DeviceView: View {
         }
     }
 
+    private func reaching(_ device: DeviceState) -> some View {
+        ContentUnavailableView {
+            Label(device.error == nil ? "Connecting to \(host)" : "Not Connected Yet", systemImage: "wifi")
+        } description: {
+            VStack(spacing: 8) {
+                if let error = device.error {
+                    Text(error.prefix(1).uppercased() + error.dropFirst() + ".").foregroundStyle(.red).textSelection(.enabled)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+        } actions: {
+            HStack {
+                Button("Stop") { Task { await model.stopDevice() } }.keyboardShortcut(.cancelAction)
+                if device.error != nil {
+                    SettingsLink { Text("Settings…") }
+                    Button("Try Again") { Task { await model.startSSH() } }.keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+    }
+
     private func connected(_ device: DeviceState) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -52,11 +82,18 @@ struct DeviceView: View {
                         .help((sync.updated + sync.problems).joined(separator: "\n"))
                 }
                 Spacer()
-                Button("Sync Progress") { model.deviceCommand { try $0.syncReading() } }
-                Button("Remove…") { confirmDelete = true }.disabled(selection.isEmpty)
-                Button("Disconnect") { model.deviceCommand { try $0.ejectDevice() } }
+                Group {
+                    Button("Sync Progress") { model.deviceCommand { try $0.syncReading() } }
+                    Button("Remove…") { confirmDelete = true }.disabled(selection.isEmpty)
+                }
+                .disabled(device.phase == .busy)
+                if device.overSsh {
+                    // Also in the middle of something, as it may be waiting for a sleeping e-reader
+                    Button("Disconnect") { Task { await model.stopDevice() } }
+                } else {
+                    Button("Disconnect") { model.deviceCommand { try $0.ejectDevice() } }.disabled(device.phase == .busy)
+                }
             }
-            .disabled(device.phase == .busy)
             .padding(12)
             if let error = device.error {
                 Text(error).foregroundStyle(.red).textSelection(.enabled).padding(.horizontal, 12).padding(.bottom, 10)
@@ -64,8 +101,9 @@ struct DeviceView: View {
             }
             Divider()
             Group {
-                if showAsList { table(device.books) } else { DeviceGrid(books: device.books, selection: $selection) }
+                if showAsList { table(device.books) } else { DeviceGrid(books: device.books, selection: $selection, open: open) }
             }
+            .onDeleteCommand { if !selection.isEmpty, device.phase != .busy { confirmDelete = true } }
             .dropDestination(for: BookID.self) { dropped, _ in
                 model.send(dropped.map(\.id))
                 return true
@@ -91,6 +129,21 @@ struct DeviceView: View {
         } rows: {
             ForEach(books) { TableRow($0) }
         }
+        .contextMenu(forSelectionType: String.self) { paths in
+            Button("Remove from Device…") {
+                selection = paths
+                confirmDelete = true
+            }
+            .disabled(paths.isEmpty)
+        } primaryAction: { paths in
+            open(books.filter { paths.contains($0.id) })
+        }
+    }
+
+    /// The library's own copy, where there is one
+    private func open(_ books: [DeviceBook]) {
+        let ids = Set(books.compactMap(\.bookId))
+        model.openFromShelf(model.books.filter { ids.contains($0.id) })
     }
 
     private func summary(_ sync: SyncSummary) -> String {
@@ -105,21 +158,15 @@ struct DeviceView: View {
 private struct DeviceGrid: View {
     let books: [DeviceBook]
     @Binding var selection: Set<String>
+    let open: ([DeviceBook]) -> Void
+    @FocusState private var hasFocus: Bool
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 180), spacing: 18, alignment: .top)], spacing: 20) {
-                ForEach(books) { cell($0) }
-            }
-            .padding(18)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { selection = [] }
+        KeyedGrid(items: books, selection: $selection, focus: $hasFocus, title: \.title, open: open) { cell($0) }
     }
 
     private func cell(_ book: DeviceBook) -> some View {
-        let isSelected = selection.contains(book.id)
-        return VStack(spacing: 6) {
+        VStack(spacing: 6) {
             CoverView(title: book.title, cover: book.cover).frame(height: 190, alignment: .bottom)
             VStack(spacing: 1) {
                 Text(book.title).font(.callout.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
@@ -129,15 +176,6 @@ private struct DeviceGrid: View {
                 Label("Not in library", systemImage: "questionmark.circle").font(.caption2).foregroundStyle(.secondary)
             }
         }
-        .padding(8)
-        .frame(maxWidth: .infinity)
-        .background(isSelected ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 8))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if NSEvent.modifierFlags.contains(.command) { selection.formSymmetricDifference([book.id]) } else { selection = [book.id] }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -145,13 +183,23 @@ extension DeviceBook: Identifiable { public var id: String { path } }
 
 struct SuggestionsView: View {
     @Environment(AppModel.self) private var model
+    @State private var selected: String?
+    @State private var asksAboutAll = false
+
+    /// Goes on to the next one, so that they can be decided one after the other
+    private func decide(_ id: String?, accept: Bool) -> KeyPress.Result {
+        guard let id, let index = model.proposals.firstIndex(where: { $0.id == id }), !accept || model.proposals[index].bookExists else { return .ignored }
+        selected = (model.proposals.dropFirst(index + 1).first ?? model.proposals.prefix(index).last)?.id
+        model.decide([id], accept: accept)
+        return .handled
+    }
 
     var body: some View {
         Group {
             if model.proposals.isEmpty {
                 ContentUnavailableView("No Suggestions", systemImage: "sparkles", description: Text("Changes that AI agents suggest wait here until you accept them. See Settings to connect an agent."))
             } else {
-                List(model.proposals, id: \.id) { proposal in
+                List(model.proposals, id: \.id, selection: $selected) { proposal in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(proposal.bookTitle).font(.headline)
                         Text(proposal.reason).foregroundStyle(.secondary)
@@ -167,15 +215,20 @@ struct SuggestionsView: View {
                         }
                         .textSelection(.enabled)
                         HStack {
-                            Button("Accept") { model.decide([proposal.id], accept: true) }.disabled(!proposal.bookExists)
-                            Button("Reject") { model.decide([proposal.id], accept: false) }
+                            Button("Accept") { _ = decide(proposal.id, accept: true) }.disabled(!proposal.bookExists).help("Return")
+                            Button("Reject") { _ = decide(proposal.id, accept: false) }.help("Delete")
                             if !proposal.bookExists { Text("This book was deleted").foregroundStyle(.orange) }
                         }
                     }
                     .padding(.vertical, 8)
                 }
-                .toolbar {
+                .onKeyPress(.return) { decide(selected, accept: true) }
+                .onDeleteCommand { _ = decide(selected, accept: false) }
+                .toolbar { Button("Accept All") { asksAboutAll = true } }
+                .confirmationDialog("Accept all \(model.proposals.count { $0.bookExists }) suggestions?", isPresented: $asksAboutAll) {
                     Button("Accept All") { model.decide(model.proposals.filter(\.bookExists).map(\.id), accept: true) }
+                } message: {
+                    Text("The details of these books change at once.")
                 }
             }
         }

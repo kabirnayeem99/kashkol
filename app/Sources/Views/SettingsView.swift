@@ -25,6 +25,10 @@ struct SettingsView: View {
                 Text("The password has to be the same as in KOReader's calibre settings. It is stored as plain text, as it is in KOReader, so do not use one you need elsewhere. Changes apply when you switch Wireless on again.")
                     .foregroundStyle(.secondary)
             }
+            SSHSettings()
+            ShelfSettings()
+            EmailSettings()
+            WebSettingsSection()
             Section("K2pdfopt") {
                 LabeledContent("Program") {
                     HStack {

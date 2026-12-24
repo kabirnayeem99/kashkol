@@ -41,18 +41,21 @@ struct BrowserView: View {
             }
         }
         .navigationTitle(title)
-        .navigationSubtitle(books.count == 1 ? "1 book" : "\(books.count) books")
+        .navigationSubtitle(!model.hasLoaded ? "" : books.count == 1 ? "1 book" : "\(books.count) books")
     }
 
     @ViewBuilder private var empty: some View {
-        if !model.query.isEmpty {
+        if !model.hasLoaded {
+            Color.clear
+        } else if !model.query.isEmpty {
             ContentUnavailableView.search(text: model.query)
         } else if model.filter == .all {
             ContentUnavailableView {
-                Label("No Books Yet", systemImage: "books.vertical")
+                Label { Text("No Books Yet") } icon: { BowlScene(isDragging: isDropTarget) }
             } description: {
                 Text("Drop books here, or bring in your calibre library.")
             } actions: {
+                Button("Add Books…") { chooseBooks(model) }
                 Button("Import from calibre…") { chooseCalibre(model) }.disabled(model.job != nil)
             }
         } else {
@@ -62,7 +65,7 @@ struct BrowserView: View {
 
     private var title: String {
         switch model.filter {
-        case .all, .device, .suggestions: "All Books"
+        case .all, .device, .suggestions, .ereader: "All Books"
         case .reading: "Reading"
         case .finished: "Finished"
         case .onHold: "On Hold"
@@ -116,63 +119,50 @@ struct CoverView: View {
 struct BookGrid: View {
     @Environment(AppModel.self) private var model
     let books: [Book]
-    @State private var anchor: Int64?
+    @AppStorage("showWear") private var showWear = true
     @FocusState private var hasFocus: Bool
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 180), spacing: 18, alignment: .top)], spacing: 20) {
-                ForEach(books, id: \.id) { book in
-                    cell(book)
-                }
-            }
-            .padding(18)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { model.selection = [] }
-        .focusable()
-        .focusEffectDisabled()
-        .focused($hasFocus)
-        .onKeyPress(.return) { model.openSelected() }
+        @Bindable var model = model
+        KeyedGrid(items: books, selection: $model.selection, focus: $hasFocus, title: \.title, open: model.openFromShelf) { cell($0) }
+            .blowsDustBySwipe()
+            .takesFocus($hasFocus)
     }
 
     private func cell(_ book: Book) -> some View {
-        let isSelected = model.selection.contains(book.id)
-        return VStack(spacing: 6) {
-            CoverView(book: book).frame(height: 190, alignment: .bottom)
+        VStack(spacing: 6) {
+            CoverView(book: book).wear(book, in: showWear ? model.folder : nil).modifier(OnShelf(book: book)).frame(height: 190, alignment: .bottom)
             VStack(spacing: 1) {
                 Text(book.title).font(.callout.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
                 Text(book.authorText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             ProgressLine(book: book)
         }
-        .padding(8)
         .frame(maxWidth: .infinity)
-        .background(isSelected ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
-        .gesture(TapGesture(count: 2).onEnded { model.openBook(book) })
-        .simultaneousGesture(TapGesture().onEnded { select(book) })
         .draggable(BookID(id: book.id))
         .contextMenu {
-            BookActions(model: model, books: isSelected ? model.selectedBooks : [book])
+            BookActions(model: model, books: model.selection.contains(book.id) ? model.selectedBooks : [book])
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
+}
 
-    private func select(_ book: Book) {
-        hasFocus = true
-        let keys = NSEvent.modifierFlags
-        if keys.contains(.command) {
-            model.selection.formSymmetricDifference([book.id])
-        } else if keys.contains(.shift), let from = books.firstIndex(where: { $0.id == anchor }),
-                  let to = books.firstIndex(where: { $0.id == book.id }) {
-            model.selection = Set(books[min(from, to)...max(from, to)].map(\.id))
-            return
-        } else {
-            model.selection = [book.id]
+extension View {
+    /// Books get the keys when the window opens and after a search, but never take them
+    /// from the sidebar or a text field otherwise
+    func takesFocus(_ focus: FocusState<Bool>.Binding) -> some View { modifier(TakesFocus(focus: focus)) }
+}
+
+private struct TakesFocus: ViewModifier {
+    @Environment(AppModel.self) private var model
+    var focus: FocusState<Bool>.Binding
+
+    func body(content: Content) -> some View {
+        content.task(id: model.focusAsked) {
+            guard model.focusGiven < model.focusAsked else { return }
+            model.focusGiven = model.focusAsked
+            focus.wrappedValue = true
         }
-        anchor = book.id
     }
 }
 
@@ -190,38 +180,65 @@ struct ProgressLine: View {
     }
 }
 
+/// The library sorts, so this only tells it by what
+struct SortColumn: SortComparator, Hashable {
+    let field: SortField
+    var order: Foundation.SortOrder = .forward
+
+    func compare(_ lhs: Book, _ rhs: Book) -> ComparisonResult { .orderedSame }
+}
+
 struct BookTable: View {
     @Environment(AppModel.self) private var model
     let books: [Book]
+    @State private var typing = TypeSelect()
+    @FocusState private var hasFocus: Bool
+
+    private var order: Binding<[SortColumn]> {
+        Binding(get: { [SortColumn(field: model.sort, order: model.descending ? .reverse : .forward)] }, set: { new in
+            guard let first = new.first else { return }
+            (model.sort, model.descending) = (first.field, first.order == .reverse)
+        })
+    }
 
     var body: some View {
         @Bindable var model = model
-        Table(of: Book.self, selection: $model.selection) {
-            TableColumn("Title") { Text($0.title).help($0.title) }.width(min: 160, ideal: 280)
-            TableColumn("Authors") { Text($0.authorText) }.width(min: 100, ideal: 170)
-            TableColumn("Series") { Text($0.seriesText ?? "") }
-            TableColumn("Tags") { Text($0.tags.joined(separator: ", ")) }
-            TableColumn("Formats") { Text($0.formats) }.width(ideal: 80)
-            TableColumn("Pages") { Text($0.pages.map(String.init) ?? "").monospacedDigit() }.width(ideal: 50)
-            TableColumn("Read") { Text($0.percent.map { "\(Int($0.rounded()))%" } ?? "").monospacedDigit() }.width(ideal: 45)
-            TableColumn("Status") { Label($0.status.title, systemImage: $0.status.symbol) }.width(ideal: 90)
-        } rows: {
-            ForEach(books, id: \.id) { TableRow($0).draggable(BookID(id: $0.id)) }
+        ScrollViewReader { scroll in
+            Table(of: Book.self, selection: $model.selection, sortOrder: order) {
+                TableColumn("Title", sortUsing: SortColumn(field: .title)) { book in
+                    Text(book.title).help(book.title).frame(maxWidth: .infinity, alignment: .leading).background(ShelfAnchor(id: book.id, isRow: true))
+                }.width(min: 160, ideal: 280)
+                TableColumn("Authors", sortUsing: SortColumn(field: .author)) { Text($0.authorText) }.width(min: 100, ideal: 170)
+                TableColumn("Series", sortUsing: SortColumn(field: .series)) { Text($0.seriesText ?? "") }
+                TableColumn("Tags") { Text($0.tags.joined(separator: ", ")) }
+                TableColumn("Formats") { Text($0.formats) }.width(ideal: 80)
+                TableColumn("Pages", sortUsing: SortColumn(field: .pages)) { Text($0.pages.map(String.init) ?? "").monospacedDigit() }.width(ideal: 50)
+                TableColumn("Read", sortUsing: SortColumn(field: .percent)) { Text($0.percent.map { "\(Int($0.rounded()))%" } ?? "").monospacedDigit() }.width(ideal: 45)
+                TableColumn("Status") { Label($0.status.title, systemImage: $0.status.symbol) }.width(ideal: 90)
+            } rows: {
+                ForEach(books, id: \.id) { TableRow($0).draggable(BookID(id: $0.id)) }
+            }
+            .contextMenu(forSelectionType: Int64.self) { ids in
+                BookActions(model: model, books: books.filter { ids.contains($0.id) })
+            } primaryAction: { ids in
+                model.openFromShelf(books.filter { ids.contains($0.id) })
+            }
+            .focused($hasFocus)
+            .onKeyPress(.return) {
+                guard !model.selectedBooks.isEmpty else { return .ignored }
+                model.openFromShelf(model.selectedBooks)
+                return .handled
+            }
+            .onKeyPress(phases: .down) { press in
+                guard press.isTyping else { return .ignored }
+                if let index = typing.type(press.characters, titles: books.map(\.title)) {
+                    model.selection = [books[index].id]
+                    scroll.scrollTo(books[index].id)
+                }
+                return .handled
+            }
+            .takesFocus($hasFocus)
         }
-        .contextMenu(forSelectionType: Int64.self) { ids in
-            BookActions(model: model, books: books.filter { ids.contains($0.id) })
-        } primaryAction: { ids in
-            books.filter { ids.contains($0.id) }.prefix(5).forEach(model.openBook)
-        }
-        .onKeyPress(.return) { model.openSelected() }
-    }
-}
-
-private extension AppModel {
-    func openSelected() -> KeyPress.Result {
-        guard !selectedBooks.isEmpty else { return .ignored }
-        selectedBooks.prefix(5).forEach(openBook)
-        return .handled
     }
 }
 

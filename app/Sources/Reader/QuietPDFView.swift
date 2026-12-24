@@ -10,6 +10,7 @@ final class QuietPDFView: PDFView {
 
     override func mouseDown(with event: NSEvent) {
         pages?.clickedHighlight = nil
+        pages?.view.turner.stop()
         let start = event.locationInWindow
         super.mouseDown(with: event)
         // PDFKit can follow the mouse itself until it is up
@@ -51,12 +52,13 @@ final class QuietPDFView: PDFView {
 
     override func scrollWheel(with event: NSEvent) {
         guard let pages, !pages.appearance.continuous, !event.modifierFlags.contains(.command) else { return super.scrollWheel(with: event) }
+        if pages.view.turner.scroll(event) { return }
         if event.phase == .began || event.phase == .mayBegin { (swiped, turned) = (0, false) }
         let isSideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
         let delta = isSideways ? event.scrollingDeltaX * (pages.isRightToLeft ? -1 : 1) : event.scrollingDeltaY
         guard delta != 0 else { return }
         let forward = delta < 0
-        let canScroll = isSideways ? pages.view.isWide : !pages.view.isAtEdge(end: forward)
+        let canScroll = isSideways ? pages.view.isWide && !pages.canCurl : !pages.view.isAtEdge(end: forward)
         if canScroll, swiped == 0 {
             turned = true
             return super.scrollWheel(with: event)
@@ -74,8 +76,7 @@ final class QuietPDFView: PDFView {
         if forward {
             pages.nextPage()
         } else {
-            pages.previousPage()
-            if !isSideways { pages.view.scrollToEdge(end: true) }
+            pages.previousPage(toEnd: !isSideways)
         }
     }
 }

@@ -20,7 +20,7 @@ const SIDECAR_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_SIDECAR: u64 = 32 * 1024 * 1024;
 const MAX_BOOKS: u64 = 200_000;
 /// KOReader refuses books that would leave less than this free
-const SPARE_SPACE: u64 = 128 * 1024;
+pub(crate) const SPARE_SPACE: u64 = 128 * 1024;
 const MESSAGE_PASSWORD_ERROR: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,7 +85,7 @@ fn capable(arg: &Value, key: &str) -> bool {
     arg.get(key).and_then(Value::as_bool) == Some(true)
 }
 
-fn random_id() -> Result<String> {
+pub(crate) fn random_id() -> Result<String> {
     let mut bytes = [0u8; 16];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
@@ -96,7 +96,10 @@ fn password_hash(password: &str, challenge: &str) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn check_path(path: &str, extensions: &[String]) -> std::result::Result<(), &'static str> {
+pub(crate) fn check_path(
+    path: &str,
+    extensions: &[String],
+) -> std::result::Result<(), &'static str> {
     if path.is_empty() || path.starts_with('/') || path.contains(['\\', '\0']) {
         return Err("the path is not a relative path");
     }
@@ -447,7 +450,7 @@ impl Device {
         self.call(Opcode::Noop, &json!({})).map(|_| ())
     }
 
-    pub fn eject(mut self) -> Result<()> {
+    pub fn eject(&mut self) -> Result<()> {
         self.call(Opcode::Noop, &json!({ "ejecting": true }))
             .map(|_| ())
     }

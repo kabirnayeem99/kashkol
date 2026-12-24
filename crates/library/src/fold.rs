@@ -1,6 +1,7 @@
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
-pub(crate) fn fold(text: &str) -> String {
+/// What searches compare: without case, accents and the variants of a letter
+pub fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.nfkd().flat_map(char::to_lowercase) {
         match c {
@@ -25,6 +26,16 @@ pub(crate) fn fold(text: &str) -> String {
         }
     }
     crate::model::one_line(&out.nfc().collect::<String>())
+}
+
+/// Whether a word ends at this character for the search inside books: at what
+/// `fold` turns into a space, and at + # & @
+pub(crate) fn splits_words(c: char) -> bool {
+    !is_ignored(c)
+        && std::iter::once(c)
+            .nfkd()
+            .flat_map(char::to_lowercase)
+            .all(|d| is_ignored(d) || !(d.is_alphanumeric() || is_combining_mark(d)))
 }
 
 fn push_digit(out: &mut String, digit: char, zero: char) {

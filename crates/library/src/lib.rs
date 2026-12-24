@@ -3,10 +3,12 @@ mod epub;
 mod error;
 mod fold;
 mod fsops;
+mod fulltext;
 mod library;
 mod model;
 mod names;
 mod originals;
+mod query;
 mod reading;
 mod rescan;
 mod schema;
@@ -18,6 +20,8 @@ pub use calibre::{
     SkippedItem,
 };
 pub use error::{Error, Result};
+pub use fold::fold;
+pub use fulltext::{IndexJob, InsideBook, InsideHit, TextSection};
 pub use library::Library;
 pub use model::{
     AddKind, AddOutcome, Book, BookFile, BookUpdate, CustomColumn, CustomValue, DeletedBook, Facet,

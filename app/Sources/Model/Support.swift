@@ -14,6 +14,32 @@ enum Preferences {
         set { store.set(newValue, forKey: "wirelessOn") }
     }
 
+    static var sshOn: Bool {
+        get { store.bool(forKey: "sshOn") }
+        set { store.set(newValue, forKey: "sshOn") }
+    }
+
+    static var webOn: Bool {
+        get { store.bool(forKey: "webOn") }
+        set { store.set(newValue, forKey: "webOn") }
+    }
+
+    static var sort: SortField {
+        get { SortField.all.first { $0.name == store.string(forKey: "sort") }?.field ?? .title }
+        set { if !isTest { store.set(SortField.all.first { $0.field == newValue }?.name, forKey: "sort") } }
+    }
+
+    static var descending: Bool {
+        get { store.bool(forKey: "descending") }
+        set { if !isTest { store.set(newValue, forKey: "descending") } }
+    }
+
+    static let isTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
+    static var webPort: UInt16? { UInt16(store.string(forKey: "webPort") ?? "") }
+    static var webUser: String { store.string(forKey: "webUser").flatMap { $0.isEmpty ? nil : $0 } ?? "kashkol" }
+    static var webPassword: String { store.string(forKey: "webPassword") ?? "" }
+
     static var devicePort: UInt16? { UInt16(store.string(forKey: "devicePort") ?? "") }
     static var devicePassword: String { store.string(forKey: "devicePassword") ?? "" }
     static var k2pdfoptPath: String { store.string(forKey: "k2pdfoptPath") ?? "" }
@@ -138,7 +164,14 @@ extension String {
     }
 }
 
-func amount(_ n: Int) -> String { n == 1 ? "1 book" : "\(n) books" }
+extension SortField {
+    static let all: [(field: SortField, name: String)] = [
+        (.title, "Title"), (.author, "Author"), (.series, "Series"), (.added, "Date Added"), (.pubdate, "Published"),
+        (.rating, "Rating"), (.lastRead, "Last Read"), (.percent, "Progress"), (.pages, "Pages"),
+    ]
+}
+
+func amount(_ n: some BinaryInteger) -> String { n == 1 ? "1 book" : "\(n) books" }
 
 func localAddress() -> String? {
     var first: UnsafeMutablePointer<ifaddrs>?

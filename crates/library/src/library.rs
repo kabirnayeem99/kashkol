@@ -1,6 +1,7 @@
 use crate::epub;
 use crate::error::{Error, IoContext, Result};
 use crate::fsops::{self, Fingerprint, Staged, Undo, WriteLock};
+use crate::fulltext;
 use crate::model::{
     date_prefix, AddKind, AddOutcome, Book, BookUpdate, CustomColumn, CustomValue, DeletedBook,
     Facet, FacetCount, Metadata, RescanReport, SearchPage, SearchQuery,
@@ -36,6 +37,7 @@ struct Inner {
     root: PathBuf,
     db: Mutex<Connection>,
     untracked: Mutex<HashMap<String, Fingerprint>>,
+    search: fulltext::Index,
 }
 
 impl Library {
@@ -81,6 +83,7 @@ impl Library {
                 root,
                 db: Mutex::new(db),
                 untracked: Mutex::default(),
+                search: fulltext::Index::default(),
             }),
         })
     }
@@ -127,6 +130,11 @@ impl Library {
 
     pub fn search(&self, query: SearchQuery) -> Result<SearchPage> {
         search::run(&self.db(), self.root(), &query)
+    }
+
+    /// The books that have exactly this author, tag, series or language
+    pub fn books_with(&self, facet: Facet, value: &str, query: SearchQuery) -> Result<SearchPage> {
+        search::with(&self.db(), self.root(), &query, Some((facet, value)))
     }
 
     pub fn facet(&self, facet: Facet) -> Result<Vec<FacetCount>> {
@@ -691,6 +699,10 @@ impl Library {
             }
         }
         Err(Error::Busy)
+    }
+
+    pub(crate) fn search_index(&self) -> &fulltext::Index {
+        &self.inner.search
     }
 
     pub(crate) fn root(&self) -> &Path {

@@ -217,6 +217,38 @@ final class AppTests: XCTestCase {
         try await wait("disconnecting") { !model.deviceIsPresent }
     }
 
+    /// The rest of it is tested in Rust, against the SSH server that KOReader has
+    func testSSH() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["sshHost", "sshPort", "sshUser", "sshKey", "sshFolder", "sshOn", "wirelessOn"]
+        let old = keys.map { defaults.object(forKey: $0) }
+        keys.forEach(defaults.removeObject)
+        try? FileManager.default.removeItem(at: SSH.folder)
+        defer {
+            for (key, value) in zip(keys, old) { defaults.set(value, forKey: key) }
+            try? FileManager.default.removeItem(at: SSH.folder)
+        }
+        XCTAssertFalse(SSH.isSetUp)
+        await model.startSSH()
+        XCTAssertNil(model.device)
+        defaults.set(" 127.0.0.1 ", forKey: "sshHost")
+        defaults.set("1", forKey: "sshPort")
+        XCTAssertEqual(SSH.settings.host, "127.0.0.1")
+        XCTAssertEqual(SSH.settings.user, "root")
+        try await picture("ssh-off", DeviceView(), width: 700, height: 360)
+        await model.startSSH()
+        XCTAssertTrue(Preferences.sshOn && !Preferences.wirelessOn)
+        try await wait("failing") { model.device?.error != nil }
+        XCTAssertTrue(try XCTUnwrap(model.device).overSsh)
+        XCTAssertFalse(model.deviceIsPresent)
+        try await picture("ssh-failed", DeviceView(), width: 700, height: 360)
+        try await picture("ssh-settings", Form { SSHSettings() }.formStyle(.grouped), width: 560, height: 620)
+        await model.stopDevice()
+        XCTAssertNil(model.device)
+        XCTAssertFalse(Preferences.sshOn)
+        try await picture("ssh-sidebar", Sidebar(), width: 240, height: 420)
+    }
+
     /// CALIBRE is a copy of a calibre library, LARGE a Kashkol library with many books
     func testImportAndLargeLibrary() async throws {
         if let calibre = environment["CALIBRE"] {

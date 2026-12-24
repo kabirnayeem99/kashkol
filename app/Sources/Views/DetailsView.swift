@@ -39,14 +39,10 @@ private struct BookDetails: View {
                         return true
                     } isTargeted: { isDropTarget = $0 }
                     .contextMenu {
-                        Button("Choose Cover…") {
-                            choose(files: true) { urls in
-                                if let url = urls.first, let image = try? Data(contentsOf: url) { model.setCover(book.id, image) }
-                            }
-                        }
+                        Button("Choose Cover…") { chooseCover(model, of: book.id) }
                         Button("Remove Cover") { model.setCover(book.id, nil) }.disabled(book.cover == nil)
                     }
-                    .help("Drop an image here to change the cover")
+                    .help("Drop an image here to change the cover, or right-click to choose one")
                 VStack(alignment: .leading, spacing: 3) {
                     Text(book.title).font(.title2.bold())
                     Text(book.authorText).font(.title3).foregroundStyle(.secondary)
@@ -54,7 +50,7 @@ private struct BookDetails: View {
                 }
                 .textSelection(.enabled)
                 HStack {
-                    Button("Open") { model.openBook(book) }
+                    Button("Open") { model.openFromShelf(book) }
                     Button("Edit…") { model.sheet = .edit([book.id]) }
                     Button("Send") { model.send([book.id]) }.disabled(!model.deviceIsPresent)
                 }
@@ -86,7 +82,7 @@ private struct BookDetails: View {
                 if let review = book.review { Text(review).textSelection(.enabled) }
                 if let date = book.lastRead { Text("Last read \(date)").font(.callout).foregroundStyle(.secondary) }
                 if book.highlightCount > 0 {
-                    Button("\(book.highlightCount) Highlights…") { model.sheet = .highlights(book.id) }
+                    Button(book.highlightCount == 1 ? "1 Highlight…" : "\(book.highlightCount) Highlights…") { model.sheet = .highlights(book.id) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -100,7 +96,7 @@ private struct BookDetails: View {
             fact("Tags", book.tags.joined(separator: ", "))
             fact("Published", [book.publisher, book.pubdate].compactMap { $0 }.joined(separator: ", "))
             fact("Languages", book.languages.map { Locale.current.localizedString(forIdentifier: $0) ?? $0 }.joined(separator: ", "))
-            fact("Length", [book.pages.map { "\($0) pages" }, book.words.map { "\($0.formatted()) words" }].compactMap { $0 }.joined(separator: ", "))
+            fact("Length", [book.pages.map { $0 == 1 ? "1 page" : "\($0) pages" }, book.words.map { "\($0.formatted()) words" }].compactMap { $0 }.joined(separator: ", "))
             fact("Identifiers", book.identifiers.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n"))
             ForEach(custom, id: \.name) { fact($0.name, $0.value) }
             ForEach(book.files, id: \.id) { file in
@@ -150,7 +146,7 @@ struct HighlightsView: View {
                     NSPasteboard.general.setString(text.joined(separator: "\n\n"), forType: .string)
                 }
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                DoneButton { dismiss() }
             }
         }
         .padding(20)

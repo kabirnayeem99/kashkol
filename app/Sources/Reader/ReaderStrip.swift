@@ -22,6 +22,7 @@ struct OfferBar: View {
 struct ProgressStrip: View {
     let session: ReaderSession
     let pages: any ReaderPages
+    let askPage: () -> Void
     @State private var dragged: Int?
 
     private var isDark: Bool { pages.paperColor == .dark }
@@ -33,7 +34,8 @@ struct ProgressStrip: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Text(pages.pageCount > 0 ? "Page \(page) of \(pages.pageCount)" : " ")
+            Button(pages.pageCount > 0 ? "Page \(page) of \(pages.pageCount)" : " ", action: askPage)
+                .buttonStyle(.plain).disabled(pages.pageCount == 0).help("Go to Page… (⌥⌘G)")
             track
             Text("\(Int((fraction * 100).rounded()))%")
             if pages.isAtEnd, let book = session.book, book.status != .finished {
@@ -124,6 +126,13 @@ struct AppearanceView: View {
                     Text("One").tag(1)
                     Text("Two").tag(2)
                 }
+            }
+            if options.contains(.pageTurn) {
+                Picker("Page Turn", selection: setting(\.pageTurn)) {
+                    Text("Curl").tag(PageTurn.curl)
+                    Text("None").tag(PageTurn.none)
+                }
+                .disabled(options.contains(.continuous) && pages.appearance.continuous)
             }
         }
         .padding(16)

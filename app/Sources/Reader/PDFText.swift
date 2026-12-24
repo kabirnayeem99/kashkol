@@ -77,7 +77,7 @@ actor PDFText {
 
     init(_ url: URL, password: String?) { (self.url, self.password) = (url, password) }
 
-    private func open() -> PDFDocument? {
+    func open() -> PDFDocument? {
         if document == nil {
             document = PDFDocument(url: url)
             if let password { document?.unlock(withPassword: password) }

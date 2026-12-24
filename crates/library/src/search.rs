@@ -1,92 +1,37 @@
 use crate::error::Result;
 use crate::fold::fold;
 use crate::model::{Facet, FacetCount, Metadata, SearchPage, SearchQuery, SortField};
-use crate::store;
+use crate::{query, store};
 use rusqlite::{params_from_iter, types::Value, Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-const ALL_COLUMNS: [&str; 4] = ["find_title", "find_authors", "find_tags", "find_series"];
-
-#[derive(Debug, PartialEq)]
-struct Term {
-    column: Option<&'static str>,
-    text: String,
-}
-
-fn column(prefix: &str) -> Option<&'static str> {
-    match prefix.to_lowercase().as_str() {
-        "title" => Some("find_title"),
-        "author" | "authors" => Some("find_authors"),
-        "tag" | "tags" => Some("find_tags"),
-        "series" => Some("find_series"),
-        _ => None,
-    }
-}
-
-fn is_quote(c: char) -> bool {
-    matches!(c, '"' | '“' | '”')
-}
-
-/// Splits at spaces outside quotes. Never fails: a missing end quote ends with
-/// the text, an unknown prefix is searched for as it stands.
-fn parse(query: &str) -> Vec<Term> {
-    let mut words = vec![String::new()];
-    let mut quoted = false;
-    for c in query.chars() {
-        if is_quote(c) {
-            quoted = !quoted;
-        } else if c.is_whitespace() && !quoted {
-            words.push(String::new());
-            continue;
-        }
-        if let Some(word) = words.last_mut() {
-            word.push(c);
-        }
-    }
-    words.iter().filter_map(|word| term(word)).collect()
-}
-
-fn term(word: &str) -> Option<Term> {
-    let (column, value) = match word.split_once(':') {
-        Some((prefix, value)) if column(prefix).is_some() => (column(prefix), value),
-        _ => (None, word),
-    };
-    let value = value.trim_matches(is_quote);
-    let (exact, value) = match value.strip_prefix('=') {
-        Some(rest) if column.is_some() => (true, rest),
-        _ => (false, value),
-    };
-    let folded = fold(value);
-    if folded.is_empty() {
-        return None;
-    }
-    let text = if exact {
-        format!("\n{folded}\n")
-    } else {
-        folded
-    };
-    Some(Term { column, text })
-}
-
 pub(crate) fn run(conn: &Connection, root: &Path, query: &SearchQuery) -> Result<SearchPage> {
-    let terms = parse(&query.text);
-    let mut conditions = vec!["1".to_owned()];
-    for (i, term) in terms.iter().enumerate() {
-        let columns = match &term.column {
-            Some(column) => std::slice::from_ref(column),
-            None => &ALL_COLUMNS[..],
-        };
-        let tests: Vec<String> = columns
-            .iter()
-            .map(|c| format!("instr({c}, ?{}) > 0", i + 1))
-            .collect();
-        conditions.push(format!("({})", tests.join(" OR ")));
-    }
-    let condition = conditions.join(" AND ");
-    let mut values: Vec<Value> = terms.into_iter().map(|t| Value::Text(t.text)).collect();
+    with(conn, root, query, None)
+}
 
+pub(crate) fn with(
+    conn: &Connection,
+    root: &Path,
+    query: &SearchQuery,
+    facet: Option<(Facet, &str)>,
+) -> Result<SearchPage> {
     let tx = conn.unchecked_transaction()?;
+    let (mut condition, mut values) = query::condition(&tx, &query.text)?;
+    if let Some((facet, value)) = facet {
+        values.push(Value::Text(value.to_owned()));
+        let n = values.len();
+        let of = |table: &str| {
+            format!("EXISTS (SELECT 1 FROM {table} WHERE book_id = books.id AND value = ?{n})")
+        };
+        let has = match facet {
+            Facet::Author => of("authors"),
+            Facet::Tag => of("tags"),
+            Facet::Language => of("languages"),
+            Facet::Series => format!("series = ?{n}"),
+        };
+        condition = format!("({condition}) AND {has}");
+    }
     let total = tx.query_row(
         &format!("SELECT count(*) FROM books WHERE {condition}"),
         params_from_iter(&values),
@@ -247,35 +192,4 @@ fn words(folded: &str) -> Vec<&str> {
         .split(|c: char| c.is_whitespace() || matches!(c, '&' | '@'))
         .filter(|w| !w.is_empty())
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn t(column: Option<&'static str>, text: &str) -> Term {
-        Term {
-            column,
-            text: text.to_owned(),
-        }
-    }
-
-    #[test]
-    fn queries() {
-        assert_eq!(
-            parse(r#"dune author:"Frank Herbert" tag:Sci-Fi"#),
-            [
-                t(None, "dune"),
-                t(Some("find_authors"), "frank herbert"),
-                t(Some("find_tags"), "sci fi")
-            ]
-        );
-        assert_eq!(parse(r#"tag:"=Art""#), [t(Some("find_tags"), "\nart\n")]);
-        assert_eq!(
-            parse(r#"“two words” title:"open end"#),
-            [t(None, "two words"), t(Some("find_title"), "open end")]
-        );
-        assert_eq!(parse("foo:bar ?? author:"), [t(None, "foo bar")]);
-        assert_eq!(parse("author:كتاب"), [t(Some("find_authors"), "کتاب")]);
-    }
 }

@@ -1,14 +1,18 @@
 mod reader;
+mod search;
 mod types;
+mod web;
 
 use kashkol_core::book_tools::{find_k2pdfopt, Cancel, ResizeOptions};
 use kashkol_core::epub::ModifyOptions;
 use kashkol_core::library::{Library, SearchQuery, BOOK_FORMATS};
 use kashkol_core::{DeviceListener, DeviceService, DeviceSettings, Proposals, Tools};
 pub use reader::*;
+pub use search::*;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub use types::*;
+pub use web::WebState;
 
 uniffi::setup_scaffolding!();
 
@@ -89,6 +93,7 @@ pub struct Kashkol {
     tools: Tools,
     proposals: Proposals,
     device: Mutex<Option<DeviceService>>,
+    web: Mutex<Option<kashkol_web::WebServer>>,
 }
 
 impl Kashkol {
@@ -121,6 +126,7 @@ impl Kashkol {
             proposals: Proposals::new(library.clone()),
             library,
             device: Mutex::default(),
+            web: Mutex::default(),
         })
     }
 
@@ -328,6 +334,17 @@ impl Kashkol {
         Ok(())
     }
 
+    /// Instead of the wireless connection, as there is one device at a time
+    pub fn start_ssh(&self, settings: SshSettings, observer: Arc<dyn DeviceObserver>) {
+        let mut device = self.device();
+        *device = None;
+        *device = Some(DeviceService::start_ssh(
+            self.library.clone(),
+            settings.into(),
+            Arc::new(Listener(observer)),
+        ));
+    }
+
     pub fn stop_device(&self) {
         *self.device() = None;
     }
@@ -384,6 +401,13 @@ pub fn book_formats() -> Vec<String> {
 #[uniffi::export]
 pub fn installed_k2pdfopt() -> Option<String> {
     find_k2pdfopt().map(|p| path_string(&p))
+}
+
+/// Makes the key that Kashkol shows an e-reader, unless there is one, and
+/// returns the public half
+#[uniffi::export]
+pub fn make_ssh_key(path: String) -> Result<String> {
+    Ok(kashkol_core::make_ssh_key(path.as_ref())?)
 }
 
 #[cfg(test)]

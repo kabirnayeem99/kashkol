@@ -6,12 +6,16 @@
 
 mod device;
 mod error;
+mod link;
 mod lua;
 mod protocol;
 mod server;
 mod sidecar;
+mod ssh;
 
 pub use device::{BookToSend, Device, DeviceBook, DeviceInfo};
 pub use error::{Error, Result};
+pub use link::Link;
 pub use server::{Server, ServerConfig, Stopper};
 pub use sidecar::{parse_sidecar, sidecar_path, Highlight, PageBox, ReadingState, ReadingStatus};
+pub use ssh::{make_key, SshConfig, SshDevice, SshStopper};

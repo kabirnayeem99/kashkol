@@ -1031,6 +1031,7 @@ version = "0.1.0"
 dependencies = [
  "kashkol-core",
  "kashkol-reader",
+ "kashkol-web",
  "serde_json",
  "thiserror",
  "uniffi",
@@ -1083,6 +1084,24 @@ dependencies = [
  "lopdf",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "kashkol-web"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "image",
+ "kashkol-epub",
+ "kashkol-library",
+ "kashkol-tools",
+ "md-5",
+ "percent-encoding",
+ "roxmltree",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "zip",
 ]
 
 [[package]]

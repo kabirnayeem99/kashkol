@@ -108,6 +108,7 @@ pub struct BookFile {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Book {
     pub id: i64,
+    pub uuid: String,
     pub title: String,
     pub authors: Vec<String>,
     pub tags: Vec<String>,
@@ -138,6 +139,7 @@ impl From<lib::Book> for Book {
     fn from(b: lib::Book) -> Self {
         Self {
             id: b.id,
+            uuid: b.uuid,
             title: b.title,
             authors: b.authors,
             tags: b.tags,
@@ -735,15 +737,29 @@ pub struct SyncSummary {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct Sending {
+    pub title: String,
+    pub cover: Option<String>,
+    pub total: u32,
+    pub sent: u32,
+    pub failed: u32,
+    pub part: f64,
+    pub finished: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct DeviceState {
     pub phase: DevicePhase,
     pub port: Option<u16>,
+    pub over_ssh: bool,
     pub other_program: bool,
     pub name: Option<String>,
+    pub address: Option<String>,
     pub free_space: Option<u64>,
     pub books: Vec<DeviceBook>,
     pub activity: String,
     pub progress: Option<f64>,
+    pub sending: Option<Sending>,
     pub last_sync: Option<SyncSummary>,
     pub error: Option<String>,
 }
@@ -753,7 +769,9 @@ impl From<core::DeviceState> for DeviceState {
         Self {
             phase: s.phase.into(),
             port: s.port,
+            over_ssh: s.over_ssh,
             other_program: s.other_program,
+            address: s.device.as_ref().map(|d| d.address.clone()),
             name: s.device.map(|d| d.name),
             free_space: s.free_space,
             books: s
@@ -770,6 +788,15 @@ impl From<core::DeviceState> for DeviceState {
                 .collect(),
             activity: s.activity,
             progress: s.progress,
+            sending: s.sending.map(|b| Sending {
+                title: b.title,
+                cover: b.cover.as_deref().map(path_string),
+                total: b.total,
+                sent: b.sent,
+                failed: b.failed,
+                part: b.part,
+                finished: b.finished,
+            }),
             last_sync: s.last_sync.map(|r| SyncSummary {
                 updated: r.updated,
                 unchanged: r.unchanged,
@@ -782,6 +809,30 @@ impl From<core::DeviceState> for DeviceState {
                     .collect(),
             }),
             error: s.error,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SshSettings {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub key: String,
+    pub known_hosts: String,
+    /// Where books are on the device, found out if empty
+    pub folder: String,
+}
+
+impl From<SshSettings> for core::SshConfig {
+    fn from(s: SshSettings) -> Self {
+        Self {
+            host: s.host,
+            port: s.port,
+            user: s.user,
+            key: s.key.into(),
+            known_hosts: s.known_hosts.into(),
+            folder: Some(s.folder).filter(|f| !f.is_empty()),
         }
     }
 }

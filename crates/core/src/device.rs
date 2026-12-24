@@ -3,7 +3,10 @@
 
 use crate::sync::{find_book, sync_reading, SyncReport};
 use crate::{Error, Result};
-use kashkol_koreader::{BookToSend, Device, DeviceBook, DeviceInfo, Server, ServerConfig, Stopper};
+use kashkol_koreader::{
+    BookToSend, DeviceBook, DeviceInfo, Link, Server, ServerConfig, SshConfig, SshDevice,
+    SshStopper, Stopper,
+};
 use kashkol_library::{Book, BookFile, Library};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -11,11 +14,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// KOReader disconnects after 5 minutes without a message. It is also how we
 /// notice that it went away.
 const KEEP_ALIVE: Duration = Duration::from_secs(20);
+/// Between two tries to reach an e-reader over SSH
+const TRY_AGAIN: Duration = Duration::from_secs(15);
+/// How long books that are being sent wait for an e-reader that fell asleep
+const PATIENCE: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -44,10 +51,26 @@ pub struct OnDevice {
     pub cover: Option<PathBuf>,
 }
 
+/// Books on their way to the device
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Sending {
+    /// The book that is going now
+    pub title: String,
+    pub cover: Option<PathBuf>,
+    pub total: u32,
+    /// Books the device has read to the end
+    pub sent: u32,
+    pub failed: u32,
+    /// How much of the book that is going has left, 0 to 1
+    pub part: f64,
+    pub finished: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct DeviceState {
     pub phase: DevicePhase,
     pub port: Option<u16>,
+    pub over_ssh: bool,
     pub other_program: bool,
     pub device: Option<DeviceInfo>,
     pub free_space: Option<u64>,
@@ -55,6 +78,7 @@ pub struct DeviceState {
     pub activity: String,
     /// 0 to 1
     pub progress: Option<f64>,
+    pub sending: Option<Sending>,
     pub last_sync: Option<SyncReport>,
     pub error: Option<String>,
 }
@@ -104,10 +128,23 @@ impl Shared {
     }
 }
 
+/// Where devices come from
+enum Source {
+    /// They connect to us
+    Wireless(Server),
+    /// We connect to one
+    Ssh(SshConfig, SshStopper),
+}
+
+enum SourceStopper {
+    Wireless(Stopper),
+    Ssh(SshStopper),
+}
+
 pub struct DeviceService {
     shared: Arc<Shared>,
     commands: Sender<Command>,
-    stopper: Stopper,
+    stopper: SourceStopper,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -129,30 +166,65 @@ impl DeviceService {
             library_uuid: library.uuid()?,
             discoverable: true,
         })?;
+        let state = DeviceState {
+            phase: DevicePhase::Waiting,
+            port: Some(server.port()),
+            other_program: !server.is_first_to_be_found(),
+            ..DeviceState::default()
+        };
+        let stopper = SourceStopper::Wireless(server.stopper());
+        let source = Source::Wireless(server);
+        Ok(Self::run(library, source, stopper, state, listener))
+    }
+
+    /// Connects over SSH, and again whenever the connection is lost
+    pub fn start_ssh(
+        library: Library,
+        config: SshConfig,
+        listener: Arc<dyn DeviceListener>,
+    ) -> Self {
+        let state = DeviceState {
+            phase: DevicePhase::Waiting,
+            over_ssh: true,
+            ..DeviceState::default()
+        };
+        let stopper = SshStopper::default();
+        let source = Source::Ssh(config, stopper.clone());
+        Self::run(
+            library,
+            source,
+            SourceStopper::Ssh(stopper),
+            state,
+            listener,
+        )
+    }
+
+    fn run(
+        library: Library,
+        source: Source,
+        stopper: SourceStopper,
+        state: DeviceState,
+        listener: Arc<dyn DeviceListener>,
+    ) -> Self {
         let shared = Arc::new(Shared {
             state: Mutex::default(),
             listener,
             stopping: AtomicBool::new(false),
         });
-        shared.change(|s| {
-            s.phase = DevicePhase::Waiting;
-            s.port = Some(server.port());
-            s.other_program = !server.is_first_to_be_found();
-        });
+        shared.change(|s| *s = state);
         let (commands, receiver) = channel();
-        let stopper = server.stopper();
         let worker = Worker {
             library,
             shared: shared.clone(),
             commands: receiver,
         };
-        let thread = std::thread::spawn(move || worker.run(&server));
-        Ok(Self {
+        let thread = std::thread::spawn(move || worker.run(&source));
+        Self {
             shared,
             commands,
             stopper,
             thread: Some(thread),
-        })
+        }
     }
 
     pub fn state(&self) -> DeviceState {
@@ -186,7 +258,10 @@ impl DeviceService {
 impl Drop for DeviceService {
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::SeqCst);
-        self.stopper.stop();
+        match &self.stopper {
+            SourceStopper::Wireless(stopper) => stopper.stop(),
+            SourceStopper::Ssh(stopper) => stopper.stop(),
+        }
         let _ = self.commands.send(Command::Stop);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -206,17 +281,33 @@ impl Worker {
         self.shared.stopping.load(Ordering::SeqCst)
     }
 
-    fn run(&self, server: &Server) {
+    fn run(&self, source: &Source) {
         while !self.stopping() {
-            let ended = match server.accept() {
-                Ok(device) => self.session(device),
+            let ended = match self.next(source) {
+                Ok(mut device) => self.session(device.as_mut()),
                 Err(kashkol_koreader::Error::Stopped) => return,
-                Err(e) => {
-                    std::thread::sleep(Duration::from_millis(500));
-                    Err(e.into())
-                }
+                Err(e) => Err(e.into()),
             };
+            if self.stopping() {
+                return;
+            }
             while self.commands.try_recv().is_ok() {}
+            let mut pause = match (&ended, source) {
+                (Ok(()), Source::Ssh(..)) => {
+                    return self.shared.change(|s| *s = DeviceState::default())
+                }
+                (Err(_), Source::Wireless(_)) => Some(Duration::from_millis(500)),
+                (Err(Error::Device(kashkol_koreader::Error::Disconnected)), Source::Ssh(..)) => {
+                    Some(Duration::from_secs(1))
+                }
+                (Err(_), Source::Ssh(..)) => Some(TRY_AGAIN),
+                (Ok(()), Source::Wireless(_)) => None,
+            };
+            if let Err(Error::Device(e)) = &ended {
+                if e.is_lasting() {
+                    pause = Some(Duration::MAX);
+                }
+            }
             self.shared.change(|s| {
                 s.phase = DevicePhase::Waiting;
                 s.device = None;
@@ -224,29 +315,55 @@ impl Worker {
                 s.books.clear();
                 s.activity.clear();
                 s.progress = None;
+                s.sending = None;
                 s.error = match ended {
                     Ok(()) | Err(Error::Device(kashkol_koreader::Error::Disconnected)) => None,
                     Err(e) => Some(e.to_string()),
                 };
             });
+            // Only a stop comes while there is no device
+            match pause {
+                Some(Duration::MAX) => {
+                    let _ = self.commands.recv();
+                }
+                Some(pause) => {
+                    let _ = self.commands.recv_timeout(pause);
+                }
+                None => {}
+            }
         }
     }
 
-    fn session(&self, mut device: Device) -> Result<()> {
-        device.ensure_uuid()?;
+    fn next(&self, source: &Source) -> kashkol_koreader::Result<Box<dyn Link>> {
+        match source {
+            Source::Wireless(server) => {
+                let mut device = server.accept()?;
+                device.ensure_uuid()?;
+                Ok(Box::new(device))
+            }
+            Source::Ssh(config, stopper) => Ok(Box::new(SshDevice::connect(
+                config.clone(),
+                stopper.clone(),
+            )?)),
+        }
+    }
+
+    fn session(&self, device: &mut dyn Link) -> Result<()> {
+        use kashkol_koreader::Error as E;
         self.shared.change(|s| {
             s.phase = DevicePhase::Busy;
             s.device = Some(device.info().clone());
             s.activity = "Reading the list of books".into();
             s.error = None;
         });
-        let mut books = self.refresh(&mut device)?;
-        self.sync(&mut device, &books)?;
+        let mut books = self.refresh(device)?;
+        self.sync(device, &books)?;
         loop {
             self.shared.change(|s| {
                 s.phase = DevicePhase::Connected;
                 s.activity.clear();
                 s.progress = None;
+                s.sending = None;
             });
             let command = match self.commands.recv_timeout(KEEP_ALIVE) {
                 Ok(command) => command,
@@ -257,26 +374,55 @@ impl Worker {
                 Err(RecvTimeoutError::Disconnected) => Command::Stop,
             };
             self.shared.change(|s| s.error = None);
-            match command {
-                Command::Send(ids) => {
-                    self.send(&mut device, &books, &ids)?;
-                    books = self.refresh(&mut device)?;
+            let mut ans = self.obey(device, &mut books, &command);
+            let is_lost = matches!(ans, Err(Error::Device(E::Disconnected)));
+            if is_lost && device.can_return() && !matches!(command, Command::Send(_)) {
+                ans = match device.reconnect() {
+                    Ok(()) => self.obey(device, &mut books, &command),
+                    Err(e) => Err(e.into()),
+                };
+            }
+            match ans {
+                Ok(true) => {}
+                Ok(false) => return Ok(()),
+                // Only what was asked did not work, not the connection
+                Err(Error::Device(
+                    e @ (E::Protocol(_) | E::InvalidBook { .. } | E::Refused { .. }),
+                )) if device.can_return() => {
+                    self.shared.change(|s| s.error = Some(e.to_string()));
                 }
-                Command::Delete(paths) => {
-                    self.shared.busy("Removing books".into(), None);
-                    device.delete_books(&paths)?;
-                    books = self.refresh(&mut device)?;
-                }
-                Command::Sync => self.sync(&mut device, &books)?,
-                Command::Eject | Command::Stop => {
-                    device.eject()?;
-                    return Ok(());
-                }
+                Err(e) => return Err(e),
             }
         }
     }
 
-    fn refresh(&self, device: &mut Device) -> Result<Vec<DeviceBook>> {
+    /// False if that was the end
+    fn obey(
+        &self,
+        device: &mut dyn Link,
+        books: &mut Vec<DeviceBook>,
+        command: &Command,
+    ) -> Result<bool> {
+        match command {
+            Command::Send(ids) => {
+                self.send(device, books, ids)?;
+                *books = self.refresh(device)?;
+            }
+            Command::Delete(paths) => {
+                self.shared.busy("Removing books".into(), None);
+                device.delete_books(paths)?;
+                *books = self.refresh(device)?;
+            }
+            Command::Sync => self.sync(device, books)?,
+            Command::Eject | Command::Stop => {
+                device.eject()?;
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn refresh(&self, device: &mut dyn Link) -> Result<Vec<DeviceBook>> {
         self.shared.busy("Reading the list of books".into(), None);
         let books = device.books()?;
         let free = device.free_space()?;
@@ -299,7 +445,7 @@ impl Worker {
         Ok(books)
     }
 
-    fn sync(&self, device: &mut Device, books: &[DeviceBook]) -> Result<()> {
+    fn sync(&self, device: &mut dyn Link, books: &[DeviceBook]) -> Result<()> {
         let report = sync_reading(&self.library, device, books, &mut |done, total| {
             self.shared.busy(
                 format!("Reading progress and highlights, {done} of {total} books"),
@@ -314,8 +460,14 @@ impl Worker {
         Ok(())
     }
 
-    fn send(&self, device: &mut Device, on_device: &[DeviceBook], ids: &[i64]) -> Result<()> {
+    fn send(&self, device: &mut dyn Link, on_device: &[DeviceBook], ids: &[i64]) -> Result<()> {
         let mut failed = Vec::new();
+        let mut sending = Sending {
+            total: ids.len() as u32,
+            ..Sending::default()
+        };
+        self.shared.change(|s| s.sending = Some(sending.clone()));
+        let mut ended = Ok(());
         for (i, id) in ids.iter().enumerate() {
             if self.stopping() {
                 break;
@@ -332,32 +484,92 @@ impl Worker {
                 Ok(ans) => ans,
                 Err(e) => {
                     failed.push(e.to_string());
+                    sending.failed += 1;
                     continue;
                 }
             };
             let activity = format!("Sending “{}”", book.title);
+            sending.title = book.title.clone();
+            sending.cover = book.cover.clone();
+            sending.part = 0.0;
+            self.shared.change(|s| s.sending = Some(sending.clone()));
             let mut shown = -1.0;
             let mut progress = |sent: u64, total: u64| {
                 let part = sent as f64 / total.max(1) as f64;
                 let all = (i as f64 + part) / ids.len() as f64;
                 if all - shown >= 0.01 {
                     shown = all;
-                    self.shared.busy(activity.clone(), Some(all));
+                    self.shared.change(|s| {
+                        s.phase = DevicePhase::Busy;
+                        s.activity = activity.clone();
+                        s.progress = Some(all);
+                        s.sending = Some(Sending {
+                            part,
+                            ..sending.clone()
+                        });
+                    });
                 }
             };
             use kashkol_koreader::Error as E;
-            match device.send_book(&to_send, &mut progress) {
-                Ok(()) => {}
+            match self.send_patiently(device, &to_send, &mut progress) {
+                Ok(()) => sending.sent += 1,
                 Err(e @ (E::Refused { .. } | E::NoSpace { .. })) => {
                     failed.push(format!("“{}”: {e}", book.title));
+                    sending.failed += 1;
                 }
-                Err(e) => return Err(e.into()),
+                Err(e) => {
+                    ended = Err(e.into());
+                    break;
+                }
             }
         }
+        if ended.is_ok() {
+            device.finish_sending()?;
+        }
+        sending.part = 0.0;
+        sending.finished = true;
+        self.shared.change(|s| s.sending = Some(sending));
         if !failed.is_empty() {
             self.shared.change(|s| s.error = Some(failed.join("\n")));
         }
-        Ok(())
+        ended
+    }
+}
+
+impl Worker {
+    /// Waits for a device that went away while a book was on its way, and
+    /// begins that book again
+    fn send_patiently(
+        &self,
+        device: &mut dyn Link,
+        book: &BookToSend,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> kashkol_koreader::Result<()> {
+        use kashkol_koreader::Error as E;
+        let mut tries = 0;
+        loop {
+            match device.send_book(book, progress) {
+                Err(E::Disconnected) if device.can_return() && tries < 5 => tries += 1,
+                other => return other,
+            }
+            let since = Instant::now();
+            loop {
+                self.shared
+                    .change(|s| s.activity = "Waiting for the e-reader to wake up".into());
+                match device.reconnect() {
+                    Ok(()) => break,
+                    Err(e @ E::Stopped) => return Err(e),
+                    Err(e) if e.is_lasting() || since.elapsed() > PATIENCE => return Err(e),
+                    Err(_) => {}
+                }
+                for _ in 0..20 {
+                    if self.stopping() {
+                        return Err(E::Stopped);
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            }
+        }
     }
 }
 

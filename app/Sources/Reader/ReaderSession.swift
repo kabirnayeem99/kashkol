@@ -24,8 +24,14 @@ final class ReaderSession {
     @ObservationIgnored private var waiting: Task<Void, Never>?
     @ObservationIgnored private var toldAboutSaving = false
     @ObservationIgnored private var isClosed = false
+    @ObservationIgnored weak var undo: UndoManager?
     @ObservationIgnored private var changes = 0
     @ObservationIgnored private var newestShown = 0
+    @ObservationIgnored private var jumps = 0
+    @ObservationIgnored private var isJumping = false
+    /// Where a search inside all books led. Not saved until the reader moves on from
+    /// there, so that looking something up does not lose the place.
+    @ObservationIgnored private var lookedUp: Place?
 
     static let delay = Duration.milliseconds(1200)
 
@@ -59,11 +65,13 @@ final class ReaderSession {
             pages.appearance = Preferences.readerAppearance
             pages.paperColor = pages.appearance.paper.color
             if let start = opening.start { pages.go(to: start) }
-            offer = opening.offer
+            let passage = model.passages.removeValue(forKey: id)
+            offer = passage == nil ? opening.offer : nil
             saved = pages.place
             model.readers[id] = self
             phase = .ready(pages)
             show(highlights)
+            if let passage { jump(to: passage) }
         } catch ReaderError.needsPassword {
             phase = .locked(wrongPassword: password != nil)
         } catch {
@@ -71,9 +79,30 @@ final class ReaderSession {
         }
     }
 
+    func takePassage() {
+        guard let passage = model.passages.removeValue(forKey: id) else { return }
+        saveNow()
+        offer = nil
+        jump(to: passage)
+    }
+
+    private func jump(to passage: InsideHit) {
+        guard let pages else { return }
+        isJumping = true
+        jumps += 1
+        let number = jumps
+        Task {
+            await pages.jump(to: passage)
+            guard number == jumps, !isClosed else { return }
+            lookedUp = pages.place
+            isJumping = false
+        }
+    }
+
     func close() {
         guard !isClosed else { return }
         isClosed = true
+        undo?.removeAllActions(withTarget: self)
         saveNow()
         if model.readers[id] === self { model.readers[id] = nil }
         pages?.close()
@@ -89,7 +118,9 @@ final class ReaderSession {
 
     func saveNow(always: Bool = false) {
         waiting?.cancel()
-        guard let core, let place = pages?.place, always || saved.map({ !$0.isSameSpot(as: place) }) ?? true else { return }
+        guard let core, !isJumping, let place = pages?.place, always || saved.map({ !$0.isSameSpot(as: place) }) ?? true else { return }
+        if !always, lookedUp?.isSameSpot(as: place) == true { return }
+        lookedUp = nil
         saved = place
         let (id, format, number) = (id, format, nextChange())
         let result = model.inOrder { try core.savePlace(bookId: id, format: format, place: place) }
@@ -116,6 +147,7 @@ final class ReaderSession {
 
     func markFinished() {
         guard let core else { return }
+        if book?.status != .finished { celebrate() }
         saveNow()
         let (id, number) = (id, nextChange())
         let result = model.inOrder { try core.setReading(id: id, status: .finished) }
@@ -123,6 +155,9 @@ final class ReaderSession {
             do { update(try await result.value, number) } catch { model.show(error, "The status could not be saved", reader: id) }
         }
     }
+
+    /// The book has just been finished
+    func celebrate() { if let pages { FinishInk.play(over: pages) } }
 
     private func nextChange() -> Int {
         changes += 1
@@ -151,7 +186,20 @@ final class ReaderSession {
     func deleteHighlight(_ highlight: Int64) {
         guard let core else { return }
         pages?.clickedHighlight = nil
+        if let old = highlights.first(where: { $0.id == highlight }) {
+            undo?.registerUndo(withTarget: self) { session in MainActor.assumeIsolated { session.restore(old) } }
+            undo?.setActionName("Delete Highlight")
+        }
         changeHighlights("The highlight could not be deleted") { try core.deleteHighlight(id: highlight) }
+    }
+
+    private func restore(_ old: Highlight) {
+        guard let core else { return }
+        let id = id
+        let new = NewHighlight(
+            text: old.text, note: old.note, chapter: old.chapter, page: old.page, start: old.start, end: old.end, rects: old.rects, color: old.color
+        )
+        changeHighlights("The highlight could not be brought back") { _ = try core.addHighlight(bookId: id, highlight: new) }
     }
 
     private func changeHighlights(_ problem: String, _ change: @escaping @Sendable () throws -> Void) {

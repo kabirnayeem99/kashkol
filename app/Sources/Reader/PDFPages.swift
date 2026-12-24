@@ -8,7 +8,7 @@ final class PDFPages: ReaderPages {
     let pageCount: Int
     let contents: [ContentsEntry]
     let isRightToLeft: Bool
-    let appearanceOptions: Set<AppearanceOption> = [.zoom, .continuous, .twoPages]
+    let appearanceOptions: Set<AppearanceOption> = [.zoom, .continuous, .twoPages, .pageTurn]
 
     private(set) var page = 1
     private(set) var selection: ReaderSelection?
@@ -18,9 +18,14 @@ final class PDFPages: ReaderPages {
     var paperColor = PaperColor.light { didSet { if paperColor != oldValue { applyPaper() } } }
 
     @ObservationIgnored let document: PDFDocument
-    @ObservationIgnored private let text: PDFText
+    @ObservationIgnored let text: PDFText
     @ObservationIgnored private(set) var view: PDFContainer!
     @ObservationIgnored private var marks: [(page: PDFPage, annotation: PDFAnnotation)] = []
+    var markedCount: Int { marks.count }
+    func highlightMarks(_ index: Int) -> [PageMark] {
+        guard let page = document.page(at: index) else { return [] }
+        return marks.filter { $0.page == page }.map { PageMark(box: $0.annotation.bounds, color: $0.annotation.color.cgColor) }
+    }
     @ObservationIgnored private var located: [Int64: [PDFRect]] = [:]
     @ObservationIgnored private var locating: Task<Void, Never>?
     @ObservationIgnored private var selecting: Task<Void, Never>?
@@ -108,12 +113,16 @@ final class PDFPages: ReaderPages {
     }
 
     func makeView() -> NSView { view }
+    var keyView: NSView { view.pdf }
+
+    func goBack() { if view.pdf.canGoBack { view.pdf.goBack(nil) } }
 
     func close() {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         locating?.cancel()
         selecting?.cancel()
+        view.turner.close()
         view.pdf.document = nil
     }
 
@@ -122,9 +131,11 @@ final class PDFPages: ReaderPages {
     var scrolls: Bool { appearance.continuous }
 
     private func pageChanged() {
+        view.turner.moved()
         updatePage()
         if !appearance.continuous { view.fit() }
         selectionChanged()
+        view.turner.pageShown()
     }
 
     private func updatePage() {
@@ -157,6 +168,16 @@ final class PDFPages: ReaderPages {
 
     func clearSearch() { view.pdf.highlightedSelections = nil }
 
+    func jump(to passage: InsideHit) async {
+        let number = passage.page.map { Int($0) } ?? Int(passage.percent / 100 * Double(pageCount)) + 1
+        let index = min(max(number - 1, 0), pageCount - 1)
+        for needle in passage.needles {
+            let hits = await text.hits(needle, page: index, firstID: 0)
+            if let hit = passage.closest(in: hits, to: needle, pageCount: pageCount) { return go(to: hit) }
+        }
+        go(toPage: number)
+    }
+
     func go(to highlight: Highlight) {
         guard let first = rects(of: highlight).first, let target = document.page(at: first.page - 1) else {
             if let page = highlight.page { go(toPage: Int(page)) }
@@ -174,6 +195,7 @@ final class PDFPages: ReaderPages {
 
     private func go(index wanted: Int, y: CGFloat? = nil) {
         let index = min(max(wanted, 0), pageCount - 1)
+        view.turner.moved()
         if page != index + 1 { page = index + 1 }
         view.go(index, y: y)
         updatePage()
@@ -181,14 +203,31 @@ final class PDFPages: ReaderPages {
 
     func nextPage() {
         guard view.pdf.canGoToNextPage else { return view.scrollToEdge(end: true) }
-        view.pdf.goToNextPage(nil)
-        view.scrollToTopOfPage()
+        curl(forward: true)
     }
 
-    func previousPage() {
+    func previousPage() { previousPage(toEnd: false) }
+
+    /// Scrolling up arrives at the bottom of the page before
+    func previousPage(toEnd: Bool) {
         guard view.pdf.canGoToPreviousPage else { return view.scrollToEdge(end: false) }
-        view.pdf.goToPreviousPage(nil)
+        curl(forward: false, toEnd: toEnd)
+    }
+
+    private func curl(forward: Bool, toEnd: Bool = false) {
+        func change() {
+            step(forward: forward)
+            if toEnd { view.scrollToEdge(end: true) }
+        }
+        guard canCurl, let number = neighbour(forward: forward) else { return change() }
+        view.turner.turn(to: number, forward: forward, showing: toEnd ? { self.endPicture(number) } : nil, change)
+    }
+
+    func step(forward: Bool) {
+        if forward { view.pdf.goToNextPage(nil) } else { view.pdf.goToPreviousPage(nil) }
         view.scrollToTopOfPage()
+        settleAcross()
+        view.turner.pageShown()
     }
 
     func nextScreen() { if !view.scrollScreen(forward: true) { nextPage() } }
@@ -196,8 +235,7 @@ final class PDFPages: ReaderPages {
     func previousScreen() {
         if view.scrollScreen(forward: false) { return }
         guard view.pdf.canGoToPreviousPage else { return }
-        previousPage()
-        if !appearance.continuous { view.scrollToEdge(end: true) }
+        previousPage(toEnd: !appearance.continuous)
     }
 
     func search(_ query: String, found: @escaping @MainActor ([SearchHit]) -> Void) async {
@@ -215,6 +253,7 @@ final class PDFPages: ReaderPages {
     private func scrolled() {
         guard let now = view.scroll?.contentView.bounds, now != lastBounds else { return }
         lastBounds = now
+        if !appearance.continuous { view.turner.drawAhead() }
         if clickedHighlight != nil { clickedHighlight = nil }
         selectionChanged()
     }
@@ -321,11 +360,14 @@ final class PDFPages: ReaderPages {
     private func applyAppearance(from old: ReaderAppearance) {
         if (appearance.continuous, appearance.twoPages) != (old.continuous, old.twoPages) { view.setMode() }
         if (appearance.fit, appearance.zoom) != (old.fit, old.zoom) { view.fit() }
+        view.turner.stop()
+        view.turner.drawAhead()
     }
 
     private func applyPaper() {
         view.setPaper()
         showHighlights()
+        view.turner.drawAhead()
     }
 
     private func scaleChanged() {

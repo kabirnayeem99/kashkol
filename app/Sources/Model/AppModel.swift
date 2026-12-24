@@ -6,6 +6,7 @@ enum BrowseFilter: Hashable {
     case all, reading, finished, onHold, unread, duplicates
     case author(String), tag(String), series(String)
     case device, suggestions
+    case ereader(URL)
 }
 
 struct Alert: Identifiable {
@@ -33,6 +34,9 @@ struct Report: Identifiable {
 final class AppModel {
     private(set) var core: Kashkol?
     private(set) var folder: URL?
+    /// Until these say otherwise, an empty window may only mean that it is too early to tell
+    private(set) var isStarting = true
+    private(set) var hasLoaded = false
     private(set) var books: [Book] = []
     private(set) var authors: [FacetCount] = []
     private(set) var tags: [FacetCount] = []
@@ -41,12 +45,52 @@ final class AppModel {
     private(set) var proposals: [Proposal] = []
     fileprivate(set) var device: DeviceState?
     private(set) var job: Job?
+    /// What the boat in the bottom bar shows without a job: books going over Wi-Fi, and the
+    /// last voyage while its boat lands or turns back
+    var wireless: Voyage?
+    var departed: Voyage?
+    let ereaders = EReaders()
+    /// The server for browsers: its port while it runs, and why it could not start
+    var webPort: UInt16?
+    var webError: String?
 
     var selection: Set<Int64> = []
-    var filter: BrowseFilter = .all { didSet { if filter != oldValue { selection = [] } } }
-    var query = "" { didSet { if query != oldValue { scheduleReload() } } }
-    var sort: SortField = .title { didSet { if sort != oldValue { scheduleReload() } } }
-    var descending = false { didSet { if descending != oldValue { scheduleReload() } } }
+    var filter: BrowseFilter = .all {
+        didSet {
+            guard filter != oldValue else { return }
+            selection = []
+            if searchScope == .inside { (query, searchScope) = ("", .library) }
+        }
+    }
+    var query = "" {
+        didSet {
+            guard query != oldValue else { return }
+            guard searchScope == .library else { return searchInside() }
+            // These show no books that a search could find
+            switch filter {
+            case .device, .suggestions, .ereader: if !query.isEmpty { filter = .all }
+            default: break
+            }
+            scheduleReload()
+        }
+    }
+    /// Counts the wishes to have the keys go to the books, or to the search field
+    private(set) var focusAsked = 1
+    @ObservationIgnored var focusGiven = 0
+    private(set) var searchAsked = 0
+    var searchScope = SearchScope.library {
+        didSet {
+            guard searchScope != oldValue else { return }
+            scheduleReload()
+            searchInside()
+        }
+    }
+    let indexer = Indexer()
+    let inside = InsideSearch()
+    /// Where the reader of a book is to go once it is open
+    @ObservationIgnored var passages: [Int64: InsideHit] = [:]
+    var sort = Preferences.sort { didSet { if sort != oldValue { sortChanged() } } }
+    var descending = Preferences.descending { didSet { if descending != oldValue { sortChanged() } } }
     var alert: Alert?
     var report: Report?
     var sheet: Sheet?
@@ -54,7 +98,7 @@ final class AppModel {
     private var reloadTask: Task<Void, Never>?
     private var runningReload: Task<Void, Never>?
     private var watcher: FolderWatcher?
-    private var bridge: DeviceBridge?
+    var bridge: DeviceBridge?
 
     @ObservationIgnored var showReader: ((Int64) -> Void)?
     @ObservationIgnored var readers: [Int64: ReaderSession] = [:]
@@ -62,7 +106,7 @@ final class AppModel {
 
     var visibleBooks: [Book] {
         switch filter {
-        case .all, .device, .suggestions: books
+        case .all, .device, .suggestions, .ereader: books
         case .reading: books.filter { $0.status == .reading }
         case .finished: books.filter { $0.status == .finished }
         case .onHold: books.filter { $0.status == .onHold }
@@ -78,7 +122,9 @@ final class AppModel {
     var selectedBooks: [Book] { visibleBooks.filter { selection.contains($0.id) } }
 
     func openLast() async {
+        defer { isStarting = false }
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        ereaders.start()
         if let path = DebugLibrary.path {
             await open(URL(fileURLWithPath: path), remember: false)
             if let id = ProcessInfo.processInfo.environment["KASHKOL_BOOK"].flatMap(Int64.init) { showReader?(id) }
@@ -98,7 +144,12 @@ final class AppModel {
         }
         do {
             let path = url.path
-            core = try await offMain { try Kashkol.open(folder: path) }
+            let opened = try await offMain { try Kashkol.open(folder: path) }
+            await closeWeb()
+            indexer.stop()
+            inside.clear()
+            passages = [:]
+            core = opened
             folder = url
             if remember { Preferences.libraryPath = path }
             watcher = FolderWatcher(url) { [weak self] in
@@ -106,10 +157,31 @@ final class AppModel {
             }
             await reload()
             await rescan(quietly: true)
-            if Preferences.wirelessOn { await startDevice() }
+            if Preferences.sshOn, SSH.isSetUp { await startSSH() } else if Preferences.wirelessOn { await startDevice() }
+            if Preferences.webOn { await startWeb() }
         } catch {
             show(error, "The library could not be opened")
         }
+    }
+
+    private func sortChanged() {
+        (Preferences.sort, Preferences.descending) = (sort, descending)
+        scheduleReload()
+    }
+
+    func search(_ scope: SearchScope) {
+        searchScope = scope
+        searchAsked += 1
+    }
+
+    /// Return in the search field goes on to what was found
+    func goToResults() async {
+        if searchScope == .library {
+            await reload()
+            guard let first = visibleBooks.first else { return }
+            if selectedBooks.isEmpty { selection = [first.id] }
+        }
+        focusAsked += 1
     }
 
     private func scheduleReload() {
@@ -133,7 +205,7 @@ final class AppModel {
 
     private func load() async {
         guard let core else { return }
-        let (text, sort, descending) = (query, sort, descending)
+        let (text, sort, descending) = (libraryQuery, sort, descending)
         do {
             let found = try await offMain {
                 (
@@ -145,8 +217,9 @@ final class AppModel {
                     proposals: try core.proposals()
                 )
             }
-            guard text == query, sort == self.sort, descending == self.descending else { return }
+            guard text == libraryQuery, sort == self.sort, descending == self.descending else { return }
             books = found.books
+            hasLoaded = true
             (authors, tags, series) = (found.authors, found.tags, found.series)
             duplicateIDs = found.duplicates.flatMap { $0 }
             proposals = found.proposals
@@ -163,7 +236,7 @@ final class AppModel {
             if result.added + result.renamed + result.changed + result.returned > 0 || !quietly {
                 let known = Set(books.map(\.id))
                 await reload()
-                if result.added > 0, query.isEmpty {
+                if result.added > 0, libraryQuery.isEmpty {
                     let new = books.filter { !known.contains($0.id) && $0.cover == nil && $0.has("pdf") }
                     try await offMain { for book in new { try setFirstPageAsCover(core, book: book) } }
                     if !new.isEmpty { await reload() }
@@ -181,6 +254,7 @@ final class AppModel {
         } catch {
             if !quietly { show(error, "The folder could not be checked") }
         }
+        indexBooks()
     }
 
     func add(_ urls: [URL]) {
@@ -233,7 +307,12 @@ final class AppModel {
     }
 
     func delete(_ ids: Set<Int64>) {
-        selection.subtract(ids)
+        // The next book, so that the keys go on from the same place
+        let shown = visibleBooks
+        let next = shown.lastIndex { ids.contains($0.id) }.flatMap { last in
+            shown[(last + 1)...].first ?? shown[..<last].last { !ids.contains($0.id) }
+        }
+        selection = Set(next.map { [$0.id] } ?? [])
         perform("The books could not be deleted") { core in
             for id in ids { _ = try core.delete(id: id) }
         }
@@ -241,6 +320,7 @@ final class AppModel {
 
     func openBook(_ book: Book) {
         guard let file = book.fileToRead else { return missing(book) }
+        passages[book.id] = nil
         if readerFormats.contains(file.format), let showReader {
             showReader(book.id)
         } else {
@@ -303,7 +383,7 @@ final class AppModel {
         let (port, password) = (Preferences.devicePort, Preferences.devicePassword)
         do {
             try await offMain { try core.startDevice(port: port, password: password, observer: bridge) }
-            Preferences.wirelessOn = true
+            (Preferences.wirelessOn, Preferences.sshOn) = (true, false)
         } catch {
             Preferences.wirelessOn = false
             show(error, "Wireless connections could not be switched on")
@@ -311,10 +391,11 @@ final class AppModel {
     }
 
     func stopDevice() async {
-        Preferences.wirelessOn = false
+        (Preferences.wirelessOn, Preferences.sshOn) = (false, false)
         guard let core else { return }
         try? await offMain { core.stopDevice() }
         device = nil
+        track(nil, to: nil)
     }
 
     var deviceIsReady: Bool { device?.phase == .connected }
@@ -322,7 +403,7 @@ final class AppModel {
 
     func send(_ ids: [Int64]) {
         guard deviceIsPresent else {
-            alert = Alert(title: "No device is connected", message: "Switch on Wireless, then connect from the calibre menu in KOReader.")
+            alert = Alert(title: "No device is connected", message: "Connect by SSH, or switch on Wireless and connect from the calibre menu in KOReader.")
             return
         }
         deviceCommand { try $0.sendToDevice(bookIds: ids) }
@@ -336,6 +417,8 @@ final class AppModel {
     }
 
     func quit() {
+        indexer.stop()
+        indexer.wait(seconds: 5)
         for reader in readers.values { reader.saveNow() }
         let done = DispatchSemaphore(value: 0)
         changes.async { done.signal() }
@@ -343,6 +426,7 @@ final class AppModel {
         guard let core else { return }
         DispatchQueue.global().async {
             core.stopDevice()
+            core.stopWeb()
             done.signal()
         }
         _ = done.wait(timeout: .now() + 2)
@@ -357,6 +441,7 @@ final class AppModel {
         Task {
             do { try await offMain { try work(core) } } catch { show(error, problem) }
             await reload()
+            indexBooks()
         }
     }
 
@@ -394,6 +479,11 @@ final class AppModel {
                 job.done += 1
             }
             await reload()
+            indexBooks()
+            if let voyage = job.voyage {
+                voyage.finish()
+                departed = voyage
+            }
             self.job = nil
             if reportAlways || !results.isEmpty {
                 var summary = "\(job.done) of \(items.count) done"
@@ -414,13 +504,14 @@ final class AppModel {
                 let r = try await offMain { try core.importCalibre(folder: url.path, observer: observer) }
                 report = Report(
                     title: r.cancelled ? "Import stopped" : "Import finished",
-                    summary: "\(r.booksImported) books imported, \(r.booksAlreadyImported) were already there, \(r.filesCopied) files copied. Your calibre library was not changed.",
+                    summary: "\(amount(r.booksImported)) imported, \(r.booksAlreadyImported) were already there, \(r.filesCopied) files copied. Your calibre library was not changed.",
                     items: r.problems.map { .init(title: $0, lines: [], symbol: "exclamationmark.triangle") }
                 )
             } catch {
                 show(error, "The import stopped")
             }
             await reload()
+            indexBooks()
             self.job = nil
         }
     }
@@ -432,6 +523,11 @@ final class Job {
     var total: Int
     var done = 0
     var current = ""
+    /// How far the whole job is, if more is known than the count
+    var fraction: Double?
+    /// Set for a job that sends books to a reader
+    var voyage: Voyage?
+    @ObservationIgnored var onCancel: (() -> Void)?
     private(set) var isCancelled = false
     private let token: CancelToken?
 
@@ -442,23 +538,31 @@ final class Job {
     func cancel() {
         isCancelled = true
         token?.cancel()
+        onCancel?()
     }
 }
 
-private final class DeviceBridge: DeviceObserver, @unchecked Sendable {
+final class DeviceBridge: DeviceObserver, @unchecked Sendable {
     private weak var model: AppModel?
 
     init(_ model: AppModel) { self.model = model }
 
     func deviceChanged(state: DeviceState) {
         DispatchQueue.main.async { [weak model] in
-            MainActor.assumeIsolated { model?.device = state.phase == .off ? nil : state }
+            MainActor.assumeIsolated {
+                model?.device = state.phase == .off ? nil : state
+                model?.track(state.sending, to: state.name)
+                if !state.overSsh, let address = state.address { SSH.suggest(address) }
+            }
         }
     }
 
     func libraryChanged() {
         DispatchQueue.main.async { [weak model] in
-            Task { @MainActor in await model?.reload() }
+            Task { @MainActor in
+                await model?.reload()
+                model?.indexBooks()
+            }
         }
     }
 }

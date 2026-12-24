@@ -1,11 +1,15 @@
 import SwiftUI
 
 struct ReaderMenu: View {
-    let session: ReaderSession
-    let pages: any ReaderPages
-    @State private var isWriting = false
+    @Bindable var controls: ReaderControls
     @State private var size = CGSize(width: 220, height: 36)
 
+    private var session: ReaderSession { controls.session }
+    private var pages: any ReaderPages { controls.pages }
+    private var isWriting: Bool {
+        get { controls.isWriting }
+        nonmutating set { controls.isWriting = newValue }
+    }
     private var clicked: Highlight? { pages.clickedHighlight.flatMap { click in session.highlights.first { $0.id == click.id } } }
     private var rect: CGRect? { clicked == nil ? pages.selection?.rect : pages.clickedHighlight?.rect }
 

@@ -29,13 +29,16 @@ targets:
       path: build/Info.plist
       properties:
         CFBundleDisplayName: Kashkol
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.books
         NSHumanReadableCopyright: GNU General Public License v3
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: org.kashkol.book
             UTTypeDescription: Book in Kashkol
             UTTypeConformsTo: [public.data]
-        NSLocalNetworkUsageDescription: Kashkol sends books to KOReader on your e-reader and reads your progress from it.
+        NSLocalNetworkUsageDescription: Kashkol sends books to KOReader on your e-reader and reads your progress from it, and lets browsers and e-reader apps on your network read your library.
+        NSRemovableVolumesUsageDescription: Kashkol puts books on your e-reader when you plug it in, and lists the books on it.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.kashkol.Kashkol

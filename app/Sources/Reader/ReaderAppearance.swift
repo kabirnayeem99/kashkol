@@ -16,11 +16,14 @@ struct ReaderAppearance: Codable, Equatable {
     var margins = 48.0
     var lineSpacing = 1.3
     var columns = 0
+
+    var pageTurn = PageTurn.curl
 }
 
 enum AppearanceOption: Hashable {
     case zoom, continuous, twoPages
     case font, fontSize, margins, lineSpacing, columns
+    case pageTurn
 }
 
 enum PageFit: String, Codable { case width, page, zoom }

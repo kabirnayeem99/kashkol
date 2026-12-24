@@ -318,7 +318,7 @@ fn identifier(element: &Element) -> Option<(String, String)> {
     Some((scheme.to_lowercase(), value))
 }
 
-fn language(code: &str) -> String {
+pub(crate) fn language(code: &str) -> String {
     let code = one_line(code).to_lowercase();
     let primary = code.split(['-', '_']).next().unwrap_or(&code);
     const CODES: &str = "ar ara az aze be bel bg bul bn ben bs bos ca cat cs ces cy cym da dan \

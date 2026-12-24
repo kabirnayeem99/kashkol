@@ -27,7 +27,7 @@ final class EpubPages: ReaderPages {
     }
 
     var appearanceOptions: Set<AppearanceOption> {
-        isRightToLeft ? [.font, .fontSize, .margins, .lineSpacing] : [.font, .fontSize, .margins, .lineSpacing, .columns]
+        isRightToLeft ? [.font, .fontSize, .margins, .lineSpacing, .pageTurn] : [.font, .fontSize, .margins, .lineSpacing, .columns, .pageTurn]
     }
 
     private var chosen = ReaderAppearance()
@@ -36,17 +36,17 @@ final class EpubPages: ReaderPages {
     @ObservationIgnored private let language: String
     @ObservationIgnored private let script: EpubScript
     @ObservationIgnored private let domVersion: UInt32?
-    @ObservationIgnored private var document: EpubDocument?
+    @ObservationIgnored private(set) var document: EpubDocument?
     @ObservationIgnored private(set) var view: EpubView!
 
-    @ObservationIgnored private var laidOut: EpubLook?
+    @ObservationIgnored private(set) var laidOut: EpubLook?
     @ObservationIgnored private var layingOut: Task<Void, Never>?
     @ObservationIgnored private var isLayingOut = false
     @ObservationIgnored private var asked = 0
     @ObservationIgnored private var moves = 0
     @ObservationIgnored private var needsPlace = false
     @ObservationIgnored private var selected: EpubSelection?
-    @ObservationIgnored private var found: EpubRange?
+    @ObservationIgnored private(set) var found: EpubRange?
     @ObservationIgnored private var drag: (from: CGPoint, to: CGPoint)?
     @ObservationIgnored private var isSelecting = false
     @ObservationIgnored private var wayBack: [Place] = []
@@ -80,6 +80,7 @@ final class EpubPages: ReaderPages {
         isClosed = true
         layingOut?.cancel()
         asked += 1
+        view.turner.close()
         if let document { EpubEngine.close(document) }
         document = nil
     }
@@ -206,17 +207,30 @@ final class EpubPages: ReaderPages {
                 marks.append(.init(id: highlight.id, color: HighlightColor.rgb(highlight.color), boxes: boxes.map(view.points)))
             }
             if hasFound, let last = boxes.last { marks.append(.init(id: nil, color: [1, 0.6, 0.2], boxes: last.map(view.points))) }
-            view.show(picture, marks: marks, paper: paperColor)
+            view.show(picture, of: Int(number) + 1, marks: marks, paper: paperColor)
         }
     }
 
     var percent: Double { pageCount == 0 ? place.percent : Double(page) / Double(pageCount) * 100 }
 
-    func nextPage() { if page < pageCount { go(toPage: page + 1) } }
-    func previousPage() { if page > 1 { go(toPage: page - 1) } }
+    /// With two columns a step is both, as one more is the same spread again
+    func nextPage() {
+        guard page < pageCount else { return }
+        let number = min((page - 1) / columns * columns + columns + 1, pageCount)
+        guard neighbour(forward: true) != nil else { return go(toPage: number) }
+        view.turner.turn(to: number, forward: true) { go(toPage: number) }
+    }
+
+    func previousPage() {
+        guard page > 1 else { return }
+        let number = max((page - 1) / columns * columns - columns + 1, 1)
+        guard neighbour(forward: false) != nil else { return go(toPage: number) }
+        view.turner.turn(to: number, forward: false) { go(toPage: number) }
+    }
 
     func go(toPage number: Int) {
         guard pageCount > 0 else { return }
+        view.turner.moved()
         page = min(max(number, 1), pageCount)
         clearSelection()
         moves += 1
@@ -225,6 +239,7 @@ final class EpubPages: ReaderPages {
     }
 
     func go(to place: Place) {
+        view.turner.moved()
         self.place = Place(place: place.place, page: nil, percent: place.percent, domVersion: place.domVersion, updatedAt: 0)
         moves += 1
         needsPlace = false
@@ -241,10 +256,21 @@ final class EpubPages: ReaderPages {
     func go(to entry: ContentsEntry) { go(toPlace: entry.target, otherwise: entry.page ?? page) }
 
     func go(to hit: SearchHit) {
+        guard let range = Self.range(of: hit) else { return }
+        found = range
+        go(toPlace: range.start, otherwise: hit.page)
+    }
+
+    nonisolated private static func range(of hit: SearchHit) -> EpubRange? {
         let ends = hit.target.components(separatedBy: "\u{1f}")
-        guard ends.count == 2 else { return }
-        found = EpubRange(start: ends[0], end: ends[1])
-        go(toPlace: ends[0], otherwise: hit.page)
+        return ends.count == 2 ? EpubRange(start: ends[0], end: ends[1]) : nil
+    }
+
+    nonisolated private static func hits(_ matches: [EpubMatch]) -> [SearchHit] {
+        func line(_ text: String) -> String { text.replacingOccurrences(of: "\n", with: " ") }
+        return matches.enumerated().map { i, m in
+            SearchHit(id: i, page: Int(m.page) + 1, before: line(m.before), match: line(m.text), after: line(m.after), target: "\(m.start)\u{1f}\(m.end)")
+        }
     }
 
     func go(to highlight: Highlight) {
@@ -263,10 +289,41 @@ final class EpubPages: ReaderPages {
 
     func search(_ text: String, found: @escaping @MainActor ([SearchHit]) -> Void) async {
         guard let document, let all = try? await EpubEngine.run({ document.search(text: text, max: 1000) }), !Task.isCancelled else { return }
-        func line(_ text: String) -> String { text.replacingOccurrences(of: "\n", with: " ") }
-        found(all.enumerated().map { i, m in
-            SearchHit(id: i, page: Int(m.page) + 1, before: line(m.before), match: line(m.text), after: line(m.after), target: "\(m.start)\u{1f}\(m.end)")
-        })
+        found(Self.hits(all))
+    }
+
+    /// The page is set here together with its place, so that both are right when this returns
+    func jump(to passage: InsideHit) async {
+        // The first layout has to wait until the view has a size
+        for _ in 0..<600 where !isClosed && view.problem == nil && (document == nil || isLayingOut) {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard let document, !isClosed else { return }
+        moves += 1
+        let (move, count) = (moves, pageCount)
+        let unmarked = Place(place: nil, page: nil, percent: passage.percent, domVersion: place.domVersion, updatedAt: 0)
+        let answer = try? await EpubEngine.run { () -> (EpubRange?, UInt32, String) in
+            var range: EpubRange?
+            var number: UInt32?
+            for needle in passage.needles where range == nil {
+                // Far more than the search panel shows: a common word comes often
+                let hits = Self.hits(document.search(text: needle, max: 20_000))
+                if let hit = passage.closest(in: hits, to: needle, pageCount: count) {
+                    range = Self.range(of: hit)
+                    number = range.flatMap { document.pageOfPlace(place: $0.start) }
+                }
+            }
+            let shown = number ?? Self.page(of: unmarked, in: document)
+            return (range, shown, document.place(page: shown))
+        }
+        guard let (range, number, start) = answer, !isClosed, move == moves else { return }
+        view.turner.moved()
+        clearSelection()
+        found = range
+        page = min(Int(number) + 1, max(pageCount, 1))
+        needsPlace = false
+        place = Place(place: start, page: nil, percent: percent, domVersion: document.domVersion(), updatedAt: 0)
+        refresh()
     }
 
     func clearSearch() {

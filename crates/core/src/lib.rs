@@ -1,16 +1,24 @@
 mod device;
 mod error;
+mod fulltext;
 pub mod mcp;
 mod proposals;
 mod sync;
 mod tools;
 
 pub use device::{
-    DeviceListener, DevicePhase, DeviceService, DeviceSettings, DeviceState, OnDevice,
+    DeviceListener, DevicePhase, DeviceService, DeviceSettings, DeviceState, OnDevice, Sending,
 };
 pub use error::{Error, Result};
+pub use fulltext::index_epub;
 pub use proposals::{Proposal, Proposals};
 pub use sync::SyncReport;
 pub use tools::Tools;
+
+pub use kashkol_koreader::SshConfig;
+
+pub fn make_ssh_key(path: &std::path::Path) -> Result<String> {
+    Ok(kashkol_koreader::make_key(path)?)
+}
 
 pub use {kashkol_epub as epub, kashkol_library as library, kashkol_tools as book_tools};

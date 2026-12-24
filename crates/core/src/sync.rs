@@ -1,5 +1,5 @@
 use crate::Result;
-use kashkol_koreader::{Device, DeviceBook, ReadingStatus as DeviceStatus};
+use kashkol_koreader::{DeviceBook, Link, ReadingStatus as DeviceStatus};
 use kashkol_library::{Book, Highlight, Library, Place, ReadingState, ReadingStatus, Source};
 use serde::{Deserialize, Serialize};
 
@@ -128,7 +128,7 @@ const AT_ONCE: usize = 16;
 
 pub fn sync_reading(
     library: &Library,
-    device: &mut Device,
+    device: &mut dyn Link,
     books: &[DeviceBook],
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<SyncReport> {

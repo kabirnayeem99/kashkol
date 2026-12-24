@@ -38,6 +38,8 @@ protocol ReaderPages: AnyObject, Observable {
     func go(to entry: ContentsEntry)
     func go(to hit: SearchHit)
     func go(to highlight: Highlight)
+    /// Goes to what a search inside all books found, and marks it as `go(to: SearchHit)` does
+    func jump(to passage: InsideHit) async
 
     var contents: [ContentsEntry] { get }
     func search(_ text: String, found: @escaping @MainActor ([SearchHit]) -> Void) async
@@ -56,7 +58,12 @@ protocol ReaderPages: AnyObject, Observable {
     func changeSize(by steps: Int)
     var fonts: [String] { get }
 
+    /// Back from where a link led
+    func goBack()
+
     func makeView() -> NSView
+    /// The view that the keys go to
+    var keyView: NSView { get }
     func close()
 }
 
@@ -67,6 +74,22 @@ extension ReaderPages {
     var fonts: [String] { [] }
     func nextScreen() { nextPage() }
     func previousScreen() { previousPage() }
+
+    var keyView: NSView { makeView() }
+
+    func resetSize() {
+        let usual = ReaderAppearance()
+        if appearanceOptions.contains(.zoom) { appearance.fit = usual.fit } else { appearance.fontSize = usual.fontSize }
+    }
+
+    func nextChapter() {
+        if let entry = contents.first(where: { ($0.page ?? 0) > page }) { go(to: entry) }
+    }
+
+    /// To the start of this chapter first, as with songs
+    func previousChapter() {
+        if let entry = contents.last(where: { ($0.page ?? .max) < page }) { go(to: entry) }
+    }
 
     var chapter: ContentsEntry? { contents.last { ($0.page ?? .max) <= page } }
 }

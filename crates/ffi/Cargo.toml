@@ -23,6 +23,7 @@ bindgen = ["uniffi/cli"]
 [dependencies]
 kashkol-core = { path = "../core" }
 kashkol-reader = { path = "../reader" }
+kashkol-web = { path = "../web" }
 serde_json.workspace = true
 thiserror.workspace = true
 uniffi = "0.33"

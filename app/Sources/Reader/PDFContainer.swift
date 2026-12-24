@@ -6,6 +6,7 @@ final class PDFContainer: NSView {
     static let scales: ClosedRange<CGFloat> = 0.1...8
 
     let pdf = QuietPDFView()
+    let turner = PageTurner()
     private let paper = PaperFilter()
     /// Not the view itself, PDFKit would call itself forever
     private let links = PDFLinks()
@@ -20,6 +21,7 @@ final class PDFContainer: NSView {
     init(_ pages: PDFPages) {
         self.pages = pages
         super.init(frame: .zero)
+        turner.source = pages
         wantsLayer = true
         pdf.pages = pages
         pdf.delegate = links
@@ -45,6 +47,8 @@ final class PDFContainer: NSView {
         paper.frame = bounds
         guard bounds.width > 50, bounds.height > 50, bounds.size != fittedSize else { return }
         fittedSize = bounds.size
+        turner.stop()
+        defer { turner.drawAhead() }
         fit()
         if let (index, y) = waiting {
             // PDFKit places its pages first

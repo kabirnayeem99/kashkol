@@ -13,7 +13,11 @@ A small ebook library for macOS. Books stay plain files in one folder.
 </div>
 
 - Reads EPUB, FB2, MOBI (CREngine) and PDF (PDFKit), with highlights and notes
+- Searches inside all books, and understands calibre's search words
 - Sends books to KOReader over Wi-Fi, and syncs reading progress and highlights back
+- Does the same over KOReader's SSH server, without connecting from the e-reader each time
+- Sends books to other e-readers by USB or email
+- Lets browsers, phones and OPDS reading apps on your home network read the library, password protected and read only
 - Imports calibre libraries
 - Cleans and checks EPUBs, resizes covers, counts pages
 - Lets AI agents read the library and suggest changes, through the MCP server `kashkol-mcp`
@@ -28,7 +32,7 @@ Needs macOS 15, Xcode, Rust and `brew install xcodegen`.
 
     cargo test --workspace
 
-`KOREADER_CALIBRE_PLUGIN=/path/to/calibre.koplugin` also tests against KOReader's own client, which needs `luajit`.
+`KOREADER_CALIBRE_PLUGIN=/path/to/calibre.koplugin` also tests against KOReader's own client, which needs `luajit`. `DROPBEAR=/path/to/dropbear` tests SSH against the server KOReader has, where the folder has `dropbear` and `dropbearkey`.
 
 ## License
 
