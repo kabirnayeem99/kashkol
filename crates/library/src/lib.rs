@@ -1,0 +1,27 @@
+mod calibre;
+mod epub;
+mod error;
+mod fold;
+mod fsops;
+mod library;
+mod model;
+mod names;
+mod originals;
+mod reading;
+mod rescan;
+mod schema;
+mod search;
+mod store;
+
+pub use calibre::{
+    ImportOptions, ImportPhase, ImportProgress, ImportProgressFn, ImportReport, SkipKind,
+    SkippedItem,
+};
+pub use error::{Error, Result};
+pub use library::Library;
+pub use model::{
+    AddKind, AddOutcome, Book, BookFile, BookUpdate, CustomColumn, CustomValue, DeletedBook, Facet,
+    FacetCount, FileProblem, Highlight, NewHighlight, Place, Places, ReadingState, ReadingStatus,
+    RescanReport, SearchPage, SearchQuery, SortField, Source,
+};
+pub use names::BOOK_FORMATS;

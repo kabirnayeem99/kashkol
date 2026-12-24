@@ -1,0 +1,238 @@
+import SwiftUI
+import XCTest
+@testable import Kashkol
+
+/// Does what the buttons do, on a library made for the test. With PICTURES set
+/// to a folder, also saves what the views look like there.
+/// SAMPLES is a folder of EPUBs and PDFs, KOREADER_CALIBRE_PLUGIN as for the Rust tests.
+@MainActor
+final class AppTests: XCTestCase {
+    private var folder: URL!
+    private var model: AppModel!
+    private let environment = ProcessInfo.processInfo.environment
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appending(path: "kashkol-app-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        model = AppModel()
+        let samples = try XCTUnwrap(environment["SAMPLES"], "set TEST_RUNNER_SAMPLES")
+        // Debug builds open nothing else
+        setenv("KASHKOL_LIBRARY", folder.path, 1)
+        await model.open(folder, remember: false)
+        XCTAssertNil(model.alert?.message)
+        model.add([URL(fileURLWithPath: samples)])
+        try await finishJob()
+    }
+
+    override func tearDown() async throws {
+        model.quit()
+        try FileManager.default.removeItem(at: folder)
+    }
+
+    private func wait(_ what: String, seconds: Double = 20, _ done: () -> Bool) async throws {
+        let end = Date.now.addingTimeInterval(seconds)
+        while !done() {
+            guard Date.now < end else { return XCTFail("\(what) did not happen. \(model.alert?.message ?? "") \(model.device?.error ?? "")") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func finishJob() async throws { try await wait("the end of \(model.job?.title ?? "")") { model.job == nil } }
+
+    private func picture<V: View>(_ name: String, _ view: V, width: CGFloat, height: CGFloat) async throws {
+        guard let folder = environment["PICTURES"] else { return }
+        let host = NSHostingView(rootView: view.environment(model).frame(width: width, height: height).background(Color(nsColor: .windowBackgroundColor)))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        try await Task.sleep(for: .milliseconds(500))
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "\(name).png"))
+        window.close()
+    }
+
+    private func book(_ title: String) throws -> Book { try XCTUnwrap(model.books.first { $0.title == title }, title) }
+
+    func testBrowseEditAndDelete() async throws {
+        XCTAssertEqual(model.books.count, 9)
+        let pdf = try XCTUnwrap(model.books.first { $0.has("pdf") })
+        XCTAssertNotNil(pdf.cover, "the first page is the cover")
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)).count, 10, "nine files and .library")
+
+        model.query = "غالب"
+        try await wait("search") { model.books.count == 1 }
+        model.query = ""
+        try await wait("search") { model.books.count == 9 }
+        model.filter = .author("Ada Finch")
+        XCTAssertEqual(model.visibleBooks.map(\.title), ["The Lantern Road", "The River Road"])
+
+        let ids = model.visibleBooks.map(\.id)
+        model.selection = Set(ids)
+        var saved = await model.update(ids) { BookUpdate(tags: $0.tags + ["Travel"], rating: 9) }
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try book("The River Road").tags, ["Fiction", "Travel"])
+        XCTAssertEqual(try book("The River Road").rating, 9)
+        saved = await model.update([ids[0]]) { _ in BookUpdate(title: "نیا نام") }
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try book("نیا نام").files[0].name, "نیا نام - Ada Finch.epub")
+
+        model.setStatus([ids[1]], .finished)
+        try await wait("status") { model.books.contains { $0.status == .finished } }
+        try await picture("details", DetailsView(), width: 320, height: 760)
+        model.selection = [ids[1]]
+        try await picture("details-one", DetailsView(), width: 320, height: 760)
+        try await picture("edit", EditView(books: [try book("The River Road")]), width: 540, height: 680)
+        try await picture("edit-many", EditView(books: model.visibleBooks), width: 540, height: 480)
+        try await picture("welcome", WelcomeView(), width: 800, height: 500)
+        try await picture("settings", SettingsView(), width: 560, height: 620)
+        model.filter = .all
+        try await picture("table", BookTable(books: model.visibleBooks), width: 1000, height: 400)
+
+        model.delete([ids[0]])
+        try await wait("delete") { model.books.count == 8 }
+
+        let source = URL(fileURLWithPath: environment["SAMPLES"]!).appending(path: "book2.epub")
+        try FileManager.default.copyItem(at: source, to: folder.appending(path: "dropped.epub"))
+        try await wait("folder watching") { model.books.count == 9 }
+    }
+
+    func testTools() async throws {
+        let before = try Data(contentsOf: URL(fileURLWithPath: book("Notes on Tea").files[0].path))
+        let all = Preferences.modifyActionList.map(\.key)
+        model.run("Modify", [try book("Notes on Tea")], title: \.title) { core, book in
+            .init(lines: try core.modifyEpub(bookId: book.id, enabled: all).changes)
+        }
+        try await finishJob()
+        XCTAssertFalse(try XCTUnwrap(model.report).items[0].lines.isEmpty)
+        XCTAssertTrue(try book("Notes on Tea").hasOriginals)
+        XCTAssertNotEqual(try Data(contentsOf: URL(fileURLWithPath: book("Notes on Tea").files[0].path)), before)
+        try await picture("report", ReportView(report: model.report!), width: 560, height: 400)
+        model.restoreOriginals([try book("Notes on Tea")])
+        try await finishJob()
+        XCTAssertFalse(try book("Notes on Tea").hasOriginals)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: book("Notes on Tea").files[0].path)), before)
+
+        model.countPages(model.books)
+        try await finishJob()
+        XCTAssertTrue(model.books.allSatisfy { ($0.pages ?? 0) > 0 })
+        model.checkQuality(model.books)
+        try await finishJob()
+        XCTAssertEqual(model.report?.items.count, 9)
+        XCTAssertFalse(try XCTUnwrap(model.report).summary.contains("failed"))
+        model.insertPdfCover(model.books)
+        try await finishJob()
+        XCTAssertEqual(model.report?.summary, "1 of 1 done")
+
+        let id = try book("Salt and Paper").id
+        model.run("Resize", [id], title: { _ in "" }) { core, id in
+            .init(lines: [try core.resizeCover(bookId: id, width: 450, height: 680, keepAspectRatio: true, onlyShrink: false) ? "yes" : "no"])
+        }
+        try await finishJob()
+        XCTAssertEqual(model.report?.items[0].lines, ["yes"])
+        try await picture("modify", ModifyView(books: model.books), width: 520, height: 640)
+        try await picture("k2pdfopt", K2View(books: model.books), width: 520, height: 560)
+        try await picture("cover", ResizeCoverView(books: model.books), width: 520, height: 330)
+    }
+
+    func testAgentSuggestions() async throws {
+        let agent = Process()
+        agent.executableURL = Bundle.main.bundleURL.appending(path: "Contents/MacOS/kashkol-mcp")
+        agent.arguments = [folder.path]
+        let (input, output) = (Pipe(), Pipe())
+        (agent.standardInput, agent.standardOutput) = (input, output)
+        try agent.run()
+        let id = try book("Notes on Tea").id
+        let messages = [
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
+            #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        ]
+        input.fileHandleForWriting.write(Data((messages.joined(separator: "\n") + "\n").utf8))
+        let change: [String: Any] = ["book_id": id, "reason": "The tags were too broad", "changes": ["tags": ["Tea", "Essays"], "publisher": "Test Press"]]
+        let call: [String: Any] = ["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "suggest_changes", "arguments": change]]
+        input.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: call) + Data("\n".utf8))
+        try input.fileHandleForWriting.close()
+        let answer = String(decoding: try output.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self)
+        agent.waitUntilExit()
+
+        await model.reloadProposals()
+        XCTAssertEqual(model.proposals.count, 1, answer)
+        XCTAssertEqual(try book("Notes on Tea").tags, ["Essays"], "nothing changes before the user agrees")
+        try await picture("suggestions", SuggestionsView(), width: 700, height: 300)
+        model.decide(model.proposals.map(\.id), accept: true)
+        try await wait("accepting") { model.proposals.isEmpty }
+        XCTAssertEqual(try book("Notes on Tea").publisher, "Test Press")
+        XCTAssertEqual(Set(try book("Notes on Tea").tags), ["Tea", "Essays"])
+    }
+
+    func testDevice() async throws {
+        guard let plugin = environment["KOREADER_CALIBRE_PLUGIN"] else { throw XCTSkip("KOREADER_CALIBRE_PLUGIN is not set") }
+        let defaults = UserDefaults.standard
+        let old = (defaults.string(forKey: "devicePort"), defaults.bool(forKey: "wirelessOn"))
+        defaults.set("19090", forKey: "devicePort")
+        defer {
+            defaults.set(old.0, forKey: "devicePort")
+            defaults.set(old.1, forKey: "wirelessOn")
+        }
+        try await picture("device-off", DeviceView(), width: 700, height: 360)
+        await model.startDevice()
+        try await wait("waiting") { model.device?.phase == .waiting }
+        try await picture("device-waiting", DeviceView(), width: 700, height: 360)
+
+        let inbox = folder.appending(path: ".library/test-inbox")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let reader = Process()
+        reader.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/luajit")
+        reader.arguments = [environment["KOREADER_LUA"]!, plugin, inbox.path, "19090", ""]
+        try reader.run()
+        defer { reader.terminate() }
+        try await wait("connecting") { model.deviceIsReady }
+        let ids = [try book("The River Road").id, try book("آبِ گم").id]
+        model.send(ids)
+        try await wait("sending") { model.deviceIsReady && model.device?.books.count == 2 }
+
+        // What KOReader writes when a book was read
+        let path = try XCTUnwrap(model.device?.books.first { $0.bookId == ids[1] }).path
+        let sidecar = inbox.appending(path: (path as NSString).deletingPathExtension + ".sdr")
+        try FileManager.default.createDirectory(at: sidecar, withIntermediateDirectories: true)
+        let lua = #"return { ["percent_finished"] = 0.42, ["summary"] = { ["status"] = "reading", ["rating"] = 4 }, ["annotations"] = { [1] = { ["text"] = "ایک جملہ", ["note"] = "اچھا", ["page"] = "/body/p[1]", ["pos0"] = "/body/p[1]", ["pos1"] = "/body/p[2]", ["drawer"] = "lighten", ["pageno"] = 3, ["chapter"] = "One", ["datetime"] = "2026-12-01 10:00:00" } } }"#
+        try lua.write(to: sidecar.appending(path: "metadata.epub.lua"), atomically: true, encoding: .utf8)
+        model.deviceCommand { try $0.syncReading() }
+        try await wait("syncing") { model.books.contains { $0.percent != nil } }
+        let read = try book("آبِ گم")
+        XCTAssertEqual(try XCTUnwrap(read.percent), 42, accuracy: 0.01)
+        XCTAssertEqual(read.status, .reading)
+        XCTAssertEqual(read.highlightCount, 1)
+        try await wait("idle") { model.deviceIsReady }
+        try await picture("device", DeviceView(), width: 800, height: 360)
+        try await picture("highlights", HighlightsView(id: read.id), width: 580, height: 560)
+        try await picture("grid", BookGrid(books: model.visibleBooks), width: 760, height: 560)
+
+        model.deviceCommand { try $0.deleteFromDevice(paths: [path]) }
+        try await wait("removing") { model.device?.books.count == 1 && model.deviceIsReady }
+        XCTAssertEqual(model.books.count, 9, "the library keeps it")
+        model.deviceCommand { try $0.ejectDevice() }
+        try await wait("disconnecting") { !model.deviceIsPresent }
+    }
+
+    /// CALIBRE is a copy of a calibre library, LARGE a Kashkol library with many books
+    func testImportAndLargeLibrary() async throws {
+        if let calibre = environment["CALIBRE"] {
+            model.importCalibre(URL(fileURLWithPath: calibre))
+            try await wait("import", seconds: 60) { model.job == nil && model.report?.title == "Import finished" }
+            XCTAssertGreaterThan(model.books.count, 9)
+            print("IMPORTED", model.report?.summary ?? "")
+        }
+        guard let large = environment["LARGE"] else { return }
+        let other = AppModel()
+        setenv("KASHKOL_LIBRARY", large, 1)
+        await other.open(URL(fileURLWithPath: large), remember: false)
+        XCTAssertNil(other.alert?.message)
+        let start = Date.now
+        await other.reload()
+        print("RELOAD", other.books.count, "books in", Date.now.timeIntervalSince(start), "s")
+        other.quit()
+    }
+}

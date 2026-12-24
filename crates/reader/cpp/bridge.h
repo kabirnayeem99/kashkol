@@ -1,0 +1,73 @@
+// A small C interface to CREngine, for src/engine.rs. Only to be called by one
+// thread at a time, the engine has global state. Text is UTF-8. Returned text
+// is freed with kk_free. Lists are text too: 0x1E ends an entry, 0x1F stands
+// between its fields.
+#pragma once
+#include <stdint.h>
+
+extern "C" {
+
+struct KkDoc;
+
+struct KkLook {
+    const char *font;
+    const char *fallback_fonts; // separated by |
+    int32_t width, height;
+    int32_t margin_x, margin_y;
+    int32_t font_size;
+    int32_t line_spacing; // percent
+    int32_t columns;      // 1 or 2
+    int32_t dpi;          // 96 for one pixel per CSS pixel
+    int32_t book_styles, book_fonts;
+    uint32_t paper, ink; // 0xRRGGBB
+    int32_t invert;      // colours of the book are inverted, pictures stay
+};
+
+struct KkRect {
+    int32_t left, top, right, bottom;
+};
+
+void kk_init(const char *cache_folder, const char *hyphenation_folder);
+int32_t kk_add_font(const char *path);
+/// After all fonts were added
+void kk_fonts_ready();
+char *kk_font_names();
+int32_t kk_latest_dom_version();
+void kk_free(char *text);
+
+/// Null if the file cannot be read as a book. The look must be right already,
+/// so that a book kept in the cache is recognized
+KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const char *language, const KkLook *look);
+void kk_close(KkDoc *doc);
+/// Lays the book out again if necessary, and keeps the place
+void kk_set_look(KkDoc *doc, const KkLook *look);
+
+int32_t kk_page_count(KkDoc *doc);
+int32_t kk_page(KkDoc *doc);
+void kk_go_to_page(KkDoc *doc, int32_t page);
+char *kk_place(KkDoc *doc);
+/// -1 if the place is not in the book
+int32_t kk_page_of_place(KkDoc *doc, const char *place);
+char *kk_property(KkDoc *doc, const char *name);
+/// depth, page, title, place
+char *kk_contents(KkDoc *doc);
+char *kk_page_text(KkDoc *doc);
+
+/// BGRA with an unused fourth byte, width * height * 4 bytes
+void kk_draw(KkDoc *doc, uint8_t *pixels);
+
+/// Selects from one point to another: start, end, text. If both are the same
+/// point, or whole_words is set, whole words
+char *kk_select(KkDoc *doc, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t whole_words);
+/// The text between two places, null if they are not in the book
+char *kk_text(KkDoc *doc, const char *start, const char *end);
+/// Where the text between two places is on the current page. Returns how many
+/// there are, and writes no more than max
+int32_t kk_boxes(KkDoc *doc, const char *start, const char *end, KkRect *boxes, int32_t max);
+/// The target of the link at a point, starts with # if it is in the book
+char *kk_link_at(KkDoc *doc, int32_t x, int32_t y);
+/// Goes to a link in the book, returns the new page or -1
+int32_t kk_follow(KkDoc *doc, const char *link);
+/// page, start, end, text before, match, text after
+char *kk_search(KkDoc *doc, const char *text, int32_t max);
+}

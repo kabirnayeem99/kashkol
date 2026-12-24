@@ -1,0 +1,21 @@
+[package]
+name = "kashkol-reader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Not the workspace lints, as calling the C++ engine is unsafe
+[lints.rust]
+unused = "warn"
+
+[dependencies]
+kashkol-crengine = { path = "../crengine" }
+thiserror.workspace = true
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

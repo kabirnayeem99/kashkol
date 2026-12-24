@@ -1,0 +1,17 @@
+//! Talks to KOReader over Wi-Fi, using the calibre "smart device" protocol that
+//! KOReader's built-in calibre plugin speaks, so nothing changes on the device.
+//!
+//! The protocol follows calibre's `devices/smart_device_app/driver.py` (GPLv3,
+//! Kovid Goyal) and KOReader's `calibre.koplugin/wireless.lua`.
+
+mod device;
+mod error;
+mod lua;
+mod protocol;
+mod server;
+mod sidecar;
+
+pub use device::{BookToSend, Device, DeviceBook, DeviceInfo};
+pub use error::{Error, Result};
+pub use server::{Server, ServerConfig, Stopper};
+pub use sidecar::{parse_sidecar, sidecar_path, Highlight, PageBox, ReadingState, ReadingStatus};

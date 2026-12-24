@@ -1,0 +1,129 @@
+use kashkol_core::mcp::McpServer;
+use kashkol_core::{Error, Proposals};
+use kashkol_library::{BookUpdate, Library};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::PathBuf;
+
+struct Temp(PathBuf);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn library(name: &str) -> (Temp, Library, i64) {
+    let dir = std::env::temp_dir().join(format!("kashkol-core-{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let library = Library::create(dir.join("Books")).unwrap();
+    let source = dir.join("Gulistan - Saadi.fb2");
+    fs::write(&source, "text").unwrap();
+    let id = library.add(source).unwrap().book_id;
+    (Temp(dir), library, id)
+}
+
+fn call(server: &McpServer, tool: &str, args: Value) -> (Value, bool) {
+    let line = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": tool, "arguments": args}});
+    let answer: Value = serde_json::from_str(&server.handle(&line.to_string()).unwrap()).unwrap();
+    assert_eq!(answer["id"], 7);
+    let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+    let failed = answer["result"]["isError"].as_bool().unwrap();
+    (
+        serde_json::from_str(text).unwrap_or_else(|_| text.into()),
+        failed,
+    )
+}
+
+#[test]
+fn agents_only_suggest() {
+    let (_temp, library, id) = library("suggest");
+    let server = McpServer::new(library.clone());
+    let (found, _) = call(&server, "search_books", json!({"query": "author:saadi"}));
+    assert_eq!(
+        (&found["total"], &found["books"][0]["book_id"]),
+        (&json!(1), &json!(id))
+    );
+
+    let change = json!({"book_id": id, "reason": "Urdu title", "changes": {"title": "گلستان", "tags": ["Poetry"]}});
+    let (answer, failed) = call(&server, "suggest_changes", change);
+    assert!(!failed, "{answer}");
+    assert_eq!(library.book(id).unwrap().title, "Gulistan");
+    let (waiting, _) = call(&server, "list_suggestions", json!({}));
+    assert_eq!(waiting["suggestions"][0]["book_title"], "Gulistan");
+
+    let proposals = Proposals::new(library.clone());
+    let list = proposals.list().unwrap();
+    assert_eq!(list.len(), 1);
+    let book = proposals.accept(&list[0].id).unwrap();
+    assert_eq!(
+        (book.title.as_str(), book.tags),
+        ("گلستان", vec!["Poetry".to_string()])
+    );
+    assert!(proposals.list().unwrap().is_empty());
+    assert!(matches!(
+        proposals.accept(&list[0].id),
+        Err(Error::ProposalNotFound)
+    ));
+}
+
+#[test]
+fn rejecting_and_bad_suggestions() {
+    let (_temp, library, id) = library("reject");
+    let server = McpServer::new(library.clone());
+    for bad in [
+        json!({"book_id": id, "reason": "x", "changes": {}}),
+        json!({"book_id": id, "reason": "x", "changes": {"cover": "x"}}),
+        json!({"book_id": id, "reason": "x", "changes": {"tags": "not a list"}}),
+        json!({"book_id": id + 1, "reason": "x", "changes": {"title": "a"}}),
+        json!({"book_id": id, "changes": {"title": "a"}}),
+    ] {
+        assert!(call(&server, "suggest_changes", bad.clone()).1, "{bad}");
+    }
+    let proposals = Proposals::new(library.clone());
+    assert!(proposals.list().unwrap().is_empty());
+    let update = BookUpdate {
+        title: Some("New".into()),
+        ..BookUpdate::default()
+    };
+    let added = proposals.add(id, update, "why".into()).unwrap();
+    proposals.reject(&added.id).unwrap();
+    assert_eq!(library.book(id).unwrap().title, "Gulistan");
+    for id in ["../library", "", "a/b"] {
+        assert!(matches!(proposals.reject(id), Err(Error::ProposalNotFound)));
+    }
+}
+
+#[test]
+fn protocol() {
+    let (_temp, library, _) = library("protocol");
+    let server = McpServer::new(library);
+    let ask = |v: Value| -> Value {
+        serde_json::from_str(&server.handle(&v.to_string()).unwrap()).unwrap()
+    };
+    let init = ask(
+        json!({"jsonrpc": "2.0", "id": "a", "method": "initialize", "params": {"protocolVersion": "2024-11-05"}}),
+    );
+    assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
+    assert_eq!(init["id"], "a");
+    let tools = ask(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        ask(json!({"jsonrpc": "2.0", "id": 1, "method": "x"}))["error"]["code"],
+        -32601
+    );
+    assert!(server
+        .handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+        .is_none());
+    assert!(server.handle("{nonsense").unwrap().contains("-32700"));
+    assert!(call(&server, "no_such_tool", json!({})).1);
+
+    let mut out = Vec::new();
+    server
+        .run(
+            "\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n".as_bytes(),
+            &mut out,
+        )
+        .unwrap();
+    assert_eq!(out.iter().filter(|c| **c == b'\n').count(), 1);
+}

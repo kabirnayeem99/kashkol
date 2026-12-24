@@ -1,0 +1,67 @@
+name: Kashkol
+options:
+  bundleIdPrefix: org.kashkol
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ARCHS: arm64
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    ENABLE_USER_SCRIPT_SANDBOXING: false
+targets:
+  Kashkol:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+      - path: Generated
+        excludes: ["*.modulemap", "*.h"]
+      # For hyphenation in the reader
+      - path: ../vendor/crengine/data/hyph
+        type: folder
+        buildPhase: resources
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: Kashkol
+        LSApplicationCategoryType: public.app-category.books
+        NSHumanReadableCopyright: GNU General Public License v3
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: org.kashkol.book
+            UTTypeDescription: Book in Kashkol
+            UTTypeConformsTo: [public.data]
+        NSLocalNetworkUsageDescription: Kashkol sends books to KOReader on your e-reader and reads your progress from it.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.kashkol.Kashkol
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/Generated
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/../target/release
+        OTHER_LDFLAGS: ["-lkashkol_ffi", "-lc++", "-lz", "-framework", "ImageIO"]
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        # Tests and tries have settings of their own
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: org.kashkol.Kashkol.debug
+    postBuildScripts:
+      - name: Add the MCP server
+        basedOnDependencyAnalysis: false
+        script: |
+          install -m 755 "$SRCROOT/../target/release/kashkol-mcp" "$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/kashkol-mcp"
+          codesign --force --sign - "$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/kashkol-mcp"
+    scheme:
+      testTargets: [KashkolTests]
+  KashkolTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    dependencies: [{target: Kashkol}]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        PRODUCT_BUNDLE_IDENTIFIER: org.kashkol.KashkolTests
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/Generated

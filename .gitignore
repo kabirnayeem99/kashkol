@@ -1,0 +1,7 @@
+/target
+.DS_Store
+*.local.*
+/app/Generated
+/app/*.xcodeproj
+/app/build
+/dist

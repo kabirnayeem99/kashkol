@@ -1,0 +1,155 @@
+use crate::{Error, Result};
+use kashkol_epub::{
+    check_epub, check_metadata, count_pages_and_words, modify_epub, BookMetadata, Finding,
+    ModifyOptions, ModifyReport,
+};
+use kashkol_library::{Book, BookFile, Library};
+use kashkol_tools::{Cancel, K2Options, ResizeOptions};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+#[derive(Clone)]
+pub struct Tools {
+    library: Library,
+}
+
+struct Workspace(PathBuf);
+
+impl Workspace {
+    fn new() -> Result<Self> {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("kashkol-tool-{}-{n}", std::process::id()));
+        fs::create_dir(&path).map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn find_file<'a>(book: &'a Book, format: &str) -> Option<&'a BookFile> {
+    book.files.iter().find(|f| f.format == format && !f.missing)
+}
+
+fn file<'a>(book: &'a Book, format: &str) -> Result<&'a BookFile> {
+    find_file(book, format).ok_or_else(|| Error::Missing {
+        title: book.title.clone(),
+        what: format!("{} file", format.to_uppercase()),
+    })
+}
+
+fn cover(book: &Book) -> Result<Vec<u8>> {
+    let path = book.cover.as_ref().ok_or_else(|| Error::Missing {
+        title: book.title.clone(),
+        what: "cover".into(),
+    })?;
+    fs::read(path).map_err(|source| Error::Io {
+        path: path.clone(),
+        source,
+    })
+}
+
+impl Tools {
+    pub fn new(library: Library) -> Self {
+        Self { library }
+    }
+
+    pub fn modify_epub(&self, book_id: i64, options: ModifyOptions) -> Result<ModifyReport> {
+        let book = self.library.book(book_id)?;
+        let epub = file(&book, "epub")?;
+        let workspace = Workspace::new()?;
+        let output = workspace.0.join("book.epub");
+        let report = modify_epub(epub.path.clone(), output.clone(), options)?;
+        if report.changed {
+            self.library.replace_file(epub.id, output)?;
+        }
+        Ok(report)
+    }
+
+    pub fn restore_originals(&self, book_id: i64) -> Result<u32> {
+        let book = self.library.book(book_id)?;
+        let mut restored = 0;
+        for file in book.files.iter().filter(|f| f.has_original) {
+            self.library.restore_original(file.id)?;
+            restored += 1;
+        }
+        Ok(restored)
+    }
+
+    pub fn check(&self, book_id: i64) -> Result<Vec<Finding>> {
+        let book = self.library.book(book_id)?;
+        let mut findings = check_metadata(BookMetadata {
+            title: book.title.clone(),
+            authors: book.authors.clone(),
+            tags: book.tags.clone(),
+            series: book.series.clone(),
+            series_index: book.series_index,
+            languages: book.languages.clone(),
+        });
+        if let Some(epub) = find_file(&book, "epub") {
+            findings.extend(check_epub(epub.path.clone())?);
+        }
+        Ok(findings)
+    }
+
+    pub fn count_pages(&self, book_id: i64) -> Result<Book> {
+        let book = self.library.book(book_id)?;
+        let (pages, words) = if let Some(epub) = find_file(&book, "epub") {
+            let count = count_pages_and_words(epub.path.clone())?;
+            (
+                u32::try_from(count.pages).unwrap_or(u32::MAX),
+                Some(count.words),
+            )
+        } else if let Some(pdf) = find_file(&book, "pdf") {
+            (kashkol_tools::pdf_page_count(&pdf.path)?, None)
+        } else {
+            return Err(Error::Missing {
+                title: book.title,
+                what: "EPUB or PDF file".into(),
+            });
+        };
+        Ok(self.library.set_statistics(book_id, Some(pages), words)?)
+    }
+
+    pub fn resize_cover(&self, book_id: i64, options: &ResizeOptions) -> Result<bool> {
+        let book = self.library.book(book_id)?;
+        let Some(resized) = kashkol_tools::resize_cover(&cover(&book)?, options)? else {
+            return Ok(false);
+        };
+        self.library.set_cover(book_id, Some(resized))?;
+        Ok(true)
+    }
+
+    pub fn insert_pdf_cover(&self, book_id: i64) -> Result<Book> {
+        let book = self.library.book(book_id)?;
+        let pdf = file(&book, "pdf")?;
+        let image = cover(&book)?;
+        let workspace = Workspace::new()?;
+        let output = workspace.0.join("book.pdf");
+        kashkol_tools::insert_pdf_cover(&pdf.path, &image, &output)?;
+        Ok(self.library.replace_file(pdf.id, output)?)
+    }
+
+    pub fn k2pdfopt(
+        &self,
+        book_id: i64,
+        program: &Path,
+        options: &K2Options,
+        cancel: &Cancel,
+    ) -> Result<Book> {
+        let book = self.library.book(book_id)?;
+        let pdf = file(&book, "pdf")?;
+        let workspace = Workspace::new()?;
+        let output = workspace.0.join("book.pdf");
+        kashkol_tools::run_k2pdfopt(program, options, &pdf.path, &output, cancel)?;
+        Ok(self.library.replace_file(pdf.id, output)?)
+    }
+}

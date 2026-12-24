@@ -1,0 +1,25 @@
+# Kashkol (کشکول)
+
+A small ebook library for macOS. Books stay plain files in one folder.
+
+- Reads EPUB, FB2, MOBI (CREngine) and PDF (PDFKit), with highlights and notes
+- Sends books to KOReader over Wi-Fi, and syncs reading progress and highlights back
+- Imports calibre libraries
+- Cleans and checks EPUBs, resizes covers, counts pages
+- Lets AI agents read the library and suggest changes, through the MCP server `kashkol-mcp`
+
+## Build
+
+Needs macOS 15, Xcode, Rust and `brew install xcodegen`.
+
+    app/build.sh    # makes dist/Kashkol.app
+
+## Test
+
+    cargo test --workspace
+
+`KOREADER_CALIBRE_PLUGIN=/path/to/calibre.koplugin` also tests against KOReader's own client, which needs `luajit`.
+
+## License
+
+GPL v3. Third-party code: [vendor/README.md](vendor/README.md).
