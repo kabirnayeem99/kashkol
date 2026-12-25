@@ -1,0 +1,18 @@
+[package]
+name = "kashkol-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+kashkol-epub = { path = "../epub" }
+kashkol-koreader = { path = "../koreader" }
+kashkol-library = { path = "../library" }
+kashkol-tools = { path = "../tools" }
