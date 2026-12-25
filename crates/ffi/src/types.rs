@@ -748,6 +748,14 @@ pub struct Sending {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct BackupSummary {
+    pub folder: String,
+    /// Unix seconds
+    pub made_at: i64,
+    pub problems: Vec<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct DeviceState {
     pub phase: DevicePhase,
     pub port: Option<u16>,
@@ -761,6 +769,7 @@ pub struct DeviceState {
     pub progress: Option<f64>,
     pub sending: Option<Sending>,
     pub last_sync: Option<SyncSummary>,
+    pub last_backup: Option<BackupSummary>,
     pub error: Option<String>,
 }
 
@@ -808,6 +817,11 @@ impl From<core::DeviceState> for DeviceState {
                     .map(|(path, reason)| format!("{path}: {reason}"))
                     .collect(),
             }),
+            last_backup: s.last_backup.map(|b| BackupSummary {
+                folder: path_string(&b.folder),
+                made_at: b.made_at,
+                problems: b.problems,
+            }),
             error: s.error,
         }
     }
@@ -822,6 +836,8 @@ pub struct SshSettings {
     pub known_hosts: String,
     /// Where books are on the device, found out if empty
     pub folder: String,
+    /// Where backups of KOReader go on this Mac
+    pub backups: String,
 }
 
 impl From<SshSettings> for core::SshConfig {

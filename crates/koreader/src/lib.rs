@@ -15,7 +15,7 @@ mod ssh;
 
 pub use device::{BookToSend, Device, DeviceBook, DeviceInfo};
 pub use error::{Error, Result};
-pub use link::Link;
+pub use link::{DeviceFile, Link};
 pub use server::{Server, ServerConfig, Stopper};
 pub use sidecar::{parse_sidecar, sidecar_path, Highlight, PageBox, ReadingState, ReadingStatus};
 pub use ssh::{make_key, SshConfig, SshDevice, SshStopper};

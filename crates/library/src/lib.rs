@@ -1,4 +1,5 @@
 mod calibre;
+mod database;
 mod epub;
 mod error;
 mod fold;
@@ -19,6 +20,7 @@ pub use calibre::{
     ImportOptions, ImportPhase, ImportProgress, ImportProgressFn, ImportReport, SkipKind,
     SkippedItem,
 };
+pub use database::{check_database, local_time};
 pub use error::{Error, Result};
 pub use fold::fold;
 pub use fulltext::{IndexJob, InsideBook, InsideHit, TextSection};

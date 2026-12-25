@@ -1,6 +1,15 @@
 use crate::sidecar::ReadingState;
 use crate::{BookToSend, Device, DeviceBook, DeviceInfo, Error, Result};
 
+/// A file of KOReader's own
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceFile {
+    /// The full path on the device
+    pub path: String,
+    /// The path from where the disk of the device begins
+    pub place: String,
+}
+
 /// A way to a device, whichever it is
 pub trait Link: Send {
     fn info(&self) -> &DeviceInfo;
@@ -11,6 +20,16 @@ pub trait Link: Send {
     fn reading_states(&mut self, paths: &[&str]) -> Result<Vec<Result<Option<ReadingState>>>>;
     fn keep_alive(&mut self) -> Result<()>;
     fn eject(&mut self) -> Result<()>;
+
+    /// Settings, reading progress, highlights and statistics
+    fn files_to_back_up(&mut self) -> Result<Vec<DeviceFile>> {
+        Err(Error::Protocol("a backup needs SSH".into()))
+    }
+
+    /// None for those that could not be read
+    fn read_files(&mut self, _paths: &[&str]) -> Result<Vec<Option<Vec<u8>>>> {
+        Err(Error::Protocol("a backup needs SSH".into()))
+    }
 
     /// Called after the last of several books
     fn finish_sending(&mut self) -> Result<()> {

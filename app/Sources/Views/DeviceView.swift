@@ -88,6 +88,7 @@ struct DeviceView: View {
                 }
                 .disabled(device.phase == .busy)
                 if device.overSsh {
+                    backupMenu(device)
                     // Also in the middle of something, as it may be waiting for a sleeping e-reader
                     Button("Disconnect") { Task { await model.stopDevice() } }
                 } else {
@@ -118,6 +119,25 @@ struct DeviceView: View {
         } message: {
             Text("They stay in your library.")
         }
+    }
+
+    private func backupMenu(_ device: DeviceState) -> some View {
+        Menu("Backup") {
+            Button("Back Up Now") { model.deviceCommand { try $0.backUpDevice() } }.disabled(device.phase == .busy)
+            if let backup = device.lastBackup {
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: backup.folder)])
+                }
+                Divider()
+                Text("Last backup: \(Date(timeIntervalSince1970: TimeInterval(backup.madeAt)).formatted(date: .abbreviated, time: .shortened))")
+                if !backup.problems.isEmpty {
+                    Text(backup.problems.count == 1 ? "1 file could not be copied" : "\(backup.problems.count) files could not be copied")
+                    ForEach(backup.problems.prefix(10), id: \.self) { Text($0) }
+                }
+            }
+        }
+        .fixedSize()
+        .help("KOReader’s settings, reading progress, highlights and statistics, copied to this Mac once a day")
     }
 
     private func table(_ books: [DeviceBook]) -> some View {

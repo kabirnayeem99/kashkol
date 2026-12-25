@@ -83,6 +83,19 @@ final class AppTests: XCTestCase {
         try await picture("details", DetailsView(), width: 320, height: 760)
         model.selection = [ids[1]]
         try await picture("details-one", DetailsView(), width: 320, height: 760)
+        saved = await model.update([ids[1]]) { _ in
+            BookUpdate(
+                tags: ["Horror & Supernatural", "Fantasy", "Thriller", "Fiction", "Travel"], rating: 7, publisher: "Pocket Star", pubdate: "2006-01-01",
+                identifiers: ["amazon": "1416524517", "ff": "k/stephen-king/cell", "goodreads": "10567", "isbn": "9781416524519", "mobi-asin": "B000FCKNYG", "uuid": "a4f029a6-4756-4908-9bea-9d20bfd03401"]
+            )
+        }
+        XCTAssertTrue(saved)
+        for width in [260, 320] { try await picture("details-facts-\(width)", DetailsView(), width: CGFloat(width), height: 1150) }
+        XCTAssertEqual(["2006-01-01", "1999", "x"].map(BookFacts.readable), ["2006", "1999", "x"])
+        XCTAssertTrue(BookFacts.readable("2006-03-09").contains("2006") && BookFacts.readable("2006-03-09") != "2006-03-09")
+        XCTAssertEqual(Identifier(kind: "goodreads", value: "10567").url?.absoluteString, "https://www.goodreads.com/book/show/10567")
+        XCTAssertNil(Identifier(kind: "uuid", value: "a").url)
+        saved = await model.update([ids[1]]) { _ in BookUpdate(tags: ["Fiction", "Travel"], rating: 9) }
         try await picture("edit", EditView(books: [try book("The River Road")]), width: 540, height: 680)
         try await picture("edit-many", EditView(books: model.visibleBooks), width: 540, height: 480)
         try await picture("welcome", WelcomeView(), width: 800, height: 500)

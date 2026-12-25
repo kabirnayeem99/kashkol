@@ -11,6 +11,9 @@ enum SSH {
     static var ownKey: URL { folder.appending(path: "kashkol_ecdsa") }
     static var knownHosts: URL { folder.appending(path: "known_hosts") }
 
+    /// Not in the library, as they can hold passwords
+    static var backups: URL { folder.deletingLastPathComponent().appending(path: "KOReader Backups") }
+
     private static func text(_ key: String) -> String {
         (UserDefaults.standard.string(forKey: key) ?? "").trimmingCharacters(in: .whitespaces)
     }
@@ -21,7 +24,7 @@ enum SSH {
         let (user, key) = (text("sshUser"), text("sshKey"))
         return SshSettings(
             host: text("sshHost"), port: UInt16(text("sshPort")) ?? defaultPort, user: user.isEmpty ? defaultUser : user,
-            key: key.isEmpty ? ownKey.path : key, knownHosts: knownHosts.path, folder: text("sshFolder")
+            key: key.isEmpty ? ownKey.path : key, knownHosts: knownHosts.path, folder: text("sshFolder"), backups: backups.path
         )
     }
 

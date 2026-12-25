@@ -142,6 +142,10 @@ impl Kindle {
         }
     }
 
+    fn backups(&self) -> PathBuf {
+        self.dir.join("mine/backups")
+    }
+
     fn books(&self) -> PathBuf {
         self.dir.join("us/books")
     }
@@ -221,7 +225,12 @@ fn send_read_and_remove() {
     kindle.allow(&key);
 
     let listener = Arc::new(Listener::default());
-    let service = DeviceService::start_ssh(library.clone(), kindle.config(), listener.clone());
+    let service = DeviceService::start_ssh(
+        library.clone(),
+        kindle.config(),
+        kindle.backups(),
+        listener.clone(),
+    );
     let state = connected(&service);
     assert!(state.over_ssh && state.error.is_none());
     assert_eq!(state.device.unwrap().name, "Kindle");
@@ -319,6 +328,7 @@ fn an_ereader_that_falls_asleep() {
     let service = DeviceService::start_ssh(
         library.clone(),
         kindle.config(),
+        kindle.backups(),
         Arc::new(Listener::default()),
     );
     connected(&service);
@@ -368,8 +378,11 @@ fn a_wrong_key_and_another_ereader() {
     let (library, _) = library(&kindle.dir, &[]);
     let key = make_ssh_key(&kindle.config().key).unwrap();
     kindle.allow(&make_ssh_key(&kindle.dir.join("other/key")).unwrap());
-    let start =
-        |config| DeviceService::start_ssh(library.clone(), config, Arc::new(Listener::default()));
+    let backups = kindle.backups();
+    let start = |config| {
+        let listener = Arc::new(Listener::default());
+        DeviceService::start_ssh(library.clone(), config, backups.clone(), listener)
+    };
     let refused = |config, words: &str| {
         let service = start(config);
         let state = wait(&service, "an error", |s| s.error.is_some());
@@ -403,4 +416,139 @@ fn a_wrong_key_and_another_ereader() {
     refused(kindle.config(), "not the e-reader that Kashkol knows");
     fs::remove_file(kindle.config().known_hosts).unwrap();
     connected(&start(kindle.config()));
+}
+
+#[test]
+fn backups() {
+    let Some(kindle) = Kindle::new("backup") else {
+        return;
+    };
+    let koreader = kindle.dir.join("us/koreader");
+    let put = |place: &str, contents: &[u8]| {
+        let path = kindle.dir.join("us").join(place);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    };
+    // Bytes that are not text, and no line end at the end
+    let odd: Vec<u8> = (0..=255u8).cycle().take(70_000).collect();
+    let kept = [
+        "koreader/settings/It's $HOME.lua",
+        "koreader/settings/SSH/authorized_keys",
+        "koreader/docsettings/mnt/us/books/a.sdr/metadata.epub.lua",
+        "koreader/hashdocsettings/ab/abcd.sdr/metadata.pdf.lua",
+        "koreader/history.lua",
+        "books/Urdu/گلستان.sdr/metadata.epub.lua",
+        "books/Urdu/گلستان.sdr/custom_metadata.lua",
+        "documents/b.sdr/metadata.pdf.lua",
+    ];
+    for place in kept {
+        // The server's shell takes `/mnt/us` for the folder it stands for
+        let there = format!("docsettings{}/us", kindle.dir.display());
+        put(&place.replace("docsettings/mnt/us", &there), &odd);
+    }
+    put("koreader/settings/empty.lua", b"");
+    for place in [
+        "koreader/settings/bookinfo_cache.sqlite3",
+        "koreader/cache/x",
+        "koreader/reader.lua",
+        "books/a.epub",
+        "documents/b.sdr/amazon.yjr",
+    ] {
+        put(place, b"x");
+    }
+    let database = koreader.join("settings/statistics.sqlite3");
+    let made = Command::new("/usr/bin/sqlite3")
+        .arg(&database)
+        .arg("CREATE TABLE book(title); INSERT INTO book VALUES('one');")
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    let (library, _) = library(&kindle.dir, &[]);
+    kindle.allow(&make_ssh_key(&kindle.config().key).unwrap());
+    let start = || {
+        DeviceService::start_ssh(
+            library.clone(),
+            kindle.config(),
+            kindle.backups(),
+            Arc::new(Listener::default()),
+        )
+    };
+    // What a backup left that was cut off
+    fs::create_dir_all(kindle.backups().join("Kindle/.unfinished-x")).unwrap();
+    let service = start();
+    let state = connected(&service);
+    assert_eq!(state.error, None);
+    let first = state.last_backup.expect("made at the first connection");
+    assert!(first.problems.is_empty(), "{:?}", first.problems);
+    let files = first.folder.join("Files");
+    for place in kept {
+        assert!(fs::read(files.join(place)).unwrap() == odd, "{place}");
+    }
+    let mut found = Vec::new();
+    let mut folders = vec![files.clone()];
+    while let Some(folder) = folders.pop() {
+        for file in fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()) {
+            if file.is_dir() {
+                folders.push(file);
+            } else {
+                found.push(file);
+            }
+        }
+    }
+    assert_eq!(found.len(), kept.len() + 3, "{found:#?}");
+    let count = Command::new("/usr/bin/sqlite3")
+        .arg(files.join("koreader/settings/statistics.sqlite3"))
+        .arg("SELECT title FROM book")
+        .output()
+        .unwrap();
+    assert_eq!(count.stdout, b"one\n");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&first.folder), mode(&found[0])), (0o700, 0o600));
+    }
+    drop(service);
+    let all = || {
+        fs::read_dir(kindle.backups().join("Kindle"))
+            .unwrap()
+            .count()
+    };
+    assert_eq!(all(), 1);
+
+    // Not a second time on the same day, unless asked
+    let service = start();
+    assert_eq!(
+        connected(&service).last_backup.unwrap().folder,
+        first.folder
+    );
+    assert_eq!(all(), 1);
+    std::thread::sleep(Duration::from_millis(1100));
+    private(&koreader.join("history.lua"), 0o000);
+    fs::write(&database, [b"SQLite format 3\0".as_slice(), &odd].concat()).unwrap();
+    service.back_up().unwrap();
+    let state = wait(&service, "a second backup", |s| {
+        s.phase == DevicePhase::Connected
+            && s.last_backup
+                .as_ref()
+                .is_some_and(|b| b.folder != first.folder)
+    });
+    let second = state.last_backup.unwrap();
+    assert_eq!(second.problems.len(), 2, "{:?}", second.problems);
+    assert!(second.problems[0].starts_with("koreader/history.lua"));
+    assert!(second.problems[1].starts_with("koreader/settings/statistics.sqlite3"));
+    assert!(first.folder.exists() && all() == 2);
+
+    // One that cannot be written leaves the connection as it is
+    private(&kindle.backups().join("Kindle"), 0o500);
+    service.back_up().unwrap();
+    let state = wait(&service, "failing", |s| {
+        s.phase == DevicePhase::Connected && s.error.is_some()
+    });
+    private(&kindle.backups().join("Kindle"), 0o700);
+    assert!(state
+        .error
+        .unwrap()
+        .starts_with("KOReader was not backed up"));
+    assert_eq!(state.last_backup, Some(second));
 }

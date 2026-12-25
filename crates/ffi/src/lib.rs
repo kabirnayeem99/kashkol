@@ -338,9 +338,11 @@ impl Kashkol {
     pub fn start_ssh(&self, settings: SshSettings, observer: Arc<dyn DeviceObserver>) {
         let mut device = self.device();
         *device = None;
+        let backups = settings.backups.clone().into();
         *device = Some(DeviceService::start_ssh(
             self.library.clone(),
             settings.into(),
+            backups,
             Arc::new(Listener(observer)),
         ));
     }
@@ -359,6 +361,11 @@ impl Kashkol {
 
     pub fn sync_reading(&self) -> Result<()> {
         self.with_device(DeviceService::sync_reading)
+    }
+
+    /// Only over SSH
+    pub fn back_up_device(&self) -> Result<()> {
+        self.with_device(DeviceService::back_up)
     }
 
     pub fn eject_device(&self) -> Result<()> {

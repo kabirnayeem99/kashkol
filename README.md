@@ -15,7 +15,7 @@ A small ebook library for macOS. Books stay plain files in one folder.
 - Reads EPUB, FB2, MOBI (CREngine) and PDF (PDFKit), with highlights and notes
 - Searches inside all books, and understands calibre's search words
 - Sends books to KOReader over Wi-Fi, and syncs reading progress and highlights back
-- Does the same over KOReader's SSH server, without connecting from the e-reader each time
+- Does the same over KOReader's SSH server, without connecting from the e-reader each time, and backs up its settings, highlights and statistics once a day
 - Sends books to other e-readers by USB or email
 - Lets browsers, phones and OPDS reading apps on your home network read the library, password protected and read only
 - Imports calibre libraries

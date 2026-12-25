@@ -1,6 +1,7 @@
 //! Runs the connection to KOReader on its own thread, and tells the app about
 //! every change in one plain [`DeviceState`].
 
+use crate::backup::{self, Backup};
 use crate::sync::{find_book, sync_reading, SyncReport};
 use crate::{Error, Result};
 use kashkol_koreader::{
@@ -80,6 +81,7 @@ pub struct DeviceState {
     pub progress: Option<f64>,
     pub sending: Option<Sending>,
     pub last_sync: Option<SyncReport>,
+    pub last_backup: Option<Backup>,
     pub error: Option<String>,
 }
 
@@ -92,6 +94,7 @@ enum Command {
     Send(Vec<i64>),
     Delete(Vec<String>),
     Sync,
+    BackUp,
     Eject,
     Stop,
 }
@@ -174,13 +177,15 @@ impl DeviceService {
         };
         let stopper = SourceStopper::Wireless(server.stopper());
         let source = Source::Wireless(server);
-        Ok(Self::run(library, source, stopper, state, listener))
+        Ok(Self::run(library, source, stopper, None, state, listener))
     }
 
-    /// Connects over SSH, and again whenever the connection is lost
+    /// Connects over SSH, and again whenever the connection is lost. What
+    /// KOReader keeps is copied to the folder `backups` once a day.
     pub fn start_ssh(
         library: Library,
         config: SshConfig,
+        backups: PathBuf,
         listener: Arc<dyn DeviceListener>,
     ) -> Self {
         let state = DeviceState {
@@ -194,6 +199,7 @@ impl DeviceService {
             library,
             source,
             SourceStopper::Ssh(stopper),
+            Some(backups),
             state,
             listener,
         )
@@ -203,6 +209,7 @@ impl DeviceService {
         library: Library,
         source: Source,
         stopper: SourceStopper,
+        backups: Option<PathBuf>,
         state: DeviceState,
         listener: Arc<dyn DeviceListener>,
     ) -> Self {
@@ -215,6 +222,7 @@ impl DeviceService {
         let (commands, receiver) = channel();
         let worker = Worker {
             library,
+            backups,
             shared: shared.clone(),
             commands: receiver,
         };
@@ -250,6 +258,10 @@ impl DeviceService {
         self.command(Command::Sync)
     }
 
+    pub fn back_up(&self) -> Result<()> {
+        self.command(Command::BackUp)
+    }
+
     pub fn eject(&self) -> Result<()> {
         self.command(Command::Eject)
     }
@@ -272,6 +284,7 @@ impl Drop for DeviceService {
 
 struct Worker {
     library: Library,
+    backups: Option<PathBuf>,
     shared: Arc<Shared>,
     commands: Receiver<Command>,
 }
@@ -358,6 +371,14 @@ impl Worker {
         });
         let mut books = self.refresh(device)?;
         self.sync(device, &books)?;
+        if let Some(backups) = &self.backups {
+            let latest = backup::latest(backups, &device.info().name);
+            let is_due = backup::is_due(latest.as_ref());
+            self.shared.change(|s| s.last_backup = latest);
+            if is_due {
+                self.back_up(device)?;
+            }
+        }
         loop {
             self.shared.change(|s| {
                 s.phase = DevicePhase::Connected;
@@ -414,6 +435,7 @@ impl Worker {
                 *books = self.refresh(device)?;
             }
             Command::Sync => self.sync(device, books)?,
+            Command::BackUp => self.back_up(device)?,
             Command::Eject | Command::Stop => {
                 device.eject()?;
                 return Ok(false);
@@ -456,6 +478,29 @@ impl Worker {
         self.shared.change(|s| s.last_sync = Some(report));
         if changed {
             self.shared.listener.library_changed();
+        }
+        Ok(())
+    }
+
+    /// An error only when the connection is lost
+    fn back_up(&self, device: &mut dyn Link) -> Result<()> {
+        use kashkol_koreader::Error as E;
+        let Some(backups) = &self.backups else {
+            return Ok(());
+        };
+        self.shared.busy("Backing up KOReader".into(), None);
+        let ans = backup::back_up(device, backups, &mut |done, total| {
+            self.shared.busy(
+                "Backing up KOReader".into(),
+                Some(done as f64 / total.max(1) as f64),
+            );
+        });
+        match ans {
+            Ok(backup) => self.shared.change(|s| s.last_backup = Some(backup)),
+            Err(Error::Device(e @ (E::Disconnected | E::Stopped))) => return Err(e.into()),
+            Err(e) => self
+                .shared
+                .change(|s| s.error = Some(format!("KOReader was not backed up: {e}"))),
         }
         Ok(())
     }

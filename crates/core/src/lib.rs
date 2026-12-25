@@ -1,3 +1,4 @@
+mod backup;
 mod device;
 mod error;
 mod fulltext;
@@ -6,6 +7,7 @@ mod proposals;
 mod sync;
 mod tools;
 
+pub use backup::Backup;
 pub use device::{
     DeviceListener, DevicePhase, DeviceService, DeviceSettings, DeviceState, OnDevice, Sending,
 };

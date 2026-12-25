@@ -5,7 +5,7 @@
 //! is missing on some e-readers. KOReader's own files are only read.
 
 use crate::device::{check_path, DeviceBook, DeviceInfo, SPARE_SPACE};
-use crate::link::Link;
+use crate::link::{DeviceFile, Link};
 use crate::lua;
 use crate::sidecar::{parse_sidecar, sidecar_path, ReadingState};
 use crate::{BookToSend, Error, Result};
@@ -37,6 +37,9 @@ const PLACES: [(&str, &str, &[&str]); 3] = [
         &["/mnt/ext1/Books", "/mnt/ext1"],
     ),
 ];
+/// What KOReader keeps about its owner, in its own folder
+const KEPT: &str = "settings.reader.lua defaults.custom.lua defaults.persistent.lua history.lua \
+                    settings docsettings hashdocsettings history styletweaks patches";
 const FORMATS: [&str; 9] = [
     "epub", "pdf", "mobi", "azw3", "azw", "fb2", "djvu", "cbz", "cbr",
 ];
@@ -143,6 +146,14 @@ fn check(config: &SshConfig) -> Result<()> {
         ),
         _ => Ok(()),
     }
+}
+
+/// Where the disk that a computer sees by USB begins, such as `/mnt/us`
+fn disk_of(koreader: &str) -> &str {
+    koreader
+        .match_indices('/')
+        .nth(2)
+        .map_or(koreader, |(end, _)| &koreader[..end])
 }
 
 /// What ssh says when it cannot connect
@@ -591,38 +602,82 @@ impl Link for SshDevice {
             .iter()
             .map(|path| sidecars.get(&sidecar_path(path)))
             .collect();
-        let list: String = places
+        let there: Vec<&str> = places.iter().flatten().map(|p| p.as_str()).collect();
+        let mut contents = self.read_files(&there)?.into_iter();
+        Ok(places
             .iter()
-            .flatten()
-            .map(|place| format!("{place}\n"))
-            .collect();
-        if list.is_empty() {
-            return Ok(paths.iter().map(|_| Ok(None)).collect());
+            .map(
+                |place| match place.and_then(|_| contents.next().flatten()) {
+                    Some(text) if !text.is_empty() => parse_sidecar(&text).map(Some),
+                    _ => Ok(None),
+                },
+            )
+            .collect())
+    }
+
+    fn files_to_back_up(&mut self) -> Result<Vec<DeviceFile>> {
+        if self.koreader.is_empty() {
+            return Err(Error::Protocol("KOReader was not found there".into()));
         }
+        let disk = disk_of(&self.koreader);
+        // Covers that KOReader can make again are left out, as they are large
+        let ans = self.run(
+            &format!(
+                "cd {} && find {KEPT} -type f ! -name 'bookinfo_cache*' ! -name '*-shm' 2>/dev/null | sed 's#^#'{}'/#'; \
+                 find {} -name koreader -prune -o -type f \\( -name 'metadata.*.lua' -o -name custom_metadata.lua \\) -print 2>/dev/null; true",
+                quote(&self.koreader),
+                quote(&self.koreader),
+                quote(&format!("{disk}/")),
+            ),
+            &[],
+        )?;
+        let mut files: Vec<DeviceFile> = ans
+            .split(|b| *b == b'\n')
+            .filter_map(|line| std::str::from_utf8(line).ok())
+            .filter_map(|path| {
+                // `find` keeps the / that its folder ended with
+                let place = path.strip_prefix(disk)?.trim_start_matches('/');
+                Some(DeviceFile {
+                    path: path.to_owned(),
+                    place: place.to_owned(),
+                })
+            })
+            .collect();
+        files.sort_by(|a, b| a.place.cmp(&b.place));
+        files.dedup();
+        if files.is_empty() {
+            return Err(Error::Protocol("KOReader has no files yet".into()));
+        }
+        Ok(files)
+    }
+
+    fn read_files(&mut self, paths: &[&str]) -> Result<Vec<Option<Vec<u8>>>> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let list: String = paths.iter().map(|path| format!("{path}\n")).collect();
         let mark = format!("kashkol-{}", crate::device::random_id()?);
         let ans = self.run(
-            &format!("while IFS= read -r f; do cat \"$f\"; printf '\\n{mark}\\n'; done"),
+            &format!("while IFS= read -r f; do cat \"$f\" 2>/dev/null; printf '\\n{mark} %s\\n' $?; done"),
             list.as_bytes(),
         )?;
-        let mark = format!("\n{mark}\n");
+        let mark = format!("\n{mark} ");
         let mut rest = ans.as_slice();
-        places
-            .into_iter()
-            .map(|place| {
-                if place.is_none() {
-                    return Ok(Ok(None));
-                }
+        paths
+            .iter()
+            .map(|_| {
                 let end = rest
                     .windows(mark.len())
                     .position(|w| w == mark.as_bytes())
                     .ok_or(Error::Disconnected)?;
-                let contents = &rest[..end];
-                rest = &rest[end + mark.len()..];
-                Ok(if contents.is_empty() {
-                    Ok(None)
-                } else {
-                    parse_sidecar(contents).map(Some)
-                })
+                let after = &rest[end + mark.len()..];
+                let line = after
+                    .iter()
+                    .position(|b| *b == b'\n')
+                    .ok_or(Error::Disconnected)?;
+                let contents = (&after[..line] == b"0").then(|| rest[..end].to_vec());
+                rest = &after[line + 1..];
+                Ok(contents)
             })
             .collect()
     }
@@ -703,6 +758,14 @@ mod tests {
         let long = "Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/a-very-long-name\n   100 40 60 40% /mnt\n";
         assert_eq!(free_from_df(long), Some(60 * 1024));
         assert_eq!(free_from_df("df: no\n"), None);
+    }
+
+    #[test]
+    fn disks() {
+        for (disk, (_, koreader, _)) in ["/mnt/us", "/mnt/onboard", "/mnt/ext1"].iter().zip(PLACES)
+        {
+            assert_eq!(disk_of(koreader), *disk);
+        }
     }
 
     #[test]

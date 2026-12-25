@@ -55,7 +55,7 @@ private struct BookDetails: View {
                     Button("Send") { model.send([book.id]) }.disabled(!model.deviceIsPresent)
                 }
                 reading
-                facts
+                BookFacts(book: book, custom: custom)
                 if let description = book.description.map(formattedDescription), !description.characters.isEmpty {
                     Divider()
                     Text(description).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
@@ -90,34 +90,6 @@ private struct BookDetails: View {
         }
     }
 
-    private var facts: some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 6) {
-            fact("Rating", book.rating.map { "\((Double($0) / 2).formatted()) of 5" })
-            fact("Tags", book.tags.joined(separator: ", "))
-            fact("Published", [book.publisher, book.pubdate].compactMap { $0 }.joined(separator: ", "))
-            fact("Languages", book.languages.map { Locale.current.localizedString(forIdentifier: $0) ?? $0 }.joined(separator: ", "))
-            fact("Length", [book.pages.map { $0 == 1 ? "1 page" : "\($0) pages" }, book.words.map { "\($0.formatted()) words" }].compactMap { $0 }.joined(separator: ", "))
-            fact("Identifiers", book.identifiers.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n"))
-            ForEach(custom, id: \.name) { fact($0.name, $0.value) }
-            ForEach(book.files, id: \.id) { file in
-                fact(
-                    file.format.uppercased(),
-                    file.name + "\n" + Int64(file.size).formatted(.byteCount(style: .file))
-                        + (file.missing ? ", missing" : "") + (file.hasOriginal ? ", changed by a tool" : "")
-                )
-            }
-        }
-        .font(.callout)
-    }
-
-    @ViewBuilder private func fact(_ name: String, _ value: String?) -> some View {
-        if let value, !value.isEmpty {
-            GridRow {
-                Text(name).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
-                Text(value).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
 }
 
 struct HighlightsView: View {
