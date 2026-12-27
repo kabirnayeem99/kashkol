@@ -177,9 +177,16 @@ pub trait Book {
     fn sidecar(&mut self) -> Option<&mut reading_data::Book>;
     /// Turns to a page, which is drawn when the screens above are closed.
     fn go_to(&mut self, page: u32);
+    /// Marks a search's results on the pages, with a bar to step through them.
+    fn show_found(&mut self, _found: crate::screens::book_search::Found) {}
     fn look(&self) -> &Look;
     /// Lays the book out again, keeping the place. False if it could not.
     fn set_look(&mut self, look: Look) -> bool;
+    /// The book's own fonts are used whatever was chosen, as its text cannot
+    /// be read without them.
+    fn fonts_forced(&self) -> bool {
+        false
+    }
     /// Whether the page changed since this was last asked.
     fn take_changed(&mut self) -> bool;
 }

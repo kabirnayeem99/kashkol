@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 /// Where calibre listens for those looking for it
 const BROADCAST_PORTS: [u16; 5] = [54982, 48123, 39001, 44044, 59678];
 /// The port calibre's own companion app asks from
-const COMPANION_PORT: u16 = 8134;
+/// Where calibre's answer to the search arrives
+pub const DISCOVERY_PORT: u16 = 8134;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// As KOReader: calibre is gone if it is silent this long
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -176,7 +177,7 @@ pub fn find(cancel: &Cancel) -> Result<SocketAddr> {
 }
 
 pub(crate) fn find_at(targets: &[SocketAddr], cancel: &Cancel) -> Result<SocketAddr> {
-    let socket = UdpSocket::bind(("0.0.0.0", COMPANION_PORT))
+    let socket = UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT))
         .or_else(|_| UdpSocket::bind(("0.0.0.0", 0)))?;
     socket.set_broadcast(true)?;
     socket.set_read_timeout(Some(Duration::from_millis(100)))?;

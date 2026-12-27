@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 use crate::canvas::{Canvas, Rect};
+use crate::decorations;
 use crate::layout::Layout;
 use crate::library::Library;
 use crate::loading::Loading;
@@ -656,12 +657,8 @@ impl App {
             shared: &mut self.shared,
             book: None,
         };
-        loading.screen.draw_detail(&mut self.canvas, &mut context);
-        device.show_area(
-            &self.canvas,
-            Busy::detail_area(&self.layout),
-            Refresh::Partial,
-        )
+        let lines = loading.screen.draw_lines(&mut self.canvas, &mut context);
+        device.show_area(&self.canvas, lines, Refresh::Partial)
     }
 
     /// Opens a book. The tap is answered at once, and an opening screen is
@@ -676,19 +673,16 @@ impl App {
         let index = self.library.books.iter().position(|b| b == path);
         // Only what the library has saved: nothing is unpacked here.
         let size = (self.layout.cover_width, self.layout.cover_height);
-        let cover = index
-            .and_then(|i| {
-                self.library
-                    .cached(i, (size.0 as usize, size.1 as usize))?
-                    .cover
-            })
-            .map(|pixels| opening::Cover {
-                width: size.0,
-                height: size.1,
-                pixels,
-            });
-        let title = match index {
-            Some(index) => self.library.name_only(index).title,
+        let card = index.and_then(|i| self.library.cached(i, (size.0 as usize, size.1 as usize)));
+        let (saved, info) = match card {
+            Some(card) => (card.cover, Some(card.info)),
+            None => (None, index.map(|i| self.library.name_only(i))),
+        };
+        let authors = info
+            .as_ref()
+            .map_or_else(String::new, |i| i.authors.clone());
+        let title = match info {
+            Some(info) => info.title,
             None => path
                 .file_stem()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -697,15 +691,12 @@ impl App {
         let started = Instant::now();
         let mut opening = opening::start(
             path.to_owned(),
-            title,
+            title.clone(),
             self.shared.sources.clone(),
             self.shared.settings.clone(),
             self.layout,
             self.shared.post.clone(),
         );
-        if let Some(cover) = cover {
-            opening.show_cover(cover, self.shared.settings.night_mode);
-        }
         self.fonts.start_screen();
         let mut context = Context {
             fonts: &mut self.fonts,
@@ -731,6 +722,24 @@ impl App {
                 self.push(Box::new(Busy::failure(why)), device, Refresh::Partial)?;
             }
             None => {
+                // Only now is a cover worth drawing.
+                let titled = saved.is_none();
+                let pixels = saved.unwrap_or_else(|| {
+                    decorations::title_cover(
+                        self.shared.sources.cache.as_deref(),
+                        &mut self.fonts,
+                        &title,
+                        &authors,
+                        (size.0 as usize, size.1 as usize),
+                    )
+                });
+                let cover = opening::Cover {
+                    width: size.0,
+                    height: size.1,
+                    pixels,
+                    titled,
+                };
+                opening.show_cover(cover, self.shared.settings.night_mode);
                 opening.count(self.shared.post.clone());
                 self.push(Box::new(opening), device, Refresh::Partial)?;
             }
@@ -937,8 +946,7 @@ impl App {
                     if let Some(services) = self.shared.services.as_ref().filter(|_| self.timing) {
                         drop(reading_time::sleep(&services.statistics, now()));
                     }
-                    let drawn = self
-                        .above(|canvas, context| crate::screens::sleep::picture(canvas, context));
+                    let drawn = self.above(crate::screens::sleep::picture);
                     if drawn {
                         device.set_night(self.shared.settings.night_mode);
                         device.show(&self.canvas, Refresh::Full)?;
@@ -968,7 +976,8 @@ impl App {
                             continue;
                         }
                         Ok(Event::InputLost) => return Ok(Ended::InputLost),
-                        _ => {}
+                        // Its turn comes once the screen is back.
+                        other => deferred = other.ok(),
                     }
                     device.grab(true)?;
                     touched = Instant::now();

@@ -111,11 +111,26 @@ pub fn title_cover(
     author: &str,
     size: (usize, usize),
 ) -> Vec<u8> {
-    let hash = library::hash(&[title.as_bytes(), author.as_bytes()]);
-    let name = format!("cover-{hash:016x}-{}x{}.grey", size.0, size.1);
+    let name = title_cover_name(title, author, size);
     kept(folder, &name, size.0 * size.1, || {
         cover(fonts, title, author, size)
     })
+}
+
+fn title_cover_name(title: &str, author: &str, size: (usize, usize)) -> String {
+    let hash = library::hash(&[title.as_bytes(), author.as_bytes()]);
+    format!("cover-{hash:016x}-{}x{}.grey", size.0, size.1)
+}
+
+/// A [`title_cover`] already drawn and kept; nothing is drawn here.
+pub fn kept_title_cover(
+    folder: Option<&Path>,
+    title: &str,
+    author: &str,
+    size: (usize, usize),
+) -> Option<Vec<u8>> {
+    let file = folder?.join(title_cover_name(title, author, size));
+    read(&file, size.0 * size.1)
 }
 
 /// Draws the chapter star in the empty foot of a chapter's last page, if at

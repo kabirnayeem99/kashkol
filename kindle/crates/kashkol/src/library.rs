@@ -4,21 +4,20 @@
 //! Kashkol's data folder. The one folder written to here is the cache, and
 //! nothing but the current screen is held in memory.
 
-use std::cell::RefCell;
-use std::collections::HashSet;
-use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 use std::time::SystemTime;
 
-use book_library::{Disk, FileSystem, FileType, Kind, Options, ReadSeek, SortBy, Stat};
 use luadata::{Limits, Value};
 
+use crate::layout::Layout;
 use crate::picture;
+use crate::shelf::Shelf;
+use kashkol_services::calibre::BookList;
 
 /// The most the cover cache holds; the oldest entries go first.
 const CACHE_BYTES: u64 = 48 << 20;
@@ -59,7 +58,9 @@ pub struct Card {
 }
 
 pub struct Library {
+    /// The books' files, in the order of `shelf.catalog`.
     pub books: Vec<PathBuf>,
+    pub shelf: Shelf,
     pub error: Option<&'static str>,
     cache: Option<PathBuf>,
     /// Kashkol's data folder.
@@ -90,8 +91,8 @@ fn custom(folder: Option<PathBuf>) -> Custom {
     custom
 }
 
-/// `title`, `authors` and `description` set by hand in KOReader.
-fn custom_props(path: &Path) -> [Option<String>; 3] {
+/// `title`, `authors` and `description` set by hand.
+pub(crate) fn custom_props(path: &Path) -> [Option<String>; 3] {
     let limits = Limits::default();
     let mut data = Vec::new();
     let read = open_quietly(path)
@@ -113,7 +114,7 @@ fn custom_props(path: &Path) -> [Option<String>; 3] {
 }
 
 /// `Title - Author.epub`, as downloaded books are often named.
-fn from_file_name(book: &Path) -> Info {
+pub(crate) fn from_file_name(book: &Path) -> Info {
     let stem = book.file_stem().unwrap_or_default().to_string_lossy();
     let (title, authors) = stem.rsplit_once(" - ").unwrap_or((&stem, ""));
     Info {
@@ -150,6 +151,15 @@ pub fn language(book: &Path) -> String {
         .ok()
         .and_then(|m| m.language)
         .unwrap_or_default()
+}
+
+/// The title a book gives itself, else the one in its file name.
+pub fn title(book: &Path) -> String {
+    read_meta(book)
+        .ok()
+        .and_then(|m| m.title)
+        .filter(|t| !t.trim().is_empty())
+        .map_or_else(|| from_file_name(book).title, |t| clip(t, MAX_TEXT))
 }
 
 /// Details and cover pixels, and whether the answer is worth keeping.
@@ -321,56 +331,12 @@ fn prune(folder: &Path, limit: u64) {
     }
 }
 
-/// KOReader lists shell scripts, to run them. They are not books here: the
-/// shortcuts in the Kindle's `documents` folder are scripts.
-fn is_script(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("sh"))
-}
-
-/// The disk, counting the books a listing asks about.
-struct Counting<'a> {
-    found: &'a AtomicUsize,
-    /// A book can be asked about more than once.
-    met: RefCell<HashSet<(u64, u64)>>,
-}
-
-impl FileSystem for Counting<'_> {
-    fn read_dir(
-        &self,
-        path: &Path,
-        visit: &mut dyn FnMut(OsString, io::Result<FileType>),
-    ) -> io::Result<()> {
-        Disk.read_dir(path, visit)
-    }
-
-    fn stat(&self, path: &Path) -> io::Result<Stat> {
-        const BOOKS: [&str; 9] = [
-            "azw", "azw3", "cbz", "djvu", "epub", "fb2", "mobi", "pdf", "txt",
-        ];
-        let stat = Disk.stat(path)?;
-        let book = path
-            .extension()
-            .is_some_and(|e| BOOKS.iter().any(|b| e.eq_ignore_ascii_case(b)));
-        if book
-            && stat.file_type == FileType::File
-            && self.met.borrow_mut().insert((stat.device, stat.inode))
-        {
-            self.found.fetch_add(1, Ordering::Relaxed);
-        }
-        Ok(stat)
-    }
-
-    fn open(&self, path: &Path) -> io::Result<Box<dyn ReadSeek>> {
-        Disk.open(path)
-    }
-}
-
 impl Library {
     /// No books yet, while they are being listed.
     pub fn empty() -> Library {
         Library {
             books: Vec::new(),
+            shelf: Shelf::default(),
             error: None,
             cache: None,
             data: None,
@@ -378,7 +344,7 @@ impl Library {
         }
     }
 
-    /// Lists `folder` with the books last read first, as this user's KOReader does.
+    /// Lists `folder`.
     pub fn open(folder: &Path, cache: Option<PathBuf>) -> Library {
         Self::open_counting(folder, cache, &AtomicUsize::new(0))
     }
@@ -388,72 +354,68 @@ impl Library {
         Self::open_own(folder, cache, None, found)
     }
 
-    /// As [`Library::open_counting`], with custom details and the order of last
-    /// reading from the data folder `data`.
+    /// As [`Library::open_counting`], with places, custom details and the order
+    /// of last reading from the data folder `data`. A saved list is shown as it
+    /// is, to be checked later.
     pub fn open_own(
         folder: &Path,
         cache: Option<PathBuf>,
         data: Option<PathBuf>,
         found: &AtomicUsize,
     ) -> Library {
+        Self::read(folder, cache, data, found, false)
+    }
+
+    /// As [`Library::open_own`], but with no saved list the books are not
+    /// opened: the check that follows reads their details.
+    pub fn open_at_start(
+        folder: &Path,
+        cache: Option<PathBuf>,
+        data: Option<PathBuf>,
+        found: &AtomicUsize,
+    ) -> Library {
+        Self::read(folder, cache, data, found, true)
+    }
+
+    fn read(
+        folder: &Path,
+        cache: Option<PathBuf>,
+        data: Option<PathBuf>,
+        found: &AtomicUsize,
+        quick: bool,
+    ) -> Library {
         let cache = cache.filter(|c| fs::create_dir_all(c).is_ok());
         if let Some(cache) = &cache {
             prune(cache, CACHE_BYTES);
         }
-        let options = Options {
-            sort: if data.is_some() {
-                SortBy::DateModified
-            } else {
-                SortBy::LastRead
-            },
-            flat: true,
-            ..Options::default()
-        };
-        let disk = Counting {
-            found,
-            met: RefCell::default(),
-        };
-        let (books, error) = match book_library::list_with(&disk, folder, &options, &()) {
-            Ok(listing) => (
-                listing
-                    .entries
-                    .iter()
-                    .filter(|e| e.kind == Kind::Book)
-                    .map(|e| listing.path(e))
-                    .filter(|path| !is_script(path))
-                    .collect(),
-                None,
-            ),
-            Err(_) => (Vec::new(), Some("The book folder cannot be read.")),
-        };
+        let shelf = Shelf::open(folder, data.clone(), cache.as_deref(), found, quick);
         let mut library = Library {
-            books,
-            error,
+            books: Vec::new(),
+            error: None,
+            shelf,
             cache,
             data,
             written: 0,
         };
-        library.order_by_reading();
+        library.follow_shelf();
         library
     }
 
-    /// Those last read and those newest, together, the latest first.
-    fn order_by_reading(&mut self) {
-        let Some(data) = &self.data else { return };
-        reading_data::Locations::own(data)
-            .follow_moves(self.books.iter().filter_map(|b| b.to_str()));
-        let read: std::collections::HashMap<PathBuf, i64> = reading_data::history(data)
-            .into_iter()
-            .map(|(book, time)| (book.into(), time))
-            .collect();
-        self.books.sort_by_cached_key(|book| {
-            let time = book
-                .to_str()
-                .and_then(|b| read.get(Path::new(&*reading_data::canonical(b))))
-                .copied()
-                .unwrap_or_else(|| fs::metadata(book).map_or(0, |m| m.mtime()));
-            std::cmp::Reverse(time)
-        });
+    /// Call after the list of `shelf` changed.
+    pub fn follow_shelf(&mut self) {
+        let books = (0..).map_while(|i| self.shelf.path(i)).collect();
+        self.books = books;
+        self.error = (self.shelf.unavailable && self.books.is_empty())
+            .then_some("The book folder cannot be read.");
+    }
+
+    /// Takes the answer of a check for changes; true if the list changed.
+    pub fn take_check(&mut self) -> bool {
+        let changed = self.shelf.take();
+        if changed {
+            self.follow_shelf();
+        }
+        changed
     }
 
     fn custom(&self, book: &Path) -> Custom {
@@ -466,6 +428,25 @@ impl Library {
     pub fn details_of(&self, book: &Path, size: (usize, usize)) -> (Info, Option<Vec<u8>>) {
         let (card, _) = load(book, &self.custom(book), size);
         (card.info, card.cover)
+    }
+
+    /// The kept cover of `book` at the largest size there is: its width,
+    /// height and grey pixels. Nothing is unpacked or decoded, so a book whose
+    /// cover was never shown gives `None`.
+    pub fn saved_cover(&self, book: &Path, layout: &Layout) -> Option<(usize, usize, Vec<u8>)> {
+        let custom = self.custom(book);
+        [
+            (layout.cover_width, layout.cover_height),
+            // The book being read, above the grid.
+            (layout.scale(200), layout.scale(300)),
+        ]
+        .into_iter()
+        .find_map(|(width, height)| {
+            let size = (width as usize, height as usize);
+            let file = self.cache_file(book, &custom, size)?;
+            let cover = self.read_cached(&file, size)?.cover?;
+            Some((size.0, size.1, cover))
+        })
     }
 
     /// Forgets every kept cover, after the layout has changed.
@@ -501,27 +482,25 @@ impl Library {
     pub fn cached(&self, index: usize, size: (usize, usize)) -> Option<Card> {
         let book = self.books.get(index)?;
         let file = self.cache_file(book, &self.custom(book), size)?;
-        self.read_cached(&file, size)
+        let mut card = self.read_cached(&file, size)?;
+        card.info = self.name_only(index);
+        Some(card)
     }
 
     pub fn card(&mut self, index: usize, size: (usize, usize)) -> Option<Card> {
+        let info = self.name_only(index);
         let book = self.books.get(index)?;
         let custom = self.custom(book);
         let file = self.cache_file(book, &custom, size);
-        if let Some(card) = file.as_deref().and_then(|f| self.read_cached(f, size)) {
+        if let Some(mut card) = file.as_deref().and_then(|f| self.read_cached(f, size)) {
+            card.info = info;
             return Some(card);
         }
-        let (card, keep) = load(book, &custom, size);
+        let (mut card, keep) = load(book, &custom, size);
         let saved = encode(&card, size);
         if let Some(file) = file.filter(|_| keep && saved.len() <= picture::MAX_SAVED_BYTES) {
             // A failure only means the work is done again.
-            let temporary = file.with_extension("tmp");
-            let written = File::create(&temporary)
-                .and_then(|mut f| f.write_all(&saved))
-                .and_then(|()| fs::rename(&temporary, &file));
-            if written.is_err() {
-                let _ = fs::remove_file(&temporary);
-            }
+            let _ = replace(&file, &saved);
             self.written += 1;
             if self.written.is_multiple_of(100)
                 && let Some(cache) = &self.cache
@@ -529,14 +508,57 @@ impl Library {
                 prune(cache, CACHE_BYTES);
             }
         }
+        // From calibre, where the book itself has none.
+        if card.cover.is_none() {
+            let received = self
+                .cache
+                .as_deref()
+                .and_then(|c| File::open(received_file(c, book)).ok());
+            let mut data = Vec::new();
+            if received.is_some_and(|f| {
+                f.take(picture::MAX_FILE_BYTES)
+                    .read_to_end(&mut data)
+                    .is_ok()
+            }) {
+                card.cover = picture::decode_for(&data, size.0, size.1)
+                    .ok()
+                    .map(|g| picture::cover(&g, size.0, size.1));
+            }
+        }
+        card.info = info;
         Some(card)
     }
 
-    /// What can be shown at once for a book not yet read.
+    /// The title and authors the list has.
     pub fn name_only(&self, index: usize) -> Info {
-        self.books
-            .get(index)
-            .map_or_else(Info::default, |b| from_file_name(b))
+        match (self.shelf.catalog.books.get(index), self.books.get(index)) {
+            (Some(book), _) => Info {
+                title: book.title.to_string(),
+                authors: book.authors.to_string(),
+            },
+            (None, Some(file)) => from_file_name(file),
+            (None, None) => Info::default(),
+        }
+    }
+
+    /// Removes a book's file, when the user asked. What was kept about its
+    /// reading stays. False if the file could not be removed.
+    pub fn delete(&mut self, book: &Path) -> bool {
+        let Some(index) = self.books.iter().position(|b| b == book) else {
+            return false;
+        };
+        match fs::remove_file(book) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return false,
+            _ => {}
+        }
+        // calibre's list no longer names it. If that fails, calibre sees to it.
+        if let Ok(mut list) = BookList::open(self.shelf.folder()) {
+            list.prune();
+            let _ = list.save();
+        }
+        self.shelf.remove(index);
+        self.follow_shelf();
+        true
     }
 
     pub fn exists(&self, index: usize) -> bool {
@@ -544,13 +566,45 @@ impl Library {
     }
 
     pub fn description(&self, index: usize) -> Option<String> {
+        let text = self.description_html(index)?;
+        Some(plain_text(&text)).filter(|t| !t.is_empty())
+    }
+
+    /// The description as it is kept: the user's own, else the book's.
+    pub fn description_html(&self, index: usize) -> Option<String> {
         let book = self.books.get(index)?;
         let custom = self
             .custom(book)
             .metadata
             .and_then(|m| custom_props(&m)[2].take());
         let text = custom.or_else(|| read_meta(book).ok()?.description)?;
-        Some(plain_text(&clip(text, MAX_DESCRIPTION * 4))).filter(|t| !t.is_empty())
+        Some(clip(text, MAX_DESCRIPTION * 4))
+    }
+}
+
+/// Writes `data` as `file`, leaving no half file.
+fn replace(file: &Path, data: &[u8]) -> io::Result<()> {
+    let temporary = file.with_extension("tmp");
+    let written = File::create(&temporary)
+        .and_then(|mut f| f.write_all(data))
+        .and_then(|()| fs::rename(&temporary, file));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
+/// Where a cover sent by calibre for `book` is kept.
+fn received_file(cache: &Path, book: &Path) -> PathBuf {
+    let key = hash(&[book.as_os_str().as_bytes()]);
+    cache.join(format!("{key:016x}.cal"))
+}
+
+/// Keeps the cover calibre sent for `book`; too large a one is left out.
+pub fn keep_cover(cache: &Path, book: &Path, jpeg: &[u8]) {
+    if jpeg.len() as u64 <= picture::MAX_FILE_BYTES {
+        // Without it the book only shows a drawn cover.
+        let _ = fs::create_dir_all(cache).and_then(|()| replace(&received_file(cache, book), jpeg));
     }
 }
 
@@ -600,7 +654,7 @@ pub fn plain_text(html: &str) -> String {
     clip(lines.join("\n"), MAX_DESCRIPTION)
 }
 
-fn decode_entity(name: &str) -> Option<char> {
+pub(crate) fn decode_entity(name: &str) -> Option<char> {
     Some(match name {
         "amp" => '&',
         "lt" => '<',
@@ -629,6 +683,7 @@ fn decode_entity(name: &str) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn books_are_counted_while_they_are_listed() {

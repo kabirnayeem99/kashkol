@@ -142,6 +142,14 @@ impl Locations {
     }
 }
 
+/// Where the book with this fingerprint (KOReader's partial MD5, as the
+/// statistics have it) is now, if it was read or had anything to keep.
+pub fn book_of_fingerprint(data: &Path, md5: &str) -> Option<PathBuf> {
+    let (_, book) = read_pointer(&pointer(&data.join(STORE), md5)?)?;
+    let book = PathBuf::from(book);
+    book.is_file().then_some(book)
+}
+
 /// The books last read, the latest first, with the time in seconds since 1970:
 /// KOReader's `history.lua`
 pub fn history(data: &Path) -> Vec<(String, i64)> {
@@ -177,6 +185,9 @@ pub(crate) fn latest_first(mut list: Vec<(String, i64)>) -> Vec<(String, i64)> {
 /// Puts `book` first in the history
 pub fn note_read(data: &Path, book: &str, now: i64) -> crate::Result<()> {
     let book = canonical(book).into_owned();
+    if let Ok(md5) = location::partial_md5(Path::new(&book)) {
+        Locations::own(data).remember(&md5, &book);
+    }
     let mut list = history(data);
     list.retain(|entry| entry.0 != book);
     list.insert(0, (book, now));

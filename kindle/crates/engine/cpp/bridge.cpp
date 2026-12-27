@@ -189,6 +189,36 @@ struct KkDoc {
         return p;
     }
 
+    bool partial() { return dom()->isPartialRerenderingEnabled(); }
+
+    // Back to the whole book laid out in one go
+    void whole() {
+        if (!partial()) return;
+        if (dom()->enablePartialRerendering(false)) view.requestRender();
+    }
+
+    void paint(uint8_t *pixels, int32_t dither) {
+        const int width = look.width, height = look.height;
+        LVGrayDrawBuf buf(width, height, 8, pixels);
+        buf.setSmoothScalingImages(true);
+        buf.setDitherImages(dither);
+        // All is inverted at the end, so that pictures are inverted twice
+        buf.setInvertImages(look.invert);
+        view.Draw(buf, false);
+        if (!look.invert) return;
+        for (size_t i = 0, n = size_t(width) * height; i < n; i++) pixels[i] ^= 0xFF;
+    }
+
+    // Goes to the page of a place. Drawing may lay out its chapter, which moves
+    // pages, and then finds the page again by the place
+    bool show(const char *place, uint8_t *pixels, int32_t dither) {
+        ldomXPointer p = dom()->createXPointer(wide(place));
+        if (p.isNull()) return false;
+        view.goToBookmark(p);
+        paint(pixels, dither);
+        return true;
+    }
+
     bool range(const char *start, const char *end, ldomXRange &ans) {
         ldomXPointer a = dom()->createXPointer(wide(start)), b = dom()->createXPointer(wide(end));
         if (a.isNull() || b.isNull()) return false;
@@ -492,10 +522,11 @@ int32_t kk_needs_book_fonts(KkDoc *doc) {
 void kk_set_look(KkDoc *doc, const KkLook *look) {
     guard(0, [&]() -> int {
         doc->activate();
-        if (doc->only_colors_differ(*look)) {
+        if (!doc->partial() && doc->only_colors_differ(*look)) {
             doc->set_colors(*look);
             return 0;
         }
+        doc->whole();
         doc->apply(*look);
         doc->view.Render();
         return 0;
@@ -518,7 +549,7 @@ int32_t kk_page(KkDoc *doc) {
 void kk_go_to_page(KkDoc *doc, int32_t page) {
     guard(0, [&]() -> int {
         doc->activate();
-        doc->view.goToPage(page, false, true, false);
+        doc->view.goToPage(page, false, doc->partial(), false);
         return 0;
     });
 }
@@ -572,16 +603,52 @@ char *kk_page_text(KkDoc *doc) {
 void kk_draw(KkDoc *doc, uint8_t *pixels, int32_t dither) {
     guard(0, [&]() -> int {
         doc->activate();
-        const int width = doc->look.width, height = doc->look.height;
-        LVGrayDrawBuf buf(width, height, 8, pixels);
-        buf.setSmoothScalingImages(true);
-        buf.setDitherImages(dither);
-        // All is inverted at the end, so that pictures are inverted twice
-        buf.setInvertImages(doc->look.invert);
-        doc->view.Draw(buf, false);
-        if (!doc->look.invert) return 0;
-        for (size_t i = 0, n = size_t(width) * height; i < n; i++) pixels[i] ^= 0xFF;
+        doc->paint(pixels, dither);
         return 0;
+    });
+}
+
+int32_t kk_set_look_quick(KkDoc *doc, const KkLook *look) {
+    return guard<int32_t>(0, [&]() -> int32_t {
+        doc->activate();
+        // Chapters are laid out from the saved copy of the book
+        if (!doc->dom()->hasCacheFile()) doc->view.updateCache();
+        if (!doc->partial() && !doc->dom()->enablePartialRerendering(true)) return 0;
+        doc->apply(*look);
+        doc->view.Render();
+        return 1;
+    });
+}
+
+int32_t kk_is_partial(KkDoc *doc) {
+    return guard<int32_t>(0, [&]() -> int32_t { return doc->partial(); });
+}
+
+int32_t kk_draw_place(KkDoc *doc, const char *place, uint8_t *pixels, int32_t dither) {
+    return guard<int32_t>(-1, [&]() -> int32_t {
+        doc->activate();
+        return doc->show(place, pixels, dither) ? doc->view.getCurPage() : -1;
+    });
+}
+
+char *kk_turn(KkDoc *doc, const char *place, int32_t forward, uint8_t *pixels, int32_t dither) {
+    return guard<char *>(nullptr, [&]() -> char * {
+        doc->activate();
+        ldomXPointer from = doc->dom()->createXPointer(wide(place));
+        if (from.isNull()) return nullptr;
+        // The page's own chapter must be laid out to know where it ends
+        if (doc->partial()) doc->show(place, pixels, dither);
+        // A chapter laid out by the turn moves the pages, so the neighbour is
+        // looked for again until nothing moves
+        for (int i = 0; i < 4; i++) {
+            const int to = doc->view.getBookmarkPage(from) + (forward ? 1 : -1);
+            if (to < 0 || to >= doc->view.getPageCount()) return nullptr;
+            const lUInt32 before = doc->dom()->getPartialRerenderingsCount();
+            doc->view.goToPage(to, false, true, false);
+            doc->paint(pixels, dither);
+            if (before == doc->dom()->getPartialRerenderingsCount()) break;
+        }
+        return copy(utf8(doc->view.getBookmark().toString()));
     });
 }
 

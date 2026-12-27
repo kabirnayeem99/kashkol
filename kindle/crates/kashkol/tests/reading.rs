@@ -19,7 +19,9 @@ use kashkol::reading_look::{Language, page_look};
 use kashkol::screens::library::cover_area;
 use kashkol::screens::opening;
 use kashkol::screens::reading::{Reading, openable};
-use kashkol::screens::{Book, Context, Outcome, Post, Refresh, Screen, Shared, Sources, Stats};
+use kashkol::screens::{
+    Book, Context, Outcome, Place, Post, Refresh, Screen, Shared, Sources, Stats,
+};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
 use kashkol_services::{Config, Services};
@@ -180,13 +182,9 @@ fn toolbar(desk: &mut Desk, sources: &Sources, layout: &Layout, root: &Path) {
             page[200 * 1072..1100 * 1072]
         );
 
-        // No button that does nothing: beside Aa, the top row is empty.
-        let tools = &desk.canvas.pixels[80 * 1072..170 * 1072];
-        assert!(
-            tools
-                .chunks(1072)
-                .all(|row| row[1072 - 33 - 4 * 106..].iter().all(|&p| p == 255))
-        );
+        // The three dots open the statistics.
+        let dots = at(desk, &mut screen, 1072 - 33 - 53, 125);
+        assert_eq!(dots, Outcome::Open(Place::Statistics));
 
         // The chapter buttons follow the direction of the bar.
         let (before, after) = if rtl { (right, left) } else { (left, right) };
@@ -515,6 +513,7 @@ fn reading() {
             width: 4,
             height: 4,
             pixels: vec![200; 16],
+            titled: false,
         },
         true,
     );

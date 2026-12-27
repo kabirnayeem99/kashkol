@@ -4,12 +4,15 @@
 
 use crate::screens::{Context, Screen};
 use crate::screens::{
-    appearance, calibre, collections, contents, highlights, panel, search, settings, statistics,
+    appearance, book_search, calibre, collections, contents, highlights, panel, search, settings,
+    statistics,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Search,
+    /// In the open book.
+    BookSearch,
     Calibre,
     Collections,
     Settings,
@@ -24,6 +27,7 @@ pub enum Place {
 pub fn open(place: Place, context: &mut Context) -> Option<Box<dyn Screen>> {
     match place {
         Place::Search => search::open(context),
+        Place::BookSearch => book_search::open(context),
         Place::Calibre => calibre::open(context),
         Place::Collections => collections::open(context),
         Place::Settings => settings::open(context),

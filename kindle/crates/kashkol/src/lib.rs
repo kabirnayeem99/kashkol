@@ -3,7 +3,9 @@
 
 pub mod app;
 pub mod canvas;
+pub mod catalog;
 pub mod decorations;
+pub mod description;
 pub mod desktop;
 #[cfg(target_os = "linux")]
 pub mod kindle;
@@ -18,7 +20,10 @@ pub mod reading_time;
 pub mod refresh;
 pub mod screen_info;
 pub mod screens;
+pub mod search;
 pub mod settings;
+pub mod shelf;
 pub mod statistics;
 pub mod text;
 pub mod touch;
+pub mod view;

@@ -16,16 +16,23 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kashkol::app::{App, Device, Ended, Event, Limits};
 use kashkol::canvas::{Canvas, Rect};
+use kashkol::catalog::Progress;
 use kashkol::desktop::write_png;
 use kashkol::layout::{Key, Layout};
 use kashkol::library::Library;
 use kashkol::loading::Loading;
 use kashkol::log::Log;
-use kashkol::screens::library::{cover_area, test_area};
+use kashkol::screens::details::Delete;
+use kashkol::screens::library::{cover_area, menu_area, menu_entries, menu_row};
 use kashkol::screens::untested::continue_area;
 use kashkol::screens::{Refresh, Stats, back_area, exit_area};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
+use ui::data::{Data, Key as Key_, Purpose, Value};
+use ui::keyboard::Press;
+use ui::screens::Page;
+use ui::ui::Ui;
+use ui::widgets::{Act, Look};
 
 /// A wide striped picture, so that cropping shows.
 fn picture(seed: u32) -> Vec<u8> {
@@ -312,6 +319,188 @@ fn golden_pictures() {
 }
 
 #[test]
+fn a_book_being_read_and_a_folder() {
+    if !urdu_font() {
+        return;
+    }
+    let shelf = Shelf::new("reading-now");
+    shelf.made_up();
+    let books = shelf.0.join("books");
+    fs::create_dir(books.join("Stories")).unwrap();
+    for name in ["0.epub", "1.epub"] {
+        fs::copy(books.join(name), books.join("Stories").join(name)).unwrap();
+    }
+    let data = shelf.0.join("data");
+    for (book, kept) in [
+        ("1.epub", r#"return { ["percent_finished"] = 0.4 }"#),
+        (
+            "4.epub",
+            r#"return { ["percent_finished"] = 1, ["summary"] = { ["status"] = "complete" } }"#,
+        ),
+    ] {
+        let folder = reading_data::Locations::own(&data)
+            .own_folder(books.join(book).to_str().unwrap())
+            .unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("metadata.epub.lua"), kept).unwrap();
+    }
+    let layout = Layout::compute(Key::PW4);
+    let open = || {
+        let mut app = shelf.app(Key::PW4);
+        app.library = Library::open_own(
+            &books,
+            Some(shelf.0.join("cache")),
+            Some(data.clone()),
+            &Default::default(),
+        );
+        app
+    };
+    let shot = |name: &str, gestures: &[Gesture]| {
+        let mut app = open();
+        let (_, last) = drive(&mut app, gestures);
+        let mut canvas = Canvas::new(last.size.0, last.size.1);
+        canvas.pixels = last.picture;
+        golden(name, &canvas);
+    };
+    shot("library-reading", &[]);
+    // What was shown can be had again without opening the book.
+    let mut app = open();
+    drive(&mut app, &[]);
+    let (width, height, pixels) = app
+        .library
+        .saved_cover(&books.join("1.epub"), &layout)
+        .unwrap();
+    assert_eq!((width, height, pixels.len()), (214, 321, 214 * 321));
+    shot(
+        "library-scrolled",
+        &[Gesture::Swipe {
+            x: 500,
+            y: 1200,
+            dy: -600,
+        }],
+    );
+    shot(
+        "library-folder",
+        &[tap((
+            layout.margin() + 20,
+            layout.header() + layout.scale(660),
+        ))],
+    );
+    shot("library-menu", &[tap(centre(menu_area(&layout)))]);
+}
+
+#[test]
+fn every_entry_of_the_menu_opens_a_screen() {
+    let shelf = Shelf::new("menu");
+    shelf.made_up();
+    let layout = Layout::compute(Key::PW4);
+    let picture = |gestures: &[Gesture]| {
+        let mut app = shelf.app(Key::PW4);
+        app.shared.sources.fonts = fonts_folder();
+        drive(&mut app, gestures).1.picture
+    };
+    let library = picture(&[]);
+    let menu = picture(&[tap(centre(menu_area(&layout)))]);
+    assert_ne!(library, menu);
+    for (at, (label, _)) in menu_entries().enumerate() {
+        let gestures = [
+            tap(centre(menu_area(&layout))),
+            tap(centre(menu_row(&layout, at))),
+        ];
+        let opened = picture(&gestures);
+        assert!(opened != library && opened != menu, "{label} does nothing");
+    }
+}
+
+#[test]
+fn a_book_is_marked_and_deleted() {
+    let shelf = Shelf::new("actions");
+    shelf.add("0.epub", &epub("Plain", "Nobody", "", None), 0);
+    shelf.add("1.epub", &epub("Other", "Nobody", "", None), 1);
+    let books = shelf.0.join("books");
+    let data = shelf.0.join("data");
+    let layout = Layout::compute(Key::PW4);
+    let app = || {
+        let mut app = shelf.app(Key::PW4);
+        app.shared.sources.fonts = fonts_folder();
+        app.shared.sources.data = Some(data.clone());
+        app.library = Library::open_own(&books, None, Some(data.clone()), &Default::default());
+        app
+    };
+    // Without a description the rows are File, Finished and Delete.
+    let row = |n: i32| (500, layout.header() + layout.scale(470 + 110 * n + 55));
+    let details = hold(centre(cover_area(&layout, 0)));
+    let mut first = app();
+    drive(&mut first, &[details, tap(row(1))]);
+    let kept = reading_data::Locations::own(&data)
+        .open(books.join("0.epub").to_str().unwrap())
+        .unwrap();
+    assert_eq!(kept.status(), Some(reading_data::ReadingStatus::Finished));
+    let shown = &first.library.shelf.catalog.books;
+    assert!(shown.iter().any(|b| b.progress == Progress::Read));
+
+    let cancel = tap(centre(Delete::cancel_area(&layout)));
+    drive(&mut app(), &[details, tap(row(2)), cancel]);
+    assert!(books.join("0.epub").is_file(), "Cancel removes nothing");
+    let delete = tap(centre(Delete::delete_area(&layout)));
+    let mut last = app();
+    drive(&mut last, &[details, tap(row(2)), delete]);
+    assert!(!books.join("0.epub").exists());
+    assert_eq!(last.library.books.len(), 1);
+}
+
+#[test]
+fn a_book_is_found_by_typing() {
+    struct Nothing;
+    impl Data for Nothing {
+        fn get(&self, _: Key_) -> Value<'_> {
+            Value::None
+        }
+        fn set(&mut self, _: Key_, _: Value<'_>) {}
+    }
+    let shelf = Shelf::new("search");
+    shelf.made_up();
+    let layout = Layout::compute(Key::PW4);
+    // Where the keys are, as the search screen lays them.
+    let mut ui = Ui::new(Look::new(Key::PW4.width, Key::PW4.height, Key::PW4.dpi));
+    ui.open(Page::TextEntry(Purpose::Search));
+    let mut canvas = ui::canvas::Canvas::new(Key::PW4.width as u32, Key::PW4.height as u32);
+    let mut fonts = ui::text::Fonts::open(&fonts_folder()).unwrap();
+    ui.render(&mut canvas, &mut fonts, &Nothing);
+    let key = |c: char| {
+        let node = ui
+            .nodes()
+            .iter()
+            .find(|n| n.act == Some(Act::Key(Press::Char(c))))
+            .unwrap();
+        let a = node.area;
+        tap((a.x + a.w / 2, a.y + a.h / 2))
+    };
+    let picture = |gestures: &[Gesture]| {
+        let mut app = shelf.app(Key::PW4);
+        app.shared.sources.fonts = fonts_folder();
+        drive(&mut app, gestures).1.picture
+    };
+    let open = tap((layout.scale(200), layout.header() / 2));
+    let typed = [open, key('l'), key('i'), key('g')];
+    assert_ne!(picture(&[open]), picture(&typed));
+}
+
+/// The longest head: a title of two lines, a series and a book begun.
+#[test]
+fn details_of_a_book_in_a_series() {
+    let shelf = Shelf::new("series");
+    let series = r#"</dc:description><meta name="calibre:series" content="Harbour Tales"/><meta name="calibre:series_index" content="22"/><dc:description>"#;
+    let title = "The Keeper Who Counted Ships That Never Arrive";
+    shelf.add("0.epub", &epub(title, "Ada Nobody", series, Some(1)), 0);
+    let mut app = shelf.app(Key::PW4);
+    app.shared.sources.fonts = fonts_folder();
+    let layout = Layout::compute(Key::PW4);
+    drive(&mut app, &[hold(centre(cover_area(&layout, 0)))]);
+    golden("details-series", &app.canvas);
+}
+
+#[test]
 fn every_screen_size_can_be_used() {
     let shelf = Shelf::new("sizes");
     shelf.made_up();
@@ -336,7 +525,8 @@ fn every_screen_size_can_be_used() {
             tap(centre(continue_area(&layout))),
             hold(centre(cover_area(&layout, 1))),
             tap(centre(back_area(&layout))),
-            tap(centre(test_area(&layout))),
+            tap(centre(menu_area(&layout))),
+            tap(centre(menu_row(&layout, menu_entries().count() - 1))),
             tap((width - 2, height - 2)),
             tap(centre(back_area(&layout))),
             tap(centre(exit_area(&layout))),
@@ -405,7 +595,7 @@ fn a_thousand_books() {
     let listing = started.elapsed();
     assert_eq!(app.library.books.len(), 1000);
     let (sender, receiver) = mpsc::channel();
-    for _ in 0..100 {
+    for _ in 0..130 {
         sender
             .send(Event::Touch(Gesture::Swipe {
                 x: 0,
@@ -430,7 +620,7 @@ fn a_thousand_books() {
     // 250 rows of four, three on screen.
     assert_eq!(app.top_row(), 247);
     eprintln!(
-        "1000 books: listed in {listing:?}, 100 scrolls in {:?}, {}",
+        "1000 books: listed in {listing:?}, 130 scrolls in {:?}, {}",
         started.elapsed() - listing,
         kashkol::app::memory()
     );

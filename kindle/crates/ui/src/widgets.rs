@@ -2,11 +2,14 @@
 //! place, a look and perhaps something to do when tapped. Nodes are compared
 //! between two pictures of a screen, and only those that changed are drawn.
 
+use std::ops::Range;
+
 use crate::canvas::{BLACK, Canvas, DARK, MID, PALE, Rect, WHITE};
 use crate::data::{Data, Key, Language, Picture};
 use crate::icons::{self, Icon, Painter};
 use crate::keyboard::Press;
 use crate::reading::{Figure, places};
+use crate::rich::BOLD;
 use crate::screens::Page;
 use crate::text::{Fonts, Line, Style};
 
@@ -95,6 +98,9 @@ pub struct Row {
     pub reserve: i32,
     /// The title is cut to one line.
     pub one_line: bool,
+    /// Read from the right: the words end at the right edge and the value
+    /// is at the left. For rows without icon, switch, radio or chevron.
+    pub rtl: bool,
 }
 
 impl Row {
@@ -112,6 +118,7 @@ impl Row {
             quiet: false,
             reserve: 0,
             one_line: false,
+            rtl: false,
         }
     }
 }
@@ -139,6 +146,11 @@ pub struct ReadingLine {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
+    /// Words found in a book, `strong` bytes of it in bold.
+    Excerpt {
+        text: String,
+        strong: Range<usize>,
+    },
     /// A plain area of one grey.
     Fill(u8),
     /// A rounded box: white inside, with a border.
@@ -782,6 +794,7 @@ impl Painting<'_> {
                 }
                 canvas.round_frame(a, self.s(8), border, BLACK);
             }
+            Kind::Excerpt { text, strong } => self.excerpt(canvas, a, text, strong.clone()),
             Kind::Note { text, centred } => {
                 let style = self.look.text(32).ink(DARK);
                 let shaped = self.fonts.wrap(text, style, a.w as f32, 3);
@@ -841,6 +854,29 @@ impl Painting<'_> {
         self.icon(canvas, status.wifi, side, x - gap - side, cy);
     }
 
+    /// Two lines of running text with some words in bold, from the side its
+    /// language starts on.
+    fn excerpt(&mut self, canvas: &mut Canvas, a: Rect, text: &str, strong: Range<usize>) {
+        let style = self.look.text(36);
+        let spans = [(strong.start, 0), (strong.end, BOLD), (text.len(), 0)];
+        let mut lines = self.fonts.wrap_flat(text, &spans, style, a.w as f32);
+        // Bold words further on are brought into the two lines.
+        lines.truncate(2);
+        let each = 1.35 * style.px;
+        let mut y = a.y as f32;
+        for line in &lines {
+            let height = line_height(line, each);
+            let x = if line.rtl {
+                a.right() as f32 - line.width
+            } else {
+                a.x as f32
+            };
+            let base = Fonts::middle(line, y + height / 2.0, style);
+            self.fonts.draw(canvas, line, x, base, style);
+            y += height;
+        }
+    }
+
     fn row(&mut self, canvas: &mut Canvas, a: Rect, row: &Row) {
         let rule = if row.rule { self.s(4).max(1) } else { 0 };
         canvas.fill(Rect::new(a.x, a.bottom() - rule, a.w, rule), PALE);
@@ -874,7 +910,11 @@ impl Painting<'_> {
             if row.quiet {
                 style = self.look.text(32).ink(DARK);
             }
-            let x = right as f32 - line.width;
+            let x = if row.rtl {
+                a.x as f32
+            } else {
+                right as f32 - line.width
+            };
             let base = Fonts::middle(line, cy as f32, style);
             self.fonts.draw(canvas, line, x, base, style);
         }
@@ -895,6 +935,19 @@ impl Painting<'_> {
         }
         let total = text.title_height + text.sub_height;
         let top = (cy as f32 - total / 2.0).round() as i32;
+        if row.rtl {
+            let mut y = top as f32;
+            let lines = text.title.iter().map(|l| (l, title_style, 1.35));
+            let under = text.sub.iter().map(|l| (l, sub_style, 1.3));
+            for (line, style, spacing) in lines.chain(under) {
+                let height = line_height(line, spacing * style.px);
+                let base = Fonts::middle(line, y + height / 2.0, style);
+                let x = a.right() as f32 - line.width;
+                self.fonts.draw(canvas, line, x, base, style);
+                y += height;
+            }
+            return;
+        }
         let x = a.x + text.text_x;
         let title = Rect::new(x, top, right - x, text.title_height.round() as i32);
         self.block(

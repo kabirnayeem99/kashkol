@@ -74,6 +74,17 @@ int32_t kk_needs_book_fonts(KkDoc *doc);
 /// Lays the book out again if necessary
 void kk_set_look(KkDoc *doc, const KkLook *look);
 
+/// Takes a new look and lays out only what is drawn from then on, 0 if the
+/// book cannot do that and nothing was changed
+int32_t kk_set_look_quick(KkDoc *doc, const KkLook *look);
+int32_t kk_is_partial(KkDoc *doc);
+/// Draws the page holding the place and returns its number, -1 if the place is
+/// not in the book
+int32_t kk_draw_place(KkDoc *doc, const char *place, uint8_t *pixels, int32_t dither);
+/// Draws the page after or before the one holding the place, and returns where
+/// that page starts; null at the first or last page of the book
+char *kk_turn(KkDoc *doc, const char *place, int32_t forward, uint8_t *pixels, int32_t dither);
+
 int32_t kk_page_count(KkDoc *doc);
 int32_t kk_page(KkDoc *doc);
 void kk_go_to_page(KkDoc *doc, int32_t page);

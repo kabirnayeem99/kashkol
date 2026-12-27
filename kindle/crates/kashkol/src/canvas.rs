@@ -5,7 +5,7 @@ pub const DARK: u8 = 0x55;
 pub const LIGHT: u8 = 0xbb;
 pub const WHITE: u8 = 0xff;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,

@@ -465,3 +465,13 @@ fn settings_of_koreader_say_where_to_write() {
     );
     assert!(!f.file().exists());
 }
+
+#[test]
+fn being_told_about_a_books_fonts_is_remembered() {
+    let f = fixture();
+    let mut book = f.open();
+    assert!(!book.told_own_fonts());
+    book.tell_own_fonts();
+    book.save().unwrap();
+    assert!(f.open().told_own_fonts());
+}

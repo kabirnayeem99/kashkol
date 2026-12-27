@@ -8,13 +8,17 @@
 //! `Nothing` closes it.
 
 pub mod appearance;
+pub mod book_search;
+mod bookmarks;
 pub mod busy;
 pub mod calibre;
 pub mod collections;
 pub mod contents;
 pub mod details;
 pub mod highlights;
+mod inbook;
 pub mod library;
+mod library_update;
 mod nodes;
 pub mod opening;
 pub mod panel;
@@ -37,7 +41,7 @@ use std::path::PathBuf;
 pub use registry::Place;
 pub use shared::{Book, Message, Post, ServicesChanged, Shared, Sources};
 
-use crate::canvas::{BLACK, Canvas, Rect, WHITE};
+use crate::canvas::{BLACK, Canvas, Rect};
 use crate::layout::Layout;
 use crate::library::Library;
 use crate::text::{Fonts, Style};
@@ -254,8 +258,7 @@ pub fn back_area(layout: &Layout) -> Rect {
 }
 
 pub fn button(canvas: &mut Canvas, context: &mut Context, area: Rect, label: &str) {
-    canvas.fill(area, WHITE);
-    canvas.frame(area, context.layout.scale(3).max(1), BLACK);
+    boxed(canvas, context, area);
     let style = context.style(34).bold();
     context.fonts.label_centred(
         canvas,
@@ -266,12 +269,25 @@ pub fn button(canvas: &mut Canvas, context: &mut Context, area: Rect, label: &st
     );
 }
 
+/// A white box with a thin black line and the corners of the design's
+/// buttons.
+pub fn boxed(canvas: &mut Canvas, context: &mut Context, area: Rect) {
+    let radius = context.layout.scale(24);
+    let border = context.layout.scale(2).max(1);
+    let theirs = ui::canvas::Rect::new(area.x, area.y, area.w, area.h);
+    context.shared.with_ui(canvas, |c, _| {
+        c.round(theirs, radius, ui::canvas::WHITE);
+        c.round_frame(theirs, radius, border, ui::canvas::BLACK);
+    });
+}
+
 /// A button showing an arrow that points back.
-pub fn back_arrow(canvas: &mut Canvas, layout: &Layout) {
-    let area = back_area(layout);
+pub fn back_arrow(canvas: &mut Canvas, context: &mut Context) {
+    let layout = context.layout;
+    let area = back_area(&layout);
     let s = |v| layout.scale(v);
     let (x, y) = (area.x + s(30), area.y + area.h / 2);
-    canvas.frame(area, s(3).max(1), BLACK);
+    boxed(canvas, context, area);
     canvas.fill(Rect::new(x, y - s(3), s(60), s(6).max(1)), BLACK);
     for step in 0..s(22) {
         for side in [-1, 1] {

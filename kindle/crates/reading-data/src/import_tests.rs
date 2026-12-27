@@ -382,3 +382,24 @@ fn a_sidecar_beside_the_book_is_found_when_history_has_the_other_name() {
     assert_eq!(tree.open("beside.epub").position().page, Some(7));
     spelling::TEST.set(None);
 }
+
+#[test]
+fn a_book_is_found_by_its_fingerprint() {
+    let tree = Tree::new();
+    tree.run();
+    let data = tree.path("data");
+    let md5 = |name| location::partial_md5(Path::new(&tree.book(name))).unwrap();
+    // From the import, and from being opened.
+    let beside = md5("beside.epub");
+    assert_eq!(
+        crate::book_of_fingerprint(&data, &beside),
+        Some(tree.book("beside.epub").into())
+    );
+    let unread = md5("unread.epub");
+    assert_eq!(crate::book_of_fingerprint(&data, &unread), None);
+    note_read(&data, &tree.book("unread.epub"), 1).unwrap();
+    assert!(crate::book_of_fingerprint(&data, &unread).is_some());
+    fs::remove_file(tree.book("unread.epub")).unwrap();
+    assert_eq!(crate::book_of_fingerprint(&data, &unread), None);
+    assert_eq!(crate::book_of_fingerprint(&data, "../history.lua"), None);
+}

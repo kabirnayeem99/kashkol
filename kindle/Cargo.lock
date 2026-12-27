@@ -388,6 +388,7 @@ dependencies = [
  "luadata",
  "ornament",
  "png",
+ "rustix",
  "rustybuzz",
  "tempfile",
  "ttf-parser",

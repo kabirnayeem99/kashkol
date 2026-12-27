@@ -10,13 +10,15 @@ use reading_data::{AppSettings, FullRefresh, Locations, Place as Saved};
 use ui::reading::Tap;
 
 use crate::canvas::{BLACK, Canvas, DARK, LIGHT, Rect, WHITE};
+use crate::decorations::chapter_star;
 use crate::layout::Layout;
 use crate::reading_look::{Language, page_look};
 use crate::reading_time;
+use crate::screens::book_search::{Bar, Found};
 use crate::screens::settings::now;
-use crate::screens::toolbar;
 use crate::screens::words::Words;
 use crate::screens::{Book, Context, Outcome, Place, Refresh, Screen, Sources};
+use crate::screens::{bookmarks, toolbar};
 
 /// The endings of the kinds of book the engine may open.
 const OPENABLE: [&str; 11] = [
@@ -76,6 +78,9 @@ fn black_on_white(look: Look) -> Look {
         ..look
     }
 }
+
+pub(crate) const FORCED_FONTS: &str =
+    "This book uses an old Bangla encoding and needs its own font.";
 
 fn memory_is_low() -> bool {
     let Ok(text) = std::fs::read_to_string("/proc/meminfo") else {
@@ -167,6 +172,8 @@ pub struct Reading {
     language: String,
     look: Look,
     words: Words,
+    /// A search whose results are being stepped through.
+    found: Option<Found>,
     /// Turned or laid out again by a screen above.
     changed: bool,
     area: Rect,
@@ -190,6 +197,8 @@ pub struct Reading {
     /// What the statistics know of this book.
     details: reading_time::Details,
     timed: Option<Timed>,
+    /// Saying why the book keeps its own fonts, until the next tap.
+    notice: bool,
 }
 
 /// What was last told to the statistics.
@@ -249,7 +258,7 @@ impl Reading {
             .unwrap_or(0)
             .min(pages.saturating_sub(1));
         let chapters = chapters_of(&document);
-        Ok(Reading {
+        let mut reading = Reading {
             document: Some(document),
             place,
             path: path.to_owned(),
@@ -262,6 +271,7 @@ impl Reading {
             ),
             look,
             words: Words::default(),
+            found: None,
             changed: false,
             page,
             pages,
@@ -277,7 +287,10 @@ impl Reading {
             unsaved: false,
             details: details_of(path),
             timed: None,
-        })
+            notice: false,
+        };
+        reading.tell_forced_fonts();
+        Ok(reading)
     }
 
     fn chapter(&self, page: u32) -> Option<usize> {
@@ -306,6 +319,7 @@ impl Reading {
         };
         let chapter = self.chapter(next) != self.chapter(self.page);
         self.page = next;
+        self.notice = false;
         self.turns += 1;
         self.words.page_changed();
         self.note_place();
@@ -351,6 +365,11 @@ impl Reading {
             page: self.page,
             pages: self.pages,
             chapters: &self.chapters,
+            marked: self
+                .place
+                .as_ref()
+                .zip(self.document.as_ref())
+                .map(|(place, d)| self.toolbar && bookmarks::is_marked(place, d, self.page)),
         }
     }
 
@@ -375,6 +394,31 @@ impl Reading {
         Outcome::Redraw(Refresh::Partial)
     }
 
+    fn toggle_bookmark(&mut self, settings: &AppSettings) -> Outcome {
+        let chapter = self.chapter_title().to_owned();
+        if let (Some(place), Some(document)) = (&mut self.place, &self.document) {
+            let offset = settings.utc_offset_minutes;
+            bookmarks::toggle(place, document, self.page, &chapter, offset);
+        }
+        self.show_toolbar(true)
+    }
+
+    /// A tap on the bar of a search's results.
+    fn found_tap(&mut self, x: i32, y: i32, context: &mut Context) -> Option<Outcome> {
+        let mut found = self.found.take()?;
+        let bar = found.tap(self, x, y, context);
+        if !matches!(bar, Some(Bar::Closed)) {
+            self.found = Some(found);
+        }
+        Some(match bar? {
+            Bar::Moved | Bar::Closed => {
+                self.changed = false;
+                Outcome::Redraw(Refresh::Partial)
+            }
+            Bar::List(screen) => Outcome::Push(screen),
+        })
+    }
+
     fn toolbar_tap(&mut self, x: i32, y: i32, layout: &Layout) -> Outcome {
         if let Some(tap) = self.bar.hit(x, y) {
             return self.toolbar_act(tap);
@@ -391,7 +435,7 @@ impl Reading {
             Tap::Back => Outcome::Back,
             Tap::Appearance => Outcome::Open(Place::Appearance),
             Tap::Contents => Outcome::Open(Place::Contents),
-            Tap::Search => Outcome::Open(Place::Search),
+            Tap::Search => Outcome::Open(Place::BookSearch),
             Tap::QuickPanel => Outcome::Open(Place::QuickPanel),
             Tap::Previous => {
                 let page = self.at().previous();
@@ -405,8 +449,19 @@ impl Reading {
                 let page = self.at().page_at(permille);
                 self.browse(page)
             }
-            // Not made yet.
-            Tap::Bookmark | Tap::Menu => Outcome::Nothing,
+            // The three dots, as the design has them.
+            Tap::Menu => Outcome::Open(Place::Statistics),
+            // A tap's own business: see `tap`.
+            Tap::Bookmark => Outcome::Nothing,
+        }
+    }
+
+    /// A star in the empty foot of a chapter's last page.
+    fn star(&self, page: u32, pixels: &mut [u8], layout: &Layout) {
+        let last = page + 1 == self.pages || self.chapters.iter().any(|c| c.0 == page + 1);
+        if last && !self.chapters.is_empty() {
+            let width = layout.key.width as usize;
+            chapter_star(pixels, width, pixels.len() / width.max(1));
         }
     }
 
@@ -445,7 +500,51 @@ impl Reading {
     }
 }
 
+/// A box over the page.
+fn draw_notice(canvas: &mut Canvas, context: &mut Context) {
+    let layout = context.layout;
+    let (margin, inner) = (layout.scale(90), layout.scale(50));
+    let (top, height) = (layout.key.height / 3, layout.scale(300));
+    let width = layout.key.width - 2 * margin;
+    let line = layout.scale(6).max(1);
+    canvas.fill(Rect::new(margin, top, width, height), BLACK);
+    let inside = Rect::new(
+        margin + line,
+        top + line,
+        width - 2 * line,
+        height - 2 * line,
+    );
+    canvas.fill(inside, WHITE);
+    let style = context.style(40);
+    context.fonts.paragraph(
+        canvas,
+        FORCED_FONTS,
+        style,
+        (margin + inner, top + inner),
+        width - 2 * inner,
+        top + height - inner,
+        true,
+    );
+}
+
 impl Reading {
+    /// Says once for each book that its own fonts stay on.
+    fn tell_forced_fonts(&mut self) {
+        if !self.fonts_forced() {
+            return;
+        }
+        match &mut self.place {
+            Some(place) if place.told_own_fonts() => {}
+            Some(place) => {
+                place.tell_own_fonts();
+                self.unsaved = true;
+                self.notice = true;
+            }
+            // Nowhere to remember it.
+            None => self.notice = true,
+        }
+    }
+
     /// Lets `words` act on the book it belongs to.
     fn ask<T>(&mut self, f: impl FnOnce(&mut Words, &mut dyn Book) -> T) -> T {
         let mut words = std::mem::take(&mut self.words);
@@ -502,8 +601,20 @@ impl Book for Reading {
         }
     }
 
+    fn show_found(&mut self, found: Found) {
+        self.found = Some(found);
+        self.toolbar = false;
+        self.changed = true;
+    }
+
     fn look(&self) -> &Look {
         &self.look
+    }
+
+    fn fonts_forced(&self) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(Document::book_fonts_forced)
     }
 
     fn set_look(&mut self, look: Look) -> bool {
@@ -528,6 +639,7 @@ impl Book for Reading {
         self.spare = Vec::new();
         self.changed = true;
         self.words.page_changed();
+        self.tell_forced_fonts();
         true
     }
 
@@ -549,6 +661,7 @@ impl Screen for Reading {
                 .map_or(Err(kashkol_engine::Error::Engine), |d| {
                     d.draw_into(self.page, &mut canvas.pixels[..area])
                 })
+                .map(|()| self.star(self.page, &mut canvas.pixels[..area], &layout))
         };
         if let Err(error) = drawn {
             canvas.clear();
@@ -568,6 +681,14 @@ impl Screen for Reading {
         let mut words = std::mem::take(&mut self.words);
         words.draw_over(self, canvas, context);
         self.words = words;
+        if self.notice && !self.toolbar {
+            draw_notice(canvas, context);
+        }
+        if !self.toolbar
+            && let Some((found, document)) = self.found.as_mut().zip(self.document.as_ref())
+        {
+            found.draw(canvas, context, document, self.page);
+        }
         if self.toolbar {
             self.bar = toolbar::draw(canvas, context, &self.at());
         }
@@ -656,8 +777,17 @@ impl Screen for Reading {
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         let layout = context.layout;
+        if std::mem::take(&mut self.notice) {
+            return Outcome::Redraw(Refresh::Page);
+        }
         if self.toolbar {
+            if self.bar.hit(x, y) == Some(Tap::Bookmark) {
+                return self.toggle_bookmark(&context.shared.settings);
+            }
             return self.toolbar_tap(x, y, &layout);
+        }
+        if let Some(outcome) = self.found_tap(x, y, context) {
+            return outcome;
         }
         if let Some(outcome) = self.ask(|words, book| words.tap(book, x, y, context)) {
             return outcome;
@@ -711,6 +841,9 @@ impl Screen for Reading {
                 document.draw_into(next, &mut self.spare).is_ok()
             });
         if drawn {
+            let mut spare = std::mem::take(&mut self.spare);
+            self.star(next, &mut spare, &context.layout);
+            self.spare = spare;
             self.ready = Some(next);
         } else {
             self.spare = Vec::new();

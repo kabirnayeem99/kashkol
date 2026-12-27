@@ -645,7 +645,7 @@ fn a_second_copy_is_refused_and_the_first_is_not_disturbed() {
 /// The second line of each message, in order.
 fn steps(kindle: &Kindle) -> Vec<String> {
     let calls = kindle.calls();
-    let small = calls.iter().filter_map(|c| c.split_once("top=724 "));
+    let small = calls.iter().filter_map(|c| c.split_once("top=1332 "));
     small.map(|(_, line)| line.to_owned()).collect()
 }
 
@@ -669,7 +669,11 @@ fn each_slow_step_is_named_on_the_screen() {
     assert!(run(&kindle, "", "").success());
     assert_eq!(
         steps(&kindle),
-        ["", "Pausing Kindle services", "Reading your books", ""]
+        [
+            "Pausing Kindle services",
+            "Loading fonts",
+            "Starting the Kindle interface"
+        ]
     );
     let calls = kindle.calls();
     // Never waiting for the panel.
@@ -679,7 +683,9 @@ fn each_slow_step_is_named_on_the_screen() {
             .any(|c| c.starts_with("fbink") && c.contains(" -w "))
     );
     // The services are back before the closing message.
-    let closing = calls.iter().rposition(|c| c.ends_with("Closing Kashkol"));
+    let closing = calls
+        .iter()
+        .rposition(|c| c.ends_with("Starting the Kindle interface"));
     assert!(position(&calls, "start stored") < closing.unwrap());
 
     let kindle = Kindle::new("words-stopped");
@@ -687,9 +693,9 @@ fn each_slow_step_is_named_on_the_screen() {
     assert_eq!(
         steps(&kindle),
         [
-            "Closing the Kindle interface (takes a few seconds)",
-            "Reading your books",
-            "Starting the Kindle interface (up to a minute)"
+            "Closing the Kindle interface",
+            "Loading fonts",
+            "Starting the Kindle interface"
         ]
     );
 }
@@ -721,7 +727,7 @@ fn a_message_that_cannot_be_drawn_holds_nothing_up() {
         let child = kindle.command("", "").env("FBINK", fbink).spawn().unwrap();
         assert!(end(child).success());
         kindle.assert_as_before(name);
-        let plain = "fbink -q -m -M -y 3 Reading your books".to_owned();
+        let plain = "fbink -q -m -M -y 3 Loading fonts".to_owned();
         assert!(kindle.calls().contains(&plain), "{:#?}", kindle.calls());
     }
 }

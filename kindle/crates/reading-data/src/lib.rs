@@ -39,5 +39,5 @@ pub use location::{Locations, MetadataFolder};
 pub use look::{Alignment, Look};
 pub use settings::*;
 pub use spelling::canonical;
-pub use store::{history, note_read, statistics_file};
+pub use store::{book_of_fingerprint, history, note_read, statistics_file};
 pub use time::format_datetime;

@@ -135,6 +135,10 @@ pub enum Key {
     CloseButton,
     HighlightStyle,
     Hyphenation,
+    /// How heavy the letters are, `Int` 0 to 4 for the steps 1 to 5.
+    Boldness,
+    /// `Int` 0 justified, 1 left.
+    Alignment,
     ShowClock,
     ShowRead,
     ShowChapterLeft,
@@ -259,6 +263,8 @@ pub enum Language {
 pub enum Purpose {
     Search,
     CatalogueSearch,
+    /// In the open book.
+    BookSearch,
     Password,
     NetworkName,
     CatalogueAddress,

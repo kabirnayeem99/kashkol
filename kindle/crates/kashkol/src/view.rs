@@ -1,0 +1,384 @@
+//! What the library shows of the catalog: folder stacks and books, filtered and
+//! sorted, moved over in whole rows.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use kashkol_services::categories::Categories;
+
+use crate::catalog::{Book, Catalog, Progress};
+use crate::search::fold;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Recent,
+    Title,
+    Author,
+    Added,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Show {
+    #[default]
+    All,
+    Unread,
+    Reading,
+    Read,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    All,
+    English,
+    Bangla,
+    Urdu,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Category {
+    #[default]
+    All,
+    Named(String),
+    Without,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Filter {
+    /// The folder looked into, from the books folder; empty at the top.
+    pub folder: PathBuf,
+    pub category: Category,
+    pub show: Show,
+    pub language: Language,
+    pub author: Option<String>,
+    pub series: Option<String>,
+}
+
+impl Filter {
+    /// Whether books are picked out, and so no folders are shown.
+    pub fn picks(&self) -> bool {
+        self.category != Category::All
+            || self.show != Show::All
+            || self.language != Language::All
+            || self.author.is_some()
+            || self.series.is_some()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Item {
+    Folder {
+        path: PathBuf,
+        name: String,
+        books: usize,
+        /// Up to four of them, for the stack's picture.
+        covers: Vec<u32>,
+    },
+    Book(u32),
+}
+
+/// The categories of the books, the largest first.
+pub fn categories(catalog: &Catalog) -> Categories {
+    let mut categories = Categories::default();
+    for (i, book) in catalog.books.iter().enumerate() {
+        if !book.tags.is_empty() {
+            categories.set_book(i as u64, book.tags.as_bytes());
+        } else {
+            categories.set_book(i as u64, b"");
+        }
+    }
+    categories
+}
+
+/// The language a book is in: what it says, else what its title is written in.
+fn language(book: &Book) -> Language {
+    let code = book.language.get(..2).unwrap_or("").to_ascii_lowercase();
+    match code.as_str() {
+        "en" => Language::English,
+        "bn" => Language::Bangla,
+        "ur" => Language::Urdu,
+        _ if !code.is_empty() => Language::All,
+        _ => {
+            let first = book.title.chars().find(|c| c.is_alphabetic());
+            match first {
+                Some('\u{980}'..='\u{9ff}') => Language::Bangla,
+                Some('\u{600}'..='\u{6ff}') => Language::Urdu,
+                _ => Language::English,
+            }
+        }
+    }
+}
+
+fn newest(book: &Book, sort: Sort) -> i64 {
+    match sort {
+        Sort::Added => book.modified,
+        _ => book.read,
+    }
+}
+
+fn order(catalog: &Catalog, books: &mut [u32], filter: &Filter, sort: Sort) {
+    let book = |i: u32| &catalog.books[i as usize];
+    if filter.series.is_some() {
+        books.sort_by(|&a, &b| book(a).series_index.total_cmp(&book(b).series_index));
+        return;
+    }
+    match sort {
+        Sort::Recent | Sort::Added => {
+            books.sort_by_key(|&i| (std::cmp::Reverse(newest(book(i), sort)), i));
+        }
+        Sort::Title => books.sort_by_cached_key(|&i| (fold(&book(i).title), i)),
+        Sort::Author => books.sort_by_cached_key(|&i| {
+            let b = book(i);
+            // Books without an author last.
+            (
+                b.authors.is_empty(),
+                fold(&b.authors),
+                fold(&b.series),
+                b.series_index.to_bits(),
+                fold(&b.title),
+                i,
+            )
+        }),
+    }
+}
+
+/// The stacks of the folder, then its books; or all the picked books under it.
+pub fn items(catalog: &Catalog, categories: &Categories, filter: &Filter, sort: Sort) -> Vec<Item> {
+    let wanted: Option<Vec<u64>> = match &filter.category {
+        Category::All => None,
+        Category::Named(name) => Some(
+            categories
+                .categories()
+                .into_iter()
+                .find(|c| c.name == *name)
+                .map_or_else(Vec::new, |c| c.books),
+        ),
+        Category::Without => Some(categories.without_category()),
+    };
+    let mut wanted = wanted;
+    if let Some(wanted) = &mut wanted {
+        wanted.sort_unstable();
+    }
+    let picks = filter.picks();
+    let mut folders: BTreeMap<&Path, Vec<u32>> = BTreeMap::new();
+    let mut books = Vec::new();
+    for (i, book) in catalog.books.iter().enumerate() {
+        let Ok(below) = book.path.strip_prefix(&filter.folder) else {
+            continue;
+        };
+        let shown = wanted
+            .as_ref()
+            .is_none_or(|w| w.binary_search(&(i as u64)).is_ok())
+            && match filter.show {
+                Show::All => true,
+                Show::Unread => book.progress == Progress::Unread,
+                Show::Reading => book.progress == Progress::Reading,
+                Show::Read => book.progress == Progress::Read,
+            }
+            && (filter.language == Language::All || language(book) == filter.language)
+            && filter
+                .author
+                .as_ref()
+                .is_none_or(|a| book.authors.split(", ").any(|name| name == a))
+            && filter.series.as_ref().is_none_or(|s| *book.series == **s);
+        if !shown {
+            continue;
+        }
+        let mut parts = below.components();
+        match (parts.next(), parts.next()) {
+            (Some(first), Some(_)) if !picks => {
+                folders
+                    .entry(Path::new(first.as_os_str()))
+                    .or_default()
+                    .push(i as u32);
+            }
+            _ => books.push(i as u32),
+        }
+    }
+    order(catalog, &mut books, filter, sort);
+    let stacks = folders.into_iter().map(|(name, mut inside)| {
+        order(catalog, &mut inside, filter, sort);
+        Item::Folder {
+            path: filter.folder.join(name),
+            name: name.to_string_lossy().into_owned(),
+            books: inside.len(),
+            covers: inside.into_iter().take(4).collect(),
+        }
+    });
+    stacks.chain(books.into_iter().map(Item::Book)).collect()
+}
+
+/// "1 book", "2 books".
+pub fn books_count(count: usize) -> String {
+    counted(count, "book")
+}
+
+pub fn counted(count: usize, one: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{count} {one}s")
+    }
+}
+
+/// A list of `items` in rows of `columns`, of which `rows` fit on the screen.
+#[derive(Clone, Copy, Debug)]
+pub struct Grid {
+    pub columns: usize,
+    pub rows: usize,
+    pub items: usize,
+}
+
+impl Grid {
+    pub fn total_rows(self) -> usize {
+        self.items.div_ceil(self.columns)
+    }
+
+    pub fn last_top(self) -> usize {
+        self.total_rows().saturating_sub(self.rows)
+    }
+
+    /// The items on the screen.
+    pub fn visible(self, top: usize) -> Range<usize> {
+        let from = (top * self.columns).min(self.items);
+        from..(from + self.rows * self.columns).min(self.items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn book(path: &str, title: &str, authors: &str) -> Book {
+        Book {
+            path: path.into(),
+            title: title.into(),
+            authors: authors.into(),
+            ..Book::default()
+        }
+    }
+
+    fn catalog() -> Catalog {
+        let mut a = book("a.epub", "Zebra", "Ann");
+        (a.read, a.modified, a.progress) = (10, 1, Progress::Reading);
+        let mut b = book("b.epub", "apple", "Bob");
+        (b.read, b.modified, b.tags) = (5, 9, "Science Fiction".into());
+        let mut c = book("shelf/c.epub", "নদী", "");
+        c.tags = "Science Fiction".into();
+        let mut d = book("shelf/deeper/d.epub", "دریا", "Ann");
+        d.progress = Progress::Read;
+        Catalog {
+            books: vec![a, b, c, d],
+        }
+    }
+
+    fn ids(items: &[Item]) -> Vec<String> {
+        items
+            .iter()
+            .map(|i| match i {
+                Item::Folder { name, books, .. } => format!("{name}/{books}"),
+                Item::Book(i) => i.to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn folders_stack_until_books_are_picked_out() {
+        let catalog = catalog();
+        let categories = categories(&catalog);
+        let show = |filter: &Filter, sort| ids(&items(&catalog, &categories, filter, sort));
+        let mut filter = Filter::default();
+        assert_eq!(show(&filter, Sort::Recent), ["shelf/2", "0", "1"]);
+        assert_eq!(show(&filter, Sort::Added), ["shelf/2", "1", "0"]);
+        assert_eq!(show(&filter, Sort::Title), ["shelf/2", "1", "0"]);
+        filter.folder = "shelf".into();
+        assert_eq!(show(&filter, Sort::Recent), ["deeper/1", "2"]);
+        filter = Filter {
+            show: Show::Read,
+            ..Filter::default()
+        };
+        assert_eq!(show(&filter, Sort::Recent), ["3"]);
+        filter = Filter {
+            language: Language::Bangla,
+            ..Filter::default()
+        };
+        assert_eq!(show(&filter, Sort::Recent), ["2"]);
+        filter.language = Language::Urdu;
+        assert_eq!(show(&filter, Sort::Recent), ["3"]);
+        filter = Filter {
+            author: Some("Ann".into()),
+            ..Filter::default()
+        };
+        assert_eq!(show(&filter, Sort::Title), ["0", "3"]);
+        filter = Filter {
+            category: Category::Without,
+            ..Filter::default()
+        };
+        // Two books do not make a category.
+        assert_eq!(show(&filter, Sort::Recent), ["0", "1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_category_needs_three_books() {
+        let mut catalog = catalog();
+        catalog.books[3].tags = "Science Fiction".into();
+        let categories = categories(&catalog);
+        let list = categories.categories();
+        assert_eq!(list.len(), 1);
+        let filter = Filter {
+            category: Category::Named(list[0].name.clone()),
+            ..Filter::default()
+        };
+        let found = items(&catalog, &categories, &filter, Sort::Recent);
+        assert_eq!(ids(&found), ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn one_book_is_not_one_books() {
+        assert_eq!(books_count(1), "1 book");
+        assert_eq!(books_count(0), "0 books");
+        assert_eq!(counted(2, "page"), "2 pages");
+    }
+
+    #[test]
+    fn five_thousand_books_are_filtered_and_sorted_quickly() {
+        let books = (0..5000)
+            .map(|i| {
+                let mut b = book(
+                    &format!("f{}/{i:05}.epub", i % 20),
+                    &format!("Title {}", i * 7919 % 5000),
+                    &format!("Author {}", i % 300),
+                );
+                b.tags = ["Fantasy", "History", "Poetry"][i % 3].into();
+                b.read = i64::from(i as u32 % 977);
+                b
+            })
+            .collect();
+        let mut catalog = Catalog { books };
+        catalog.books.sort_by(|a, b| a.path.cmp(&b.path));
+        let started = Instant::now();
+        let categories = categories(&catalog);
+        println!("5000 books: categories {:?}", started.elapsed());
+        for sort in [Sort::Recent, Sort::Title, Sort::Author] {
+            let started = Instant::now();
+            let found = items(&catalog, &categories, &Filter::default(), sort);
+            assert_eq!(found.len(), 20);
+            println!("5000 books: {sort:?} {:?}", started.elapsed());
+        }
+        let filter = Filter {
+            category: Category::Named("Fantasy".into()),
+            ..Filter::default()
+        };
+        let started = Instant::now();
+        assert_eq!(
+            items(&catalog, &categories, &filter, Sort::Title).len(),
+            1667
+        );
+        let index = crate::search::Index::new(&catalog.books);
+        assert!(!index.find("author 12").is_empty());
+        println!("5000 books: category and search {:?}", started.elapsed());
+    }
+}

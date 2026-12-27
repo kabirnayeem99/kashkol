@@ -1,0 +1,494 @@
+//! The screens about the open book, on made-up books: golden pictures without
+//! the status line, which shows the time, and the taps. The engine is one for
+//! the process, so everything is in one test.
+
+mod common;
+
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter};
+use std::path::{Path, PathBuf};
+
+use common::{fonts_folder, zip};
+use kashkol::canvas::Canvas;
+use kashkol::layout::{Key, Layout};
+use kashkol::library::Library;
+use kashkol::screens::book_search;
+use kashkol::screens::reading::Reading;
+use kashkol::screens::{Book, Context, Outcome, Refresh, Screen, Shared, Sources, Stats, contents};
+use kashkol::text::Fonts;
+
+/// A book of `parts` parts with `each` chapters in each.
+fn book(language: &str, names: (&str, &str, &str), parts: usize, each: usize) -> Vec<u8> {
+    let (part, chapter, sentence) = names;
+    let page = |body: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" lang="{language}"><head><title>1</title></head><body>{body}</body></html>"#
+        )
+    };
+    let text = format!("<p>{}</p>", sentence.repeat(8)).repeat(3);
+    let (mut body, mut points, mut order) = (String::new(), String::new(), 0);
+    let mut point = |label: String, anchor: usize, inside: String| {
+        order += 1;
+        format!(
+            r#"<navPoint id="n{order}" playOrder="{order}"><navLabel><text>{label}</text></navLabel><content src="a.xhtml#c{anchor}"/>{inside}</navPoint>"#
+        )
+    };
+    for p in 0..parts {
+        let first = p * each;
+        let mut inside = String::new();
+        for c in first..first + each {
+            body += &format!(r#"<h2 id="c{c}">{chapter} {}</h2>{text}"#, c + 1);
+            inside += &point(format!("{chapter} {}", c + 1), c, String::new());
+        }
+        points += &point(format!("{part} {}", p + 1), first, inside);
+    }
+    let opf = format!(
+        r#"<?xml version="1.0"?><package version="2.0" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Made up tides</dc:title><dc:language>{language}</dc:language></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="ncx" href="t.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="ncx"><itemref idref="a"/></spine></package>"#
+    );
+    let ncx = format!(
+        r#"<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/><docTitle><text>t</text></docTitle><navMap>{points}</navMap></ncx>"#
+    );
+    let container = r#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+    zip(&[
+        ("mimetype", b"application/epub+zip"),
+        ("META-INF/container.xml", container.as_bytes()),
+        ("c.opf", opf.as_bytes()),
+        ("t.ncx", ncx.as_bytes()),
+        ("a.xhtml", page(&body).as_bytes()),
+    ])
+}
+
+struct Desk {
+    fonts: Fonts,
+    library: Library,
+    stats: Stats,
+    layout: Layout,
+    canvas: Canvas,
+    shared: Shared,
+}
+
+impl Desk {
+    fn with<T>(&mut self, book: &mut Reading, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
+        let mut context = Context {
+            fonts: &mut self.fonts,
+            library: &mut self.library,
+            stats: &self.stats,
+            layout: self.layout,
+            shared: &mut self.shared,
+            book: Some(book),
+        };
+        f(&mut self.canvas, &mut context)
+    }
+
+    fn open(
+        &mut self,
+        book: &mut Reading,
+        open: fn(&mut Context) -> Option<Box<dyn Screen>>,
+    ) -> Box<dyn Screen> {
+        let mut screen = self
+            .with(book, |_, context| open(context))
+            .expect("no screen");
+        self.draw(book, screen.as_mut());
+        screen
+    }
+
+    fn draw(&mut self, book: &mut Reading, screen: &mut dyn Screen) {
+        self.with(book, |canvas, context| {
+            canvas.clear();
+            screen.draw(canvas, context);
+        });
+    }
+
+    /// A tap, and what it changed drawn.
+    fn tap(&mut self, book: &mut Reading, screen: &mut dyn Screen, x: i32, y: i32) -> Outcome {
+        let outcome = self.with(book, |_, context| screen.tap(x, y, context));
+        if matches!(outcome, Outcome::Update(_)) {
+            self.with(book, |canvas, context| screen.update(canvas, context));
+        }
+        outcome
+    }
+
+    /// For the reading screen itself, which needs no book from outside.
+    fn with_book<T>(&mut self, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
+        let mut context = Context {
+            fonts: &mut self.fonts,
+            library: &mut self.library,
+            stats: &self.stats,
+            layout: self.layout,
+            shared: &mut self.shared,
+            book: None,
+        };
+        f(&mut self.canvas, &mut context)
+    }
+
+    fn golden(&mut self, name: &str) {
+        let mut pixels = self.canvas.pixels.clone();
+        pixels[..80 * 1072].fill(255);
+        golden(name, &pixels);
+    }
+}
+
+fn write_png(path: &Path, pixels: &[u8]) {
+    let file = BufWriter::new(File::create(path).unwrap());
+    let mut encoder = png::Encoder::new(file, 1072, 1448);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(pixels).unwrap();
+}
+
+fn golden(name: &str, pixels: &[u8]) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/{name}.png"));
+    if std::env::var_os("KASHKOL_BLESS").is_some() {
+        write_png(&path, pixels);
+        return;
+    }
+    let file = BufReader::new(File::open(&path).expect("no golden"));
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut wanted = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut wanted).unwrap();
+    if wanted != pixels {
+        let actual = std::env::temp_dir().join(format!("kashkol-{name}-actual.png"));
+        write_png(&actual, pixels);
+        panic!("{name} differs, see {}", actual.display());
+    }
+}
+
+const ENGLISH: (&str, &str, &str) = ("Part", "Chapter", "The keeper counted the boats. ");
+const URDU: (&str, &str, &str) = ("حصہ", "باب", "دریا کنارے ہوا چلتی تھی۔ ");
+
+/// Where the rows of a list under tabs are, and the triangle at its foot.
+const fn row(i: i32) -> i32 {
+    302 + 106 * i + 53
+}
+const DOWN: (i32, i32) = (1030, 1398);
+
+fn contents_screen(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
+    let mut reading = open_book("tides", &book("en", ENGLISH, 3, 9));
+    assert!(reading.pages() > 30, "{}", reading.pages());
+
+    let mut screen = desk.open(&mut reading, contents::open);
+    desk.golden("contents");
+    // The next screenful and back.
+    let turned = desk.tap(&mut reading, screen.as_mut(), DOWN.0, DOWN.1);
+    assert!(matches!(turned, Outcome::Update(_)), "{turned:?}");
+    let second = desk.canvas.pixels.clone();
+    desk.draw(&mut reading, screen.as_mut());
+    assert!(desk.canvas.pixels[80 * 1072..] == second[80 * 1072..]);
+    // A chapter is gone to.
+    assert_eq!(
+        desk.tap(&mut reading, screen.as_mut(), 500, row(3)),
+        Outcome::Back
+    );
+    assert!(reading.page() > 0);
+    assert!(reading.chapter_title().starts_with("Chapter "));
+
+    // The one being read is marked and on the screen.
+    reading.go_to(reading.pages() - 1);
+    let mut screen = desk.open(&mut reading, contents::open);
+    desk.golden("contents-end");
+    assert_eq!(
+        desk.tap(&mut reading, screen.as_mut(), 1000, 135),
+        Outcome::Back
+    );
+    drop(reading);
+
+    let mut reading = open_book("urdu", &book("ur", URDU, 2, 3));
+    desk.open(&mut reading, contents::open);
+    desk.golden("contents-urdu");
+    drop(reading);
+
+    let mut reading = open_book("bare", &book("en", ENGLISH, 0, 0));
+    desk.open(&mut reading, contents::open);
+    desk.golden("contents-none");
+    drop(reading);
+
+    // Thousands of chapters: only those on screen are laid out.
+    let mut reading = open_book("long", &book("en", ("Part", "Chapter", "A. "), 50, 100));
+    let mut screen = desk.open(&mut reading, contents::open);
+    let start = std::time::Instant::now();
+    for _ in 0..20 {
+        let turned = desk.tap(&mut reading, screen.as_mut(), DOWN.0, DOWN.1);
+        assert!(matches!(turned, Outcome::Update(_)));
+    }
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
+
+/// The bookmark button of the toolbar, and a row of the bookmarks.
+const BOOKMARK: (i32, i32) = (1072 - 33 - 106 - 53, 125);
+const fn mark_row(i: i32) -> i32 {
+    302 + 150 * i + 75
+}
+
+/// Opens the toolbar, taps its bookmark button and closes it again.
+fn toggle(desk: &mut Desk, reading: &mut Reading, golden: Option<&str>) {
+    let draw = |desk: &mut Desk, reading: &mut Reading| {
+        desk.with_book(|canvas, context| {
+            canvas.clear();
+            reading.draw(canvas, context);
+        });
+    };
+    draw(desk, reading);
+    for (x, y) in [(536, 724), BOOKMARK] {
+        let outcome = desk.with_book(|_, context| reading.tap(x, y, context));
+        assert_eq!(outcome, Outcome::Update(Refresh::Partial));
+        draw(desk, reading);
+    }
+    if let Some(name) = golden {
+        desk.golden(name);
+    }
+    desk.with_book(|_, context| reading.tap(900, 700, context));
+}
+
+fn bookmark_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
+    let data = book("en", ENGLISH, 3, 9);
+    let mut reading = open_book("marks", &data);
+    let mut screen = desk.open(&mut reading, contents::open);
+    let tab = (360 + 150, 250);
+    desk.tap(&mut reading, screen.as_mut(), tab.0, tab.1);
+    desk.golden("bookmarks-none");
+    drop(screen);
+
+    reading.go_to(12);
+    toggle(desk, &mut reading, Some("bookmark-toolbar"));
+    let marked = reading.document().unwrap().place(12).unwrap();
+    reading.go_to(3);
+    toggle(desk, &mut reading, None);
+
+    // Larger letters: the bookmark is still on its text.
+    let mut look = reading.look().clone();
+    look.font_size += look.font_size / 2;
+    assert!(reading.set_look(look.clone()));
+    let page = reading.document().unwrap().page_of_place(&marked).unwrap();
+    assert!(page > 12, "{page}");
+
+    let mut screen = desk.open(&mut reading, contents::open);
+    desk.tap(&mut reading, screen.as_mut(), tab.0, tab.1);
+    desk.golden("bookmarks");
+    // Held, it asks; cancelled, nothing is gone.
+    let hold = |desk: &mut Desk, reading: &mut Reading, screen: &mut dyn Screen| {
+        let outcome = desk.with(reading, |_, context| screen.hold(500, mark_row(0), context));
+        assert_eq!(outcome, Outcome::Update(Refresh::Partial));
+        desk.with(reading, |canvas, context| screen.update(canvas, context));
+    };
+    hold(desk, &mut reading, screen.as_mut());
+    desk.golden("bookmarks-delete");
+    desk.tap(&mut reading, screen.as_mut(), 325, 817);
+    hold(desk, &mut reading, screen.as_mut());
+    desk.tap(&mut reading, screen.as_mut(), 746, 817);
+    // The one left leads to its text.
+    let gone = desk.tap(&mut reading, screen.as_mut(), 500, mark_row(0));
+    assert_eq!(gone, Outcome::Back);
+    assert_eq!(reading.page(), page);
+    let empty = desk.tap(&mut reading, screen.as_mut(), 500, mark_row(1));
+    assert_eq!(empty, Outcome::Nothing);
+
+    // A second tap on the button takes the bookmark away.
+    toggle(desk, &mut reading, None);
+    let mut screen = desk.open(&mut reading, contents::open);
+    desk.tap(&mut reading, screen.as_mut(), tab.0, tab.1);
+    let gone = desk.tap(&mut reading, screen.as_mut(), 500, mark_row(0));
+    assert_eq!(gone, Outcome::Nothing);
+}
+
+/// The middles of some keys of the English keyboard.
+const K: (i32, i32) = (850, 1147);
+const E: (i32, i32) = (273, 1033);
+const P: (i32, i32) = (1008, 1033);
+const R: (i32, i32) = (378, 1033);
+const ENTER: (i32, i32) = (954, 1375);
+/// Taps the bar of the results, which is at the foot of the page or, when
+/// the mark is there, at its top.
+fn bar_tap(desk: &mut Desk, reading: &mut Reading, x: i32) -> Outcome {
+    let border = 1249 * 1072;
+    let foot = desk.canvas.pixels[border + 200..border + 900]
+        .iter()
+        .all(|&p| p == 0);
+    read_tap(desk, reading, (36 + x, if foot { 1318 } else { 106 }))
+}
+
+/// One step of the screen's idle work.
+fn work(desk: &mut Desk, reading: &mut Reading, screen: &mut dyn Screen) {
+    assert!(screen.busy());
+    desk.with(reading, |canvas, context| screen.work(canvas, context));
+    assert!(!screen.busy());
+}
+
+fn read_tap(desk: &mut Desk, reading: &mut Reading, (x, y): (i32, i32)) -> Outcome {
+    let outcome = desk.with_book(|_, context| reading.tap(x, y, context));
+    desk.with_book(|canvas, context| {
+        canvas.clear();
+        reading.draw(canvas, context);
+    });
+    outcome
+}
+
+fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
+    let mut reading = open_book("searched", &book("en", ENGLISH, 3, 9));
+    reading.go_to(5);
+    let origin = reading.document().unwrap().place(5).unwrap();
+    let mut screen = desk.open(&mut reading, book_search::open);
+    desk.golden("search-keyboard");
+    // Nothing typed, nothing searched.
+    let enter = desk.tap(&mut reading, screen.as_mut(), ENTER.0, ENTER.1);
+    assert_eq!(enter, Outcome::Nothing);
+    for key in [K, E, E, P, E, R] {
+        desk.tap(&mut reading, screen.as_mut(), key.0, key.1);
+    }
+    let enter = desk.tap(&mut reading, screen.as_mut(), ENTER.0, ENTER.1);
+    assert_eq!(enter, Outcome::Redraw(Refresh::Partial));
+    desk.draw(&mut reading, screen.as_mut());
+    desk.golden("search-working");
+    work(desk, &mut reading, screen.as_mut());
+    desk.golden("search-results");
+    // The next screenful, then a result there.
+    let turned = desk.tap(&mut reading, screen.as_mut(), DOWN.0, DOWN.1);
+    assert!(matches!(turned, Outcome::Update(_)), "{turned:?}");
+    let chosen = desk.tap(&mut reading, screen.as_mut(), 500, 400 + 75);
+    assert_eq!(chosen, Outcome::Back);
+    drop(screen);
+    desk.with_book(|canvas, context| {
+        canvas.clear();
+        reading.draw(canvas, context);
+    });
+    desk.golden("search-on-page");
+
+    // On through the results to another page, and back to the start.
+    let first = reading.page();
+    for _ in 0..40 {
+        let next = bar_tap(desk, &mut reading, 360);
+        assert_eq!(next, Outcome::Redraw(Refresh::Partial));
+    }
+    assert!(reading.page() > first);
+    for _ in 0..40 {
+        bar_tap(desk, &mut reading, 60);
+    }
+    assert_eq!(reading.page(), first);
+    // All the results again, as they were.
+    let list = bar_tap(desk, &mut reading, 530);
+    let Outcome::Push(mut list) = list else {
+        panic!("{list:?}");
+    };
+    desk.draw(&mut reading, list.as_mut());
+    assert!(!list.busy());
+    drop(list);
+    desk.with_book(|canvas, context| {
+        canvas.clear();
+        reading.draw(canvas, context);
+    });
+    bar_tap(desk, &mut reading, 760);
+    assert_eq!(
+        reading.document().unwrap().page_of_place(&origin),
+        Some(reading.page())
+    );
+    // The bar is gone: the same place turns the page.
+    let turned = read_tap(desk, &mut reading, (396, 1318));
+    assert!(
+        matches!(turned, Outcome::Redraw(Refresh::Page | Refresh::Full)),
+        "{turned:?}"
+    );
+
+    reading.go_to(0);
+    search_selection(
+        desk,
+        &mut reading,
+        (230, 250),
+        (460, 250),
+        "search-selection",
+    );
+    let mut urdu = open_book("sought", &book("ur", URDU, 2, 3));
+    search_selection(desk, &mut urdu, (900, 435), (780, 435), "search-urdu");
+    drop(urdu);
+
+    // Nothing found.
+    let mut screen = desk.open(&mut reading, book_search::open);
+    for key in [P, P, P] {
+        desk.tap(&mut reading, screen.as_mut(), key.0, key.1);
+    }
+    desk.tap(&mut reading, screen.as_mut(), ENTER.0, ENTER.1);
+    desk.draw(&mut reading, screen.as_mut());
+    work(desk, &mut reading, screen.as_mut());
+    desk.golden("search-none");
+    // The field goes back to the keyboard, the arrow to the book.
+    desk.tap(&mut reading, screen.as_mut(), 500, 270);
+    desk.draw(&mut reading, screen.as_mut());
+    desk.golden("search-again");
+    let back = desk.tap(&mut reading, screen.as_mut(), 60, 135);
+    assert_eq!(back, Outcome::Back);
+}
+
+/// Selects from one word to another and asks the selection's bar to search.
+fn search_selection(
+    desk: &mut Desk,
+    reading: &mut Reading,
+    from: (i32, i32),
+    to: (i32, i32),
+    name: &str,
+) {
+    desk.with_book(|canvas, context| {
+        canvas.clear();
+        reading.draw(canvas, context);
+    });
+    desk.with_book(|_, context| reading.hold(from.0, from.1, context));
+    desk.with_book(|_, context| reading.drag(to.0, to.1, context));
+    desk.with_book(|_, context| reading.lift(to.0, to.1, context));
+    let chosen = desk.with_book(|_, context| reading.tap(652, 86, context));
+    let Outcome::Push(mut screen) = chosen else {
+        panic!("{chosen:?}");
+    };
+    desk.draw(reading, screen.as_mut());
+    work(desk, reading, screen.as_mut());
+    desk.golden(name);
+}
+
+#[test]
+fn screens_about_the_book() {
+    if !fonts_folder().join("NotoNastaliqUrdu-Regular.ttf").exists() {
+        eprintln!("SKIPPED: no NotoNastaliqUrdu-Regular.ttf in the font folder");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("kashkol-inbook-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let sources = Sources {
+        fonts: fonts_folder(),
+        cache: Some(root.join("cache")),
+        data: Some(root.join("data")),
+        settings: Some(root.join("settings.lua")),
+    };
+    // Places are kept once KOReader's data has been looked for.
+    reading_data::import::Import {
+        koreader: root.join("koreader"),
+        books: root.clone(),
+        data: root.join("data"),
+        settings: None,
+    }
+    .run(&mut |_, _| {})
+    .unwrap();
+    let key = Key {
+        width: 1072,
+        height: 1448,
+        dpi: 300,
+        rotation: 0,
+    };
+    let layout = Layout::load(None, key).0;
+    let mut desk = Desk {
+        fonts: Fonts::open(&fonts_folder()).unwrap(),
+        library: Library::empty(),
+        stats: Stats::default(),
+        layout,
+        canvas: Canvas::new(1072, 1448),
+        shared: Shared::new(sources.clone()),
+    };
+    let settings = desk.shared.settings.clone();
+    let open_book = |name: &str, data: &[u8]| {
+        let path: PathBuf = root.join(format!("{name}.epub"));
+        fs::write(&path, data).unwrap();
+        Reading::open(&path, &sources, &settings, &layout).unwrap_or_else(|why| panic!("{why}"))
+    };
+
+    contents_screen(&mut desk, &open_book);
+    bookmark_screens(&mut desk, &open_book);
+    search_screens(&mut desk, &open_book);
+
+    fs::remove_dir_all(&root).unwrap();
+}

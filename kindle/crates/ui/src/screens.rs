@@ -776,7 +776,16 @@ impl Build<'_> {
             row.value = d.get(Key::HighlightStyle).text().into();
             self.row(row, Some(act), 100);
         }
-        self.switch("Hyphenation", "", Key::Hyphenation, 100);
+        self.switch("Hyphenation", "English books", Key::Hyphenation, 100);
+        if self.has(Key::Boldness) {
+            self.heading("Bold");
+            self.segments(&["1", "2", "3", "4", "5"], Key::Boldness, Some(50), 0, 20);
+        }
+        if self.has(Key::Alignment) {
+            self.heading("Alignment");
+            let labels = ["Justified", "Left"];
+            self.segments(&labels, Key::Alignment, Some(50), 0, 20);
+        }
     }
 
     /// Dark grey words across the page, with room above and below.
@@ -1319,6 +1328,7 @@ impl Build<'_> {
     fn text_entry(&mut self, purpose: Purpose, state: &State) {
         let (title, enter) = match purpose {
             Purpose::Search | Purpose::CatalogueSearch => ("Search", "Search"),
+            Purpose::BookSearch => ("Search in book", "Search"),
             Purpose::Password => ("Password", "Join"),
             Purpose::NetworkName => ("Other network", "OK"),
             Purpose::CatalogueAddress => ("Add a catalogue", "Save"),
@@ -1372,7 +1382,10 @@ impl Build<'_> {
         self.layout.fixed.push(Node::new(area, frame));
         let typed = self.data.get(Key::Entry).text();
         let password = purpose == Purpose::Password;
-        let search = matches!(purpose, Purpose::Search | Purpose::CatalogueSearch);
+        let search = matches!(
+            purpose,
+            Purpose::Search | Purpose::CatalogueSearch | Purpose::BookSearch
+        );
         // Right-to-left text has the glass at the right and the cross at the left.
         let rtl = self.fonts.single(typed, self.look.text(40)).rtl;
         let turn = |r: Rect| {
@@ -1587,6 +1600,10 @@ impl Build<'_> {
         let folder = d.get(Key::BooksFolder).text();
         if d.shows(Shows::Action(Action::ChooseFolder)) {
             self.open("Books folder", folder, Act::Do(Action::ChooseFolder));
+        } else {
+            let mut row = Row::new("Books folder");
+            row.sub = folder.into();
+            self.row(row, None, 110);
         }
         let scanning = d.get(Key::Scanning).int();
         let done = d.get(Key::ScanDone).int();

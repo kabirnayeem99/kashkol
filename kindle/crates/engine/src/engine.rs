@@ -68,6 +68,21 @@ extern "C" {
     pub fn kk_needs_book_fonts(doc: *mut KkDoc) -> i32;
     pub fn kk_set_look(doc: *mut KkDoc, look: *const KkLook);
     pub fn kk_page_count(doc: *mut KkDoc) -> i32;
+    pub fn kk_set_look_quick(doc: *mut KkDoc, look: *const KkLook) -> i32;
+    pub fn kk_is_partial(doc: *mut KkDoc) -> i32;
+    pub fn kk_draw_place(
+        doc: *mut KkDoc,
+        place: *const c_char,
+        pixels: *mut u8,
+        dither: i32,
+    ) -> i32;
+    pub fn kk_turn(
+        doc: *mut KkDoc,
+        place: *const c_char,
+        forward: i32,
+        pixels: *mut u8,
+        dither: i32,
+    ) -> *mut c_char;
     pub fn kk_page(doc: *mut KkDoc) -> i32;
     pub fn kk_go_to_page(doc: *mut KkDoc, page: i32);
     pub fn kk_place(doc: *mut KkDoc) -> *mut c_char;
