@@ -13,7 +13,7 @@ const SYSTEM_FONTS: [&str; 5] = [
 
 fn ready() {
     let cache = std::env::temp_dir().join(format!("kashkol-reader-test-{}", std::process::id()));
-    let patterns = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/crengine/data/hyph");
+    let patterns = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../vendor/crengine/data/hyph");
     let fonts: Vec<PathBuf> = SYSTEM_FONTS
         .iter()
         .map(|f| Path::new("/System/Library/Fonts").join(f))
