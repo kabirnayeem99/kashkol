@@ -1,0 +1,1 @@
+CREngine's README says "GNU GPL license, version 2". Whether that allows GPL v3 is not settled yet.

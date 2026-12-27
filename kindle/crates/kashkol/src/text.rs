@@ -159,6 +159,10 @@ impl Fonts {
         })
     }
 
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     pub fn start_screen(&mut self) {
         self.urdu_used = false;
     }
@@ -442,6 +446,11 @@ impl Fonts {
 
     /// As [`Fonts::paragraph`], limited to a number of lines rather than by a
     /// height, which suits scripts whose lines differ in height.
+    /// The text on one line of at most `width`, cut with "…" if need be.
+    pub fn single_within(&mut self, text: &str, style: Style, width: i32) -> Option<Line> {
+        self.wrap(text, style, width as f32, 1).into_iter().next()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn paragraph_lines(
         &mut self,

@@ -6,6 +6,8 @@
 //! and are pure black and white, so that the app can pick the panel's mode.
 
 use crate::canvas::{Canvas, Rect};
+use crate::quick;
+use crate::widgets::row_button_box;
 use std::ops::Range;
 
 use crate::data::{Action, Data, Key, List, Value};
@@ -109,6 +111,7 @@ impl Ui {
             over,
             wanted,
             measured,
+            counts,
         } = build(look, fonts, data, state);
         for (i, height) in measured {
             if state.heights.len() <= i {
@@ -119,6 +122,7 @@ impl Ui {
         if wanted.is_some() {
             self.wanted = wanted;
         }
+        state.counts = counts;
         nodes.extend(fixed);
         scroll::lay(look, body, blocks, &mut state.top, nodes);
         nodes.extend(over);
@@ -258,6 +262,11 @@ impl Ui {
         let area = self
             .target(x, y)
             .filter(|n| !matches!(n.kind, Kind::Hit | Kind::Field { .. }))?;
+        // A row button's area is taller than what shows of it.
+        if let Kind::RowButton { width, .. } = area.kind {
+            let (tap, shape) = (area.area, row_button_box(self.look, area.area, width));
+            return self.screen.press(canvas, tap, shape);
+        }
         let (area, key) = (area.area, matches!(area.kind, Kind::Key { .. }));
         // Rows are too large to flash.
         if area.w > self.look.width / 2 {
@@ -274,6 +283,7 @@ impl Ui {
             return Reply::Nothing;
         };
         let act = node.act.expect("a target");
+        let node_area = node.area;
         // The whole-screen "outside" node lies under a dialog's box.
         if act == Act::Back && node.area.w == self.look.width && node.area.h == self.look.height {
             let inside = self
@@ -313,6 +323,16 @@ impl Ui {
             Act::Toggle(key) => {
                 let on = data.get(key).on();
                 data.set(key, Value::Bool(!on));
+                Reply::Changed(key)
+            }
+            Act::Quick(tap) => {
+                let (key, most) = match tap {
+                    quick::Tap::Light(most) => (Key::Light, most),
+                    quick::Tap::Warm(most) => (Key::Warmth, most),
+                    _ => return Reply::Nothing,
+                };
+                let level = quick::along(node_area, x, most);
+                data.set(key, Value::Int(level.into()));
                 Reply::Changed(key)
             }
             Act::Set(key, on) => {
@@ -370,6 +390,8 @@ impl Ui {
                 Reply::Changed(Key::KeyboardLanguage)
             }
             Act::Scroll { strip, to } => self.scroll(strip, to),
+            // Only on the app's own reading screen.
+            Act::Reading(_) => Reply::Nothing,
         }
     }
 

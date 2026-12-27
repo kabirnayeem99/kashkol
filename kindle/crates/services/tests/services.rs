@@ -20,7 +20,7 @@ fn services(dir: &Path) -> (Services, Arc<AtomicUsize>, Covers) {
         dictionaries: dir.join("dict"),
         statistics: dir.join("statistics.sqlite3"),
         statistics_settings: stats::Settings::default(),
-        koreader: dir.join("koreader"),
+        data: dir.join("data"),
         app_version: "1".to_owned(),
         category_overrides: Vec::new(),
         covers: Arc::new(move |book, width, height, _| {
@@ -181,7 +181,10 @@ fn reading_data_is_saved_at_exit() {
         .unwrap();
     assert!(!dir.path().join("a.sdr").exists());
     assert!(services.close().is_empty());
-    let written = fs::read_to_string(dir.path().join("a.sdr/metadata.epub.lua")).unwrap();
+    let own = kashkol_services::reading_data::Locations::own(&dir.path().join("data"));
+    let book = dir.path().join("a.epub");
+    let folder = own.own_folder(book.to_str().unwrap()).unwrap();
+    let written = fs::read_to_string(folder.join("metadata.epub.lua")).unwrap();
     assert!(written.contains("complete"));
 }
 

@@ -17,6 +17,7 @@ pub struct Pictures {
     pub folder: PathBuf,
     pub shown: u32,
     pub grabbed: bool,
+    pub night: bool,
 }
 
 pub fn write_png(path: &std::path::Path, canvas: &Canvas) -> io::Result<()> {
@@ -34,12 +35,26 @@ impl Device for Pictures {
         self.shown += 1;
         let kind = match refresh {
             Refresh::Partial => "partial",
+            Refresh::Page => "page",
             Refresh::Full => "full",
+            Refresh::Fast => "fast",
+        };
+        let mut inverted;
+        let canvas = if self.night {
+            inverted = Canvas::new(canvas.width, canvas.height);
+            inverted.pixels = canvas.pixels.iter().map(|&v| !v).collect();
+            &inverted
+        } else {
+            canvas
         };
         write_png(
             &self.folder.join(format!("{:02}-{kind}.png", self.shown)),
             canvas,
         )
+    }
+
+    fn set_night(&mut self, on: bool) {
+        self.night = on;
     }
 
     fn grab(&mut self, on: bool) -> io::Result<()> {
@@ -48,9 +63,20 @@ impl Device for Pictures {
     }
 }
 
+/// Ends the app when the script ends, also by a panic. Closing the channel
+/// would not: the app holds senders of its own.
+struct End(Sender<Event>);
+
+impl Drop for End {
+    fn drop(&mut self) {
+        let _ = self.0.send(Event::Quit);
+    }
+}
+
 /// Sends the script's events, pausing so each screen can finish.
 pub fn play(script: String, events: Sender<Event>) {
     let pause = std::time::Duration::from_millis(400);
+    let end = End(events.clone());
     for command in script.split(';') {
         std::thread::sleep(pause);
         let words: Vec<&str> = command.split_whitespace().collect();
@@ -60,7 +86,34 @@ pub fn play(script: String, events: Sender<Event>) {
                 x: number(1),
                 y: number(2),
             }),
-            Some("swipe") => Event::Touch(Gesture::Swipe { dy: number(1) }),
+            // Travel, and where from if it matters.
+            Some("swipe") => Event::Touch(Gesture::Swipe {
+                x: number(2),
+                y: number(3),
+                dy: number(1),
+            }),
+            Some("side") => Event::Touch(Gesture::Side {
+                x: number(2),
+                y: number(3),
+                dx: number(1),
+            }),
+            // A finger down, which holds after a moment; then moved and lifted.
+            Some("press") => Event::Touch(Gesture::Press {
+                x: number(1),
+                y: number(2),
+            }),
+            Some("drag") => Event::Touch(Gesture::Move {
+                x: number(1),
+                y: number(2),
+            }),
+            Some("lift") => Event::Touch(Gesture::Lift {
+                x: number(1),
+                y: number(2),
+            }),
+            Some("hold") => Event::Touch(Gesture::Hold {
+                x: number(1),
+                y: number(2),
+            }),
             Some("sleep") => Event::Sleep,
             Some("wake") => Event::Wake,
             Some("panic") => panic!("asked by the script"),
@@ -71,5 +124,5 @@ pub fn play(script: String, events: Sender<Event>) {
         }
     }
     std::thread::sleep(pause);
-    let _ = events.send(Event::Quit);
+    drop(end);
 }

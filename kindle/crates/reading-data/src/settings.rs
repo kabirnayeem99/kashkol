@@ -72,7 +72,7 @@ macro_rules! choice {
 choice!(FullRefresh { EveryPage = "page", Every12Pages = "12", ChapterOnly = "chapter" });
 choice!(SleepScreen {
     Statistics = "statistics", Cover = "cover", Pictures = "pictures",
-    CurrentPage = "page", Drawing = "drawing", Blank = "blank"
+    CurrentPage = "page", Drawing = "drawing", Patterns = "patterns", Blank = "blank"
 });
 choice!(Margins { Narrow = "narrow", Normal = "normal", Wide = "wide" });
 choice!(Spacing { Tight = "tight", Normal = "normal", Loose = "loose", VeryLoose = "very-loose" });
@@ -179,6 +179,10 @@ settings! {
     refresh_picture_pages: bool = "display.refresh_picture_pages", true;
     /// 0 to 24
     light: u32 = "display.light", 9;
+    /// 0 to 24; only on a device with a warm light
+    warmth: u32 = "display.warmth", 0;
+    /// Quicker page turns that may leave faint marks
+    faster_refresh: bool = "display.faster", false;
     night_mode: bool = "display.night_mode", false;
 
     english_font: String = "reading.en.font", "Literata".to_owned();
@@ -193,9 +197,14 @@ settings! {
     /// 1 to 5
     boldness: u32 = "reading.bold", 1;
     margins: Margins = "reading.margins", Margins::Normal;
-    spacing: Spacing = "reading.spacing", Spacing::Normal;
+    english_spacing: Spacing = "reading.en.spacing", Spacing::Normal;
+    bangla_spacing: Spacing = "reading.bn.spacing", Spacing::Normal;
+    urdu_spacing: Spacing = "reading.ur.spacing", Spacing::Normal;
     alignment: TextAlignment = "reading.alignment", TextAlignment::Justified;
     hyphenation: bool = "reading.hyphenation", true;
+    /// Fonts that come inside a book. Some put Bangla vowel signs in the
+    /// wrong place, so that this can be switched off, also for one book
+    book_fonts: bool = "reading.book_fonts", true;
     ignore_publisher_style: bool = "reading.ignore_publisher_style", false;
     highlight_style: HighlightStyle = "reading.highlight_style", HighlightStyle::Underline;
     highlight_color: String = "reading.highlight_color", "gray".to_owned();
@@ -217,6 +226,8 @@ settings! {
     wikipedia: bool = "dictionary.wikipedia", true;
 
     tap_sides: bool = "gesture.tap_sides", true;
+    /// Sideways swipes turn pages too
+    swipe_pages: bool = "gesture.swipe_pages", false;
     swipe_top_panel: bool = "gesture.swipe_top_panel", true;
     tap_toolbar: bool = "gesture.tap_toolbar", true;
     tap_corner_close: bool = "gesture.tap_corner_close", true;
@@ -238,6 +249,10 @@ settings! {
     sleep_picture: String = "sleep.picture", String::new();
     statistics_on_picture: bool = "sleep.statistics_on_picture", false;
     show_whole_picture: bool = "sleep.whole_picture", false;
+    /// 1 to 4, or 0 for a different one each time
+    sleep_pattern: u32 = "sleep.pattern", 0;
+    /// Counts the sleeps, for a different pattern or picture each time
+    sleep_turn: u32 = "sleep.turn", 0;
 
     set_clock_on_wifi: bool = "time.set_on_wifi", true;
     utc_offset_minutes: i32 = "time.utc_offset_minutes", 360;

@@ -1,0 +1,185 @@
+//! What every screen can reach besides its own state: settings, services, the
+//! `ui` crate's fonts, the book being read and a way to post results from
+//! another thread.
+
+use std::any::Any;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+use std::time::Duration;
+
+use kashkol_engine::{Document, Look};
+use kashkol_services::Services;
+use reading_data::{AppSettings, Loaded};
+
+use crate::app::Event;
+use crate::canvas::{Canvas, Rect};
+use crate::settings::Writer;
+
+/// Where things are on this device.
+#[derive(Clone, Debug, Default)]
+pub struct Sources {
+    pub fonts: PathBuf,
+    /// For laid out books.
+    pub cache: Option<PathBuf>,
+    /// Kashkol's data folder, for places and highlights. Nothing is kept until
+    /// KOReader's data has been taken over into it.
+    pub data: Option<PathBuf>,
+    /// The app's own settings file.
+    pub settings: Option<PathBuf>,
+}
+
+/// A result from another thread, given to [`crate::screens::Screen::event`].
+pub struct Message(pub Box<dyn Any + Send>);
+
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Message")
+    }
+}
+
+/// No two messages are the same.
+impl PartialEq for Message {
+    fn eq(&self, _: &Message) -> bool {
+        false
+    }
+}
+
+impl Eq for Message {}
+
+/// The message sent when one of [`Services`] has an answer to take.
+pub struct ServicesChanged;
+
+/// Sends results from any thread to the screens.
+#[derive(Clone, Default)]
+pub struct Post(Option<Sender<Event>>);
+
+impl Post {
+    pub fn new(events: Sender<Event>) -> Post {
+        Post(Some(events))
+    }
+
+    /// Whether there is anyone to send to.
+    pub fn is_set(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub fn send<T: Any + Send>(&self, result: T) {
+        if let Some(events) = &self.0 {
+            // Nobody is left to tell once the app has ended.
+            let _ = events.send(Event::Message(Message(Box::new(result))));
+        }
+    }
+}
+
+/// The app's pixels while the `ui` crate has them. They come back also when
+/// drawing panics.
+struct Lent<'a> {
+    theirs: ui::canvas::Canvas,
+    ours: &'a mut Canvas,
+}
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        self.ours.pixels = std::mem::take(&mut self.theirs.pixels);
+        // Never short of the screen, whatever was done with them.
+        let size = self.ours.width as usize * self.ours.height as usize;
+        self.ours.pixels.resize(size, crate::canvas::WHITE);
+    }
+}
+
+#[derive(Default)]
+pub struct Shared {
+    pub sources: Sources,
+    pub settings: AppSettings,
+    pub services: Option<Services>,
+    /// Whether Wi-Fi is on. Nothing uses the network while it is not.
+    pub wifi: bool,
+    pub post: Post,
+    ui_fonts: Option<ui::text::Fonts>,
+    writer: Writer,
+}
+
+impl Shared {
+    pub fn new(sources: Sources) -> Shared {
+        Shared {
+            settings: load_settings(&sources),
+            sources,
+            ..Shared::default()
+        }
+    }
+
+    /// Call after changing `settings`. They are written off the event loop;
+    /// [`Shared::release`] and dropping wait for it.
+    pub fn save_settings(&self) {
+        if let Some(file) = &self.sources.settings {
+            self.writer.save(file, &self.settings);
+        }
+    }
+
+    /// Draws with the `ui` crate onto the app's canvas. Its fonts are opened on
+    /// the first use. `None` if they cannot be read.
+    pub fn with_ui<T>(
+        &mut self,
+        canvas: &mut Canvas,
+        draw: impl FnOnce(&mut ui::canvas::Canvas, &mut ui::text::Fonts) -> T,
+    ) -> Option<T> {
+        if self.ui_fonts.is_none() {
+            self.ui_fonts = ui::text::Fonts::open(&self.sources.fonts).ok();
+        }
+        let fonts = self.ui_fonts.as_mut()?;
+        let mut lent = Lent {
+            theirs: ui::canvas::Canvas::new(canvas.width as u32, canvas.height as u32),
+            ours: canvas,
+        };
+        lent.theirs.pixels = std::mem::take(&mut lent.ours.pixels);
+        Some(draw(&mut lent.theirs, fonts))
+    }
+
+    /// Frees what can be had again: before sleep and when memory is low.
+    pub fn release(&mut self) {
+        // What cannot be written now is tried again at the next change.
+        self.writer.flush(Duration::from_secs(2));
+        self.ui_fonts = None;
+        if let Some(services) = &self.services {
+            let _ = services.release();
+        }
+    }
+}
+
+/// The app's settings; a new file is written the first time.
+fn load_settings(sources: &Sources) -> AppSettings {
+    let Some(file) = &sources.settings else {
+        return AppSettings::default();
+    };
+    let Ok((settings, loaded)) = AppSettings::load(file) else {
+        return AppSettings::default();
+    };
+    if matches!(loaded, Loaded::Defaults) {
+        // A file that cannot be written only means trying again.
+        let _ = settings.save(file);
+    }
+    settings
+}
+
+/// The open book, for screens shown over its pages.
+pub trait Book {
+    fn path(&self) -> &Path;
+    fn language(&self) -> &str;
+    /// The page shown, from 0.
+    fn page(&self) -> u32;
+    fn pages(&self) -> u32;
+    fn chapter_title(&self) -> &str;
+    /// The part of the screen the page fills.
+    fn page_area(&self) -> Rect;
+    fn document(&self) -> Option<&Document>;
+    /// The book's place and highlights. Use this one
+    /// object, so that saves do not undo each other.
+    fn sidecar(&mut self) -> Option<&mut reading_data::Book>;
+    /// Turns to a page, which is drawn when the screens above are closed.
+    fn go_to(&mut self, page: u32);
+    fn look(&self) -> &Look;
+    /// Lays the book out again, keeping the place. False if it could not.
+    fn set_look(&mut self, look: Look) -> bool;
+    /// Whether the page changed since this was last asked.
+    fn take_changed(&mut self) -> bool;
+}

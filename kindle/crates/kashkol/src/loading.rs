@@ -1,11 +1,14 @@
-//! Reading the book list on its own thread, so that a slow one can be shown
+//! Taking over KOReader's data once, then reading the book list, on their own
+//! thread, so that a slow one can be shown
 //! and left.
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
+
+use reading_data::import::Import;
 
 use crate::app::Event;
 use crate::library::Library;
@@ -19,10 +22,49 @@ const BETWEEN: Duration = Duration::from_secs(1);
 pub struct Loading {
     done: Receiver<Library>,
     found: Arc<AtomicUsize>,
+    takeover: Arc<Takeover>,
     pub screen: Busy,
     /// When the text is next looked at.
     pub due: Instant,
     pub shown: bool,
+}
+
+/// Books done and in all while KOReader's data is taken over; 0 in all when
+/// it is not.
+#[derive(Default)]
+struct Takeover {
+    done: AtomicUsize,
+    total: AtomicUsize,
+    /// It failed because the disk is full.
+    no_space: AtomicBool,
+}
+
+const TAKING_OVER: &str = "Bringing over your KOReader library";
+const READING: &str = "Reading your books";
+const NO_SPACE: &str = "Not enough space to bring over your KOReader library. \
+    Reading places are not saved yet.";
+
+/// A failure is tried again at the next start; no titles go to the log.
+fn take_over(import: &Import, takeover: &Takeover) {
+    let result = import.run(&mut |done, total| {
+        takeover.done.store(done, Ordering::Relaxed);
+        takeover.total.store(total, Ordering::Relaxed);
+    });
+    match result {
+        Ok(Some(report)) => eprintln!(
+            "KOReader's data taken over: {} of {} books had some, {} could not be read",
+            report.taken, report.books, report.skipped
+        ),
+        Ok(None) => {}
+        Err(reading_data::Error::Io { action, source, .. }) => {
+            if source.kind() == std::io::ErrorKind::StorageFull {
+                takeover.no_space.store(true, Ordering::Relaxed);
+            }
+            eprintln!("KOReader's data not taken over: could not {action}: {source}");
+        }
+        Err(_) => eprintln!("KOReader's data not taken over"),
+    }
+    takeover.total.store(0, Ordering::Relaxed);
 }
 
 /// Starts listing. `fresh` forgets the kept covers, for a changed layout.
@@ -31,13 +73,22 @@ pub fn start(
     books: PathBuf,
     cache: Option<PathBuf>,
     fresh: bool,
+    import: Option<Import>,
     events: Sender<Event>,
 ) -> Loading {
     let (sender, done) = mpsc::channel();
     let found = Arc::new(AtomicUsize::new(0));
     let counter = found.clone();
+    let takeover = Arc::new(Takeover::default());
+    let shared = takeover.clone();
     std::thread::spawn(move || {
-        let library = Library::open_counting(&books, cache, &counter);
+        if let Some(import) = &import {
+            take_over(import, &shared);
+        }
+        let data = import
+            .map(|i| i.data)
+            .filter(|d| reading_data::import::is_done(d));
+        let library = Library::open_own(&books, cache, data, &counter);
         if fresh {
             library.clear_cache();
         }
@@ -45,7 +96,10 @@ pub fn start(
             let _ = events.send(Event::Listed);
         }
     });
-    Loading::new(done, found)
+    Loading {
+        takeover,
+        ..Loading::new(done, found)
+    }
 }
 
 impl Loading {
@@ -53,13 +107,23 @@ impl Loading {
         Loading {
             done,
             found,
+            takeover: Arc::default(),
             screen: Busy {
-                message: "Reading your books".into(),
+                message: READING.into(),
                 detail: String::new(),
+                close: false,
             },
             due: Instant::now() + UNNOTICED,
             shown: false,
         }
+    }
+
+    /// What the user has to be told, once the list is there.
+    pub fn warning(&self) -> Option<&'static str> {
+        self.takeover
+            .no_space
+            .load(Ordering::Relaxed)
+            .then_some(NO_SPACE)
     }
 
     /// The list, if it arrives within `wait`.
@@ -70,11 +134,23 @@ impl Loading {
     /// Looks at the count. True if the text has changed or was never shown.
     pub fn update(&mut self) -> bool {
         self.due = Instant::now() + BETWEEN;
-        let detail = match self.found.load(Ordering::Relaxed) {
-            0 => String::new(),
-            1 => "1 book found".into(),
-            found => format!("{found} books found"),
+        let total = self.takeover.total.load(Ordering::Relaxed);
+        let (message, detail) = if total > 0 {
+            let done = self.takeover.done.load(Ordering::Relaxed);
+            (TAKING_OVER, format!("{done} of {total}"))
+        } else {
+            let found = match self.found.load(Ordering::Relaxed) {
+                0 => String::new(),
+                1 => "1 book found".into(),
+                found => format!("{found} books found"),
+            };
+            (READING, found)
         };
+        // Another message needs the whole screen drawn.
+        if self.screen.message != message {
+            self.screen.message = message.into();
+            self.shown = false;
+        }
         let changed = detail != self.screen.detail;
         self.screen.detail = detail;
         changed || !self.shown

@@ -36,8 +36,26 @@ fn has_picture(p: &Picture) -> bool {
     grey > p.pixels.len() / 6
 }
 
+/// Prints each change of an opening's progress, and stops it when asked
+fn watch(opening: &Opening, print: bool, cancel_ms: Option<u128>) {
+    let start = Instant::now();
+    let mut last = (Stage::Waiting, 0);
+    loop {
+        if cancel_ms.is_some_and(|after| ms(start) >= after) {
+            opening.cancel();
+        }
+        let now = opening.progress();
+        if print && now != last {
+            println!("{}ms {now:?}", ms(start));
+            last = now;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
+    // As they are, a file's name need not be UTF-8
+    let mut args = std::env::args_os().skip(1);
     let (mut fonts, mut rest) = (Vec::new(), Vec::new());
     let mut setup = Setup::default();
     let mut look = Look::default();
@@ -46,10 +64,16 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut dom = None;
     let mut later = Vec::new();
     let mut language = String::from("en");
+    let (mut progress, mut cancel_ms) = (false, None);
     while let Some(a) = args.next() {
-        let mut value = || args.next().ok_or(format!("{a} needs a value"));
-        match a.as_str() {
-            "--fonts" => fonts.push(PathBuf::from(value()?)),
+        let name = a.to_string_lossy().into_owned();
+        let mut path = || args.next().ok_or(format!("{name} needs a value"));
+        let mut value = || {
+            let v = path()?.into_string();
+            v.map_err(|_| format!("{name} needs a value in UTF-8"))
+        };
+        match name.as_str() {
+            "--fonts" => fonts.push(PathBuf::from(path()?)),
             "--face" => look.font = value()?,
             "--size" => look.font_size = value()?.parse()?,
             "--width" => look.width = value()?.parse()?,
@@ -68,13 +92,24 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             "--night" => (look.paper, look.ink) = (0, 255),
             "--dither" => look.dither = true,
             "--book-fonts" => look.book_fonts = true,
-            "--cache" => cache = Some(PathBuf::from(value()?)),
+            "--weight" => look.font_weight = value()?.parse()?,
+            "--align" => {
+                look.align = match value()?.as_str() {
+                    "left" => Align::Left,
+                    "justified" => Align::Justified,
+                    _ => Align::Book,
+                }
+            }
+            "--no-hyphenation" => look.hyphenation = false,
+            "--cache" => cache = Some(PathBuf::from(path()?)),
             "--cache-mb" => cache_mb = value()?.parse()?,
-            "--hyph" => setup.hyphenation_folder = Some(value()?.into()),
+            "--hyph" => setup.hyphenation_folder = Some(path()?.into()),
             "--memory" => setup.memory_factor = value()?.parse()?,
-            "--add-font" => later.push(PathBuf::from(value()?)),
+            "--add-font" => later.push(PathBuf::from(path()?)),
             "--dom" => dom = Some(value()?.parse()?),
             "--toc" => list = true,
+            "--progress" => progress = true,
+            "--cancel-after" => cancel_ms = Some(value()?.parse()?),
             "--again" => again = true,
             "--at" => {
                 let v = value()?;
@@ -86,9 +121,10 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     }
     // pagepng --cover|--pdf FILE PAGE OUT.png, for the MuPDF functions alone
     if let [kind, file, page, out] = rest.as_slice() {
+        let page = page.to_str().ok_or("not a page")?;
         let start = Instant::now();
         let (width, height) = (look.width, look.height);
-        let (pages, pixels) = match kind.as_str() {
+        let (pages, pixels) = match kind.to_str().unwrap_or_default() {
             "--cover" => (
                 1,
                 cover_grey(&std::fs::read(file)?, width, height).ok_or("no picture")?,
@@ -127,7 +163,20 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     set_up(&setup)?;
     let set_up_ms = ms(start);
     let start = Instant::now();
-    let doc = Document::open(Path::new(book), &look, &language, dom)?;
+    let opening = Opening::new();
+    let watcher = (progress || cancel_ms.is_some()).then(|| {
+        let opening = opening.clone();
+        std::thread::spawn(move || watch(&opening, progress, cancel_ms))
+    });
+    let doc = if watcher.is_some() {
+        Document::open_watched(Path::new(book), &look, &language, dom, &opening)
+    } else {
+        Document::open(Path::new(book), &look, &language, dom)
+    };
+    if progress {
+        println!("ended at {:?}", opening.progress());
+    }
+    let doc = doc?;
     let open_ms = ms(start);
     if !later.is_empty() {
         // Drawn once without the fonts, to show that they are taken up
@@ -136,8 +185,11 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             add_font(f)?;
         }
     }
+    if doc.book_fonts_forced() {
+        println!("the book's own fonts are needed to read it");
+    }
     let pages = doc.page_count()?;
-    let number = match page.as_str() {
+    let number = match page.to_str().ok_or("not a page")? {
         "middle" => pages / 2,
         "picture" => {
             let mut buffer = doc.draw(0)?;

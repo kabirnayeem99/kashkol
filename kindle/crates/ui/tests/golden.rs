@@ -41,6 +41,38 @@ fn screens_look_as_before() {
     missing.put(Key::FolderMissing, Value::Bool(true));
     screens.push(("folder-missing", Page::FolderPicker, &missing));
     let search = Page::TextEntry(Purpose::Search);
+    let mut licence = sample.clone();
+    let phosphor = include_str!("../icons/LICENSE-phosphor");
+    let number = (0..)
+        .find(|&i| ui::credits::get(i).is_none_or(|e| e.name == "Phosphor Icons"))
+        .expect("an entry");
+    licence.put(Key::LicenceText(number), Value::Text(phosphor));
+    screens.push(("licence-text", Page::Licence(number), &licence));
+    screens.push(("credits-end", Page::Credits, &sample));
+    let mut own = sample.clone();
+    own.put(Key::BookFonts, Value::Bool(false));
+    screens.push(("reading-defaults-own-fonts", Page::ReadingDefaults, &own));
+    let updates: Vec<_> = [
+        ("about-update-idle", 0),
+        ("about-update-available", 3),
+        ("about-update-ready", 5),
+    ]
+    .into_iter()
+    .map(|(name, state)| {
+        let mut data = sample.clone();
+        data.put(Key::UpdateState, Value::Int(state));
+        data.put(Key::UpdateVersion, Value::Text("0.2"));
+        data.put(Key::UpdateSize, Value::Text("6.4 MB"));
+        data.put(
+            Key::UpdateNews,
+            Value::Text("faster pages, better Urdu search."),
+        );
+        (name, data)
+    })
+    .collect();
+    for (name, data) in &updates {
+        screens.push((name, Page::About, data));
+    }
     // Taps on the language key, and on shift.
     screens.push(("keyboard-bangla", search, &sample));
     screens.push(("keyboard-bangla-shift", search, &sample));
@@ -63,6 +95,11 @@ fn screens_look_as_before() {
             let (x, y) = centre(&ui, Act::Key(press));
             ui.tap(x, y, &mut data);
             ui.render(&mut canvas, &mut fonts, &data);
+        }
+        if name == "credits-end" {
+            while ui.swipe(700, -300) == ui::ui::Reply::Redraw {
+                ui.render(&mut canvas, &mut fonts, &data);
+            }
         }
         let path = folder.join(format!("{name}.png"));
         if update {

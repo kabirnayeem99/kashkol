@@ -10,23 +10,56 @@ here=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 target=armv7-unknown-linux-musleabihf
 version=1.101.0
 
+# Needs rustup, zig, cargo-zigbuild and llvm (for llvm-objdump and llvm-strip).
 # rustup's own cargo and compiler: another one may come first on the PATH.
 PATH="${PATH}:/opt/homebrew/opt/rustup/bin:${HOME}/.cargo/bin"
 cargo=$(rustup which --toolchain "${version}" cargo)
 RUSTC=$(rustup which --toolchain "${version}" rustc)
 export RUSTC
+llvm_strip=$(command -v llvm-strip || echo /opt/homebrew/opt/llvm/bin/llvm-strip)
 
 cd "${here}"
-# This replaces the flags of .cargo/config.toml, so the first one repeats them.
-# The others keep this machine's folder names out of the program.
-RUSTFLAGS="-C link-self-contained=yes --remap-path-prefix=${CARGO_HOME:-${HOME}/.cargo}=cargo --remap-path-prefix=$("${RUSTC}" --print sysroot)=rust --remap-path-prefix=${PWD}=." \
-    "${cargo}" build --release --locked --target "${target}" -p kashkol
+[ -d crates/mupdf/source ] || crates/mupdf/fetch.sh
+repo=$(CDPATH='' cd .. && pwd -P)
+cargo_home="${CARGO_HOME:-${HOME}/.cargo}"
+# Built for the Paperwhite 4's processor, as crates/engine/build.sh does, with
+# this machine's folder names kept out of the program.
+RUSTFLAGS="-C target-cpu=cortex-a9 -C target-feature=+crt-static,+neon --remap-path-prefix=${cargo_home}=cargo --remap-path-prefix=$("${RUSTC}" --print sysroot)=rust --remap-path-prefix=${repo}=."
+export RUSTFLAGS
+flags="-mcpu=cortex_a9 -ffile-prefix-map=${repo}=. -ffile-prefix-map=${cargo_home}=cargo"
+export CFLAGS_armv7_unknown_linux_musleabihf="${flags}"
+export CXXFLAGS_armv7_unknown_linux_musleabihf="${flags}"
+export CXXSTDLIB=c++
+# The symbols stay for the check of the instructions, and are taken off after.
+CARGO_PROFILE_RELEASE_STRIP=false "${cargo}" zigbuild --release --locked --target "${target}" -p kashkol
+built="${CARGO_TARGET_DIR:-target}/${target}/release/kashkol"
+crates/engine/check-cpu.sh "${built}"
 
-mkdir -p "${out}/kashkol/bin" "${out}/kashkol/fonts" "${out}/extensions/kashkol" "${out}/documents"
+mkdir -p "${out}/kashkol/bin" "${out}/kashkol/fonts" "${out}/kashkol/licences" \
+    "${out}/kashkol/hyph" \
+    "${out}/extensions/kashkol" "${out}/documents"
+"${llvm_strip}" -o "${out}/kashkol/bin/kashkol" "${built}"
+if grep -q -e "${HOME}" -e "${repo}" "${out}/kashkol/bin/kashkol"; then
+    echo "the program names a folder of this machine" >&2
+    exit 1
+fi
 cp launcher/kashkol.sh "${out}/kashkol/"
-cp "${CARGO_TARGET_DIR:-target}/${target}/release/kashkol" "${out}/kashkol/bin/"
 cp fonts/KashkolSerif-Regular.ttf fonts/KashkolSerif-Bold.ttf \
+    fonts/KashkolSerif-Italic.ttf fonts/KashkolSerif-BoldItalic.ttf \
     fonts/NotoNastaliqUrdu-Regular.ttf fonts/*OFL*.txt "${out}/kashkol/fonts/"
+cp crates/engine/hyph/*.pattern crates/engine/hyph/README.md "${out}/kashkol/hyph/"
+# The app's licence, and those of the libraries built into it.
+licences="${out}/kashkol/licences"
+cp ../LICENSE "${licences}/GPL-3.0.txt"
+cp crates/mupdf/LICENSE-AGPL-3.0 "${licences}/AGPL-3.0.txt"
+cp ../vendor/freetype/FTL.TXT "${licences}/freetype.txt"
+cp ../vendor/fribidi/COPYING "${licences}/fribidi.txt"
+cp ../vendor/harfbuzz/COPYING "${licences}/harfbuzz.txt"
+cp ../vendor/libunibreak/LICENCE "${licences}/libunibreak.txt"
+cp ../vendor/nanosvg/LICENSE.txt "${licences}/nanosvg.txt"
+cp ../vendor/srell/license.txt "${licences}/srell.txt"
+cp ../vendor/utf8proc/LICENSE.md "${licences}/utf8proc.md"
+cp ../vendor/xxhash/LICENSE "${licences}/xxhash.txt"
 cp kual/extensions/kashkol/config.xml kual/extensions/kashkol/menu.json "${out}/extensions/kashkol/"
 cp scriptlet/kashkol.sh "${out}/documents/"
 cp scriptlet/icon.png "${out}/kashkol/"

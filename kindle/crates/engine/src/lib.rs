@@ -6,10 +6,12 @@ mod engine;
 
 pub use kashkol_mupdf::{cover_grey, pdf_page_grey};
 
-use engine::{c, entries, lock, take, Engine, KkDoc, KkLook, KkRect};
+use engine::{c, c_path, entries, lock, take, Engine, KkDoc, KkLook, KkRect};
 use std::cell::{RefCell, RefMut};
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 pub const FIRST_STABLE_DOM_VERSION: u32 = 20200223;
 
@@ -36,6 +38,8 @@ pub enum Error {
     Protected,
     #[error("the engine failed on this book")]
     Engine,
+    #[error("the opening was cancelled")]
+    Cancelled,
     #[error("the buffer is smaller than the page")]
     Buffer,
 }
@@ -73,9 +77,16 @@ pub struct Look {
     /// For sizes the book gives, 96 is one screen pixel for one CSS pixel
     pub dpi: u32,
     pub book_styles: bool,
-    /// Off by default, as some Bangla books bring a font that puts vowel signs
+    /// The fonts that come in the book. When off their files are not read,
+    /// except in a book whose text is unreadable without them, see
+    /// `Document::book_fonts_forced`. Off by default, as some Bangla books bring a font that puts vowel signs
     /// in the wrong place
     pub book_fonts: bool,
+    /// CSS weight of normal text: 400, or heavier or lighter as KOReader does
+    pub font_weight: u32,
+    pub align: Align,
+    /// English only, and only with `Setup::hyphenation_folder`
+    pub hyphenation: bool,
     /// Greys, 0 is black
     pub paper: u8,
     pub ink: u8,
@@ -83,12 +94,24 @@ pub struct Look {
     pub dither: bool,
 }
 
+/// How the text of paragraphs is set
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Align {
+    /// As the book has it
+    #[default]
+    Book,
+    /// Against the left edge, the right one in right to left text
+    Left,
+    Justified,
+}
+
 impl Default for Look {
     /// For a Kindle Paperwhite 4
     fn default() -> Look {
         Look {
             font: "Kashkol Serif".into(),
-            fallback_fonts: vec!["Noto Nastaliq Urdu".into()],
+            // Each covers letters the other lacks
+            fallback_fonts: vec!["Noto Nastaliq Urdu".into(), "Kashkol Serif".into()],
             width: 1072,
             height: 1448,
             margin_x: 70,
@@ -101,6 +124,9 @@ impl Default for Look {
             dpi: 96,
             book_styles: true,
             book_fonts: false,
+            font_weight: 400,
+            align: Align::Book,
+            hyphenation: true,
             paper: 255,
             ink: 0,
             dither: false,
@@ -133,6 +159,9 @@ impl Look {
             dpi: int(self.dpi.clamp(48, 600)),
             book_styles: self.book_styles.into(),
             book_fonts: self.book_fonts.into(),
+            font_weight: int(self.font_weight.clamp(100, 900)),
+            align: self.align as i32,
+            hyphenation: self.hyphenation.into(),
             paper: color(self.paper),
             ink: color(self.ink),
             invert: dark.into(),
@@ -224,7 +253,7 @@ pub fn set_up(setup: &Setup) -> Result<()> {
         let fonts = setup
             .fonts
             .iter()
-            .filter(|f| engine::kk_add_font(c(&f.to_string_lossy()).as_ptr()) != 0)
+            .filter(|f| engine::kk_add_font(c_path(f).as_ptr()) != 0)
             .count();
         engine::kk_fonts_ready();
         fonts
@@ -254,7 +283,7 @@ pub fn add_font(path: &Path) -> Result<()> {
     if !engine.ready {
         return Err(Error::NotSetUp);
     }
-    let path = c(&path.to_string_lossy());
+    let path = c_path(path);
     // SAFETY: the lock is held, and the string lives until the call returns
     let added = unsafe { engine::kk_add_font_later(path.as_ptr()) };
     if failed() || added == 0 {
@@ -301,6 +330,65 @@ fn set_picture_page(look: &Look) {
     unsafe { kashkol_mupdf::raw::kk_picture_page(width, height) };
 }
 
+/// What an opening is doing
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    Waiting,
+    /// Unpacking and parsing the files, or loading a saved layout
+    Reading,
+    Layout,
+    Saving,
+}
+
+/// Follows one opening from other threads, and can stop it. Neither takes the
+/// engine's lock. Clones are of the same opening; use a new one for each.
+///
+/// The engine looks for `cancel` whenever it reports progress: between the parts
+/// of a chapter while reading and between blocks of text in layout. It cannot
+/// stop while the list of the archive's files is read, nor inside one
+/// paragraph, picture or font.
+#[derive(Debug, Clone, Default)]
+pub struct Opening(Arc<engine::KkWatch>);
+
+impl Opening {
+    pub fn new() -> Opening {
+        Opening::default()
+    }
+
+    /// The stage and its percent, which never go backwards
+    pub fn progress(&self) -> (Stage, u8) {
+        let now = self.0.progress.load(Ordering::Relaxed);
+        let stage = match now / 1000 {
+            0 => Stage::Waiting,
+            1 => Stage::Reading,
+            2 => Stage::Layout,
+            _ => Stage::Saving,
+        };
+        (stage, (now % 1000) as u8)
+    }
+
+    /// The opening ends with `Error::Cancelled` and leaves no saved layout
+    pub fn cancel(&self) {
+        self.0.cancel.store(1, Ordering::Relaxed);
+    }
+}
+
+/// The names of the saved layouts
+fn cache_files(engine: &Engine) -> Vec<PathBuf> {
+    let Some((folder, _)) = &engine.cache else {
+        return Vec::new();
+    };
+    let folder = PathBuf::from(folder.to_string_lossy().into_owned());
+    let Ok(files) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    files
+        .flatten()
+        .map(|f| f.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "cr3"))
+        .collect()
+}
+
 /// What is needed to open the book again
 struct Source {
     path: CString,
@@ -310,7 +398,8 @@ struct Source {
 }
 
 impl Source {
-    fn open(&self, look: &Look) -> Result<*mut KkDoc> {
+    fn open(&self, look: &Look, watch: Option<&Opening>) -> Result<*mut KkDoc> {
+        let watch = watch.map_or(std::ptr::null(), |w| Arc::as_ptr(&w.0));
         let css = c(self.css);
         let mut error = 0;
         // SAFETY: the caller holds the lock, and the strings and error live
@@ -324,6 +413,7 @@ impl Source {
                 self.language.as_ptr(),
                 look,
                 &mut error,
+                watch,
             )
         });
         failed();
@@ -331,16 +421,22 @@ impl Source {
             0 if !raw.is_null() => Ok(raw),
             2 => Err(Error::Protected),
             3 => Err(Error::Engine),
+            4 => Err(Error::Cancelled),
             _ => Err(Error::CannotOpen),
         }
     }
 
     /// Opens with the cache, and without it if the engine fails with it
-    fn open_safely(&self, engine: &Engine, look: &Look) -> Result<*mut KkDoc> {
-        match self.open(look) {
+    fn open_safely(
+        &self,
+        engine: &Engine,
+        look: &Look,
+        watch: Option<&Opening>,
+    ) -> Result<*mut KkDoc> {
+        match self.open(look, watch) {
             Err(Error::Engine) if engine.cache.is_some() => {
                 use_cache(engine, false);
-                let ans = self.open(look);
+                let ans = self.open(look, watch);
                 if ans.is_ok() {
                     // The cache was at fault, what is in it is thrown away
                     drop_cache_files(engine);
@@ -376,6 +472,8 @@ struct State {
     /// Null if the engine failed and the book could not be opened again
     raw: *mut KkDoc,
     look: Look,
+    /// The book is unreadable without its own fonts, so they are used
+    forced: bool,
 }
 
 /// An open book. Pages are counted from 0, points are pixels from the top left
@@ -408,6 +506,27 @@ impl Document {
         language: &str,
         dom_version: Option<u32>,
     ) -> Result<Document> {
+        Document::start(path, look, language, dom_version, None)
+    }
+
+    /// As `open`, followed and stopped through `opening`
+    pub fn open_watched(
+        path: &Path,
+        look: &Look,
+        language: &str,
+        dom_version: Option<u32>,
+        opening: &Opening,
+    ) -> Result<Document> {
+        Document::start(path, look, language, dom_version, Some(opening))
+    }
+
+    fn start(
+        path: &Path,
+        look: &Look,
+        language: &str,
+        dom_version: Option<u32>,
+        watch: Option<&Opening>,
+    ) -> Result<Document> {
         let mut engine = lock();
         if !engine.ready {
             return Err(Error::NotSetUp);
@@ -420,18 +539,37 @@ impl Document {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("fb2"));
         let source = Source {
-            path: c(&path.to_string_lossy()),
+            path: c_path(path),
             css: if is_fb2 { FB2_CSS } else { EPUB_CSS },
             language: c(language),
             dom_version: dom_version.unwrap_or_else(latest_dom_version),
         };
-        let raw = source.open_safely(&engine, look)?;
+        let before = watch.map(|_| cache_files(&engine));
+        let raw = source.open_safely(&engine, look, watch);
+        // Whatever a stopped opening began to save
+        if let (Some(before), Err(Error::Cancelled)) = (&before, &raw) {
+            for file in cache_files(&engine) {
+                if !before.contains(&file) {
+                    let _ = std::fs::remove_file(file);
+                }
+            }
+        }
+        let mut raw = raw?;
+        let mut look = look.clone();
+        let mut forced = false;
+        if !look.book_fonts {
+            // SAFETY: the lock is held and raw is a live document
+            forced = unsafe { engine::kk_needs_book_fonts(raw) } != 0;
+            if forced && !failed() {
+                // SAFETY: as above, and raw is not used again
+                unsafe { engine::kk_close(raw) };
+                look.book_fonts = true;
+                raw = source.open_safely(&engine, &look, watch)?;
+            }
+        }
         engine.open += 1;
         Ok(Document {
-            state: RefCell::new(State {
-                raw,
-                look: look.clone(),
-            }),
+            state: RefCell::new(State { raw, look, forced }),
             source,
         })
     }
@@ -461,7 +599,7 @@ impl Document {
                 drop_cache_files(&engine);
                 state.raw = self
                     .source
-                    .open(&state.look)
+                    .open(&state.look, None)
                     .unwrap_or(std::ptr::null_mut());
             }
         }
@@ -490,11 +628,42 @@ impl Document {
     /// Lays the book out again if the look changed. Page numbers change then:
     /// take `place` before, and find the page with `page_of_place` after
     pub fn set_look(&self, look: &Look) -> Result<()> {
+        let mut look = look.clone();
+        // Turning the book's fonts off: it may need them to be read
+        if !look.book_fonts && !self.state().forced {
+            // SAFETY: run holds the lock, and raw is a live document
+            let needed = self.run(|raw, _| unsafe { engine::kk_needs_book_fonts(raw) } != 0)?;
+            self.state().forced = needed;
+        }
+        let (had_fonts, raw) = {
+            let state = self.state();
+            look.book_fonts |= state.forced;
+            (state.look.book_fonts, state.raw)
+        };
+        // The book's fonts are read as it is opened, so it is opened again
+        if look.book_fonts != had_fonts && !raw.is_null() {
+            let engine = lock();
+            let mut state = self.state();
+            // SAFETY: the lock is held, and the pointer is replaced at once
+            unsafe { engine::kk_close(state.raw) };
+            state.raw = std::ptr::null_mut();
+            failed();
+            state.raw = self.source.open_safely(&engine, &look, None)?;
+            state.look = look;
+            return Ok(());
+        }
         // SAFETY (here and in the calls below): run holds the lock, raw is a
         // live document, and the strings live until the call returns
         self.run(|raw, _| look.with(|look| unsafe { engine::kk_set_look(raw, look) }))?;
-        self.state().look = look.clone();
+        self.state().look = look;
         Ok(())
+    }
+
+    /// Whether the book's own fonts are used although the look turns them off,
+    /// because its text is in a legacy Bangla encoding (Bijoy, SutonnyMJ) that
+    /// no other font can read. For the program to say so
+    pub fn book_fonts_forced(&self) -> bool {
+        self.state().forced
     }
 
     pub fn page_count(&self) -> Result<u32> {

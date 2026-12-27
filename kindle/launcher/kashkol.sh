@@ -70,18 +70,23 @@ say() {
     height="$(cat "${RUN}/height" 2>/dev/null)"
     height="${height:-1448}"
     font="${KASHKOL_HOME}/fonts/KashkolSerif-Regular.ttf"
+    # White on black when the app's night mode is on.
+    night=""
+    if grep -q 'night_mode[^a-z]*true' "${KASHKOL_HOME}/settings" 2>/dev/null; then
+        night="-h"
+    fi
     if [ -f "${font}" ] &&
-        bounded "${RUN}/fbink" -q -b -k &&
-        bounded "${RUN}/fbink" -q -b -m \
+        bounded "${RUN}/fbink" -q ${night} -b -k &&
+        bounded "${RUN}/fbink" -q ${night} -b -m \
             -t "regular=${font},px=$((height / 22)),top=$((height * 42 / 100))" "$1" &&
-        bounded "${RUN}/fbink" -q -b -m \
+        bounded "${RUN}/fbink" -q ${night} -b -m \
             -t "regular=${font},px=$((height / 38)),top=$((height * 50 / 100))" "$2" &&
-        bounded "${RUN}/fbink" -q -s; then
+        bounded "${RUN}/fbink" -q ${night} -s; then
         return 0
     fi
     # fbink's own font.
-    if bounded "${RUN}/fbink" -q -c -m -M "$1" &&
-        bounded "${RUN}/fbink" -q -m -M -y 3 "$2"; then
+    if bounded "${RUN}/fbink" -q ${night} -c -m -M "$1" &&
+        bounded "${RUN}/fbink" -q ${night} -m -M -y 3 "$2"; then
         return 0
     fi
     log "messages cannot be shown"
@@ -103,6 +108,11 @@ end_process() {
         kill -9 "${pid}" 2>/dev/null
     fi
     rm -f "$1"
+}
+
+start_framework() {
+    (cd / && start lab126_gui) ||
+        status lab126_gui 2>/dev/null | grep -q 'start/running'
 }
 
 # Undo, in reverse order, whatever is marked as done. Safe to run again.
@@ -132,10 +142,15 @@ restore() {
         lipc-set-prop com.lab126.blanket load screensaver
         rm -f "${STATE}/blanket"
     fi
+    # The mark stays until the start has succeeded, for the guard or the next
+    # run to try again.
     if [ -e "${STATE}/framework" ]; then
         log "starting the framework"
-        (cd / && start lab126_gui)
-        rm -f "${STATE}/framework"
+        if start_framework || { usleep 2000000 && start_framework; }; then
+            rm -f "${STATE}/framework"
+        else
+            log "the framework did not start"
+        fi
     fi
     if [ -e "${STATE}/awesome" ]; then
         log "resuming awesome"
@@ -152,35 +167,51 @@ restore() {
 }
 
 clean_up() {
-    rm -f "${RUN}/fb.dump" "${RUN}/app.pid" "${RUN}/power.pid" \
+    rm -f "${RUN}/fb.dump" "${RUN}/app.pid" "${RUN}/power.pid" "${RUN}/busy" \
         "${RUN}/kashkol" "${RUN}/fbink" "${RUN}/height"
-    rm -rf "${STATE}" "${RUN}/lock"
+    # With the framework still to be started, the next run must find this out.
+    [ -e "${STATE}/framework" ] || rm -rf "${STATE}" "${RUN}/lock"
 }
 
-# A detached copy of this script. It kills an app that runs too long, and
-# restores if the launcher itself is killed or stuck.
+# A detached copy of this script. It restores if the launcher is killed, and
+# acts on what hangs: the app, which says in the file "busy" what it is working
+# on, or the launcher before and after the app. Time spent reading does not
+# count, however long.
 guard() {
     trap '' HUP INT TERM
     launcher="$1"
-    limit="${KASHKOL_WATCHDOG:-660}"
+    limit="${KASHKOL_WATCHDOG:-180}"
+    launcher_limit="${KASHKOL_LAUNCHER_WATCHDOG:-240}"
     echo "$$" >"${RUN}/lock/guard"
-    ran=0
-    total=0
+    last=""
+    same=0
+    outside=0
     while alive "${launcher}" && [ "$(cat "${RUN}/lock/pid" 2>/dev/null)" = "${launcher}" ]; do
         sleep 1
-        total=$((total + 1))
         app="$(cat "${RUN}/app.pid" 2>/dev/null)"
         if alive "${app}"; then
-            ran=$((ran + 1))
-            if [ "${ran}" -ge "${limit}" ]; then
-                log "watchdog: killing the app after ${ran} s"
-                kill -9 "${app}"
-                ran=0
+            outside=0
+            # Empty while the app waits for a touch, and new with each piece
+            # of work.
+            mark=""
+            read -r mark 2>/dev/null <"${RUN}/busy"
+            if [ -n "${mark}" ] && [ "${mark}" = "${last}" ]; then
+                same=$((same + 1))
+            else
+                same=0
             fi
-        fi
-        if [ "${total}" -ge $((limit + 60)) ]; then
-            log "watchdog: the launcher is stuck"
-            kill -9 "${launcher}"
+            last="${mark}"
+            if [ "${same}" -ge "${limit}" ]; then
+                log "watchdog: the app has hung for ${same} s, killing it"
+                kill -9 "${app}"
+                same=0
+            fi
+        else
+            outside=$((outside + 1))
+            if [ "${outside}" -ge "${launcher_limit}" ]; then
+                log "watchdog: the launcher is stuck"
+                kill -9 "${launcher}"
+            fi
         fi
     done
     # After a normal end the lock is gone.
@@ -351,6 +382,8 @@ fi
 log "memory after stopping: $(memory)"
 say "Opening Kashkol" "Reading your books"
 
+# For the guard: an app that hangs before its first screen is noticed too.
+echo "starting" >"${RUN}/busy"
 # AWESOME_FLAG is one word or nothing.
 # shellcheck disable=SC2086
 "${RUN}/kashkol" \
@@ -358,6 +391,11 @@ say "Opening Kashkol" "Reading your books"
     --fonts "${KASHKOL_HOME}/fonts" \
     --cache "${KASHKOL_HOME}/cache" \
     --layout "${KASHKOL_HOME}/layout" \
+    --pages "${KASHKOL_HOME}/pages" \
+    --koreader "${KASHKOL_KOREADER:-/mnt/us/koreader}" \
+    --settings "${KASHKOL_HOME}/settings" \
+    --data "${KASHKOL_HOME}/data" \
+    --busy "${RUN}/busy" \
     --log "${LOG}" \
     --fbink "${RUN}/fbink" \
     --power-pid "${RUN}/power.pid" \

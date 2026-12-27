@@ -549,8 +549,16 @@ fn drawing(file: &Path, out: &Path) {
     let channels = info.color_type.samples();
     let grey: Vec<u8> = pixels[..info.buffer_size()]
         .chunks_exact(channels)
-        .map(|p| p[0])
+        // Over white, where it is transparent.
+        .map(|p| match *p {
+            [grey, alpha] | [grey, _, _, alpha] => {
+                let shown = u32::from(grey) * u32::from(alpha);
+                ((shown + 255 * (255 - u32::from(alpha))) / 255) as u8
+            }
+            _ => p[0],
+        })
         .collect();
+    assert_eq!(info.width, info.height, "the drawing is square");
     fs::write(out.join("drawing.grey"), grey).expect("writing the drawing");
     fs::write(
         out.join("drawing.rs"),

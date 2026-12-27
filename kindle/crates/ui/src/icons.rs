@@ -122,6 +122,11 @@ impl Default for Painter {
 impl Painter {
     /// A black line with round ends and joins through `points`.
     pub fn line(&mut self, canvas: &mut Canvas, points: &[(f32, f32)], width: f32) {
+        self.line_in(canvas, points, width, 0);
+    }
+
+    /// The same in `ink`.
+    pub fn line_in(&mut self, canvas: &mut Canvas, points: &[(f32, f32)], width: f32, ink: u8) {
         for pair in points.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let reach = width / 2.0 + 1.0;
@@ -136,7 +141,7 @@ impl Painter {
             for (i, &c) in self.coverage.iter().enumerate() {
                 if c > 0.0 {
                     let (px, py) = ((i % w) as i32, (i / w) as i32);
-                    canvas.blend(x + px, y + py, 0, (c * 255.0).round() as u8);
+                    canvas.blend(x + px, y + py, ink, (c * 255.0).round() as u8);
                 }
             }
         }

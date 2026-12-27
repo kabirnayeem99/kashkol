@@ -1,10 +1,10 @@
 //! `kashkol [options]`: the launcher passes the paths. `--pictures DIR` draws
 //! into PNG files instead of the screen and takes its touches from `--script`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, mpsc};
+use std::time::Instant;
 
 use kashkol::app::{App, Device, Ended, Event, Limits, memory};
 use kashkol::desktop::{self, Pictures};
@@ -12,11 +12,10 @@ use kashkol::layout::{Key, Layout};
 use kashkol::library::Library;
 use kashkol::loading;
 use kashkol::log::Log;
-use kashkol::screens::Stats;
+use kashkol::screens::{Post, ServicesChanged, Shared, Sources, Stats};
 use kashkol::text::Fonts;
-
-/// The program ends itself this long after its limit, should the loop hang.
-const HANG_MARGIN: Duration = Duration::from_secs(30);
+use kashkol_services::{Config, Services};
+use reading_data::import::Import;
 
 #[derive(Default)]
 struct Arguments {
@@ -28,6 +27,14 @@ struct Arguments {
     mode: String,
     awesome: bool,
     layout: Option<PathBuf>,
+    /// For laid out books.
+    pages: Option<PathBuf>,
+    koreader: Option<PathBuf>,
+    /// Kashkol's own reading data.
+    data: Option<PathBuf>,
+    settings: Option<PathBuf>,
+    /// Where the launcher's guard looks for a hang.
+    busy: Option<PathBuf>,
     /// The size the desktop pictures pretend to be.
     screen: Option<Key>,
     untested: bool,
@@ -55,6 +62,11 @@ fn arguments() -> Option<Arguments> {
             "--mode" => parsed.mode = rest.next()?.into_string().ok()?,
             "--awesome-stopped" => parsed.awesome = true,
             "--layout" => parsed.layout = Some(rest.next()?.into()),
+            "--pages" => parsed.pages = Some(rest.next()?.into()),
+            "--koreader" => parsed.koreader = Some(rest.next()?.into()),
+            "--data" => parsed.data = Some(rest.next()?.into()),
+            "--settings" => parsed.settings = Some(rest.next()?.into()),
+            "--busy" => parsed.busy = Some(rest.next()?.into()),
             "--screen" => parsed.screen = Some(screen_size(rest.next()?.to_str()?)?),
             "--untested" => parsed.untested = true,
             "--power-pid" => parsed.power_pid = Some(rest.next()?.into()),
@@ -82,6 +94,7 @@ fn screen_size(text: &str) -> Option<Key> {
 /// soon, the app starts with it, and otherwise it says what it is doing.
 fn app(
     arguments: (PathBuf, Option<PathBuf>, Option<PathBuf>),
+    import: Option<Import>,
     key: Key,
     fonts: Fonts,
     stats: Stats,
@@ -91,7 +104,7 @@ fn app(
     let (books, cache, layout) = arguments;
     // Kept covers are forgotten when the layout is a new one.
     let (layout, fresh) = Layout::load(layout.as_deref(), key);
-    let loading = loading::start(books, cache, fresh, events);
+    let loading = loading::start(books, cache, fresh, import, events);
     let listed = loading.take(loading::UNNOTICED);
     let waiting = listed.is_none();
     let library = listed.unwrap_or_else(Library::empty);
@@ -100,6 +113,22 @@ fn app(
         app.wait_for_books(loading);
     }
     app
+}
+
+/// The services, which open nothing until a screen asks.
+fn services(data: &Path, dictionaries: &Path, events: mpsc::Sender<Event>) -> Services {
+    let post = Post::new(events);
+    Services::new(Config {
+        dictionaries: dictionaries.to_owned(),
+        statistics: reading_data::statistics_file(data),
+        statistics_settings: Default::default(),
+        data: data.to_owned(),
+        app_version: env!("CARGO_PKG_VERSION").into(),
+        category_overrides: Vec::new(),
+        // Covers from calibre are not kept yet.
+        covers: Arc::new(|_, _, _, _| {}),
+        wake: Arc::new(move || post.send(ServicesChanged)),
+    })
 }
 
 /// Milliseconds since the launcher noted the time, given in hundredths of a
@@ -116,17 +145,6 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
     let started = Instant::now();
     let before = since_launch();
     let limits = Limits::default();
-    // Not tied to the loop, so a hang cannot hold the touchscreen for ever.
-    let hang = limits.total + HANG_MARGIN;
-    let watchdog_log = log.clone();
-    std::thread::Builder::new()
-        .stack_size(64 << 10)
-        .spawn(move || {
-            std::thread::sleep(hang);
-            watchdog_log.line("watchdog: the program hung");
-            std::process::exit(70);
-        })?;
-
     let fonts = Fonts::open(&arguments.fonts)
         .map_err(|e| std::io::Error::new(e.kind(), format!("fonts cannot be read: {e}")))?;
     let stats = Stats {
@@ -135,6 +153,39 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         ..Stats::default()
     };
     let (sender, events) = mpsc::channel::<Event>();
+    // Done once, before the books are listed for the first time.
+    let import = arguments.data.clone().map(|data| Import {
+        koreader: arguments
+            .koreader
+            .clone()
+            .unwrap_or_else(|| data.join("no-koreader")),
+        books: arguments.books.clone(),
+        settings: arguments.settings.clone(),
+        data,
+    });
+    // Before the settings are first read, which would write the defaults.
+    if let Some(import) = &import
+        && !reading_data::import::is_done(&import.data)
+    {
+        // The rest is taken over off the event loop; this tries again there.
+        let _ = import.take_settings();
+    }
+    // What `app` cannot know: the places the launcher names.
+    let post = sender.clone();
+    let places = |app: &mut App| {
+        app.shared = Shared::new(Sources {
+            cache: arguments.pages.clone(),
+            data: arguments.data.clone(),
+            settings: arguments.settings.clone(),
+            ..app.shared.sources.clone()
+        });
+        app.shared.post = Post::new(post.clone());
+        app.shared.services = arguments.data.as_deref().map(|data| {
+            let dictionaries = arguments.koreader.as_deref().unwrap_or(data);
+            services(data, &dictionaries.join("data/dict"), post.clone())
+        });
+        app.beat = arguments.busy.clone();
+    };
 
     if let Some(folder) = arguments.pictures {
         std::fs::create_dir_all(&folder)?;
@@ -142,11 +193,13 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
             folder,
             shown: 0,
             grabbed: false,
+            night: false,
         };
         let script = arguments.script;
         let key = arguments.screen.unwrap_or(Key::PW4);
         let files = (arguments.books, arguments.cache, arguments.layout);
-        let mut app = app(files, key, fonts, stats, log, sender.clone());
+        let mut app = app(files, import, key, fonts, stats, log, sender.clone());
+        places(&mut app);
         let player = std::thread::spawn(move || desktop::play(script, sender));
         app.stats.screen = "desktop pictures".into();
         if arguments.untested {
@@ -178,7 +231,8 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         log.line(&screen);
         let _power = PowerEvents::start(sender.clone(), arguments.power_pid.as_deref(), &log);
         let files = (arguments.books, arguments.cache, arguments.layout);
-        let mut app = app(files, key, fonts, stats, log, sender);
+        let mut app = app(files, import, key, fonts, stats, log, sender);
+        places(&mut app);
         app.stats.screen = screen;
         if !tested {
             app.warn_untested();

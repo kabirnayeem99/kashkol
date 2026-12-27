@@ -4,6 +4,9 @@
 //! Needs the fonts, with `NotoNastaliqUrdu-Regular.ttf` among them:
 //! `KASHKOL_FONTS`, else `kindle/fonts`. `KASHKOL_BLESS=1` rewrites the goldens.
 
+mod common;
+
+use common::{fonts_folder, zip};
 use std::fs::{self, File, FileTimes};
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
@@ -23,57 +26,6 @@ use kashkol::screens::untested::continue_area;
 use kashkol::screens::{Refresh, Stats, back_area, exit_area};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
-
-fn fonts_folder() -> PathBuf {
-    std::env::var_os("KASHKOL_FONTS").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts"),
-        PathBuf::from,
-    )
-}
-
-fn crc32(data: &[u8]) -> u32 {
-    !data.iter().fold(!0u32, |crc, &byte| {
-        (0..8).fold(crc ^ u32::from(byte), |c, _| {
-            (c >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(c & 1))
-        })
-    })
-}
-
-/// A ZIP of stored entries.
-fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let (mut out, mut directory) = (Vec::new(), Vec::new());
-    for (name, data) in entries {
-        let offset = out.len() as u32;
-        // Sizes and checksum, shared by both headers.
-        // Version, flags, method, time and date.
-        let mut common = vec![0; 10];
-        common[..2].copy_from_slice(&20u16.to_le_bytes());
-        common.extend(crc32(data).to_le_bytes());
-        common.extend((data.len() as u32).to_le_bytes());
-        common.extend((data.len() as u32).to_le_bytes());
-        common.extend((name.len() as u16).to_le_bytes());
-        common.extend([0, 0]);
-        out.extend(b"PK\x03\x04");
-        out.extend(&common);
-        out.extend(name.as_bytes());
-        out.extend(*data);
-        directory.extend(b"PK\x01\x02");
-        directory.extend(20u16.to_le_bytes());
-        directory.extend(&common);
-        directory.extend([0; 10]);
-        directory.extend(offset.to_le_bytes());
-        directory.extend(name.as_bytes());
-    }
-    let (at, length) = (out.len() as u32, directory.len() as u32);
-    out.extend(directory);
-    out.extend(b"PK\x05\x06\0\0\0\0");
-    out.extend((entries.len() as u16).to_le_bytes());
-    out.extend((entries.len() as u16).to_le_bytes());
-    out.extend(length.to_le_bytes());
-    out.extend(at.to_le_bytes());
-    out.extend([0, 0]);
-    out
-}
 
 /// A wide striped picture, so that cropping shows.
 fn picture(seed: u32) -> Vec<u8> {
@@ -225,16 +177,16 @@ impl Device for Last {
 }
 
 /// Runs the events, waiting for each screen to finish, and returns the last one.
-fn drive(app: &mut App, taps: &[(i32, i32)]) -> (Ended, Last) {
+fn drive(app: &mut App, gestures: &[Gesture]) -> (Ended, Last) {
     let (sender, receiver) = mpsc::channel();
     let (idle, screen_done) = mpsc::channel();
-    let taps = taps.to_vec();
+    let gestures = gestures.to_vec();
     let player = std::thread::spawn(move || {
-        for (x, y) in taps {
+        for gesture in gestures {
             if screen_done.recv().is_err() {
                 return;
             }
-            let _ = sender.send(Event::Touch(Gesture::Tap { x, y }));
+            let _ = sender.send(Event::Touch(gesture));
         }
         let _ = screen_done.recv();
         let _ = sender.send(Event::Quit);
@@ -260,6 +212,15 @@ fn drive(app: &mut App, taps: &[(i32, i32)]) -> (Ended, Last) {
 
 fn centre(r: kashkol::canvas::Rect) -> (i32, i32) {
     (r.x + r.w / 2, r.y + r.h / 2)
+}
+
+fn tap((x, y): (i32, i32)) -> Gesture {
+    Gesture::Tap { x, y }
+}
+
+/// A long press, which shows a book's details.
+fn hold((x, y): (i32, i32)) -> Gesture {
+    Gesture::Hold { x, y }
 }
 
 fn urdu_font() -> bool {
@@ -305,16 +266,16 @@ fn golden_pictures() {
     let shelf = Shelf::new("golden");
     shelf.made_up();
     let layout = Layout::compute(Key::PW4);
-    let shot = |name: &str, taps: &[(i32, i32)]| {
+    let shot = |name: &str, gestures: &[Gesture]| {
         let mut app = shelf.app(Key::PW4);
-        let (_, last) = drive(&mut app, taps);
+        let (_, last) = drive(&mut app, gestures);
         let mut canvas = Canvas::new(last.size.0, last.size.1);
         canvas.pixels = last.picture;
         golden(name, &canvas);
     };
     shot("library", &[]);
-    shot("details-english", &[centre(cover_area(&layout, 0))]);
-    shot("details-urdu", &[centre(cover_area(&layout, 2))]);
+    shot("details-english", &[hold(centre(cover_area(&layout, 0)))]);
+    shot("details-urdu", &[hold(centre(cover_area(&layout, 2)))]);
 
     // The test page shows measured times, so it is drawn with fixed ones.
     let mut app = shelf.app(Key::PW4);
@@ -325,6 +286,8 @@ fn golden_pictures() {
         library: &mut app.library,
         stats: &app.stats,
         layout,
+        shared: &mut app.shared,
+        book: None,
     };
     use kashkol::screens::Screen;
     kashkol::screens::test_page::TestPage.draw(&mut app.canvas, &mut context);
@@ -335,10 +298,13 @@ fn golden_pictures() {
         library: &mut app.library,
         stats: &app.stats,
         layout,
+        shared: &mut app.shared,
+        book: None,
     };
     let mut busy = kashkol::screens::busy::Busy {
         message: "Reading your books".into(),
         detail: "216 books found".into(),
+        close: false,
     };
     app.canvas.clear();
     busy.draw(&mut app.canvas, &mut context);
@@ -364,18 +330,18 @@ fn every_screen_size_can_be_used() {
         let layout = Layout::compute(key);
         let mut app = shelf.app(key);
         app.warn_untested();
-        let taps = [
+        let gestures = [
             // Anywhere else does nothing.
-            (5, height / 2),
-            centre(continue_area(&layout)),
-            centre(cover_area(&layout, 1)),
-            centre(back_area(&layout)),
-            centre(test_area(&layout)),
-            (width - 2, height - 2),
-            centre(back_area(&layout)),
-            centre(exit_area(&layout)),
+            tap((5, height / 2)),
+            tap(centre(continue_area(&layout))),
+            hold(centre(cover_area(&layout, 1))),
+            tap(centre(back_area(&layout))),
+            tap(centre(test_area(&layout))),
+            tap((width - 2, height - 2)),
+            tap(centre(back_area(&layout))),
+            tap(centre(exit_area(&layout))),
         ];
-        let (ended, last) = drive(&mut app, &taps);
+        let (ended, last) = drive(&mut app, &gestures);
         assert_eq!(ended, Ended::Exit, "{width}x{height}");
         assert_eq!(last.size, (width, height));
         assert_eq!(last.picture.len(), (width * height) as usize);
@@ -384,15 +350,19 @@ fn every_screen_size_can_be_used() {
 }
 
 #[test]
-fn koreaders_custom_cover_and_details_come_first() {
+fn the_users_custom_cover_and_details_come_first() {
     let shelf = Shelf::new("custom");
     shelf.add(
         "Book.epub",
         &epub("Own Title", "Own Author", "Own words.", Some(1)),
         0,
     );
-    let sdr = shelf.0.join("books/Book.sdr");
-    fs::create_dir(&sdr).unwrap();
+    let data = shelf.0.join("data");
+    let book = shelf.0.join("books/Book.epub");
+    let sdr = reading_data::Locations::own(&data)
+        .own_folder(book.to_str().unwrap())
+        .unwrap();
+    fs::create_dir_all(&sdr).unwrap();
     fs::write(sdr.join("cover.png"), picture(9)).unwrap();
     let metadata = "return {\n    [\"custom_props\"] = {\n        [\"title\"] = \"Changed Title\",\n        [\"description\"] = \"<p>Changed words.</p>\",\n    },\n}\n";
     fs::write(sdr.join("custom_metadata.lua"), metadata).unwrap();
@@ -402,6 +372,12 @@ fn koreaders_custom_cover_and_details_come_first() {
         .collect();
 
     let mut app = shelf.app(Key::PW4);
+    app.library = Library::open_own(
+        &shelf.0.join("books"),
+        Some(shelf.0.join("cache")),
+        Some(data),
+        &Default::default(),
+    );
     let card = app.library.card(0, (20, 30)).unwrap();
     assert_eq!(card.info.title, "Changed Title");
     assert_eq!(card.info.authors, "Own Author");
@@ -431,7 +407,11 @@ fn a_thousand_books() {
     let (sender, receiver) = mpsc::channel();
     for _ in 0..100 {
         sender
-            .send(Event::Touch(Gesture::Swipe { dy: -1400 }))
+            .send(Event::Touch(Gesture::Swipe {
+                x: 0,
+                y: 1400,
+                dy: -1400,
+            }))
             .unwrap();
     }
     let (x, y) = centre(exit_area(&layout));
@@ -464,12 +444,14 @@ impl Device for Shown {
     fn show(&mut self, _: &Canvas, refresh: Refresh) -> io::Result<()> {
         self.0.push(match refresh {
             Refresh::Partial => "partial",
+            Refresh::Page => "page",
             Refresh::Full => "full",
+            Refresh::Fast => "fast",
         });
         Ok(())
     }
 
-    fn show_area(&mut self, _: &Canvas, area: Rect) -> io::Result<()> {
+    fn show_area(&mut self, _: &Canvas, area: Rect, _: Refresh) -> io::Result<()> {
         assert!(area.h < 200, "only the count's line is refreshed");
         self.0.push("line");
         Ok(())
@@ -561,6 +543,6 @@ fn exit_and_sleep_work_while_the_list_is_read() {
         .unwrap();
     player.join().unwrap();
     assert_eq!(ended, Ended::Exit);
-    // Shown, nothing while asleep, shown again on waking.
-    assert_eq!(device.0, ["partial", "full"]);
+    // Shown, the sleep picture, nothing while asleep, shown again on waking.
+    assert_eq!(device.0, ["partial", "full", "full"]);
 }

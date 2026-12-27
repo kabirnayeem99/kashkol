@@ -1,0 +1,39 @@
+With the book's fonts turned off, their files are not read at all.
+
+diff -ru a/crengine/include/lvtinydom.h b/crengine/include/lvtinydom.h
+--- a/crengine/include/lvtinydom.h	2026-12-27 22:25:34
++++ b/crengine/include/lvtinydom.h	2026-12-27 22:25:34
+@@ -2831,6 +2831,7 @@
+     /// note: currently only called from loadCacheFileContent(), to re-register fonts
+     /// deserialized from the cache file's _fontList
+     void registerEmbeddedFonts();
++    bool hasEmbeddedFonts() { return !_fontList.empty(); }
+     /// register a font declared by a parsed @font-face CSS rule, as a side-effect
+     /// of CSS parsing; appends to the embedded font list only on success
+     bool registerFontFace(lString32 url, lString8 face, int weight, int width, bool italic, bool isLocal);
+diff -ru a/crengine/src/lvtinydom.cpp b/crengine/src/lvtinydom.cpp
+--- a/crengine/src/lvtinydom.cpp	2026-12-27 22:25:34
++++ b/crengine/src/lvtinydom.cpp	2026-12-27 22:25:34
+@@ -22451,7 +22451,8 @@
+ /// deserialized from the cache file's _fontList
+ void ldomDocument::registerEmbeddedFonts()
+ {
+-    if (_fontList.empty())
++    // Turned off, the font files are not even read
++    if (_fontList.empty() || !getDocFlag(DOC_FLAG_ENABLE_DOC_FONTS))
+         return;
+     int list = _fontList.length();
+     for (int i = 0; i < list; i++) {
+@@ -22512,6 +22513,12 @@
+         return false;
+     int docFragIdx = _parsingDocFragmentIdx;
+     bool registered;
++    if (!getDocFlag(DOC_FLAG_ENABLE_DOC_FONTS)) {
++        // Turned off: only noted, for the saved layout to register if they
++        // are turned on
++        _fontList.add(url, face, weight, width, italic, isLocal, docFragIdx);
++        return false;
++    }
+     if (isLocal) {
+         // src: local() resolves to a system font alias. The resolved target
+         // (an installed system font) is always the same regardless of scope,

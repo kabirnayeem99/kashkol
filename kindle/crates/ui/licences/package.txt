@@ -1,0 +1,23 @@
+# name in the package's licences/    source, from kindle/
+agpl-3.0.txt crates/mupdf/LICENSE-AGPL-3.0
+gpl-3.0.txt ../LICENSE
+crengine.txt crates/ui/licences/crengine.txt
+qimagescale.txt ../vendor/crengine/qimagescale/QIMAGETRANSFORM_LICENSE.txt
+mupdf.txt crates/mupdf/source/mupdf/COPYING
+freetype.txt ../vendor/freetype/FTL.TXT
+harfbuzz.txt ../vendor/harfbuzz/COPYING
+fribidi.txt ../vendor/fribidi/COPYING
+libunibreak.txt ../vendor/libunibreak/LICENCE
+utf8proc.txt ../vendor/utf8proc/LICENSE.md
+xxhash.txt ../vendor/xxhash/LICENSE
+nanosvg.txt ../vendor/nanosvg/LICENSE.txt
+srell.txt ../vendor/srell/license.txt
+libwebp.txt crates/mupdf/source/libwebp/COPYING
+openjpeg.txt crates/mupdf/source/mupdf/thirdparty/openjpeg/LICENSE
+jbig2dec.txt crates/mupdf/source/mupdf/thirdparty/jbig2dec/LICENSE
+libjpeg.txt crates/mupdf/source/mupdf/thirdparty/libjpeg/README
+literata.txt fonts/OFL-Literata.txt
+noto-bengali.txt fonts/OFL-NotoSerifBengali.txt
+noto-nastaliq.txt fonts/NotoNastaliqUrdu-OFL.txt
+phosphor.txt crates/ui/icons/LICENSE-phosphor
+zlib.txt crates/ui/licences/zlib.txt

@@ -1,7 +1,8 @@
 //! The list of books, what is shown about each, and the cover cache.
 //!
-//! Books and `.sdr` folders are only ever read. The one folder written to is the
-//! cache, and nothing but the current screen is held in memory.
+//! Books are only ever read, and what the user changed about one is read from
+//! Kashkol's data folder. The one folder written to here is the cache, and
+//! nothing but the current screen is held in memory.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -25,8 +26,6 @@ const MAGIC: &[u8; 4] = b"KKC1";
 /// Longest title or author list kept.
 const MAX_TEXT: usize = 600;
 const MAX_DESCRIPTION: usize = 6000;
-/// Largest custom cover file that is read.
-const MAX_CUSTOM_COVER: u64 = 16 << 20;
 /// `O_NOATIME` on ARM, so that reading a book does not change KOReader's
 /// "last read" order.
 #[cfg(target_os = "linux")]
@@ -63,32 +62,21 @@ pub struct Library {
     pub books: Vec<PathBuf>,
     pub error: Option<&'static str>,
     cache: Option<PathBuf>,
+    /// Kashkol's data folder.
+    data: Option<PathBuf>,
     written: u32,
 }
 
-/// What KOReader keeps beside a book that replaces the book's own details.
+/// What the user keeps for a book that replaces the book's own details.
 #[derive(Default)]
 struct Custom {
     cover: Option<PathBuf>,
     metadata: Option<PathBuf>,
 }
 
-fn sdr_of(book: &Path) -> PathBuf {
-    let bytes = book.as_os_str().as_bytes();
-    let name = book.file_name().map_or(0, |n| n.len());
-    let end = bytes
-        .iter()
-        .rposition(|&c| c == b'.')
-        .filter(|&dot| dot >= bytes.len() - name)
-        .unwrap_or(bytes.len());
-    let mut sdr = bytes[..end].to_vec();
-    sdr.extend_from_slice(b".sdr");
-    PathBuf::from(std::ffi::OsStr::from_bytes(&sdr))
-}
-
-fn custom(book: &Path) -> Custom {
+fn custom(folder: Option<PathBuf>) -> Custom {
     let mut custom = Custom::default();
-    let Ok(entries) = fs::read_dir(sdr_of(book)) else {
+    let Some(Ok(entries)) = folder.map(fs::read_dir) else {
         return custom;
     };
     for entry in entries.flatten() {
@@ -156,20 +144,41 @@ fn read_meta(book: &Path) -> Result<book_meta::Book, bool> {
     book_meta::read(file, &name).map_err(|e| matches!(e, book_meta::NotSure::Io(_)))
 }
 
+/// The language a book says it is in, or nothing.
+pub fn language(book: &Path) -> String {
+    read_meta(book)
+        .ok()
+        .and_then(|m| m.language)
+        .unwrap_or_default()
+}
+
 /// Details and cover pixels, and whether the answer is worth keeping.
 fn load(book: &Path, custom: &Custom, size: (usize, usize)) -> (Card, bool) {
     let mut info = from_file_name(book);
     let mut keep = fs::metadata(book).is_ok();
     let meta = read_meta(book).map_err(|transient| keep &= !transient);
+    let mut refused = false;
+    let mut decode = |data: &[u8]| {
+        let picture = picture::decode_for(data, size.0, size.1);
+        refused |= picture
+            .as_ref()
+            .is_err_and(|e| *e == picture::Failure::TooLarge);
+        picture.ok()
+    };
     let mut picture = custom.cover.as_deref().and_then(|path| {
         let mut data = Vec::new();
         let file = open_quietly(path).ok()?;
-        file.take(MAX_CUSTOM_COVER).read_to_end(&mut data).ok()?;
-        picture::decode(&data)
+        // One byte more shows a file that is too large.
+        file.take(picture::MAX_FILE_BYTES + 1)
+            .read_to_end(&mut data)
+            .ok()?;
+        decode(&data)
     });
+    let mut refused_in_book = false;
     if let Ok(meta) = meta {
         if picture.is_none() {
-            picture = meta.cover.and_then(|c| picture::decode(&c.data));
+            refused_in_book = meta.cover_refused;
+            picture = meta.cover.and_then(|c| decode(&c.data));
         }
         if let Some(title) = meta.title.filter(|t| !t.trim().is_empty()) {
             info.title = title;
@@ -184,6 +193,10 @@ fn load(book: &Path, custom: &Custom, size: (usize, usize)) -> (Card, bool) {
         info.title = title.unwrap_or(info.title);
         info.authors = authors.map_or(info.authors, |a| a.replace('\n', ", "));
     }
+    // Once for each state of the book: the card without a cover is kept.
+    if (refused || refused_in_book) && picture.is_none() {
+        eprintln!("a cover is too large to show");
+    }
     info.title = clip(info.title, MAX_TEXT);
     info.authors = clip(info.authors, MAX_TEXT);
     let cover = picture.map(|p| picture::cover(&p, size.0, size.1));
@@ -191,7 +204,7 @@ fn load(book: &Path, custom: &Custom, size: (usize, usize)) -> (Card, bool) {
 }
 
 /// FNV-1a.
-fn hash(parts: &[&[u8]]) -> u64 {
+pub(crate) fn hash(parts: &[&[u8]]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for part in parts {
         for &byte in part.iter().chain(&[0]) {
@@ -360,6 +373,7 @@ impl Library {
             books: Vec::new(),
             error: None,
             cache: None,
+            data: None,
             written: 0,
         }
     }
@@ -371,12 +385,27 @@ impl Library {
 
     /// As [`Library::open`], counting the books into `found` as they are met.
     pub fn open_counting(folder: &Path, cache: Option<PathBuf>, found: &AtomicUsize) -> Library {
+        Self::open_own(folder, cache, None, found)
+    }
+
+    /// As [`Library::open_counting`], with custom details and the order of last
+    /// reading from the data folder `data`.
+    pub fn open_own(
+        folder: &Path,
+        cache: Option<PathBuf>,
+        data: Option<PathBuf>,
+        found: &AtomicUsize,
+    ) -> Library {
         let cache = cache.filter(|c| fs::create_dir_all(c).is_ok());
         if let Some(cache) = &cache {
             prune(cache, CACHE_BYTES);
         }
         let options = Options {
-            sort: SortBy::LastRead,
+            sort: if data.is_some() {
+                SortBy::DateModified
+            } else {
+                SortBy::LastRead
+            },
             flat: true,
             ..Options::default()
         };
@@ -397,12 +426,46 @@ impl Library {
             ),
             Err(_) => (Vec::new(), Some("The book folder cannot be read.")),
         };
-        Library {
+        let mut library = Library {
             books,
             error,
             cache,
+            data,
             written: 0,
-        }
+        };
+        library.order_by_reading();
+        library
+    }
+
+    /// Those last read and those newest, together, the latest first.
+    fn order_by_reading(&mut self) {
+        let Some(data) = &self.data else { return };
+        reading_data::Locations::own(data)
+            .follow_moves(self.books.iter().filter_map(|b| b.to_str()));
+        let read: std::collections::HashMap<PathBuf, i64> = reading_data::history(data)
+            .into_iter()
+            .map(|(book, time)| (book.into(), time))
+            .collect();
+        self.books.sort_by_cached_key(|book| {
+            let time = book
+                .to_str()
+                .and_then(|b| read.get(Path::new(&*reading_data::canonical(b))))
+                .copied()
+                .unwrap_or_else(|| fs::metadata(book).map_or(0, |m| m.mtime()));
+            std::cmp::Reverse(time)
+        });
+    }
+
+    fn custom(&self, book: &Path) -> Custom {
+        let own = self.data.as_deref().zip(book.to_str());
+        custom(own.and_then(|(data, book)| reading_data::Locations::own(data).own_folder(book)))
+    }
+
+    /// A book's title and author, and its cover filling `size` if it has one,
+    /// read now and not kept.
+    pub fn details_of(&self, book: &Path, size: (usize, usize)) -> (Info, Option<Vec<u8>>) {
+        let (card, _) = load(book, &self.custom(book), size);
+        (card.info, card.cover)
     }
 
     /// Forgets every kept cover, after the layout has changed.
@@ -428,7 +491,7 @@ impl Library {
         let mut data = Vec::new();
         File::open(file)
             .ok()?
-            .take(1 << 20)
+            .take(picture::MAX_SAVED_BYTES as u64)
             .read_to_end(&mut data)
             .ok()?;
         parse(&data, size)
@@ -437,23 +500,24 @@ impl Library {
     /// The card only if it takes no work to get.
     pub fn cached(&self, index: usize, size: (usize, usize)) -> Option<Card> {
         let book = self.books.get(index)?;
-        let file = self.cache_file(book, &custom(book), size)?;
+        let file = self.cache_file(book, &self.custom(book), size)?;
         self.read_cached(&file, size)
     }
 
     pub fn card(&mut self, index: usize, size: (usize, usize)) -> Option<Card> {
         let book = self.books.get(index)?;
-        let custom = custom(book);
+        let custom = self.custom(book);
         let file = self.cache_file(book, &custom, size);
         if let Some(card) = file.as_deref().and_then(|f| self.read_cached(f, size)) {
             return Some(card);
         }
         let (card, keep) = load(book, &custom, size);
-        if let Some(file) = file.filter(|_| keep) {
+        let saved = encode(&card, size);
+        if let Some(file) = file.filter(|_| keep && saved.len() <= picture::MAX_SAVED_BYTES) {
             // A failure only means the work is done again.
             let temporary = file.with_extension("tmp");
             let written = File::create(&temporary)
-                .and_then(|mut f| f.write_all(&encode(&card, size)))
+                .and_then(|mut f| f.write_all(&saved))
                 .and_then(|()| fs::rename(&temporary, &file));
             if written.is_err() {
                 let _ = fs::remove_file(&temporary);
@@ -481,7 +545,8 @@ impl Library {
 
     pub fn description(&self, index: usize) -> Option<String> {
         let book = self.books.get(index)?;
-        let custom = custom(book)
+        let custom = self
+            .custom(book)
             .metadata
             .and_then(|m| custom_props(&m)[2].take());
         let text = custom.or_else(|| read_meta(book).ok()?.description)?;
@@ -628,9 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn sidecar_folder_and_names() {
-        assert_eq!(sdr_of(Path::new("/b/a.b.epub")), Path::new("/b/a.b.sdr"));
-        assert_eq!(sdr_of(Path::new("/b.c/a")), Path::new("/b.c/a.sdr"));
+    fn names_from_files() {
         let info = from_file_name(Path::new("/b/The End - A. Writer.epub"));
         assert_eq!((&*info.title, &*info.authors), ("The End", "A. Writer"));
     }

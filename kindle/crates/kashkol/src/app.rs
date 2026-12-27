@@ -2,6 +2,7 @@
 //! the hardware, so the desktop backend drives the same code as the Kindle.
 
 use std::io;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -10,12 +11,15 @@ use crate::layout::Layout;
 use crate::library::Library;
 use crate::loading::Loading;
 use crate::log::Log;
+use crate::reading_time;
 use crate::screens::busy::Busy;
-use crate::screens::details::Details;
 use crate::screens::library::LibraryScreen;
-use crate::screens::test_page::TestPage;
+use crate::screens::opening;
+use crate::screens::reading::{NOT_OPENABLE, openable};
+use crate::screens::registry;
+use crate::screens::settings::now;
 use crate::screens::untested::Untested;
-use crate::screens::{Context, Outcome, Refresh, Screen, Stats};
+use crate::screens::{Context, Message, Outcome, Place, Refresh, Screen, Shared, Sources, Stats};
 use crate::text::Fonts;
 use crate::touch::Gesture;
 
@@ -28,6 +32,8 @@ pub enum Event {
     Listed,
     /// The touchscreen can no longer be read.
     InputLost,
+    /// A result for the screens.
+    Message(Message),
     /// The desktop script has ended.
     Quit,
 }
@@ -35,8 +41,8 @@ pub enum Event {
 pub trait Device {
     fn show(&mut self, canvas: &Canvas, refresh: Refresh) -> io::Result<()>;
     /// Shows a change that is all inside `area`.
-    fn show_area(&mut self, canvas: &Canvas, _area: Rect) -> io::Result<()> {
-        self.show(canvas, Refresh::Partial)
+    fn show_area(&mut self, canvas: &Canvas, _area: Rect, refresh: Refresh) -> io::Result<()> {
+        self.show(canvas, refresh)
     }
     /// Takes the touchscreen for the app alone, or gives it back.
     fn grab(&mut self, on: bool) -> io::Result<()>;
@@ -44,6 +50,16 @@ pub trait Device {
     fn sleeping(&mut self, _on: bool) {}
     /// Called when the screen is complete and there is nothing to do but wait.
     fn idle(&mut self) {}
+    /// The reader touched the screen, which the Kindle does not see by itself.
+    /// It must not wait for anything.
+    fn user_active(&mut self) {}
+    /// Whether everything is shown inverted from now on.
+    fn set_night(&mut self, _on: bool) {}
+    /// Returns once the panel has taken the last change, so that the next one
+    /// can be written.
+    fn wait(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -55,10 +71,12 @@ pub struct Limits {
 }
 
 impl Default for Limits {
+    /// None: the Kindle puts itself to sleep, and a hang is the launcher's to
+    /// notice.
     fn default() -> Self {
         Limits {
-            idle: Duration::from_secs(120),
-            total: Duration::from_secs(600),
+            idle: Duration::MAX,
+            total: Duration::MAX,
         }
     }
 }
@@ -82,13 +100,79 @@ pub struct App {
     library_screen: LibraryScreen,
     /// Set while the book list is still being read.
     loading: Option<Loading>,
-    /// A screen on top of the library.
-    over: Option<Box<dyn Screen>>,
+    /// What screens share.
+    pub shared: Shared,
+    /// Set when touches queued during slow work are to be thrown away.
+    drop_touches: bool,
+    /// Where the launcher's guard looks for a hung program.
+    pub beat: Option<std::path::PathBuf>,
+    beats: u64,
+    /// A turned page or scrolled list not yet drawn, and when it was asked for.
+    pending: Option<(Refresh, Instant)>,
+    /// Touched since the Kindle was last told.
+    used: bool,
+    /// The screens on top of the library, the last one in front.
+    stack: Vec<Layer>,
+    /// What deferred work has drawn and not yet shown.
+    dirty: Option<Rect>,
+    /// The finger now down.
+    press: Option<Press>,
+    /// Where it last came down.
+    down: Option<(i32, i32)>,
+    /// A book's reading time is being counted.
+    timing: bool,
+}
+
+struct Layer {
+    screen: Box<dyn Screen>,
+    /// For a screen with an area: the canvas before it was drawn, and all of
+    /// it that has ever been covered.
+    under: Vec<u8>,
+    covered: Rect,
+}
+
+struct Press {
+    /// When the finger counts as held.
+    due: Instant,
+    held: bool,
+    at: (i32, i32),
+}
+
+/// How long a finger stays still to be a hold.
+const HOLD: Duration = Duration::from_millis(600);
+
+/// The smallest rectangle holding both.
+fn union(a: Option<Rect>, b: Rect) -> Rect {
+    let Some(a) = a else {
+        return b;
+    };
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect::new(
+        x,
+        y,
+        (a.x + a.w).max(b.x + b.w) - x,
+        (a.y + a.h).max(b.y + b.h) - y,
+    )
 }
 
 impl App {
     pub fn new(fonts: Fonts, library: Library, stats: Stats, log: Log, layout: Layout) -> Self {
+        let shared = Shared::new(Sources {
+            fonts: fonts.folder().to_owned(),
+            ..Sources::default()
+        });
         App {
+            shared,
+            stack: Vec::new(),
+            dirty: None,
+            press: None,
+            down: None,
+            timing: false,
+            drop_touches: false,
+            beat: None,
+            beats: 0,
+            pending: None,
+            used: false,
             fonts,
             library,
             stats,
@@ -97,13 +181,21 @@ impl App {
             layout,
             library_screen: LibraryScreen::default(),
             loading: None,
-            over: None,
         }
+    }
+
+    /// Puts a screen over the library before the app runs.
+    pub fn start_with(&mut self, screen: Box<dyn Screen>) {
+        self.stack.push(Layer {
+            screen,
+            under: Vec::new(),
+            covered: Rect::new(0, 0, 0, 0),
+        });
     }
 
     /// Asks for a tap before anything else, on a Kindle not tried yet.
     pub fn warn_untested(&mut self) {
-        self.over = Some(Box::new(Untested));
+        self.start_with(Box::new(Untested));
     }
 
     /// Waits for the book list, with a text if it takes long.
@@ -115,71 +207,414 @@ impl App {
         self.library_screen.top_row()
     }
 
-    fn with_screen<T>(
+    /// Runs `f` on the screen in layer `at`, or on the library, with the book
+    /// of a screen below it.
+    fn with_layer<T>(
         &mut self,
+        at: Option<usize>,
         f: impl FnOnce(&mut dyn Screen, &mut Canvas, &mut Context) -> T,
     ) -> T {
+        let (screen, book): (&mut dyn Screen, _) = match at {
+            Some(at) => {
+                let (below, from) = self.stack.split_at_mut(at);
+                let book = below.iter_mut().rev().find_map(|l| l.screen.book());
+                (from[0].screen.as_mut(), book)
+            }
+            None => (&mut self.library_screen, None),
+        };
         let mut context = Context {
             fonts: &mut self.fonts,
             library: &mut self.library,
             stats: &self.stats,
             layout: self.layout,
-        };
-        let screen: &mut dyn Screen = match (&mut self.loading, &mut self.over) {
-            (Some(loading), _) => &mut loading.screen,
-            (None, Some(screen)) => screen.as_mut(),
-            (None, None) => &mut self.library_screen,
+            shared: &mut self.shared,
+            book,
         };
         f(screen, &mut self.canvas, &mut context)
     }
 
+    /// Runs `f` on the screen in front.
+    fn with_screen<T>(
+        &mut self,
+        f: impl FnOnce(&mut dyn Screen, &mut Canvas, &mut Context) -> T,
+    ) -> T {
+        if let Some(loading) = &mut self.loading {
+            let mut context = Context {
+                fonts: &mut self.fonts,
+                library: &mut self.library,
+                stats: &self.stats,
+                layout: self.layout,
+                shared: &mut self.shared,
+                book: None,
+            };
+            return f(&mut loading.screen, &mut self.canvas, &mut context);
+        }
+        self.with_layer(self.stack.len().checked_sub(1), f)
+    }
+
+    /// Runs `f` for something that comes to lie over the screen in front, so
+    /// that a book in front is the open book for it.
+    fn above<T>(&mut self, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
+        let book = self.stack.iter_mut().rev().find_map(|l| l.screen.book());
+        let mut context = Context {
+            fonts: &mut self.fonts,
+            library: &mut self.library,
+            stats: &self.stats,
+            layout: self.layout,
+            shared: &mut self.shared,
+            book,
+        };
+        f(&mut self.canvas, &mut context)
+    }
+
+    /// Draws everything visible onto the canvas.
+    fn compose(&mut self) {
+        self.canvas.clear();
+        if self.loading.is_some() {
+            self.with_screen(|s, canvas, context| s.draw(canvas, context));
+            return;
+        }
+        let layout = self.layout;
+        let base = self
+            .stack
+            .iter()
+            .rposition(|l| l.screen.area(&layout).is_none());
+        self.with_layer(base, |s, canvas, context| s.draw(canvas, context));
+        for at in base.map_or(0, |b| b + 1)..self.stack.len() {
+            self.stack[at].under.clone_from(&self.canvas.pixels);
+            if let Some(area) = self.stack[at].screen.area(&layout) {
+                let covered = self.stack[at].covered;
+                self.stack[at].covered = union(Some(covered).filter(|c| c.w > 0), area);
+            }
+            self.with_layer(Some(at), |s, canvas, context| s.draw(canvas, context));
+        }
+    }
+
     fn redraw(&mut self, device: &mut dyn Device, refresh: Refresh) -> io::Result<u64> {
         let started = Instant::now();
+        // What was still to be drawn is part of this.
+        self.pending = None;
+        self.dirty = None;
         self.stats.memory = memory();
         self.fonts.start_screen();
-        self.canvas.clear();
-        self.with_screen(|s, canvas, context| s.draw(canvas, context));
+        self.compose();
         self.fonts.end_screen();
+        device.set_night(self.shared.settings.night_mode);
         device.show(&self.canvas, refresh)?;
         Ok(started.elapsed().as_millis() as u64)
     }
 
-    fn gesture(&mut self, gesture: Gesture, device: &mut dyn Device) -> io::Result<bool> {
-        let outcome = match gesture {
-            Gesture::Tap { x, y } => {
-                self.stats.touch = Some((x, y));
-                self.with_screen(|s, _, context| s.tap(x, y, context))
-            }
-            Gesture::Swipe { dy } => self.with_screen(|s, _, context| s.swipe(dy, context)),
+    /// Shows a part of the canvas.
+    fn show_part(
+        &mut self,
+        device: &mut dyn Device,
+        area: Rect,
+        refresh: Refresh,
+    ) -> io::Result<()> {
+        device.set_night(self.shared.settings.night_mode);
+        if area == Rect::new(0, 0, self.canvas.width, self.canvas.height) {
+            device.show(&self.canvas, refresh)
+        } else {
+            device.show_area(&self.canvas, area, refresh)
+        }
+    }
+
+    /// Puts a screen in front.
+    fn push(
+        &mut self,
+        screen: Box<dyn Screen>,
+        device: &mut dyn Device,
+        refresh: Refresh,
+    ) -> io::Result<()> {
+        let mut screen = screen;
+        let area = screen.area(&self.layout);
+        let book = screen.book().is_some();
+        let refresh = if book { Refresh::Full } else { refresh };
+        self.drop_touches |= book;
+        self.stack.push(Layer {
+            screen,
+            under: Vec::new(),
+            covered: area.unwrap_or(Rect::new(0, 0, 0, 0)),
+        });
+        let Some(area) = area else {
+            self.redraw(device, refresh)?;
+            return Ok(());
         };
+        // What is under it is on the canvas already.
+        if let Some(top) = self.stack.last_mut() {
+            top.under.clone_from(&self.canvas.pixels);
+        }
+        self.with_screen(|s, canvas, context| s.draw(canvas, context));
+        // One that drew nothing, as with unreadable fonts, would take every
+        // touch unseen.
+        if self
+            .stack
+            .last()
+            .is_some_and(|top| top.under == self.canvas.pixels)
+        {
+            self.stack.pop();
+            self.log.line("a screen drew nothing and was closed");
+            return Ok(());
+        }
+        self.show_part(device, area, refresh)
+    }
+
+    /// Closes the screen in front.
+    fn pop(&mut self, device: &mut dyn Device) -> io::Result<()> {
+        let Some(mut layer) = self.stack.pop() else {
+            return Ok(());
+        };
+        layer.screen.pause();
+        let book_changed = self
+            .stack
+            .iter_mut()
+            .rev()
+            .find_map(|l| l.screen.book())
+            .is_some_and(|b| b.take_changed());
+        let overlay = layer.screen.area(&self.layout).is_some();
+        drop(layer.screen);
+        if overlay && !book_changed && layer.under.len() == self.canvas.pixels.len() {
+            // Put back, not drawn again.
+            self.canvas.pixels = layer.under;
+            self.show_part(device, layer.covered, Refresh::Partial)
+        } else {
+            self.redraw(device, Refresh::Partial)?;
+            Ok(())
+        }
+    }
+
+    /// Does what a screen asked for. True to end the app.
+    fn apply(&mut self, outcome: Outcome, device: &mut dyn Device) -> io::Result<bool> {
         match outcome {
             Outcome::Nothing => {}
             Outcome::Exit => return Ok(true),
-            Outcome::Open(index) => {
-                self.over = Some(Box::new(Details::new(index)));
-                let took = self.redraw(device, Refresh::Partial)?;
-                self.log.line(&format!("details {took} ms"));
-            }
-            Outcome::Test => {
-                self.over = Some(Box::new(TestPage));
-                self.redraw(device, Refresh::Partial)?;
-            }
-            Outcome::Back => {
-                self.over = None;
-                self.redraw(device, Refresh::Partial)?;
+            // Drawn once the panel is free, so that of several quick taps
+            // only where they end is drawn.
+            Outcome::Redraw(refresh @ (Refresh::Page | Refresh::Full)) => {
+                let (before, since) = self.pending.unwrap_or((refresh, Instant::now()));
+                let full = before == Refresh::Full || refresh == Refresh::Full;
+                let refresh = if full { Refresh::Full } else { refresh };
+                self.pending = Some((refresh, since));
             }
             Outcome::Redraw(refresh) => {
-                let took = self.redraw(device, refresh)?;
-                if refresh == Refresh::Full {
-                    self.stats.full_ms = Some(took);
-                    self.log.line(&format!("full refresh {took} ms"));
-                } else if matches!(gesture, Gesture::Swipe { .. }) {
-                    self.stats.scroll_ms = Some(took);
-                    self.log.line(&format!("scroll {took} ms"));
+                let refresh = self.pending.map_or(refresh, |p| p.0);
+                self.redraw(device, refresh)?;
+            }
+            Outcome::Update(refresh) => {
+                self.fonts.start_screen();
+                let areas = self.with_screen(|s, canvas, context| s.update(canvas, context));
+                self.fonts.end_screen();
+                if let Some(top) = self.stack.last_mut() {
+                    for &area in &areas {
+                        top.covered = union(Some(top.covered).filter(|c| c.w > 0), area);
+                    }
                 }
+                for area in areas {
+                    self.show_part(device, area, refresh)?;
+                }
+            }
+            Outcome::Push(screen) => self.push(screen, device, Refresh::Partial)?,
+            Outcome::Replace(screen) => {
+                if let Some(layer) = self.stack.pop()
+                    && layer.under.len() == self.canvas.pixels.len()
+                {
+                    self.canvas.pixels = layer.under;
+                }
+                self.push(screen, device, Refresh::Partial)?;
+            }
+            Outcome::Open(place) => return self.open_place(place, device),
+            Outcome::Read(path) => self.read(&path, device)?,
+            Outcome::Back => self.pop(device)?,
+            Outcome::Home => {
+                self.pause_screen();
+                self.stack.clear();
+                self.redraw(device, Refresh::Partial)?;
             }
         }
         Ok(false)
+    }
+
+    fn open_place(&mut self, place: Place, device: &mut dyn Device) -> io::Result<bool> {
+        let screen = self.above(|_, context| registry::open(place, context));
+        if let Some(screen) = screen {
+            self.push(screen, device, Refresh::Partial)?;
+        }
+        Ok(false)
+    }
+
+    /// Tells the open book whether its page is in view, and ends the count of
+    /// one that was closed.
+    fn watch_reading(&mut self, asleep: bool) {
+        match self
+            .stack
+            .iter_mut()
+            .rposition(|l| l.screen.book().is_some())
+        {
+            Some(at) => {
+                let visible = !asleep && at + 1 == self.stack.len();
+                self.with_layer(Some(at), |s, _, context| s.seen(visible, context));
+                self.timing = true;
+            }
+            None => {
+                if std::mem::take(&mut self.timing)
+                    && let Some(services) = &self.shared.services
+                {
+                    // Written in its turn; nobody waits for it.
+                    drop(reading_time::close(&services.statistics, now()));
+                }
+            }
+        }
+    }
+
+    fn gesture(&mut self, gesture: Gesture, device: &mut dyn Device) -> io::Result<bool> {
+        match gesture {
+            Gesture::Press { x, y } => {
+                self.down = Some((x, y));
+                self.press = Some(Press {
+                    due: Instant::now() + HOLD,
+                    held: false,
+                    at: (x, y),
+                });
+                return Ok(false);
+            }
+            Gesture::Move { x, y } => {
+                return match &mut self.press {
+                    Some(press) if press.held => {
+                        press.at = (x, y);
+                        let outcome = self.with_screen(|s, _, context| s.drag(x, y, context));
+                        self.apply(outcome, device)
+                    }
+                    // It moved before it was held: a swipe, perhaps.
+                    _ => {
+                        self.press = None;
+                        Ok(false)
+                    }
+                };
+            }
+            _ => {}
+        }
+        // The end of a held finger is its lifting, whatever it looks like.
+        if let Some(press) = self.press.take().filter(|p| p.held) {
+            let (x, y) = match gesture {
+                Gesture::Lift { x, y } if (x, y) != (0, 0) => (x, y),
+                _ => press.at,
+            };
+            let outcome = self.with_screen(|s, _, context| s.lift(x, y, context));
+            return self.apply(outcome, device);
+        }
+        let started = Instant::now();
+        // From the top edge downwards, anywhere: the quick panel.
+        if let Gesture::Swipe { y, dy, .. } = gesture
+            && dy > 0
+            && y < self.layout.key.height * 8 / 100
+            && self.loading.is_none()
+            && !self.stack.last().is_some_and(|l| l.screen.is_quick_panel())
+        {
+            let ended = self.open_place(Place::QuickPanel, device)?;
+            self.log
+                .line(&format!("panel {} ms", started.elapsed().as_millis()));
+            return Ok(ended);
+        }
+        let travel = match gesture {
+            Gesture::Swipe { x, y, dy } => Some(((x, y), (x, y + dy))),
+            Gesture::Side { x, y, dx } => Some(((x, y), (x + dx, y))),
+            Gesture::Lift { x, y } if (x, y) != (0, 0) => self.down.map(|from| (from, (x, y))),
+            _ => None,
+        };
+        if let Some((from, to)) = travel
+            && let Some(outcome) = self.with_screen(|s, _, context| s.slide(from, to, context))
+        {
+            return self.apply(outcome, device);
+        }
+        let outcome = match gesture {
+            Gesture::Tap { x, y } => {
+                self.stats.touch = Some((x, y));
+                let layout = self.layout;
+                let outside = self
+                    .stack
+                    .last()
+                    .and_then(|top| top.screen.area(&layout))
+                    .is_some_and(|area| !area.contains(x, y));
+                match self.with_screen(|s, _, context| s.tap(x, y, context)) {
+                    // Every screen over another can be left this way.
+                    Outcome::Nothing if outside => Outcome::Back,
+                    outcome => outcome,
+                }
+            }
+            Gesture::Swipe { dy, .. } => self.with_screen(|s, _, context| s.swipe(dy, context)),
+            Gesture::Side { dx, .. } => self.with_screen(|s, _, context| s.side(dx, context)),
+            // Lifted before the app saw that it was held.
+            Gesture::Hold { x, y } => {
+                let held = self.with_screen(|s, _, context| s.hold(x, y, context));
+                if self.apply(held, device)? {
+                    return Ok(true);
+                }
+                self.with_screen(|s, _, context| s.lift(x, y, context))
+            }
+            Gesture::Press { .. } | Gesture::Move { .. } | Gesture::Lift { .. } => Outcome::Nothing,
+        };
+        let scrolled = matches!(gesture, Gesture::Swipe { .. })
+            && matches!(outcome, Outcome::Redraw(Refresh::Partial));
+        let ended = self.apply(outcome, device)?;
+        if scrolled {
+            let took = started.elapsed().as_millis() as u64;
+            self.stats.scroll_ms = Some(took);
+            self.log.line(&format!("scroll {took} ms"));
+        }
+        Ok(ended)
+    }
+
+    /// The finger has been still long enough.
+    fn hold_due(&mut self, device: &mut dyn Device) -> io::Result<bool> {
+        let Some(press) = &mut self.press else {
+            return Ok(false);
+        };
+        if press.held || Instant::now() < press.due {
+            return Ok(false);
+        }
+        press.held = true;
+        let (x, y) = press.at;
+        let outcome = self.with_screen(|s, _, context| s.hold(x, y, context));
+        self.apply(outcome, device)
+    }
+
+    /// Gives a result from another thread to the screens.
+    fn message(&mut self, message: &Message, device: &mut dyn Device) -> io::Result<bool> {
+        let mut outcome = Outcome::Nothing;
+        for at in [None].into_iter().chain((0..self.stack.len()).map(Some)) {
+            let answer = self.with_layer(at, |s, _, context| s.event(message.0.as_ref(), context));
+            // Only the screen in front may change what is shown.
+            if at == self.stack.len().checked_sub(1) {
+                outcome = answer;
+            } else if let (Some(at), Outcome::Replace(screen)) = (at, answer) {
+                // A book can finish opening under the quick panel. It takes
+                // its place there, and shows once the panel closes.
+                self.stack[at].screen = screen;
+                if let Some(above) = self.stack.get_mut(at + 1) {
+                    above.under.clear();
+                }
+            }
+        }
+        self.apply(outcome, device)
+    }
+
+    /// Draws what is pending.
+    fn flush(&mut self, device: &mut dyn Device) -> io::Result<()> {
+        let Some((refresh, since)) = self.pending else {
+            return Ok(());
+        };
+        let took = self.redraw(device, refresh)?;
+        let waited = since.elapsed().as_millis();
+        if refresh == Refresh::Full {
+            self.stats.full_ms = Some(took);
+            self.log.line(&format!(
+                "full refresh {took} ms, {waited} ms after the touch"
+            ));
+        } else {
+            self.log
+                .line(&format!("turn {took} ms, {waited} ms after the touch"));
+        }
+        Ok(())
     }
 
     fn first_screen(
@@ -218,9 +653,131 @@ impl App {
             library: &mut self.library,
             stats: &self.stats,
             layout: self.layout,
+            shared: &mut self.shared,
+            book: None,
         };
         loading.screen.draw_detail(&mut self.canvas, &mut context);
-        device.show_area(&self.canvas, Busy::detail_area(&self.layout))
+        device.show_area(
+            &self.canvas,
+            Busy::detail_area(&self.layout),
+            Refresh::Partial,
+        )
+    }
+
+    /// Opens a book. The tap is answered at once, and an opening screen is
+    /// shown only if it takes long.
+    fn read(&mut self, path: &Path, device: &mut dyn Device) -> io::Result<()> {
+        // Said at once, without trying.
+        if !openable(path) {
+            self.log.line("not opened: kind");
+            let screen = Box::new(Busy::failure(NOT_OPENABLE));
+            return self.push(screen, device, Refresh::Partial);
+        }
+        let index = self.library.books.iter().position(|b| b == path);
+        // Only what the library has saved: nothing is unpacked here.
+        let size = (self.layout.cover_width, self.layout.cover_height);
+        let cover = index
+            .and_then(|i| {
+                self.library
+                    .cached(i, (size.0 as usize, size.1 as usize))?
+                    .cover
+            })
+            .map(|pixels| opening::Cover {
+                width: size.0,
+                height: size.1,
+                pixels,
+            });
+        let title = match index {
+            Some(index) => self.library.name_only(index).title,
+            None => path
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        };
+        let started = Instant::now();
+        let mut opening = opening::start(
+            path.to_owned(),
+            title,
+            self.shared.sources.clone(),
+            self.shared.settings.clone(),
+            self.layout,
+            self.shared.post.clone(),
+        );
+        if let Some(cover) = cover {
+            opening.show_cover(cover, self.shared.settings.night_mode);
+        }
+        self.fonts.start_screen();
+        let mut context = Context {
+            fonts: &mut self.fonts,
+            library: &mut self.library,
+            stats: &self.stats,
+            layout: self.layout,
+            shared: &mut self.shared,
+            book: None,
+        };
+        let lines = opening.draw_lines(&mut self.canvas, &mut context);
+        self.fonts.end_screen();
+        self.show_part(device, lines, Refresh::Fast)?;
+        // With nobody to tell it later, it is waited for.
+        let patience = if self.shared.post.is_set() {
+            opening::UNNOTICED
+        } else {
+            Duration::MAX
+        };
+        match opening.wait(patience) {
+            Some(Ok(book)) => self.push(book, device, Refresh::Full)?,
+            Some(Err(why)) => {
+                self.log.line(&format!("not opened: {why}"));
+                self.push(Box::new(Busy::failure(why)), device, Refresh::Partial)?;
+            }
+            None => {
+                opening.count(self.shared.post.clone());
+                self.push(Box::new(opening), device, Refresh::Partial)?;
+            }
+        }
+        self.log.line(&format!(
+            "opening {} ms, {}",
+            started.elapsed().as_millis(),
+            memory()
+        ));
+        Ok(())
+    }
+
+    /// After a book has appeared: a second tap made while it was opening is
+    /// not for its first page.
+    fn drop_queued_touches(&mut self, events: &Receiver<Event>, deferred: &mut Option<Event>) {
+        if !std::mem::take(&mut self.drop_touches) {
+            return;
+        }
+        while deferred.is_none() {
+            match events.try_recv() {
+                Ok(Event::Touch(_)) => {}
+                Ok(other) => *deferred = Some(other),
+                Err(_) => break,
+            }
+        }
+    }
+
+    /// Tells the launcher's guard that work is under way, or that it is over.
+    /// It restores the Kindle if the same work never ends.
+    fn beat(&mut self, working: bool) {
+        if let Some(file) = &self.beat {
+            self.beats += 1;
+            let mark = if working {
+                format!("{}\n", self.beats)
+            } else {
+                String::new()
+            };
+            // Without it only the guard's check for a hang is lost.
+            let _ = std::fs::write(file, mark);
+        }
+    }
+
+    /// Writes what the screens must not lose.
+    fn pause_screen(&mut self) {
+        for layer in &mut self.stack {
+            layer.screen.pause();
+        }
     }
 
     /// Runs until something ends the program. `started` is when it began, and
@@ -234,6 +791,9 @@ impl App {
         launch_ms: Option<u64>,
     ) -> io::Result<Ended> {
         let result = self.serve(device, events, limits, started, launch_ms);
+        self.pause_screen();
+        self.beat(false);
+        let _ = device.wait();
         // Whatever happened, the touchscreen goes back.
         let _ = device.grab(false);
         result
@@ -255,15 +815,40 @@ impl App {
 
         let mut touched = Instant::now();
         let mut asleep = false;
+        // Results that came while asleep, for after waking.
+        let mut kept = Vec::new();
+        // An event met while throwing touches away.
+        let mut deferred = None;
         loop {
+            if self.hold_due(device)? {
+                return Ok(Ended::Exit);
+            }
             if started.elapsed() >= limits.total {
                 return Ok(Ended::TimeLimit);
             }
             if !asleep && touched.elapsed() >= limits.idle {
                 return Ok(Ended::Idle);
             }
+            if self.pending.is_some() {
+                let mut next = deferred.take().or_else(|| events.try_recv().ok());
+                if next.is_none() {
+                    // Taps made while the panel is busy are taken first.
+                    device.wait()?;
+                    next = events.try_recv().ok();
+                }
+                let another = matches!(next, Some(Event::Touch(_)));
+                deferred = next;
+                if !another {
+                    self.flush(device)?;
+                    continue;
+                }
+            }
+            self.watch_reading(asleep);
             let busy = !asleep && self.with_screen(|s, _, _| s.busy());
-            let event = if busy {
+            self.beat(busy);
+            let event = if let Some(event) = deferred.take() {
+                Some(event)
+            } else if busy {
                 match events.try_recv() {
                     Ok(event) => Some(event),
                     Err(TryRecvError::Empty) => None,
@@ -271,6 +856,10 @@ impl App {
                 }
             } else {
                 if !asleep {
+                    // After the screen is shown, so that it delays nothing.
+                    if std::mem::take(&mut self.used) {
+                        device.user_active();
+                    }
                     device.idle();
                 }
                 let total = limits.total.saturating_sub(started.elapsed());
@@ -281,6 +870,9 @@ impl App {
                 };
                 if let Some(loading) = self.loading.as_ref().filter(|_| !asleep) {
                     wait = wait.min(loading.due.saturating_duration_since(Instant::now()));
+                }
+                if let Some(press) = self.press.as_ref().filter(|p| !p.held && !asleep) {
+                    wait = wait.min(press.due.saturating_duration_since(Instant::now()));
                 }
                 match events.recv_timeout(wait) {
                     Ok(event) => Some(event),
@@ -295,26 +887,38 @@ impl App {
                 }
             };
             let Some(event) = event else {
-                // Nothing to answer: read one more cover, and show them together.
+                // Nothing to answer: one more cover or page. What was drawn is
+                // shown once all of it is there.
                 self.fonts.start_screen();
-                let done = self.with_screen(|s, canvas, context| {
-                    s.work(canvas, context);
-                    !s.busy()
+                let (areas, done) = self.with_screen(|s, canvas, context| {
+                    let areas = s.work(canvas, context);
+                    (areas, !s.busy())
                 });
-                if done {
-                    device.show(&self.canvas, Refresh::Partial)?;
+                for area in areas {
+                    self.dirty = Some(union(self.dirty, area));
+                }
+                if done && let Some(area) = self.dirty.take() {
+                    self.show_part(device, area, Refresh::Partial)?;
                     self.stats.memory = memory();
                     self.log
                         .line(&format!("covers shown, {}", self.stats.memory));
                 }
                 continue;
             };
+            self.beat(true);
             match event {
                 Event::Quit => return Ok(Ended::Quit),
                 Event::InputLost => return Ok(Ended::InputLost),
                 Event::Listed => {
                     let listed = self.loading.as_ref().and_then(|l| l.take(Duration::ZERO));
                     if let Some(library) = listed {
+                        if let Some(warning) = self.loading.as_ref().and_then(Loading::warning) {
+                            self.start_with(Box::new(Busy {
+                                message: warning.into(),
+                                detail: String::new(),
+                                close: true,
+                            }));
+                        }
                         self.library = library;
                         self.loading = None;
                         // Asleep, the screen is drawn on waking.
@@ -325,7 +929,25 @@ impl App {
                 }
                 Event::Sleep if !asleep => {
                     asleep = true;
+                    self.press = None;
+                    self.pause_screen();
                     self.log.line("sleep");
+                    // Before the sleep picture, which may show the figures.
+                    self.watch_reading(true);
+                    if let Some(services) = self.shared.services.as_ref().filter(|_| self.timing) {
+                        drop(reading_time::sleep(&services.statistics, now()));
+                    }
+                    let drawn = self
+                        .above(|canvas, context| crate::screens::sleep::picture(canvas, context));
+                    if drawn {
+                        device.set_night(self.shared.settings.night_mode);
+                        device.show(&self.canvas, Refresh::Full)?;
+                        device.wait()?;
+                    }
+                    for layer in &mut self.stack {
+                        layer.screen.release();
+                    }
+                    self.shared.release();
                     device.grab(false)?;
                     device.sleeping(true);
                 }
@@ -351,14 +973,28 @@ impl App {
                     device.grab(true)?;
                     touched = Instant::now();
                     self.redraw(device, Refresh::Full)?;
+                    for message in kept.drain(..) {
+                        if self.message(&message, device)? {
+                            return Ok(Ended::Exit);
+                        }
+                    }
+                }
+                Event::Message(message) if asleep => kept.push(message),
+                Event::Message(message) => {
+                    if self.message(&message, device)? {
+                        return Ok(Ended::Exit);
+                    }
+                    self.drop_queued_touches(events, &mut deferred);
                 }
                 // Nothing on screen yet to have touched.
                 Event::Touch(_) if self.loading.as_ref().is_some_and(|l| !l.shown) => {}
                 Event::Touch(gesture) if !asleep => {
                     touched = Instant::now();
+                    self.used = true;
                     if self.gesture(gesture, device)? {
                         return Ok(Ended::Exit);
                     }
+                    self.drop_queued_touches(events, &mut deferred);
                 }
                 _ => {}
             }

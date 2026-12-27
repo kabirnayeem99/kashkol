@@ -1,0 +1,239 @@
+//! Selecting and highlighting on real pages, with made-up books. The engine is
+//! one for the process, so everything is in one test.
+
+mod common;
+
+use std::fs;
+use std::path::Path;
+
+use common::{fonts_folder, zip};
+use kashkol::canvas::Canvas;
+use kashkol::layout::{Key, Layout};
+use kashkol::library::Library;
+use kashkol::screens::reading::Reading;
+use kashkol::screens::words::overlay;
+use kashkol::screens::{
+    Book, Context, Outcome, Refresh, Screen, Shared, Sources, Stats, highlights,
+};
+use kashkol::text::Fonts;
+use reading_data::AppSettings;
+
+fn book(sentence: &str, language: &str) -> Vec<u8> {
+    let text = format!("<p>{}</p>", sentence.repeat(3)).repeat(40);
+    let chapter = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" lang="{language}"><head><title>1</title></head><body>{text}</body></html>"#
+    );
+    let opf = format!(
+        r#"<?xml version="1.0"?><package version="2.0" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Made up</dc:title><dc:language>{language}</dc:language></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>"#
+    );
+    let container = r#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+    zip(&[
+        ("mimetype", b"application/epub+zip"),
+        ("META-INF/container.xml", container.as_bytes()),
+        ("c.opf", opf.as_bytes()),
+        ("a.xhtml", chapter.as_bytes()),
+    ])
+}
+
+struct Desk {
+    fonts: Fonts,
+    library: Library,
+    stats: Stats,
+    layout: Layout,
+    canvas: Canvas,
+    shared: Shared,
+}
+
+impl Desk {
+    fn with<T>(&mut self, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
+        let mut context = Context {
+            fonts: &mut self.fonts,
+            library: &mut self.library,
+            stats: &self.stats,
+            layout: self.layout,
+            shared: &mut self.shared,
+            book: None,
+        };
+        f(&mut self.canvas, &mut context)
+    }
+
+    fn draw(&mut self, screen: &mut Reading) -> Vec<u8> {
+        self.with(|canvas, context| {
+            canvas.clear();
+            screen.draw(canvas, context);
+        });
+        self.canvas.pixels.clone()
+    }
+
+    fn hold(&mut self, screen: &mut Reading, at: (i32, i32)) -> Outcome {
+        self.with(|_, context| screen.hold(at.0, at.1, context))
+    }
+
+    fn tap(&mut self, screen: &mut Reading, at: (i32, i32)) -> Outcome {
+        self.with(|_, context| screen.tap(at.0, at.1, context))
+    }
+}
+
+/// The middle of a word on the line at about `y`.
+fn word(screen: &Reading, y: i32) -> (i32, i32) {
+    let document = screen.document().expect("a book");
+    (200..900)
+        .step_by(20)
+        .flat_map(|x| (y..y + 120).step_by(10).map(move |y| (x, y)))
+        .find(|&at| {
+            document
+                .select(screen.page(), at, at, true)
+                .is_some_and(|s| {
+                    document
+                        .boxes(screen.page(), &s.start, &s.end)
+                        .iter()
+                        .any(|b| {
+                            (b.x..b.x + b.width).contains(&at.0)
+                                && (b.y..b.y + b.height).contains(&at.1)
+                        })
+                })
+        })
+        .expect("a word there")
+}
+
+#[test]
+fn words_are_selected_highlighted_and_removed() {
+    let root = std::env::temp_dir().join(format!("kashkol-words-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let layout = Layout::compute(Key::PW4);
+    let sources = Sources {
+        fonts: fonts_folder(),
+        cache: Some(root.join("cache")),
+        data: Some(root.join("data")),
+        ..Sources::default()
+    };
+    // Nothing is kept before KOReader's data, here none, has been taken over.
+    let import = reading_data::import::Import {
+        koreader: root.join("koreader"),
+        books: root.clone(),
+        data: root.join("data"),
+        settings: None,
+    };
+    import.run(&mut |_, _| {}).unwrap();
+    let mut desk = Desk {
+        fonts: Fonts::open(&fonts_folder()).unwrap(),
+        library: Library::empty(),
+        stats: Stats::default(),
+        layout,
+        canvas: Canvas::new(1072, 1448),
+        shared: Shared::new(sources.clone()),
+    };
+    for (language, sentence) in [
+        ("en", "The keeper counted the ships again. "),
+        ("bn", "আর বাতাসে ভেজা মাটির গন্ধ। "),
+        ("ur", "ہوا میں گیلی مٹی کی خوشبو تھی۔ "),
+    ] {
+        check(&mut desk, &sources, &root, language, sentence);
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, sentence: &str) {
+    let path = root.join(format!("{language}.epub"));
+    fs::write(&path, book(sentence, language)).unwrap();
+    let own = reading_data::Locations::own(&root.join("data"))
+        .own_folder(path.to_str().unwrap())
+        .unwrap();
+    let kept = || fs::read_to_string(own.join("metadata.epub.lua")).unwrap_or_default();
+    let mut screen = Reading::open(&path, sources, &AppSettings::default(), &desk.layout)
+        .unwrap_or_else(|why| panic!("{why}"));
+    let plain = desk.draw(&mut screen);
+    let pages = screen.pages();
+
+    // Held, dragged two lines down, lifted.
+    let from = word(&screen, 400);
+    let to = word(&screen, from.1 + 130);
+    assert_eq!(desk.hold(&mut screen, from), Outcome::Update(Refresh::Fast));
+    assert_ne!(desk.draw(&mut screen), plain, "{language}");
+    let dragged = desk.with(|_, context| screen.drag(to.0, to.1, context));
+    assert_eq!(dragged, Outcome::Update(Refresh::Fast), "{language}");
+    let lifted = desk.with(|_, context| screen.lift(to.0, to.1, context));
+    assert_eq!(lifted, Outcome::Update(Refresh::Partial), "{language}");
+    desk.draw(&mut screen);
+
+    // The first choice of the bar marks them.
+    let area = screen.page_area();
+    let bar = overlay::bar(&desk.layout, area, &[]);
+    let highlight = (bar.x + bar.w / 8, bar.y + bar.h / 2);
+    assert_eq!(
+        desk.tap(&mut screen, highlight),
+        Outcome::Update(Refresh::Partial)
+    );
+    assert!(kept().contains("underscore"), "{language}: {}", kept());
+    let marked = desk.draw(&mut screen);
+    assert_eq!(screen.pages(), pages, "laid out again");
+    // Only thin lines under the words are new.
+    let changed: Vec<usize> = (0..1448)
+        .filter(|y| marked[y * 1072..][..1072] != plain[y * 1072..][..1072])
+        .collect();
+    assert!((8..=16).contains(&changed.len()), "{language}: {changed:?}");
+
+    // Shown again when the book is opened again.
+    drop(screen);
+    let mut screen = Reading::open(&path, sources, &AppSettings::default(), &desk.layout)
+        .unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(desk.draw(&mut screen), marked, "{language}");
+
+    // From the list: to its page, and away.
+    desk.tap(&mut screen, (900, 700));
+    assert_eq!(screen.page(), 1);
+    let mut list = desk
+        .with(|_, context| highlights::open(context))
+        .expect("the list");
+    let row = (500, desk.layout.header() + 100);
+    let mut over = |screen: &mut Reading, desk: &mut Desk, at: (i32, i32), held: bool| {
+        desk.with(|canvas, context| {
+            let mut context = Context {
+                fonts: &mut *context.fonts,
+                library: &mut *context.library,
+                stats: context.stats,
+                layout: context.layout,
+                shared: &mut *context.shared,
+                book: Some(screen),
+            };
+            canvas.clear();
+            list.draw(canvas, &mut context);
+            if held {
+                list.hold(at.0, at.1, &mut context)
+            } else {
+                list.tap(at.0, at.1, &mut context)
+            }
+        })
+    };
+    assert_eq!(over(&mut screen, desk, row, false), Outcome::Back);
+    assert_eq!(screen.page(), 0, "{language}");
+    assert_eq!(desk.draw(&mut screen), marked);
+
+    // Tapped on the page, then removed, which is asked first.
+    assert_eq!(
+        desk.tap(&mut screen, from),
+        Outcome::Update(Refresh::Partial)
+    );
+    desk.draw(&mut screen);
+    let bar = overlay::bar(&desk.layout, area, &[]);
+    let remove = (bar.x + bar.w / 8, bar.y + bar.h / 2);
+    desk.tap(&mut screen, remove);
+    assert!(kept().contains("underscore"), "not before the answer");
+    let delete = overlay::delete_button(&desk.layout, area);
+    desk.tap(&mut screen, (delete.x + 20, delete.y + 20));
+    assert!(!kept().contains("underscore"), "{language}: {}", kept());
+    assert_eq!(desk.draw(&mut screen), plain, "{language}");
+
+    // The same from the list, after holding its row.
+    desk.hold(&mut screen, from);
+    desk.with(|_, context| screen.lift(from.0, from.1, context));
+    let bar = overlay::bar(&desk.layout, area, &[]);
+    desk.tap(&mut screen, (bar.x + bar.w / 8, bar.y + bar.h / 2));
+    assert!(kept().contains("underscore"), "one word: {}", kept());
+    over(&mut screen, desk, row, true);
+    let delete = overlay::delete_button(&desk.layout, kashkol::canvas::Rect::new(0, 0, 1072, 1448));
+    over(&mut screen, desk, (delete.x + 20, delete.y + 20), false);
+    assert!(!kept().contains("underscore"), "{language}: {}", kept());
+    // KOReader's place for it stays empty.
+    assert!(!root.join(format!("{language}.sdr")).exists());
+}

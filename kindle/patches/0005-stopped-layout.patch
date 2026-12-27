@@ -1,0 +1,32 @@
+A layout stopped by an exception (the Kindle's cancel) must not leave the next
+one with a pointer to it.
+
+diff -ru a/crengine/include/lvpagesplitter.h b/crengine/include/lvpagesplitter.h
+--- a/crengine/include/lvpagesplitter.h	2026-12-27 22:04:03
++++ b/crengine/include/lvpagesplitter.h	2026-12-27 22:04:03
+@@ -540,6 +540,7 @@
+         progressTimeout.restart(RENDER_PROGRESS_INTERVAL_MILLIS);
+     }
+     bool updateRenderProgress( int numFinalBlocksRendered );
++    ~LVRendPageContext();
+ 
+     bool wantsLines() { return gather_lines; }
+ 
+diff -ru a/crengine/src/lvpagesplitter.cpp b/crengine/src/lvpagesplitter.cpp
+--- a/crengine/src/lvpagesplitter.cpp	2026-12-27 22:04:03
++++ b/crengine/src/lvpagesplitter.cpp	2026-12-27 22:04:03
+@@ -62,6 +62,14 @@
+     }
+ }
+ 
++// Without Finalize, after an exception, the next layout would use this one
++LVRendPageContext::~LVRendPageContext()
++{
++    if ( main_context == this ) {
++        main_context = NULL;
++    }
++}
++
+ bool LVRendPageContext::updateRenderProgress( int numFinalBlocksRendered )
+ {
+     if ( !callback ) {

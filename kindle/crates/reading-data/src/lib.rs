@@ -3,8 +3,9 @@
 //! `util.lua` (partialMD5, file names) and `readerannotation.lua`. The table
 //! parser follows the `luadata` crate of the KOReader fork.
 //!
-//! The data of the Kashkol e-reader app, kept so that KOReader, installed
-//! beside it, reads and writes the same files:
+//! The data of the Kashkol e-reader app, in KOReader's formats, in Kashkol's
+//! own folder ([`Locations::own`]). KOReader's data is read once, by
+//! [`import`], and never written:
 //!
 //! - [`Locations`] and [`Book`]: position, highlights, notes, bookmarks and
 //!   look of one book, in KOReader's `.sdr` metadata
@@ -12,19 +13,22 @@
 //! - [`export`]: highlights as text or Markdown
 //!
 //! Every file is written to a temporary file, synced and renamed, and a file
-//! changed by KOReader in the meantime is merged, not overwritten.
+//! changed by someone else in the meantime is merged, not overwritten.
 
 mod annotation;
 mod book;
 mod error;
 pub mod export;
 mod highlight;
+pub mod import;
 mod location;
 mod look;
 pub mod lua;
 mod merge;
 mod safe;
 mod settings;
+mod spelling;
+mod store;
 mod time;
 
 pub use annotation::{Annotation, AnnotationId, NewHighlight};
@@ -34,4 +38,6 @@ pub use highlight::{Highlight, PageBox, ReadingStatus};
 pub use location::{Locations, MetadataFolder};
 pub use look::{Alignment, Look};
 pub use settings::*;
+pub use spelling::canonical;
+pub use store::{history, note_read, statistics_file};
 pub use time::format_datetime;
