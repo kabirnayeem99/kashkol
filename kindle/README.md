@@ -4,8 +4,9 @@ An e-reader for a jailbroken Kindle Paperwhite 4, started from its own
 entry in the library or from KUAL. It shows
 the books in `/mnt/us/books` with their covers, and opens them: tap the right of
 a page for the next one, the left to go back, the top for the way out, and hold a
-book in the list for its details. Books are never changed. The place reached is
-kept where KOReader keeps it, so either can go on where the other stopped.
+book in the list for its details. Books are never changed. The first
+start copies your places, highlights and statistics from KOReader. After that,
+Kashkol keeps its own data and does not change KOReader's files.
 
 It needs KOReader installed (its `fbink` draws to the panel) and the device
 passcode off.

@@ -285,6 +285,20 @@ impl Book {
         }
     }
 
+    /// Whether the reader has been told that this book keeps its own fonts.
+    pub fn told_own_fonts(&self) -> bool {
+        matches!(self.table.get("kashkol"), Some(Value::Table(own)) if own.get("told_fonts").is_some())
+    }
+
+    pub fn tell_own_fonts(&mut self) {
+        if !self.told_own_fonts() {
+            let mut own = self.table.table("kashkol").cloned().unwrap_or_default();
+            own.set("told_fonts", Some(true.into()));
+            self.table.set("kashkol", Some(own.into()));
+            self.changed();
+        }
+    }
+
     /// Takes this book's own choices of type, lines and margins out of the
     /// file, so that the settings apply again.
     pub fn reset_look(&mut self) {

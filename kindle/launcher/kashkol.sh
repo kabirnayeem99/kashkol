@@ -62,35 +62,65 @@ bounded() {
     return "${command_status}"
 }
 
-# The white screen with "Opening Kashkol" and what is happening below it. It is
-# only information: a failure or a hang turns messages off and nothing else.
-# fbink is not asked to wait for the panel.
+# The start and closing screen: "Kashkol", and at the bottom what is happening
+# ($1), a second line ($2) and a bar ($3 thousandths). It is only information: a
+# failure or a hang turns messages off and nothing else. The first call draws
+# the whole screen, later ones only the bottom. fbink is not asked to wait for
+# the panel.
 say() {
     [ -x "${RUN}/fbink" ] && [ -z "${MUTE:-}" ] || return 0
     height="$(cat "${RUN}/height" 2>/dev/null)"
     height="${height:-1448}"
+    width="$(cat "${RUN}/width" 2>/dev/null)"
+    width="${width:-1072}"
     font="${KASHKOL_HOME}/fonts/KashkolSerif-Regular.ttf"
     # White on black when the app's night mode is on.
     night=""
     if grep -q 'night_mode[^a-z]*true' "${KASHKOL_HOME}/settings" 2>/dev/null; then
         night="-h"
     fi
-    if [ -f "${font}" ] &&
-        bounded "${RUN}/fbink" -q ${night} -b -k &&
-        bounded "${RUN}/fbink" -q ${night} -b -m \
-            -t "regular=${font},px=$((height / 22)),top=$((height * 42 / 100))" "$1" &&
-        bounded "${RUN}/fbink" -q ${night} -b -m \
-            -t "regular=${font},px=$((height / 38)),top=$((height * 50 / 100))" "$2" &&
-        bounded "${RUN}/fbink" -q ${night} -s; then
+    if [ -f "${font}" ] && draw_screen "$1" "$2" "$3"; then
+        DRAWN=yes
         return 0
     fi
     # fbink's own font.
-    if bounded "${RUN}/fbink" -q ${night} -c -m -M "$1" &&
-        bounded "${RUN}/fbink" -q ${night} -m -M -y 3 "$2"; then
+    if bounded "${RUN}/fbink" -q ${night} -c -m -M "Kashkol" &&
+        bounded "${RUN}/fbink" -q ${night} -m -M -y 3 "$1"; then
+        DRAWN=""
         return 0
     fi
     log "messages cannot be shown"
     MUTE=yes
+}
+
+# As say, with Kashkol's font. Figures are for a screen 1448 high.
+draw_screen() {
+    px=$((height * 32 / 1448))
+    top=$((height * 1332 / 1448))
+    bottom="top=${top},left=0,width=${width},height=$((height - top))"
+    tall=$((height * 8 / 1448))
+    bar="top=$((height - tall)),left=0,height=${tall}"
+    if [ -z "${DRAWN:-}" ]; then
+        bounded "${RUN}/fbink" -q ${night} -b -k &&
+            bounded "${RUN}/fbink" -q ${night} -b -m \
+                -t "regular=${font},px=$((height / 22)),top=$((height * 42 / 100))" "Kashkol" ||
+            return 1
+    else
+        bounded "${RUN}/fbink" -q ${night} -b -k "${bottom}" || return 1
+    fi
+    bounded "${RUN}/fbink" -q ${night} -b -m -t "regular=${font},px=${px},top=${top}" "$1" || return 1
+    if [ -n "$2" ]; then
+        bounded "${RUN}/fbink" -q ${night} -b -m -C GRAY5 \
+            -t "regular=${font},px=${px},top=$((height * 1376 / 1448))" "$2" || return 1
+    fi
+    bounded "${RUN}/fbink" -q ${night} -b -B GRAYC -k "${bar},width=${width}" &&
+        bounded "${RUN}/fbink" -q ${night} -b -B BLACK -k "${bar},width=$((width * $3 / 1000))" ||
+        return 1
+    if [ -z "${DRAWN:-}" ]; then
+        bounded "${RUN}/fbink" -q ${night} -s
+    else
+        bounded "${RUN}/fbink" -q ${night} -s "${bottom}"
+    fi
 }
 
 # End the process whose number is in file $1, if it still is program $2.
@@ -133,9 +163,9 @@ restore() {
     done
     # Restoring comes first: the message only once the services are back.
     if [ -e "${STATE}/framework" ]; then
-        say "Closing Kashkol" "Starting the Kindle interface (up to a minute)"
+        say "Starting the Kindle interface" "This can take up to a minute" 500
     elif [ -e "${STATE}/awesome" ]; then
-        say "Closing Kashkol" ""
+        say "Starting the Kindle interface" "" 500
     fi
     if [ -e "${STATE}/blanket" ]; then
         log "loading the screensaver module"
@@ -168,7 +198,7 @@ restore() {
 
 clean_up() {
     rm -f "${RUN}/fb.dump" "${RUN}/app.pid" "${RUN}/power.pid" "${RUN}/busy" \
-        "${RUN}/kashkol" "${RUN}/fbink" "${RUN}/height"
+        "${RUN}/kashkol" "${RUN}/fbink" "${RUN}/height" "${RUN}/width"
     # With the framework still to be started, the next run must find this out.
     [ -e "${STATE}/framework" ] || rm -rf "${STATE}" "${RUN}/lock"
 }
@@ -332,6 +362,7 @@ usleep 250000
 log "memory before: $(memory)"
 
 if bounded "${RUN}/fbink" -e >"${RUN}/height"; then
+    sed -n 's/.*screenWidth=\([0-9]*\).*/\1/p' "${RUN}/height" >"${RUN}/width"
     sed -n 's/.*screenHeight=\([0-9]*\).*/\1/p' "${RUN}/height" >"${RUN}/height.new"
     mv -f "${RUN}/height.new" "${RUN}/height"
 fi
@@ -340,7 +371,7 @@ fi
 AWESOME_FLAG=""
 if [ "${MODE}" = "normal" ]; then
     cat "${FB}" >"${RUN}/fb.dump"
-    say "Opening Kashkol" ""
+    say "Pausing Kindle services" "" 100
     log "disabling pillow"
     : >"${STATE}/pillow"
     lipc-set-prop com.lab126.pillow disableEnablePillow disable
@@ -348,7 +379,6 @@ if [ "${MODE}" = "normal" ]; then
     : >"${STATE}/awesome"
     killall -STOP awesome
     AWESOME_FLAG="--awesome-stopped"
-    say "Opening Kashkol" "Pausing Kindle services"
     for job in ${JOBS}; do
         if status "${job}" 2>/dev/null | grep -q 'start/running'; then
             log "stopping ${job}"
@@ -357,7 +387,7 @@ if [ "${MODE}" = "normal" ]; then
         fi
     done
 elif status lab126_gui 2>/dev/null | grep -q 'start/running'; then
-    say "Opening Kashkol" "Closing the Kindle interface (takes a few seconds)"
+    say "Closing the Kindle interface" "" 100
     log "stopping the framework"
     : >"${STATE}/framework"
     # Stopping it sends SIGTERM to what KUAL started, which includes this script.
@@ -380,7 +410,7 @@ if [ -e "${KASHKOL_UPSTART:-/etc/upstart}/volumd.conf" ]; then
     killall -STOP volumd
 fi
 log "memory after stopping: $(memory)"
-say "Opening Kashkol" "Reading your books"
+say "Loading fonts" "" 300
 
 # For the guard: an app that hangs before its first screen is noticed too.
 echo "starting" >"${RUN}/busy"
@@ -404,6 +434,8 @@ app=$!
 echo "${app}" >"${RUN}/app.pid"
 wait "${app}"
 result=$?
+# The app has drawn over the screen.
+DRAWN=""
 log "the app ended with status ${result}"
 if [ "${result}" -ne 0 ]; then
     restore

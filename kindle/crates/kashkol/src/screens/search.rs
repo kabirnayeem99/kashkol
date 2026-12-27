@@ -1,8 +1,261 @@
-//! Searching the library and the open book.
+//! Searching the library: the `ui` crate's field, keyboard and list, with the
+//! books found as the words are typed.
 
-use crate::screens::{Context, Screen};
+use std::path::PathBuf;
 
-/// Not built yet.
-pub fn open(_context: &mut Context) -> Option<Box<dyn Screen>> {
-    None
+use ui::data::{Action, Data, Key, Purpose, Value};
+use ui::screens::Page;
+use ui::ui::{Reply, Ui};
+use ui::widgets::{Act, Kind, Look};
+
+use crate::canvas::{Canvas, DARK, Rect};
+use crate::screens::details::Details;
+use crate::screens::settings::{battery, clock_and_date, now};
+use crate::screens::{Context, Outcome, Place, Refresh, Screen};
+use crate::search::Index;
+
+/// A book as a row shows it.
+struct Entry {
+    title: Box<str>,
+    /// The author and the series.
+    note: Box<str>,
+    path: PathBuf,
+}
+
+#[derive(Default)]
+struct Found {
+    typed: String,
+    /// The keyboard's language, as [`Key::KeyboardLanguage`] numbers it.
+    language: i64,
+    books: Vec<Entry>,
+    index: Index,
+    results: Vec<u32>,
+    /// The library's list these were taken from.
+    version: u64,
+    clock: String,
+    battery: Option<(u32, bool)>,
+}
+
+impl Found {
+    /// Takes the books anew if the library's list has changed.
+    fn load(&mut self, context: &Context) {
+        let shelf = &context.library.shelf;
+        (self.clock, _) = clock_and_date(now(), &context.shared.settings);
+        if self.version == shelf.version {
+            return;
+        }
+        self.version = shelf.version;
+        self.index = Index::new(&shelf.catalog.books);
+        self.books = shelf
+            .catalog
+            .books
+            .iter()
+            .zip(&context.library.books)
+            .map(|(book, path)| {
+                let note = [&*book.authors, &*book.series]
+                    .into_iter()
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                Entry {
+                    title: book.title.clone(),
+                    note: note.into(),
+                    path: path.clone(),
+                }
+            })
+            .collect();
+        self.results = self.index.find(&self.typed);
+    }
+
+    fn found(&self, row: usize) -> Option<&Entry> {
+        self.books.get(*self.results.get(row)? as usize)
+    }
+}
+
+impl Data for Found {
+    fn get(&self, key: Key) -> Value<'_> {
+        match key {
+            Key::Entry => Value::Text(&self.typed),
+            Key::KeyboardLanguage => Value::Int(self.language),
+            Key::Clock => Value::Text(&self.clock),
+            Key::Battery => self.battery.map_or(Value::None, |b| Value::Int(b.0.into())),
+            Key::Charging => Value::Bool(self.battery.is_some_and(|b| b.1)),
+            Key::FoundCount => Value::Int(self.results.len() as i64),
+            Key::FoundTitle(i) => self.found(i).map_or(Value::None, |b| Value::Text(&b.title)),
+            Key::FoundNote(i) => self.found(i).map_or(Value::None, |b| Value::Text(&b.note)),
+            _ => Value::None,
+        }
+    }
+
+    fn set(&mut self, key: Key, value: Value<'_>) {
+        match key {
+            Key::Entry => {
+                value.text().clone_into(&mut self.typed);
+                self.results = self.index.find(&self.typed);
+            }
+            Key::KeyboardLanguage => self.language = value.int(),
+            _ => {}
+        }
+    }
+}
+
+struct Search {
+    ui: Ui,
+    found: Found,
+    /// The line that says nothing was found is on the canvas.
+    said_none: bool,
+}
+
+fn ours(area: ui::canvas::Rect) -> Rect {
+    Rect::new(area.x, area.y, area.w, area.h)
+}
+
+impl Search {
+    fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        // The retained picture does not know of the line drawn over it.
+        if self.said_none {
+            self.ui.forget();
+            canvas.fill(context.whole(), crate::canvas::WHITE);
+        }
+        let (ui, found) = (&mut self.ui, &self.found);
+        let mut areas: Vec<Rect> = context
+            .shared
+            .with_ui(canvas, |c, fonts| {
+                ui.render(c, fonts, found)
+                    .iter()
+                    .map(|d| ours(d.area))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let none = !found.typed.trim().is_empty() && found.results.is_empty();
+        if none {
+            let style = context.style(36).ink(DARK);
+            let (middle, y) = (context.layout.key.width / 2, context.layout.scale(320));
+            context
+                .fonts
+                .label_centred(canvas, "No books found.", style, middle, y);
+        }
+        if none || self.said_none {
+            areas = vec![context.whole()];
+        }
+        self.said_none = none;
+        areas
+    }
+
+    /// The row of the results under a finger.
+    fn row(&self, x: i32, y: i32) -> Option<usize> {
+        self.ui.nodes().iter().find_map(|node| match node.act {
+            Some(Act::Do(Action::OpenFound(i))) if node.area.contains(x, y) => Some(i),
+            _ => None,
+        })
+    }
+
+    fn reply(&mut self, reply: Reply) -> Outcome {
+        match reply {
+            Reply::Nothing => Outcome::Nothing,
+            Reply::Closed(_) => Outcome::Back,
+            Reply::Do(Action::OpenFound(row)) => self
+                .found
+                .found(row)
+                .map_or(Outcome::Nothing, |b| Outcome::Read(b.path.clone())),
+            // The keyboard's own key puts it away, for more of the list.
+            Reply::Do(Action::Entered(_)) => {
+                let tab = self.ui.nodes().iter().find(|n| n.kind == Kind::Tab);
+                if let Some(area) = tab.map(|n| n.area) {
+                    let (x, y) = (area.x + area.w / 2, area.y + area.h / 2);
+                    self.ui.tap(x, y, &mut self.found);
+                }
+                Outcome::Update(Refresh::Partial)
+            }
+            _ => Outcome::Update(Refresh::Partial),
+        }
+    }
+}
+
+impl Screen for Search {
+    fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
+        self.found.load(context);
+        self.ui.forget();
+        self.said_none = false;
+        self.render(canvas, context);
+    }
+
+    fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        self.found.load(context);
+        self.render(canvas, context)
+    }
+
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+        self.found.load(context);
+        let panel = Some(Act::Open(Page::Panel));
+        if (self.ui.nodes().iter()).any(|n| n.act == panel && n.area.contains(x, y)) {
+            return Outcome::Open(Place::QuickPanel);
+        }
+        let reply = self.ui.tap(x, y, &mut self.found);
+        self.reply(reply)
+    }
+
+    fn hold(&mut self, x: i32, y: i32, _context: &mut Context) -> Outcome {
+        if let Some(book) = self.row(x, y).and_then(|row| self.found.found(row)) {
+            return Outcome::Push(Box::new(Details::new(book.path.clone())));
+        }
+        let reply = self.ui.long_press(x, y, &mut self.found);
+        self.reply(reply)
+    }
+
+    fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
+        let reply = self.ui.swipe(context.layout.key.height / 2, dy);
+        self.reply(reply)
+    }
+}
+
+pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
+    let key = context.layout.key;
+    let mut ui = Ui::new(Look::new(key.width, key.height, key.dpi));
+    ui.open(Page::TextEntry(Purpose::Search));
+    let mut found = Found {
+        // Not the version, so that the first look takes the books.
+        version: context.library.shelf.version.wrapping_sub(1),
+        battery: battery(),
+        ..Found::default()
+    };
+    found.load(context);
+    Some(Box::new(Search {
+        ui,
+        found,
+        said_none: false,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::catalog::Book;
+
+    /// Results follow each key, so a key has to stay quick in a large library.
+    #[test]
+    fn typing_stays_quick_with_5000_books() {
+        let books: Vec<Book> = (0..5000)
+            .map(|i| Book {
+                title: format!("The {i} lanterns of the নদীর শহر").into(),
+                authors: format!("Writer {}", i % 300).into(),
+                ..Book::default()
+            })
+            .collect();
+        let mut found = Found {
+            index: Index::new(&books),
+            ..Found::default()
+        };
+        let mut slowest = 0;
+        for typed in ["l", "la", "lan", "lantern writer 7", "নদী", "absent"] {
+            let start = Instant::now();
+            found.set(Key::Entry, Value::Text(typed));
+            slowest = slowest.max(start.elapsed().as_micros());
+        }
+        println!("slowest key: {slowest} us");
+        assert!(slowest < 100_000);
+        assert_eq!(found.get(Key::FoundCount), Value::Int(0));
+    }
 }

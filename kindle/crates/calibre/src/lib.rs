@@ -16,7 +16,7 @@ mod proto;
 mod session;
 
 pub use list::{BookList, ListedBook};
-pub use session::{connect, find, Cancel, Config, End, Event, MayDelete, Server};
+pub use session::{connect, find, Cancel, Config, End, Event, MayDelete, Server, DISCOVERY_PORT};
 
 pub type Result<T> = std::result::Result<T, Error>;
 

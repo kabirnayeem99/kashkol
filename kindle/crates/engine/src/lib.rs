@@ -292,6 +292,17 @@ pub fn add_font(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Ends the process at once, for the end of a program that has written all it
+/// has to. A book may still be opening on another thread, and an ordinary end
+/// would destroy the engine's global objects under it.
+pub fn end_process(status: u8) -> ! {
+    unsafe extern "C" {
+        fn _exit(status: std::ffi::c_int) -> !;
+    }
+    // SAFETY: _exit can be called at any time, and runs no destructors
+    unsafe { _exit(status.into()) }
+}
+
 /// Empties what the engine keeps for all books: drawn glyphs and unused font
 /// sizes. Call it after the last document was dropped, false if one is open.
 /// The fonts stay registered
@@ -664,6 +675,78 @@ impl Document {
     /// no other font can read. For the program to say so
     pub fn book_fonts_forced(&self) -> bool {
         self.state().forced
+    }
+
+    /// Takes a new look and lays out each chapter only when it is drawn, so that
+    /// the current page is there at once. False if this book cannot do that (it
+    /// has one chapter or no layout cache, or `book_fonts` changes) and nothing
+    /// was done: use `set_look`.
+    ///
+    /// While `is_partial`, page numbers, `page_count`, `contents` and `search`
+    /// are not to be trusted: draw with `draw_place` and `turn`. `set_look`, or
+    /// opening the book again, lays out all of it. Footnotes that the whole
+    /// layout puts at the foot of a page may be missing until then.
+    pub fn set_look_quick(&self, look: &Look) -> Result<bool> {
+        let mut look = look.clone();
+        {
+            let state = self.state();
+            look.book_fonts |= state.forced;
+            if look.book_fonts != state.look.book_fonts {
+                return Ok(false);
+            }
+        }
+        // SAFETY: see set_look
+        let done =
+            self.run(|raw, _| look.with(|look| unsafe { engine::kk_set_look_quick(raw, look) }))?;
+        if done != 0 {
+            self.state().look = look;
+        }
+        Ok(done != 0)
+    }
+
+    pub fn is_partial(&self) -> bool {
+        // SAFETY: see set_look
+        self.run(|raw, _| unsafe { engine::kk_is_partial(raw) } != 0)
+            .unwrap_or(false)
+    }
+
+    /// Draws the page that holds a place, and returns its number
+    pub fn draw_place(&self, place: &str, buffer: &mut [u8]) -> Result<u32> {
+        let pixels = self.pixels(buffer)?;
+        let place = c(place);
+        // SAFETY: see set_look, and pixels has width * height bytes
+        let page = self.run(|raw, look| unsafe {
+            engine::kk_draw_place(raw, place.as_ptr(), pixels, look.dither.into())
+        })?;
+        u32::try_from(page).map_err(|_| Error::CannotOpen)
+    }
+
+    /// Draws the page after or before the one that holds a place, and returns
+    /// where the drawn page starts. None at the first or last page of the book,
+    /// and then the buffer is not to be shown. Changes nothing that is saved, so
+    /// it also serves to draw the next page in advance
+    pub fn turn(&self, place: &str, forward: bool, buffer: &mut [u8]) -> Result<Option<String>> {
+        let pixels = self.pixels(buffer)?;
+        let place = c(place);
+        // SAFETY: see draw_place
+        self.run(|raw, look| {
+            take(unsafe {
+                engine::kk_turn(
+                    raw,
+                    place.as_ptr(),
+                    forward.into(),
+                    pixels,
+                    look.dither.into(),
+                )
+            })
+        })
+    }
+
+    /// The start of a buffer that holds a page
+    fn pixels(&self, buffer: &mut [u8]) -> Result<*mut u8> {
+        let (width, height) = self.state().look.size();
+        let length = width as usize * height as usize;
+        Ok(buffer.get_mut(..length).ok_or(Error::Buffer)?.as_mut_ptr())
     }
 
     pub fn page_count(&self) -> Result<u32> {

@@ -116,7 +116,12 @@ fn app(
 }
 
 /// The services, which open nothing until a screen asks.
-fn services(data: &Path, dictionaries: &Path, events: mpsc::Sender<Event>) -> Services {
+fn services(
+    data: &Path,
+    dictionaries: &Path,
+    covers: Option<PathBuf>,
+    events: mpsc::Sender<Event>,
+) -> Services {
     let post = Post::new(events);
     Services::new(Config {
         dictionaries: dictionaries.to_owned(),
@@ -125,8 +130,11 @@ fn services(data: &Path, dictionaries: &Path, events: mpsc::Sender<Event>) -> Se
         data: data.to_owned(),
         app_version: env!("CARGO_PKG_VERSION").into(),
         category_overrides: Vec::new(),
-        // Covers from calibre are not kept yet.
-        covers: Arc::new(|_, _, _, _| {}),
+        covers: Arc::new(move |book, _, _, jpeg| {
+            if let Some(cache) = &covers {
+                kashkol::library::keep_cover(cache, book, jpeg);
+            }
+        }),
         wake: Arc::new(move || post.send(ServicesChanged)),
     })
 }
@@ -172,6 +180,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
     }
     // What `app` cannot know: the places the launcher names.
     let post = sender.clone();
+    let calibre_covers = arguments.cache.clone();
     let places = |app: &mut App| {
         app.shared = Shared::new(Sources {
             cache: arguments.pages.clone(),
@@ -182,7 +191,8 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         app.shared.post = Post::new(post.clone());
         app.shared.services = arguments.data.as_deref().map(|data| {
             let dictionaries = arguments.koreader.as_deref().unwrap_or(data);
-            services(data, &dictionaries.join("data/dict"), post.clone())
+            let covers = calibre_covers.clone();
+            services(data, &dictionaries.join("data/dict"), covers, post.clone())
         });
         app.beat = arguments.busy.clone();
     };
@@ -294,15 +304,16 @@ fn main() -> ExitCode {
         panic_log.line(&format!("crashed at {place}"));
         eprintln!("kashkol crashed at {place}");
     }));
+    // The app is gone after this, and with it everything is written.
     match run(arguments, log.clone()) {
         Ok(ended) => {
             log.line(&format!("ended: {ended:?}, memory {}", memory()));
-            ExitCode::SUCCESS
+            kashkol_engine::end_process(0)
         }
         Err(error) => {
             log.line(&format!("failed: {error}"));
             eprintln!("kashkol: {error}");
-            ExitCode::FAILURE
+            kashkol_engine::end_process(1)
         }
     }
 }

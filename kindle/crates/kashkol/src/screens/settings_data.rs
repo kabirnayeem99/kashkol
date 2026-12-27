@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use reading_data::{AppSettings, HighlightStyle, SleepScreen};
+use reading_data::{AppSettings, HighlightStyle, SleepScreen, TextAlignment};
 use ui::data::{Action, Key, Shows, Value};
 use ui::screens::{Page, SLEEP_SCREENS};
 
@@ -18,7 +18,10 @@ const NOT_YET: &[Shows] = &[
     Shows::Group(Page::Wifi),
     Shows::Group(Page::Ssh),
     Shows::Group(Page::Usb),
-    Shows::Group(Page::Library),
+    // The books folder is shown but not chosen, and unread books are not
+    // listed yet.
+    Shows::Action(Action::ChooseFolder),
+    Shows::Group(Page::Unreadable),
     Shows::Group(Page::Dictionaries),
     Shows::Group(Page::Keyboard),
     // Sleep and battery; only the sleep screen is chosen and drawn yet.
@@ -191,10 +194,12 @@ fn font_words(settings: &AppSettings) -> [String; 3] {
     let usual = AppSettings::default();
     LANGUAGES.map(|l| {
         let font = face(settings, l).font;
+        // The row's name already says Urdu, and there is little room.
+        let name = font.trim_end_matches(" Urdu");
         if font == face(&usual, l).font {
-            format!("Default · {font}")
+            format!("Default · {name}")
         } else {
-            font
+            name.to_owned()
         }
     })
 }
@@ -246,6 +251,8 @@ impl SettingsData {
                 let font = face(s, language_of(l)).font;
                 choice(FONTS.iter().position(|&name| name == font))
             }
+            Key::Boldness => int(s.boldness.clamp(1, 5) - 1),
+            Key::Alignment => int((s.alignment == TextAlignment::Left).into()),
             Key::Light => int(s.light.min(LIGHT_MAX)),
             Key::LightMax => int(LIGHT_MAX),
             Key::Warmth if self.facts.warm_light => int(s.warmth.min(LIGHT_MAX)),
@@ -298,6 +305,18 @@ impl SettingsData {
                     | Key::PictureMode
             );
         match key {
+            Key::Boldness => {
+                self.settings.boldness = (n.min(4) + 1) as u32;
+                return true;
+            }
+            Key::Alignment => {
+                self.settings.alignment = if n == 1 {
+                    TextAlignment::Left
+                } else {
+                    TextAlignment::Justified
+                };
+                return true;
+            }
             Key::BookFonts => {
                 self.settings.book_fonts = value.on();
                 if value.on() {
@@ -447,14 +466,21 @@ mod tests {
         assert!(!data.settings.book_fonts);
         assert_eq!(
             data.get(Key::Font(Urdu)),
-            Some(Value::Text("Default · Noto Nastaliq Urdu"))
+            Some(Value::Text("Default · Noto Nastaliq"))
         );
         assert!(data.set(Key::FontChosen(Bengali), Value::Int(1)));
         assert_eq!(data.get(Key::FontChosen(Bengali)), Some(Value::Int(1)));
         assert_eq!(
             data.get(Key::Font(Bengali)),
-            Some(Value::Text("Noto Nastaliq Urdu"))
+            Some(Value::Text("Noto Nastaliq"))
         );
+        for (key, steps) in [(Key::Boldness, 5), (Key::Alignment, 2)] {
+            for i in 0..steps {
+                assert!(data.set(key, Value::Int(i)));
+                assert_eq!(data.get(key), Some(Value::Int(i)), "{key:?}");
+            }
+        }
+        assert_eq!(data.settings.boldness, 5);
         data.settings.ignore_publisher_style = true;
         data.settings.book_fonts = true;
         assert_eq!(data.get(Key::BookFonts), Some(Value::Bool(false)));

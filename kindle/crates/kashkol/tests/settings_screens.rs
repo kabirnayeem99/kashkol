@@ -3,7 +3,9 @@
 
 mod common;
 
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -16,9 +18,10 @@ use kashkol::reading_look::Language;
 use kashkol::reading_time::{self, DATABASE, Details};
 use kashkol::screens::registry::{self, Place};
 use kashkol::screens::{Book, Context, Outcome, Post, Refresh, Screen, Shared, Sources, Stats};
-use kashkol::screens::{appearance, sleep};
+use kashkol::screens::{ServicesChanged, appearance, calibre, sleep};
 use kashkol::text::Fonts;
 use kashkol_engine::{Document, Look};
+use kashkol_services::calibre::Server;
 use kashkol_services::stats::Settings;
 use kashkol_services::{Config, Services};
 use reading_data::{AppSettings, FullRefresh, Locations, SleepScreen};
@@ -392,7 +395,290 @@ fn every_sleep_screen_draws_something_and_is_kept() {
 /// A name, the row of the first page, and what is tapped on the page it opens.
 type Page = (&'static str, i32, &'static [(i32, i32)]);
 const PAGES: [Page; 3] = [
-    ("display", 245, &[(171, 384)]),
-    ("reading", 355, &[]),
-    ("gestures", 465, &[(957, 369)]),
+    ("display", 355, &[(171, 384)]),
+    ("reading", 465, &[]),
+    ("gestures", 575, &[(957, 369)]),
 ];
+
+#[test]
+fn calibre_is_connected_only_by_a_tap_and_its_ending_is_said() {
+    let root = std::env::temp_dir().join(format!("kashkol-calibre-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    // A calibre that hangs up at once.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accepted = Arc::new(AtomicBool::new(false));
+    let seen = accepted.clone();
+    std::thread::spawn(move || {
+        if listener.accept().is_ok() {
+            seen.store(true, Ordering::SeqCst);
+        }
+    });
+
+    let mut frame = Frame::new(&root);
+    let (sender, events) = mpsc::channel();
+    frame.shared.post = Post::new(sender.clone());
+    let post = Post::new(sender);
+    frame.shared.services = Some(Services::new(Config {
+        dictionaries: root.join("dictionaries"),
+        statistics: root.join(DATABASE),
+        statistics_settings: Settings::default(),
+        data: root.clone(),
+        app_version: "test".into(),
+        category_overrides: Vec::new(),
+        covers: Arc::new(|_, _, _, _| {}),
+        wake: Arc::new(move || post.send(ServicesChanged)),
+    }));
+    let mut screen = calibre::screen(Server::At {
+        host: "127.0.0.1".into(),
+        port,
+    });
+    // With Wi-Fi off the button leads to the quick panel.
+    frame.draw(screen.as_mut(), "calibre-offline");
+    assert_eq!(
+        frame.tap(screen.as_mut(), 536, 1170),
+        Outcome::Open(Place::QuickPanel)
+    );
+    frame.shared.wifi = true;
+    frame.draw(screen.as_mut(), "calibre-idle");
+    assert!(!accepted.load(Ordering::SeqCst));
+    frame.tap(screen.as_mut(), 536, 1170);
+    // Until the end is told, which changes the screen.
+    answered(&mut frame, screen.as_mut(), &events);
+    assert!(accepted.load(Ordering::SeqCst));
+    frame.draw(screen.as_mut(), "calibre-ended");
+    assert_eq!(frame.tap(screen.as_mut(), 60, 80), Outcome::Back);
+    drop(frame);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A small calibre: the messages of its wireless device protocol, as
+/// `[opcode, argument]` with their length before them.
+mod calibre_like {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    pub const DEVICE: u64 = 3;
+    pub const BOOK: u64 = 8;
+    pub const INIT: u64 = 9;
+    pub const NOOP: u64 = 12;
+    pub const DELETE: u64 = 13;
+
+    pub struct Calibre(pub TcpStream);
+
+    impl Calibre {
+        pub fn send(&mut self, op: u64, argument: &str) {
+            let message = format!("[{op},{argument}]");
+            write!(self.0, "{}{message}", message.len()).unwrap();
+        }
+
+        pub fn receive(&mut self) -> String {
+            let mut digits = String::new();
+            let mut byte = [0];
+            loop {
+                self.0.read_exact(&mut byte).unwrap();
+                if byte[0] == b'[' {
+                    break;
+                }
+                digits.push(byte[0] as char);
+            }
+            let mut rest = vec![0; digits.parse::<usize>().unwrap() - 1];
+            self.0.read_exact(&mut rest).unwrap();
+            format!("[{}", String::from_utf8(rest).unwrap())
+        }
+
+        pub fn call(&mut self, op: u64, argument: &str) -> String {
+            self.send(op, argument);
+            let answer = self.receive();
+            assert!(answer.starts_with("[0,"), "{answer}");
+            answer
+        }
+
+        pub fn greet(&mut self) {
+            self.call(INIT, r#"{"calibre_version":[9,0,0]}"#);
+            self.call(DEVICE, "{}");
+        }
+
+        /// Offers a book and sends the first `sent` bytes of it.
+        pub fn book(&mut self, name: &str, content: &[u8], sent: usize) {
+            let argument = format!(
+                r#"{{"lpath":"{name}.txt","length":{},"wantsSendOkToSendbook":true,"thisBook":0,"totalBooks":2,"metadata":{{"uuid":"{name}","title":"{name}"}}}}"#,
+                content.len()
+            );
+            self.call(BOOK, &argument);
+            self.0.write_all(&content[..sent]).unwrap();
+        }
+    }
+}
+
+/// A Calibre screen connected to `script` over this machine, and what it
+/// needs to answer.
+fn calibre_session(
+    root: &Path,
+    script: impl FnOnce(calibre_like::Calibre) + Send + 'static,
+) -> (
+    Frame,
+    Box<dyn Screen>,
+    mpsc::Receiver<Event>,
+    std::thread::JoinHandle<()>,
+) {
+    std::fs::create_dir_all(root.join("books")).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let calibre = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        script(calibre_like::Calibre(stream));
+    });
+    let mut frame = Frame::new(root);
+    frame.library = Library::open(&root.join("books"), None);
+    let (sender, events) = mpsc::channel();
+    frame.shared.post = Post::new(sender.clone());
+    frame.shared.wifi = true;
+    let post = Post::new(sender);
+    frame.shared.services = Some(Services::new(Config {
+        dictionaries: root.join("dictionaries"),
+        statistics: root.join(DATABASE),
+        statistics_settings: Settings::default(),
+        data: root.to_owned(),
+        app_version: "test".into(),
+        category_overrides: Vec::new(),
+        covers: Arc::new(|_, _, _, _| {}),
+        wake: Arc::new(move || post.send(ServicesChanged)),
+    }));
+    let mut screen = calibre::screen(Server::At {
+        host: "127.0.0.1".into(),
+        port,
+    });
+    frame.draw(screen.as_mut(), "calibre-idle");
+    frame.tap(screen.as_mut(), 536, 1170);
+    (frame, screen, events, calibre)
+}
+
+/// Passes the screen what arrives until `done`.
+fn until(
+    frame: &mut Frame,
+    screen: &mut dyn Screen,
+    events: &mpsc::Receiver<Event>,
+    mut done: impl FnMut() -> bool,
+) {
+    let start = std::time::Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(20), "stuck");
+        if let Ok(Event::Message(message)) = events.recv_timeout(Duration::from_millis(100)) {
+            frame.with(|context, _| screen.event(&*message.0, context));
+        }
+    }
+    while let Ok(Event::Message(message)) = events.recv_timeout(Duration::from_millis(300)) {
+        frame.with(|context, _| screen.event(&*message.0, context));
+    }
+}
+
+/// How many books the library has once it has looked again.
+fn shelved(frame: &mut Frame) -> usize {
+    assert!(frame.library.shelf.wants_check());
+    let (sender, answer) = mpsc::channel();
+    frame.library.shelf.start(move || sender.send(()).unwrap());
+    answer.recv_timeout(Duration::from_secs(20)).unwrap();
+    frame.library.take_check();
+    frame.library.shelf.catalog.books.len()
+}
+
+fn files_in(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| !n.ends_with(".calibre"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn calibre_sends_two_books_and_removes_only_after_a_yes() {
+    let root = std::env::temp_dir().join(format!("kashkol-calibre-books-{}", std::process::id()));
+    let (step, at) = mpsc::channel();
+    let (mut frame, mut screen, events, calibre) = calibre_session(&root, move |mut calibre| {
+        calibre.greet();
+        for name in ["one", "two"] {
+            calibre.book(name, b"some words", 10);
+            calibre.call(calibre_like::NOOP, "{}");
+        }
+        step.send("sent").unwrap();
+        // Refused, then accepted.
+        for _ in 0..2 {
+            calibre.send(calibre_like::DELETE, r#"{"lpaths":["one.txt"]}"#);
+            step.send("asked").unwrap();
+            calibre.receive();
+            calibre.receive();
+            step.send("answered").unwrap();
+        }
+        calibre.call(calibre_like::NOOP, r#"{"ejecting":true}"#);
+    });
+    let books = root.join("books");
+    let wait = |frame: &mut Frame, screen: &mut dyn Screen, word: &str| {
+        let mut seen = false;
+        until(frame, screen, &events, || {
+            seen = seen || at.try_recv() == Ok(word);
+            seen
+        });
+    };
+    wait(&mut frame, screen.as_mut(), "sent");
+    assert_eq!(files_in(&books), ["one.txt", "two.txt"]);
+    assert_eq!(shelved(&mut frame), 2);
+    for keep in [true, false] {
+        wait(&mut frame, screen.as_mut(), "asked");
+        frame.draw(screen.as_mut(), "calibre-ask");
+        frame.tap(screen.as_mut(), if keep { 200 } else { 800 }, 1170);
+        wait(&mut frame, screen.as_mut(), "answered");
+        assert_eq!(files_in(&books).len(), if keep { 2 } else { 1 });
+    }
+    calibre.join().unwrap();
+    until(&mut frame, screen.as_mut(), &events, || true);
+    frame.draw(screen.as_mut(), "calibre-ejected");
+    assert_eq!(shelved(&mut frame), 1);
+    drop(screen);
+    drop(frame);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_cut_connection_and_leaving_leave_no_half_book() {
+    for leave in [false, true] {
+        let root = std::env::temp_dir().join(format!(
+            "kashkol-calibre-cut-{leave}-{}",
+            std::process::id()
+        ));
+        let (step, at) = mpsc::channel();
+        let (cut, when) = mpsc::channel::<()>();
+        let (mut frame, mut screen, events, calibre) =
+            calibre_session(&root, move |mut calibre| {
+                calibre.greet();
+                calibre.book("half", &[b'x'; 100_000], 40_000);
+                step.send(()).unwrap();
+                // The cable is pulled, or the reader leaves.
+                let _ = when.recv_timeout(Duration::from_secs(20));
+            });
+        let books = root.join("books");
+        until(&mut frame, screen.as_mut(), &events, || {
+            at.try_recv().is_ok()
+        });
+        if leave {
+            // What Exit and Back do to the screen.
+            screen.pause();
+        } else {
+            drop(cut.clone());
+            cut.send(()).unwrap();
+            calibre.join().unwrap();
+            until(&mut frame, screen.as_mut(), &events, || true);
+            frame.draw(screen.as_mut(), "calibre-cut");
+        }
+        // Closing the services waits for the connection to be gone.
+        drop(screen);
+        frame.shared.services.take().unwrap().close();
+        assert_eq!(files_in(&books), [""; 0], "leave: {leave}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

@@ -9,21 +9,69 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use reading_data::import::Import;
+use ui::draw::{Refresh as Ink, Retained};
+use ui::waiting;
+use ui::widgets::Look;
 
 use crate::app::Event;
+use crate::canvas::{Canvas, Rect};
 use crate::library::Library;
-use crate::screens::busy::Busy;
+use crate::screens::{Context, Outcome, Screen, exit_area, header};
 
 /// Work shorter than this is not announced.
 pub const UNNOTICED: Duration = Duration::from_millis(500);
 /// The least time between two changes of the text.
 const BETWEEN: Duration = Duration::from_secs(1);
 
+/// The start screen, as the launcher draws it before the app takes over.
+pub struct Waiting {
+    pub message: String,
+    /// The line below, such as a count.
+    pub detail: String,
+    /// How far the start is, in thousandths. It never goes back.
+    pub done: u16,
+}
+
+impl Waiting {
+    /// The words and the bar at the bottom: the only part that changes.
+    pub fn draw_lines(&self, canvas: &mut Canvas, context: &mut Context) -> Rect {
+        let key = context.layout.key;
+        let look = Look::new(key.width, key.height, key.dpi);
+        context.shared.with_ui(canvas, |canvas, fonts| {
+            let nodes = waiting::bottom(look, &self.message, &self.detail, Some(self.done));
+            Retained::default().render(look, canvas, fonts, &(), nodes, Ink::Normal);
+        });
+        let area = waiting::area(look);
+        Rect::new(area.x, area.y, area.w, area.h)
+    }
+}
+
+impl Screen for Waiting {
+    fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
+        let layout = context.layout;
+        header(canvas, context, "", 0);
+        let style = context.style(66);
+        let top = layout.key.height * 42 / 100 + layout.scale(50);
+        context
+            .fonts
+            .label_centred(canvas, "Kashkol", style, layout.key.width / 2, top);
+        self.draw_lines(canvas, context);
+    }
+
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+        if exit_area(&context.layout).contains(x, y) {
+            Outcome::Exit
+        } else {
+            Outcome::Nothing
+        }
+    }
+}
+
 pub struct Loading {
     done: Receiver<Library>,
     found: Arc<AtomicUsize>,
     takeover: Arc<Takeover>,
-    pub screen: Busy,
+    pub screen: Waiting,
     /// When the text is next looked at.
     pub due: Instant,
     pub shown: bool,
@@ -88,7 +136,7 @@ pub fn start(
         let data = import
             .map(|i| i.data)
             .filter(|d| reading_data::import::is_done(d));
-        let library = Library::open_own(&books, cache, data, &counter);
+        let library = Library::open_at_start(&books, cache, data, &counter);
         if fresh {
             library.clear_cache();
         }
@@ -108,10 +156,10 @@ impl Loading {
             done,
             found,
             takeover: Arc::default(),
-            screen: Busy {
+            screen: Waiting {
                 message: READING.into(),
                 detail: String::new(),
-                close: false,
+                done: 500,
             },
             due: Instant::now() + UNNOTICED,
             shown: false,
@@ -135,17 +183,20 @@ impl Loading {
     pub fn update(&mut self) -> bool {
         self.due = Instant::now() + BETWEEN;
         let total = self.takeover.total.load(Ordering::Relaxed);
-        let (message, detail) = if total > 0 {
-            let done = self.takeover.done.load(Ordering::Relaxed);
-            (TAKING_OVER, format!("{done} of {total}"))
+        let done = self.takeover.done.load(Ordering::Relaxed);
+        let taken = (300 * done.min(total)).checked_div(total);
+        let (message, detail, far) = if let Some(taken) = taken {
+            let far = 500 + taken;
+            (TAKING_OVER, format!("{done} of {total}"), far as u16)
         } else {
             let found = match self.found.load(Ordering::Relaxed) {
                 0 => String::new(),
                 1 => "1 book found".into(),
                 found => format!("{found} books found"),
             };
-            (READING, found)
+            (READING, found, 500)
         };
+        self.screen.done = self.screen.done.max(far);
         // Another message needs the whole screen drawn.
         if self.screen.message != message {
             self.screen.message = message.into();

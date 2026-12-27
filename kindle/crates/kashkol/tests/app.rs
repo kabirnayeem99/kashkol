@@ -161,7 +161,7 @@ fn scrolling_moves_whole_rows_and_stops_at_the_ends() {
         dy: 500,
     });
     drive(&mut app, vec![down, UP, EXIT], Limits::default());
-    assert_eq!(app.top_row(), 1);
+    assert_eq!(app.top_row(), 2);
     let far = || {
         Event::Touch(Gesture::Swipe {
             x: 0,
@@ -172,6 +172,26 @@ fn scrolling_moves_whole_rows_and_stops_at_the_ends() {
     drive(&mut app, vec![far(), far(), far(), EXIT], Limits::default());
     assert_eq!(app.top_row(), 2);
     assert!(folder.log().contains("scroll "), "{}", folder.log());
+}
+
+#[test]
+fn what_comes_right_after_waking_is_not_lost() {
+    let folder = Folder::new("wake");
+    folder.book("A Book.pdf");
+    let (sender, receiver) = mpsc::channel();
+    for event in [Event::Sleep, Event::Wake, Event::Quit] {
+        sender.send(event).unwrap();
+    }
+    let limits = Limits {
+        idle: Duration::from_secs(3),
+        ..Limits::default()
+    };
+    let mut device = Pretend::default();
+    let ended = folder
+        .app()
+        .run(&mut device, &receiver, limits, Instant::now(), None)
+        .unwrap();
+    assert_eq!(ended, Ended::Quit);
 }
 
 #[test]

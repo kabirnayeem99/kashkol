@@ -16,10 +16,13 @@ use ui::widgets::{Act, Look};
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
 use crate::picture;
+use crate::screens::library_update::{LibraryUpdate, Tick};
 use crate::screens::settings_data::language_of;
 use crate::screens::settings_data::{Facts, SettingsData, shows, storage_free};
 use crate::screens::{Context, Outcome, Place, Refresh, Screen, Shared, appearance, sleep};
+use crate::shelf::Checked;
 use crate::statistics::after;
+use crate::text;
 
 /// The free space, found off the event loop.
 struct StorageFree(String);
@@ -114,6 +117,9 @@ fn next_zone(minutes: i32) -> i32 {
     }
 }
 
+/// The regular file of each of [`crate::reading_look::FONTS`], in its order.
+const FONT_FILES: [&str; 2] = ["KashkolSerif-Regular.ttf", "NotoNastaliqUrdu-Regular.ttf"];
+
 struct Shown {
     settings: SettingsData,
     clock: String,
@@ -121,10 +127,13 @@ struct Shown {
     zone: String,
     style: &'static str,
     folder: String,
+    update: LibraryUpdate,
     /// The files of the sleep pictures' folder, and each made small once that
     /// is done.
     pictures: Vec<PathBuf>,
     thumbnails: Vec<Option<Vec<u8>>>,
+    /// The sample lines of the font list that is open.
+    samples: Option<(ui::data::Language, Vec<Option<Vec<u8>>>)>,
     /// None where it cannot be read.
     battery: Option<u32>,
     charging: bool,
@@ -162,6 +171,9 @@ impl Data for Shown {
             Key::Battery => self.battery.map_or(Value::None, |p| Value::Int(p.into())),
             Key::Charging => Value::Bool(self.charging),
             Key::BooksFolder => Value::Text(&self.folder),
+            Key::Scanning | Key::ScanDone | Key::ScanTotal | Key::LibraryNote => {
+                self.update.get(key)
+            }
             Key::PictureCount => Value::Int(self.pictures.len() as i64),
             Key::PictureChosen => {
                 let chosen = &self.settings.settings.sleep_picture;
@@ -173,10 +185,15 @@ impl Data for Shown {
     }
 
     fn picture(&self, which: Picture, width: usize, height: usize) -> Option<&[u8]> {
+        let length = width * height;
         match which {
-            Picture::Sleep(index) => self.small_picture(index, width * height),
-            // The font rows are not shown yet.
-            Picture::FontSample(..) | Picture::Cover(_) => None,
+            Picture::Sleep(index) => self.small_picture(index, length),
+            Picture::FontSample(language, index) => {
+                let (of, made) = self.samples.as_ref()?;
+                let pixels = made.get(index).filter(|_| *of == language)?.as_deref()?;
+                (pixels.len() == length).then_some(pixels)
+            }
+            Picture::Cover(_) => None,
         }
     }
 
@@ -230,15 +247,47 @@ impl Settings {
                 zone: String::new(),
                 style: "",
                 folder,
+                update: LibraryUpdate::default(),
                 pictures: Vec::new(),
                 thumbnails: Vec::new(),
+                samples: None,
                 battery: None,
                 charging: false,
             },
         }
     }
 
+    /// Makes the open font list's sample lines, one font at a time, and gives
+    /// them back with the list closed.
+    fn make_samples(&mut self, fonts: &Path) {
+        let Some(Page::FontList(language)) = self.ui.page() else {
+            self.shown.samples = None;
+            return;
+        };
+        if (self.shown.samples.as_ref()).is_some_and(|(of, _)| *of == language) {
+            return;
+        }
+        let (width, height) = {
+            let look = self.ui.look();
+            let margins = look.s(50) * 2 + look.s(100);
+            (look.width - margins, look.s(76))
+        };
+        let text = match language {
+            ui::data::Language::English => "A quiet evening by the river",
+            ui::data::Language::Bengali => "নদীর ধারে বিকেল নামে",
+            ui::data::Language::Urdu => "دریا کے کنارے شام ہوئی",
+        };
+        // A font without the sample's letters leaves them to the other one, as
+        // the book's pages do.
+        let line =
+            |file: &str| text::sample(&fonts.join(file), text, width as usize, height as usize);
+        let made =
+            FONT_FILES.map(|file| line(file).or_else(|| FONT_FILES.into_iter().find_map(line)));
+        self.shown.samples = Some((language, made.into()));
+    }
+
     fn render(&mut self, canvas: &mut Canvas, shared: &mut Shared) -> Vec<Rect> {
+        self.make_samples(&shared.sources.fonts);
         let (ui, shown) = (&mut self.ui, &self.shown);
         shared
             .with_ui(canvas, |c, fonts| {
@@ -276,6 +325,15 @@ impl Settings {
                 let settings = &mut self.shown.settings.settings;
                 match action {
                     Action::Exit => return Outcome::Exit,
+                    Action::UpdateLibrary | Action::RebuildLibrary => {
+                        let rebuild = action == Action::RebuildLibrary;
+                        self.shown.update.start(rebuild, context);
+                        return Outcome::Update(Refresh::Partial);
+                    }
+                    Action::CancelScan => {
+                        self.shown.update.cancel(context);
+                        return Outcome::Update(Refresh::Partial);
+                    }
                     Action::ChangeHighlightStyle => self.shown.settings.next_highlight_style(),
                     Action::ChangeClockStyle => settings.clock_24_hours ^= true,
                     Action::ChangeTimeZone => {
@@ -313,6 +371,10 @@ impl Screen for Settings {
             return Outcome::Open(Place::QuickPanel);
         }
         let reply = self.ui.tap(x, y, &mut self.shown);
+        // Leaving the page stops the check it started.
+        if self.ui.page() != Some(Page::Library) {
+            self.shown.update.cancel(context);
+        }
         self.reply(reply, context)
     }
 
@@ -322,6 +384,14 @@ impl Screen for Settings {
     }
 
     fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
+        if event.is::<Tick>() || event.is::<Checked>() {
+            let ended = self.shown.update.ended(context);
+            return if ended || self.shown.update.running() {
+                Outcome::Update(Refresh::Partial)
+            } else {
+                Outcome::Nothing
+            };
+        }
         if let Some(&LightNow(level)) = event.downcast_ref() {
             // For the slider; the Kindle's level is left alone.
             context.shared.settings.light = level;
@@ -359,8 +429,7 @@ pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
 pub(crate) fn open_at(context: &mut Context, page: Page) -> Box<dyn Screen> {
     let key = context.layout.key;
     let books = context.library.books.len();
-    let folder = context.library.books.first().and_then(|b| b.parent());
-    let folder = folder.map(|f| f.display().to_string()).unwrap_or_default();
+    let folder = context.library.shelf.folder().display().to_string();
     let facts = Facts {
         started_with: context.stats.mode.clone(),
         device: "Kindle PaperWhite 4".into(),
@@ -420,6 +489,8 @@ mod tests {
             Key::BookFonts => ("book_fonts", LOOK),
             Key::FontChosen(_) => ("set_face", LOOK),
             Key::Hyphenation => ("hyphenation", LOOK),
+            Key::Boldness => ("boldness", LOOK),
+            Key::Alignment => ("alignment", LOOK),
             Key::PictureMode => ("change_picture_each_time", SLEEP),
             Key::PictureChosen => ("sleep_picture", SLEEP),
             Key::StatsOnPicture => ("statistics_on_picture", SLEEP),
@@ -463,9 +534,13 @@ mod tests {
                         checked += 1;
                     }
                     Act::Do(action) => assert!(
-                        matches!(action, Action::ReadingFont(_) | Action::Exit),
+                        matches!(
+                            action,
+                            Action::ReadingFont(_) | Action::Exit | Action::UpdateLibrary
+                        ),
                         "{page:?} asks for {action:?}, which nothing does"
                     ),
+                    Act::Finish(Action::RebuildLibrary) => {}
                     Act::Back | Act::Scroll { .. } => {}
                     other => panic!("{page:?} has {other:?}"),
                 }
@@ -473,6 +548,7 @@ mod tests {
         }
         assert!(checked >= 6);
         for page in [
+            "Library",
             "Display",
             "ReadingDefaults",
             "Gestures",
@@ -480,6 +556,38 @@ mod tests {
             "About",
         ] {
             assert!(seen.contains(page), "{page} cannot be reached");
+        }
+    }
+
+    #[test]
+    fn the_font_list_has_a_line_in_each_font() {
+        let layout = Layout::compute(crate::layout::Key::PW4);
+        let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
+        let mut shared = Shared::new(crate::screens::Sources {
+            fonts,
+            ..Default::default()
+        });
+        let settings = AppSettings::default();
+        for language in [
+            ui::data::Language::English,
+            ui::data::Language::Bengali,
+            ui::data::Language::Urdu,
+        ] {
+            let page = Page::FontList(language);
+            let mut screen =
+                Settings::new(layout, page, Facts::default(), String::new(), &settings);
+            screen.shown.load(&settings);
+            let mut canvas = Canvas::new(layout.key.width, layout.key.height);
+            screen.render(&mut canvas, &mut shared);
+            let (_, made) = screen.shown.samples.as_ref().unwrap();
+            for line in made {
+                let pixels = line.as_ref().expect("a sample");
+                assert!(pixels.iter().any(|&v| v < 128), "{language:?}");
+            }
+            if let Some(folder) = std::env::var_os("KASHKOL_SHOTS") {
+                let file = PathBuf::from(folder).join(format!("fonts-{language:?}.png"));
+                crate::desktop::write_png(&file, &canvas).unwrap();
+            }
         }
     }
 

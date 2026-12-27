@@ -81,7 +81,7 @@ impl Screen for Highlights {
         let layout = context.layout;
         let s = |v| layout.scale(v);
         header(canvas, context, "Highlights", s(150));
-        back_arrow(canvas, &layout);
+        back_arrow(canvas, context);
 
         let mut shown = Vec::new();
         self.marks.clear();

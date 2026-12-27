@@ -94,6 +94,8 @@ impl Sample {
         ] {
             s.yes(key);
         }
+        s.int(Key::Boldness, 0);
+        s.int(Key::Alignment, 0);
         s.text(Key::EnglishLook, "Size 28 · 100%");
         s.text(Key::BengaliLook, "Size 28 · 100%");
         s.text(Key::UrduLook, "Size 30 · 140%");

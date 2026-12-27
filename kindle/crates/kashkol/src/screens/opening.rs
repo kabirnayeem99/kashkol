@@ -39,6 +39,8 @@ pub struct Cover {
     pub width: i32,
     pub height: i32,
     pub pixels: Vec<u8>,
+    /// The title is on it, as on a pattern cover.
+    pub titled: bool,
 }
 
 pub struct Opening {
@@ -199,7 +201,7 @@ impl Screen for Opening {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let layout = context.layout;
         header(canvas, context, "", 0);
-        back_arrow(canvas, &layout);
+        back_arrow(canvas, context);
         let mut under = layout.key.height * 2 / 5;
         if let Some(cover) = &self.cover {
             let area = Rect::new(
@@ -212,16 +214,18 @@ impl Screen for Opening {
             canvas.frame(area, 1, DARK);
             under = area.y + area.h + layout.scale(40);
         }
-        let style = context.style(44);
-        context.fonts.paragraph(
-            canvas,
-            &self.title,
-            style,
-            (layout.margin(), under),
-            layout.key.width - 2 * layout.margin(),
-            layout.key.height - Self::lines(&layout).h,
-            true,
-        );
+        if !self.cover.as_ref().is_some_and(|c| c.titled) {
+            let style = context.style(44);
+            context.fonts.paragraph(
+                canvas,
+                &self.title,
+                style,
+                (layout.margin(), under),
+                layout.key.width - 2 * layout.margin(),
+                layout.key.height - Self::lines(&layout).h,
+                true,
+            );
+        }
         self.draw_lines(canvas, context);
     }
 

@@ -1,0 +1,543 @@
+//! Searching the open book: the keyboard, the results with the words around
+//! each, and on the page a bar that steps through them and leads back to where
+//! the reader was.
+//!
+//! The engine searches in one go, so it is asked in idle time, after the screen
+//! has said that it is searching.
+
+use kashkol_engine::{Document, Match};
+use ui::canvas::{BLACK, Rect as Area};
+use ui::data::{Data, Key, Purpose, Value};
+use ui::draw::Retained;
+use ui::icons::{self, Icon};
+use ui::screens::Page;
+use ui::ui::{Reply, Ui};
+use ui::widgets::{Act, Kind, Node, Row};
+
+use crate::canvas::{Canvas, Rect};
+use crate::screens::inbook::{self, List};
+use crate::screens::nodes::{self, Build};
+use crate::screens::settings::{battery, clock_and_date, now};
+use crate::screens::words::overlay;
+use crate::screens::{Book, Context, Outcome, Place, Refresh, Screen};
+
+/// No more results than this are asked for.
+const MOST: u32 = 1000;
+/// Where the results start, and how high each is, in the design's measure.
+const LIST_FROM: i32 = 400;
+const ROW: i32 = 150;
+
+/// What was searched for and found, and where the reader is in it.
+#[derive(Clone, Default)]
+pub struct Found {
+    query: String,
+    matches: Vec<Match>,
+    /// Where each chapter starts, with its title.
+    chapters: Vec<(u32, String)>,
+    /// Where the reader was before searching
+    from: Option<String>,
+    /// The result shown on the page
+    at: usize,
+    /// The first result of the list
+    top: usize,
+    /// The bar, as last drawn
+    bar: Rect,
+}
+
+/// What a tap on the bar leaves to the reading screen.
+pub(super) enum Bar {
+    /// Another page or nothing new to mark: draw again.
+    Moved,
+    Closed,
+    List(Box<dyn Screen>),
+}
+
+/// The parts of the bar, in design pixels from its left end.
+const PREVIOUS: (i32, i32) = (0, 120);
+const COUNT: (i32, i32) = (120, 180);
+const NEXT: (i32, i32) = (300, 120);
+const LIST: (i32, i32) = (420, 220);
+const BACK: (i32, i32) = (640, 242);
+const CLOSE: (i32, i32) = (882, 118);
+
+impl Found {
+    fn page_of(document: &Document, found: &Match) -> u32 {
+        document.page_of_place(&found.start).unwrap_or(found.page)
+    }
+
+    fn part(&self, context: &Context, part: (i32, i32)) -> Rect {
+        let s = |v| context.layout.scale(v);
+        Rect::new(self.bar.x + s(part.0), self.bar.y, s(part.1), self.bar.h)
+    }
+
+    /// Marks the result on this page and lays the bar at the foot, or at the
+    /// top if it would cover the mark.
+    pub(super) fn draw(
+        &mut self,
+        canvas: &mut Canvas,
+        context: &mut Context,
+        document: &Document,
+        page: u32,
+    ) {
+        let s = |v| context.layout.scale(v);
+        let height = context.layout.key.height;
+        let boxes = self
+            .matches
+            .get(self.at)
+            .map(|m| document.boxes(page, &m.start, &m.end))
+            .unwrap_or_default();
+        for b in &boxes {
+            invert(canvas, Rect::new(b.x, b.y, b.width, b.height));
+        }
+        // Above the status line.
+        let mut bar = Rect::new(s(36), height - s(200), s(1000), s(140));
+        if boxes.iter().any(|b| b.y + b.height > bar.y) {
+            bar.y = s(36);
+        }
+        self.bar = bar;
+        let panel = Kind::Panel {
+            radius: s(18),
+            border: s(4).max(1),
+            ink: BLACK,
+        };
+        let area = |part| overlay::theirs(self.part(context, part));
+        let icon = |part, shape| Node::new(area(part), Kind::Icon(Icon(shape), s(56)));
+        let label = |part, label: &str| {
+            let kind = Kind::Plain {
+                label: label.into(),
+                bold: false,
+                centred: true,
+            };
+            Node::new(area(part), kind)
+        };
+        let count = Kind::Text {
+            text: format!("{} of {}", self.at + 1, self.matches.len()),
+            px: 36,
+            bold: true,
+            centred: true,
+            lines: 1,
+        };
+        let nodes = vec![
+            Node::new(overlay::theirs(bar), panel),
+            icon(PREVIOUS, &icons::PREVP),
+            Node::new(area(COUNT), count),
+            icon(NEXT, &icons::NEXTP),
+            label(LIST, "Results"),
+            label(BACK, "Go back"),
+            icon(CLOSE, &icons::CLOSE),
+        ];
+        overlay::render(canvas, context, |_| nodes);
+    }
+
+    /// A tap on the bar; `None` leaves it to the page.
+    pub(super) fn tap(
+        &mut self,
+        book: &mut dyn Book,
+        x: i32,
+        y: i32,
+        context: &mut Context,
+    ) -> Option<Bar> {
+        if !self.bar.contains(x, y) {
+            return None;
+        }
+        let hit = |part| self.part(context, part).contains(x, y);
+        let count = self.matches.len().max(1);
+        let step = if hit(PREVIOUS) {
+            count - 1
+        } else if hit(NEXT) {
+            1
+        } else if hit(LIST) {
+            let list = BookSearch::listing(self.clone(), context);
+            return Some(Bar::List(Box::new(list)));
+        } else if hit(BACK) {
+            let from = self.from.as_deref();
+            if let Some(page) = from.and_then(|p| book.document()?.page_of_place(p)) {
+                book.go_to(page);
+            }
+            return Some(Bar::Closed);
+        } else if hit(CLOSE) {
+            return Some(Bar::Closed);
+        } else {
+            0
+        };
+        self.at = (self.at + step) % count;
+        self.show(book);
+        Some(Bar::Moved)
+    }
+
+    /// Turns to the result the reader is at.
+    fn show(&self, book: &mut dyn Book) {
+        let page = self
+            .matches
+            .get(self.at)
+            .and_then(|m| Some(Self::page_of(book.document()?, m)));
+        if let Some(page) = page {
+            book.go_to(page);
+        }
+    }
+
+    /// A result's words, and which of them were searched for.
+    fn excerpt(&self, i: usize) -> (String, std::ops::Range<usize>) {
+        let found = &self.matches[i];
+        let mut text = String::new();
+        if !found.before.trim().is_empty() {
+            text.push('…');
+            text.push_str(found.before.trim_start());
+        }
+        let start = text.len();
+        text.push_str(&found.text);
+        let end = text.len();
+        if !found.after.trim().is_empty() {
+            text.push_str(found.after.trim_end());
+            text.push('…');
+        }
+        (text, start..end)
+    }
+
+    fn place(&self, document: Option<&Document>, i: usize) -> String {
+        let found = &self.matches[i];
+        let page = document.map_or(found.page, |d| Self::page_of(d, found));
+        let chapter = self.chapters.iter().rev().find(|c| c.0 <= page);
+        match chapter {
+            // The mark keeps the line's order when the title is Urdu.
+            Some((_, title)) if !title.is_empty() => {
+                format!("\u{200e}{title}\u{200e} · page {}", page + 1)
+            }
+            _ => format!("page {}", page + 1),
+        }
+    }
+}
+
+fn invert(canvas: &mut Canvas, area: Rect) {
+    let (width, height) = (canvas.width, canvas.height);
+    for y in area.y.max(0)..(area.y + area.h).min(height) {
+        let row = (y * width) as usize;
+        let from = row + area.x.clamp(0, width) as usize;
+        let to = row + (area.x + area.w).clamp(0, width) as usize;
+        for pixel in &mut canvas.pixels[from..to] {
+            *pixel = 255 - *pixel;
+        }
+    }
+}
+
+/// What the keyboard page reads and writes.
+#[derive(Default)]
+struct Entry {
+    text: String,
+    language: i64,
+    clock: String,
+    date: String,
+    battery: Option<(u32, bool)>,
+    wifi: bool,
+}
+
+impl Data for Entry {
+    fn get(&self, key: Key) -> Value<'_> {
+        match key {
+            Key::Entry => Value::Text(&self.text),
+            Key::KeyboardLanguage => Value::Int(self.language),
+            Key::Clock => Value::Text(&self.clock),
+            Key::Date => Value::Text(&self.date),
+            Key::WifiOn => Value::Bool(self.wifi),
+            Key::WifiBars => Value::Int(3),
+            Key::Battery => self.battery.map_or(Value::None, |b| Value::Int(b.0.into())),
+            Key::Charging => Value::Bool(self.battery.is_some_and(|b| b.1)),
+            _ => Value::None,
+        }
+    }
+
+    fn set(&mut self, key: Key, value: Value<'_>) {
+        match key {
+            Key::Entry => value.text().clone_into(&mut self.text),
+            Key::KeyboardLanguage => self.language = value.int(),
+            _ => {}
+        }
+    }
+}
+
+/// The keyboard starts in the book's language.
+fn keyboard_of(language: &str) -> i64 {
+    match language.split(['-', '_']).next() {
+        Some("bn" | "ben") => 1,
+        Some("ur" | "urd") => 2,
+        _ => 0,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum View {
+    Typing,
+    Searching,
+    Results,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Tap {
+    Back,
+    Field,
+    Row(usize),
+    Scroll(usize),
+}
+
+struct BookSearch {
+    view: View,
+    ui: Ui,
+    entry: Entry,
+    found: Found,
+    screen: Retained,
+    taps: Vec<(Area, Tap)>,
+}
+
+impl BookSearch {
+    fn new(view: View, found: Found, context: &Context) -> BookSearch {
+        let look = inbook::look(&context.layout);
+        let language = context.book.as_deref().map(|b| b.language());
+        let (clock, date) = clock_and_date(now(), &context.shared.settings);
+        let entry = Entry {
+            text: found.query.clone(),
+            language: language.map_or(0, keyboard_of),
+            clock,
+            date,
+            battery: battery(),
+            wifi: context.shared.wifi,
+        };
+        BookSearch {
+            view,
+            ui: Ui::new(look),
+            entry,
+            found,
+            screen: Retained::default(),
+            taps: Vec::new(),
+        }
+    }
+
+    fn listing(found: Found, context: &Context) -> BookSearch {
+        BookSearch::new(View::Results, found, context)
+    }
+
+    fn keyboard(&mut self) -> Outcome {
+        self.view = View::Typing;
+        // The words are there to be changed.
+        self.entry.text.clone_from(&self.found.query);
+        self.ui = Ui::new(self.ui.look());
+        self.ui.open(Page::TextEntry(Purpose::BookSearch));
+        Outcome::Redraw(Refresh::Partial)
+    }
+
+    /// Asks for `text`, from where the reader is now.
+    fn search(&mut self, text: &str) -> Outcome {
+        let text = text.trim();
+        if text.is_empty() {
+            return Outcome::Nothing;
+        }
+        self.found = Found {
+            query: ui::keyboard::normalise(text),
+            from: self.found.from.take(),
+            ..Found::default()
+        };
+        self.view = View::Searching;
+        Outcome::Redraw(Refresh::Partial)
+    }
+
+    fn list(&self) -> List {
+        List {
+            from: LIST_FROM,
+            each: ROW,
+            count: self.found.matches.len(),
+        }
+    }
+
+    fn build(&mut self, context: &mut Context) -> Build<Tap> {
+        let mut b = inbook::page_back(context, "Search in book", Tap::Back);
+        let panel = Kind::Panel {
+            radius: b.look.s(24),
+            border: b.look.s(4).max(1),
+            ink: BLACK,
+        };
+        let field = b.area(60, 216, 952, 112);
+        b.nodes.push(Node::new(field, panel));
+        b.taps.push((field, Tap::Field));
+        let glass = b.area(88, 216, 56, 112);
+        let side = b.look.s(56);
+        b.nodes
+            .push(Node::new(glass, Kind::Icon(Icon(&icons::SEARCH), side)));
+        b.text(&self.found.query, (164, 216, 820, 112), 40, false, false);
+        let count = match (self.view, self.found.matches.len()) {
+            (View::Searching, _) => "Searching…".to_owned(),
+            (_, 0) => "No results.".to_owned(),
+            (_, 1) => "1 result".to_owned(),
+            (_, n) if n >= MOST as usize => format!("The first {n} results"),
+            (_, n) => format!("{n} results"),
+        };
+        b.text(&count, (60, 336, 952, 56), 32, false, false);
+        if self.view == View::Searching {
+            return b;
+        }
+        let document = context.book.as_deref().and_then(|b| b.document());
+        let list = self.list();
+        let look = b.look;
+        let mut top = self.found.top;
+        let mut places = Vec::new();
+        let found = &self.found;
+        let row = |i: usize| {
+            places.push(i);
+            let mut row = Row::new("");
+            row.one_line = true;
+            (row, 0)
+        };
+        list.lay(&mut b, &mut top, row, Tap::Row, Tap::Scroll);
+        // The rows only make room and take taps; the words are drawn over them.
+        for (n, i) in places.into_iter().enumerate() {
+            let y = LIST_FROM + ROW * n as i32;
+            let (text, strong) = found.excerpt(i);
+            let area = b.area(60, y + 4, 952, 100);
+            b.nodes
+                .push(Node::new(area, Kind::Excerpt { text, strong }));
+            let place = Kind::Note {
+                text: found.place(document, i),
+                centred: false,
+            };
+            let area = Area::new(look.s(60), look.s(y + 92), look.s(952), look.s(50));
+            b.nodes.push(Node::new(area, place));
+        }
+        self.found.top = top;
+        b
+    }
+
+    fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        if self.view == View::Typing {
+            let (ui, entry) = (&mut self.ui, &self.entry);
+            let damage = context.shared.with_ui(canvas, |c, fonts| {
+                ui.render(c, fonts, entry)
+                    .iter()
+                    .map(|d| overlay::ours(d.area))
+                    .collect()
+            });
+            return damage.unwrap_or_default();
+        }
+        let built = self.build(context);
+        self.taps = built.taps;
+        nodes::render(
+            &mut self.screen,
+            canvas,
+            context.shared,
+            built.look,
+            built.nodes,
+        )
+    }
+
+    fn scroll(&mut self, to: usize) -> Outcome {
+        if to == self.found.top {
+            return Outcome::Nothing;
+        }
+        self.found.top = to;
+        Outcome::Update(Refresh::Partial)
+    }
+
+    fn typed(&mut self, x: i32, y: i32) -> Outcome {
+        // The status bar's handle leads to the app's own quick panel.
+        let panel = Some(Act::Open(Page::Panel));
+        if (self.ui.nodes().iter()).any(|n| n.act == panel && n.area.contains(x, y)) {
+            return Outcome::Open(Place::QuickPanel);
+        }
+        match self.ui.tap(x, y, &mut self.entry) {
+            Reply::Nothing => Outcome::Nothing,
+            Reply::Closed(_) => Outcome::Back,
+            Reply::Do(_) => {
+                let text = self.entry.text.clone();
+                self.search(&text)
+            }
+            _ => Outcome::Update(Refresh::Partial),
+        }
+    }
+}
+
+impl Screen for BookSearch {
+    fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
+        self.screen.forget();
+        self.ui.forget();
+        self.render(canvas, context);
+    }
+
+    fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        self.render(canvas, context)
+    }
+
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+        if self.view == View::Typing {
+            return self.typed(x, y);
+        }
+        let tap = self.taps.iter().rev().find(|(area, _)| area.contains(x, y));
+        let Some(&(_, tap)) = tap else {
+            return Outcome::Nothing;
+        };
+        match tap {
+            Tap::Back => Outcome::Back,
+            Tap::Field => self.keyboard(),
+            Tap::Row(i) => {
+                let Some(book) = context.book.as_deref_mut() else {
+                    return Outcome::Nothing;
+                };
+                self.found.at = i;
+                self.found.show(book);
+                book.show_found(std::mem::take(&mut self.found));
+                Outcome::Back
+            }
+            Tap::Scroll(to) => self.scroll(to),
+        }
+    }
+
+    fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
+        if self.view != View::Results {
+            return Outcome::Nothing;
+        }
+        let look = inbook::look(&context.layout);
+        let to = self.list().turned(look, self.found.top, dy < 0);
+        self.scroll(to)
+    }
+
+    fn busy(&self) -> bool {
+        self.view == View::Searching
+    }
+
+    fn work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        if self.view != View::Searching {
+            return Vec::new();
+        }
+        if let Some(document) = context.book.as_deref().and_then(|b| b.document()) {
+            self.found.matches = document.search(&self.found.query, MOST);
+            let chapters = document.contents().unwrap_or_default();
+            self.found.chapters = chapters.into_iter().map(|c| (c.page, c.title)).collect();
+        }
+        self.view = View::Results;
+        self.render(canvas, context)
+    }
+}
+
+/// The search screen, searching for `text` at once if there is any.
+pub(super) fn open_with(
+    text: &str,
+    book: &mut dyn Book,
+    context: &Context,
+) -> Option<Box<dyn Screen>> {
+    let from = book.document()?.place(book.page()).ok();
+    let found = Found {
+        from,
+        ..Found::default()
+    };
+    let mut screen = BookSearch::new(View::Typing, found, context);
+    // The context has no book while the reading screen itself asks.
+    screen.entry.language = keyboard_of(book.language());
+    screen.keyboard();
+    if !text.trim().is_empty() {
+        screen.search(text);
+    }
+    Some(Box::new(screen))
+}
+
+pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
+    let book = context.book.take()?;
+    let screen = open_with("", book, context);
+    context.book = Some(book);
+    screen
+}

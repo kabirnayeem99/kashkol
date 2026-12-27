@@ -24,6 +24,7 @@ use crate::reading_look::{
     set_face, set_spacing, spacing,
 };
 use crate::screens::nodes::{self, Build};
+use crate::screens::reading::FORCED_FONTS;
 use crate::screens::settings_data::shows;
 use crate::screens::{Context, Outcome, Refresh, Screen, Shared, settings};
 
@@ -169,6 +170,8 @@ struct Sheet {
     /// The last wait that was started.
     wait: u32,
     screen: Retained,
+    /// The book cannot be read without its own fonts.
+    forced: bool,
     taps: Vec<(Area, Tap)>,
 }
 
@@ -182,6 +185,7 @@ impl Sheet {
             applied: None,
             wait: 0,
             screen: Retained::default(),
+            forced: false,
             taps: Vec::new(),
         }
     }
@@ -269,6 +273,15 @@ impl Sheet {
                 row.tail = Tail::Switch(!chosen.styles);
                 b.row(row, 237, 60, 952, Tap::OwnLook);
                 b.text("Use the book’s fonts", (60, 362, 800, 70), 40, false, false);
+                if self.forced {
+                    // Nothing to choose: the choice is greyed out.
+                    let area = b.area(60, 440, 952, 106);
+                    let kind = Kind::Note {
+                        text: FORCED_FONTS.into(),
+                        centred: false,
+                    };
+                    b.nodes.push(Node::new(area, kind));
+                }
                 let on = match self.own.publisher_fonts {
                     None => 0,
                     Some(true) => 1,
@@ -282,6 +295,7 @@ impl Sheet {
                 ]
                 .into_iter()
                 .enumerate()
+                .filter(|_| !self.forced)
                 {
                     let area = b.area(x, 440, w, 106);
                     let kind = Kind::Segment {
@@ -343,6 +357,7 @@ impl Sheet {
             return false;
         };
         let done = book.set_look(look.clone());
+        self.forced = book.fonts_forced();
         // One that cannot be had is not tried at every tap.
         self.applied = Some(look);
         done
@@ -553,6 +568,7 @@ pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
     let own = book.sidecar().map(|s| s.look()).unwrap_or_default();
     let mut sheet = Sheet::new(Target::Book, language, own);
     sheet.applied = sheet.wanted(context);
+    sheet.forced = context.book.as_ref().is_some_and(|b| b.fonts_forced());
     Some(Box::new(sheet))
 }
 
@@ -563,4 +579,25 @@ pub fn defaults(language: Language) -> Box<dyn Screen> {
         language,
         BookLook::default(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_book_that_needs_its_fonts_has_no_choice_of_them() {
+        let layout = Layout::compute(crate::layout::Key::PW4);
+        let settings = AppSettings::default();
+        let mut sheet = Sheet::new(Target::Book, Language::Bangla, BookLook::default());
+        sheet.tab = Tab::More;
+        let choices = |sheet: &Sheet| {
+            let built = sheet.build(layout, &settings);
+            let taps = built.taps.iter();
+            taps.filter(|t| matches!(t.1, Tap::BookFonts(_))).count()
+        };
+        assert_eq!(choices(&sheet), 3);
+        sheet.forced = true;
+        assert_eq!(choices(&sheet), 0);
+    }
 }

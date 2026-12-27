@@ -17,7 +17,7 @@ use self::marks::{Marks, Stamp};
 use self::overlay::Choice;
 use self::select::{Selecting, Sizes};
 use crate::canvas::{Canvas, Rect};
-use crate::screens::{Book, Context, Outcome, Place, Refresh};
+use crate::screens::{Book, Context, Outcome, Refresh, book_search};
 
 /// What selecting and marking need of an open book.
 pub trait Pages {
@@ -284,8 +284,11 @@ impl Words {
                 None => Outcome::Nothing,
             },
             Choice::Search => {
+                let text = self.selecting.as_ref().map(|s| s.selection.text.clone());
                 self.unselect(area, context);
-                Outcome::Open(Place::Search)
+                let text = text.unwrap_or_default();
+                book_search::open_with(&text, book, context)
+                    .map_or(Outcome::Update(Refresh::Partial), Outcome::Push)
             }
             Choice::Copy => {
                 if let Some(selecting) = &self.selecting {

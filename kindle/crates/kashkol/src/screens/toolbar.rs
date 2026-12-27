@@ -12,10 +12,7 @@ use crate::screens::Context;
 use crate::screens::settings::{battery, clock_and_date, now};
 
 /// Languages written from the right.
-const RIGHT_TO_LEFT: [&str; 8] = ["ur", "urd", "ar", "ara", "fa", "fas", "he", "heb"];
-
-/// The buttons whose screens are not made yet: they are not shown.
-const HIDDEN: [Tap; 4] = [Tap::Contents, Tap::Search, Tap::Bookmark, Tap::Menu];
+pub(super) const RIGHT_TO_LEFT: [&str; 8] = ["ur", "urd", "ar", "ara", "fa", "fas", "he", "heb"];
 
 /// Where the book is, as the toolbar shows it.
 pub struct At<'a> {
@@ -24,6 +21,8 @@ pub struct At<'a> {
     pub pages: u32,
     /// Where each chapter starts, with its title, in order.
     pub chapters: &'a [(u32, String)],
+    /// Whether this page has a bookmark; `None` if none can be kept.
+    pub marked: Option<bool>,
 }
 
 impl At<'_> {
@@ -160,8 +159,12 @@ pub fn draw(canvas: &mut Canvas, context: &mut Context, at: &At) -> Targets {
     };
     let shown = at.shown();
     let targets = context.shared.with_ui(canvas, |canvas, fonts| {
-        let mut nodes = reading::top(look, status, false);
-        nodes.retain(|n| !matches!(n.act, Some(Act::Reading(tap)) if HIDDEN.contains(&tap)));
+        let mut nodes = reading::top(look, status, at.marked == Some(true));
+        // No button that would do nothing: without a record of the book there
+        // is nowhere to keep a bookmark.
+        if at.marked.is_none() {
+            nodes.retain(|n| n.act != Some(Act::Reading(Tap::Bookmark)));
+        }
         nodes.extend(reading::bottom(look, fonts, &shown));
         let targets = Targets::of(&nodes, shown.rtl);
         Retained::default().render(look, canvas, fonts, &(), nodes, Ink::Normal);
