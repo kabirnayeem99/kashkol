@@ -27,6 +27,8 @@ pub struct Details {
     pub series: Option<String>,
     pub series_index: Option<String>,
     pub language: Option<String>,
+    /// The checksums the file had before it was replaced.
+    pub before: Vec<String>,
 }
 
 fn stats_book(path: &Path, details: Details) -> std::io::Result<Book> {
@@ -68,11 +70,18 @@ pub fn open(
         if now < CLOCK_SET {
             return r.leave(now).map_err(|e| e.to_string());
         }
+        let before = details.before.clone();
         let book = stats_book(&path, details).map_err(|e| e.to_string())?;
-        // A failure here is the book before; this one is recorded all the same.
-        let left = r.enter(book, pages, now);
+        // What the book before still holds is written first: it may be of
+        // this one.
+        let left = r.leave(now);
+        // A failure leaves the old entry, to be moved another time.
+        let moved = r.statistics.adopt(&before, &book, pages);
+        let entered = r.enter(book, pages, now);
         r.turn(page.saturating_add(1), now)
             .and(left)
+            .and(moved.map(drop))
+            .and(entered)
             .map_err(|e| e.to_string())
     })
 }

@@ -56,6 +56,14 @@ impl Epub {
         self
     }
 
+    pub fn remove_item(&mut self, id: &str) -> &mut Self {
+        if let Some(at) = self.manifest.iter().position(|(i, ..)| i == id) {
+            let (_, href, _) = self.manifest.remove(at);
+            self.files.retain(|(n, _)| *n != format!("OEBPS/{href}"));
+        }
+        self
+    }
+
     pub fn entry(&mut self, id: &str, href: &str, attributes: &str) -> &mut Self {
         self.manifest
             .push((id.into(), href.into(), attributes.into()));

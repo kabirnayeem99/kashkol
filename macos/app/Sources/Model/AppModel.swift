@@ -96,6 +96,8 @@ final class AppModel {
     var sheet: Sheet?
 
     private var reloadTask: Task<Void, Never>?
+    /// The wait before edits are written into the EPUB files
+    @ObservationIgnored var writeTask: Task<Void, Never>?
     private var runningReload: Task<Void, Never>?
     private var watcher: FolderWatcher?
     var bridge: DeviceBridge?
@@ -232,6 +234,7 @@ final class AppModel {
     func rescan(quietly: Bool = false) async {
         guard let core else { return }
         do {
+            let before = try await offMain { try Self.allIDs(core) }
             let result = try await offMain { try core.rescan() }
             if result.added + result.renamed + result.changed + result.returned > 0 || !quietly {
                 let known = Set(books.map(\.id))
@@ -241,6 +244,7 @@ final class AppModel {
                     try await offMain { for book in new { try setFirstPageAsCover(core, book: book) } }
                     if !new.isEmpty { await reload() }
                 }
+                if result.added > 0 { await writeNew(since: before) }
             }
             if !quietly {
                 var lines = result.missing.map { "Missing: \($0)" }
@@ -260,10 +264,16 @@ final class AppModel {
     func add(_ urls: [URL]) {
         let files = urls.flatMap(Self.filesIn)
         guard !files.isEmpty else { return }
-        run("Adding books", files, title: \.lastPathComponent, reportAlways: false) { core, file in
+        run(
+            "Adding books", files, title: \.lastPathComponent, reportAlways: false,
+            then: { [weak self] _ in self?.writeEdited([]) }
+        ) { core, file in
             let result = try core.add(file: file.path)
             if result.kind == .newBook, file.pathExtension.lowercased() == "pdf" {
                 try setFirstPageAsCover(core, book: core.book(id: result.bookId))
+            }
+            if result.kind != .duplicate, Preferences.writeIntoEpubs {
+                core.markForWriting(bookIds: [result.bookId])
             }
             switch result.kind {
             case .duplicate: return .init(lines: ["Already in the library"], symbol: "equal.circle")
@@ -284,10 +294,13 @@ final class AppModel {
     func update(_ ids: [Int64], _ change: @escaping @Sendable (Book) -> BookUpdate) async -> Bool {
         guard let core else { return false }
         do {
-            try await offMain {
-                for id in ids { _ = try core.update(id: id, update: change(core.book(id: id))) }
+            let edited = try await offMain {
+                try Self.changedForFiles(core, ids) {
+                    for id in ids { _ = try core.update(id: id, update: change(core.book(id: id))) }
+                }
             }
             await reload()
+            writeEdited(edited.map(\.id))
             return true
         } catch {
             await reload()
@@ -303,7 +316,18 @@ final class AppModel {
     }
 
     func setCover(_ id: Int64, _ image: Data?) {
-        perform("The cover could not be changed") { core in _ = try core.setCover(id: id, image: image) }
+        guard let core else { return }
+        Task {
+            do {
+                let book = try await offMain { try core.setCover(id: id, image: image) }
+                await reload()
+                // A book keeps its own cover when the library has none
+                if image != nil { writeEdited([book.id]) }
+            } catch {
+                await reload()
+                show(error, "The cover could not be changed")
+            }
+        }
     }
 
     func delete(_ ids: Set<Int64>) {
@@ -369,10 +393,24 @@ final class AppModel {
     }
 
     func decide(_ ids: [String], accept: Bool) {
-        perform("The suggestion could not be handled") { core in
-            for id in ids {
-                if accept { try core.acceptProposal(id: id) } else { try core.rejectProposal(id: id) }
+        guard let core else { return }
+        let concerned = proposals.filter { ids.contains($0.id) }.compactMap(\.bookId)
+        Task {
+            var edited: [Book] = []
+            do {
+                edited = try await offMain {
+                    try Self.changedForFiles(core, Array(Set(concerned))) {
+                        for id in ids {
+                            if accept { try core.acceptProposal(id: id) } else { try core.rejectProposal(id: id) }
+                        }
+                    }
+                }
+            } catch {
+                show(error, "The suggestion could not be handled")
             }
+            await reload()
+            indexBooks()
+            writeEdited(edited.map(\.id))
         }
     }
 
@@ -424,6 +462,12 @@ final class AppModel {
         changes.async { done.signal() }
         _ = done.wait(timeout: .now() + 5)
         guard let core else { return }
+        // What was edited a moment ago; a file is replaced as a whole, so giving up is safe
+        DispatchQueue.global().async {
+            _ = core.writeMarked()
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 5)
         DispatchQueue.global().async {
             core.stopDevice()
             core.stopWeb()
@@ -452,7 +496,8 @@ final class AppModel {
 
     func run<Item: Sendable>(
         _ title: String, _ items: [Item], title name: @escaping (Item) -> String, reportAlways: Bool = true,
-        cancel token: CancelToken? = nil, _ work: @escaping @Sendable (Kashkol, Item) throws -> Outcome?
+        cancel token: CancelToken? = nil, then: (@MainActor (_ stopped: Bool) -> Void)? = nil,
+        _ work: @escaping @Sendable (Kashkol, Item) throws -> Outcome?
     ) {
         guard let core else { return }
         guard job == nil else {
@@ -491,6 +536,7 @@ final class AppModel {
                 if job.isCancelled { summary += ", then stopped" }
                 report = Report(title: title, summary: summary, items: results)
             }
+            then?(job.isCancelled)
         }
     }
 
@@ -500,6 +546,7 @@ final class AppModel {
         self.job = job
         let observer = ImportBridge(job)
         Task {
+            let before = try? await offMain { try Self.allIDs(core) }
             do {
                 let r = try await offMain { try core.importCalibre(folder: url.path, observer: observer) }
                 report = Report(
@@ -513,6 +560,7 @@ final class AppModel {
             await reload()
             indexBooks()
             self.job = nil
+            if let before { await writeNew(since: before) }
         }
     }
 }

@@ -89,6 +89,31 @@ impl Locations {
     }
 }
 
+/// The fingerprints a replaced file had, the latest last, as words.
+const EARLIER: &str = "kashkol_previous_md5";
+const EARLIER_KEPT: usize = 4;
+
+fn earlier(table: &Table) -> Vec<String> {
+    table.str(EARLIER).map_or_else(Vec::new, |all| {
+        all.split_whitespace().map(str::to_owned).collect()
+    })
+}
+
+/// Sets the record's fingerprint, and keeps the one it replaces.
+fn set_fingerprint(table: &mut Table, md5: String) {
+    let old = table
+        .str("partial_md5_checksum")
+        .map(|old| old.into_owned());
+    if let Some(old) = old.filter(|old| *old != md5) {
+        let mut all = earlier(table);
+        all.retain(|one| *one != old && *one != md5);
+        all.push(old);
+        let from = all.len().saturating_sub(EARLIER_KEPT);
+        table.set(EARLIER, Some(all[from..].join(" ").into()));
+    }
+    table.set("partial_md5_checksum", Some(md5.into()));
+}
+
 impl Book {
     pub fn path(&self) -> &str {
         &self.path
@@ -334,6 +359,19 @@ impl Book {
         self.dirty = true;
     }
 
+    /// Brings the record's fingerprint up to date if the book's file was
+    /// replaced, to be saved like any change, and returns those it had before:
+    /// what else is filed under one of them belongs to this book.
+    pub fn renew_fingerprint(&mut self) -> Result<Vec<String>> {
+        let md5 = location::partial_md5(Path::new(&self.path))?;
+        let known = self.table.str("partial_md5_checksum");
+        if known.is_some_and(|known| known != md5) {
+            set_fingerprint(&mut self.table, md5);
+            self.changed();
+        }
+        Ok(earlier(&self.table))
+    }
+
     /// For page turns: writes at most once every `interval`
     pub fn save_if_due(&mut self, now: Instant, interval: Duration) -> Result<Saved> {
         if self
@@ -410,7 +448,7 @@ impl Book {
         // the book is still known if it is moved after that
         if self.locations.store.is_some() || out.get("partial_md5_checksum").is_none() {
             let md5 = location::partial_md5(Path::new(&self.path))?;
-            out.set("partial_md5_checksum", Some(md5.into()));
+            set_fingerprint(out, md5);
         }
         let mut summary = out.table("summary").cloned().unwrap_or_default();
         if summary.get("status").is_none() {

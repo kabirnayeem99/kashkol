@@ -103,6 +103,7 @@ fn details_of(path: &Path) -> reading_time::Details {
         series: meta.series,
         series_index: meta.series_index.map(|n| n.to_string()),
         language: meta.language,
+        ..reading_time::Details::default()
     }
 }
 
@@ -232,9 +233,14 @@ impl Reading {
             .as_deref()
             .filter(|d| reading_data::import::is_done(d));
         // Without it the book is read, and only its place is not kept.
-        let place = data
+        let mut place = data
             .zip(path.to_str())
             .and_then(|(data, p)| Locations::own(data).open(p).ok());
+        // Saved with the place, so that a replaced file is followed.
+        let before = place
+            .as_mut()
+            .and_then(|p| p.renew_fingerprint().ok())
+            .unwrap_or_default();
         let dom = place
             .as_ref()
             .and_then(|p| p.table().number("cre_dom_version"))
@@ -285,7 +291,10 @@ impl Reading {
             bar: toolbar::Targets::default(),
             bar_changed: false,
             unsaved: false,
-            details: details_of(path),
+            details: reading_time::Details {
+                before,
+                ..details_of(path)
+            },
             timed: None,
             notice: false,
         };

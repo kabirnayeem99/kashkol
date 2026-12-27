@@ -44,6 +44,7 @@ pub(crate) struct Archive {
 pub(crate) enum Content<'a> {
     Original(usize),
     Replaced(usize, &'a [u8]),
+    Added(&'a [u8]),
 }
 
 impl Archive {
@@ -199,6 +200,12 @@ impl Archive {
                     if let Some(date) = self.zip.by_index_raw(*index)?.last_modified() {
                         options = options.last_modified_time(date);
                     }
+                    writer.start_file(*name, options)?;
+                    writer.write_all(bytes)?;
+                }
+                Content::Added(bytes) => {
+                    let options = SimpleFileOptions::default()
+                        .compression_method(CompressionMethod::Deflated);
                     writer.start_file(*name, options)?;
                     writer.write_all(bytes)?;
                 }

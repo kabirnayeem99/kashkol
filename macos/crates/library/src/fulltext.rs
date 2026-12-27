@@ -528,6 +528,22 @@ impl Library {
         Ok(left.count() as u32)
     }
 
+    /// For a file rewritten without a change to its text, so that it stays
+    /// searchable and is not read again.
+    pub fn keep_index(&self, old_sha256: &str, new_sha256: &str) -> Result<()> {
+        let path = self.search_path();
+        if !path.is_file() {
+            return Ok(());
+        }
+        self.search_index().with(&path, true, |db| {
+            db.execute(
+                "UPDATE OR IGNORE files SET sha256 = ?2 WHERE sha256 = ?1",
+                [old_sha256, new_sha256],
+            )
+        })?;
+        Ok(())
+    }
+
     /// An empty list says that there is no text to be had, so that it is not tried again
     pub fn index_text(&self, sha256: &str, sections: Vec<TextSection>) -> Result<()> {
         let passages = passages(&sections);

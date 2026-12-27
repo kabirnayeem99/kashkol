@@ -2,6 +2,7 @@ mod archive;
 mod book;
 mod css;
 mod decode;
+mod details;
 mod drm;
 mod error;
 mod href;
@@ -18,6 +19,7 @@ mod toc;
 mod tree;
 mod view;
 
+pub use details::{write_details, Details, DetailsReport, NewCover};
 pub use error::EpubError;
 pub use modify::{modify_epub, ModifyOptions};
 pub use quality::{check_epub, check_metadata, BookMetadata, Finding, FindingKind, Severity};

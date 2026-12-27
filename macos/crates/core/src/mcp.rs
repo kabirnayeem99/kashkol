@@ -1,4 +1,4 @@
-use crate::Proposals;
+use crate::{Proposals, Tools};
 use kashkol_library::{Book, BookUpdate, Facet, Library, SearchQuery, SortField};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -123,6 +123,12 @@ fn tools() -> Value {
             "annotations": read_only,
         },
         {
+            "name": "preview_epub_changes",
+            "description": "What writing the library's cover and details into one book's EPUB file would change. A dry run: nothing is written, only the user can do that in Kashkol.",
+            "inputSchema": {"type": "object", "additionalProperties": false, "properties": {"book_id": book_id}, "required": ["book_id"]},
+            "annotations": read_only,
+        },
+        {
             "name": "list_values",
             "description": "All authors, tags, series or languages in the library, with the number of books of each.",
             "inputSchema": {"type": "object", "additionalProperties": false, "properties": {
@@ -220,6 +226,14 @@ impl McpServer {
                 let args: BookArgs = arguments(args)?;
                 let highlights = self.library.highlights(args.book_id).map_err(message)?;
                 Ok(json!({ "highlights": highlights }))
+            }
+            "preview_epub_changes" => {
+                let args: BookArgs = arguments(args)?;
+                let preview = Tools::new(self.library.clone())
+                    .embed_details(args.book_id, false)
+                    .map_err(message)?;
+                let preview = preview.ok_or("The book has no EPUB file")?;
+                serde_json::to_value(preview).map_err(message)
             }
             "list_values" => {
                 let args: FacetArgs = arguments(args)?;

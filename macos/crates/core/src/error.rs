@@ -17,6 +17,8 @@ pub enum Error {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("{} is read-only", .0.display())]
+    ReadOnly(PathBuf),
     #[error("no device is connected")]
     NotConnected,
     #[error("“{title}” has no {what}")]

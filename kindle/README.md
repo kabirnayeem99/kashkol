@@ -11,31 +11,96 @@ Kashkol keeps its own data and does not change KOReader's files.
 It needs KOReader installed (its `fbink` draws to the panel) and the device
 passcode off.
 
-## Build and install
+## Build
 
-Needs rustup, zig, `cargo-zigbuild` and llvm. MuPDF's sources are fetched by
-`crates/mupdf/fetch.sh`, which the script runs if they are not there. Run from
-the repository's root:
+You do not need to build if there is a release. To build, you need rustup, zig,
+`cargo-zigbuild` and llvm. MuPDF's sources are fetched by
+`crates/mupdf/fetch.sh`, which the script runs if they are not there. In the
+repository's root, run:
 
     kindle/package.sh dist
 
-On the Kindle's storage, copy:
+## Install with the script
 
-- `dist/kashkol` to the root,
-- `dist/extensions/kashkol` to `extensions/kashkol` (the KUAL menu),
-- `dist/documents/kashkol.sh` to `documents/kashkol.sh` (the library entry,
-  which needs the jailbreak's scriptlet support).
+[`install.py`](install.py) needs Python 3.9 or later on macOS or Linux. It
+works only if the Kindle appears as a USB drive. Connect the Kindle. Then run:
 
-The library entry starts the normal mode. Starting without the Kindle
-interface is in KUAL only. To remove Kashkol, delete those two folders and
-`documents/kashkol.sh`.
+    python3 kindle/install.py check
+    python3 kindle/install.py install
+    python3 kindle/install.py install --yes
+
+- `install` downloads the newest release from GitHub. It checks the checksum.
+  It sends nothing about you or the Kindle. Add `--pre` for a pre-release.
+- `install FILE.zip` installs a release zip. `install dist` installs a package
+  that you built.
+- `check` changes nothing. It reads the model code from the USB serial number.
+  It does not keep or print the number.
+- `install` without `--yes` shows the plan.
+- With `--yes`, it copies Kashkol's files and reading data to
+  `~/kashkol-backups`. Then it copies each file, reads it back and compares it.
+- Add `--untested-model` for a Kindle that is not the main device.
+- It writes only `kashkol/`, `extensions/kashkol/` and `documents/kashkol.sh`.
+- It does not eject the Kindle and starts nothing.
+
+To put a backup back, run `restore BACKUP_FOLDER`. To remove Kashkol, run
+`remove`. Both need `--yes`. Both keep your reading data. Add `--data` to
+restore or delete it too.
+
+If a copy stops in the middle, connect the Kindle again and repeat the command.
+
+Agents can use the
+[skill](../skills/install-kashkol-on-kindle/SKILL.md) or the MCP server
+[`install_mcp.py`](install_mcp.py).
+
+## Install by hand
+
+**Do not drag the folder `documents` or `extensions` to the Kindle, and do not
+choose "Replace".** macOS replaces the whole folder. `documents` holds your
+books. Use this way only for the first installation. For an update, use the
+script, because the `kashkol` folder holds your reading data.
+
+A release zip has numbered folders that name the target. Its `INSTALL.txt`
+gives the steps. For a package that you built:
+
+1. Build the package.
+2. Connect the Kindle.
+3. If the Kindle has a folder `kashkol`, stop. Use the script.
+4. Copy the folder `dist/kashkol` to the root of the Kindle.
+5. Copy the folder `dist/extensions/kashkol` into the Kindle's `extensions`.
+6. Copy the file `dist/documents/kashkol.sh` into the Kindle's `documents`.
+7. Eject the Kindle.
+
+To remove Kashkol, delete those two folders and `documents/kashkol.sh`. This
+also deletes your reading data in `kashkol/data`. Copy that folder first if you
+want to keep it.
+
+## Start and exit
+
+1. Close KOReader. Turn off the device passcode.
+2. Open `Kashkol` in the Kindle's library. This is the normal mode. The entry
+   needs the jailbreak's scriptlet support. KUAL also has it.
+3. To leave, open the library. Tap the three dots at the top right.
+4. Tap `Exit Kashkol`. Then tap `Exit to Kindle`.
+
+Starting without the Kindle interface is in KUAL only.
+
+If the screen hangs, wait 3 minutes. Kashkol's guard then stops the program. If
+nothing happens, hold the power button for about 40 seconds. The Kindle
+restarts.
+
+## Release
+
+`kindle/release.sh VERSION PACKAGE OUT` makes the release zip and `SHA256SUMS`
+from a package. The same package gives the same zip. It prints the
+`gh release create` command and does not run it.
 
 ## Test
 
 In this folder, with `shellcheck` installed:
 
     cargo test --workspace
-    shellcheck launcher/kashkol.sh scriptlet/kashkol.sh package.sh
+    python3 -m unittest discover -s tests
+    shellcheck launcher/kashkol.sh scriptlet/kashkol.sh package.sh release.sh
 
 Some tests compare whole screens with `crates/kashkol/tests/golden`. After a
 change that is meant, `KASHKOL_BLESS=1` rewrites those pictures.

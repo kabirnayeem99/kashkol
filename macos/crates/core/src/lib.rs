@@ -1,5 +1,6 @@
 mod backup;
 mod device;
+mod embed;
 mod error;
 mod fulltext;
 pub mod mcp;
@@ -11,10 +12,11 @@ pub use backup::Backup;
 pub use device::{
     DeviceListener, DevicePhase, DeviceService, DeviceSettings, DeviceState, OnDevice, Sending,
 };
+pub use embed::{write_problem, Embedded, WriteProblem};
 pub use error::{Error, Result};
 pub use fulltext::index_epub;
 pub use proposals::{Proposal, Proposals};
-pub use sync::SyncReport;
+pub use sync::{find_book, SyncReport};
 pub use tools::Tools;
 
 pub use kashkol_koreader::SshConfig;
