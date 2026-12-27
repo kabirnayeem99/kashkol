@@ -31,7 +31,7 @@ fn main() {
         }
     }
     let t = Instant::now();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/crengine/data/hyph");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../vendor/crengine/data/hyph");
     set_up(&std::env::temp_dir().join("kashkol-look"), &root, &fonts);
     println!("{:?} set up, fonts: {:?}", t.elapsed(), font_names());
     let dark = a.get(6).is_some();

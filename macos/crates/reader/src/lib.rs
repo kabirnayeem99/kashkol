@@ -13,11 +13,11 @@ pub const FIRST_STABLE_DOM_VERSION: u32 = 20200223;
 pub const OLDEST_DOM_VERSION: u32 = 20171225;
 
 const EPUB_CSS: &str = concat!(
-    include_str!("../../../vendor/crengine/data/html5.css"),
+    include_str!("../../../../vendor/crengine/data/html5.css"),
     "\n",
-    include_str!("../../../vendor/crengine/data/epub.css")
+    include_str!("../../../../vendor/crengine/data/epub.css")
 );
-const FB2_CSS: &str = include_str!("../../../vendor/crengine/data/fb2.css");
+const FB2_CSS: &str = include_str!("../../../../vendor/crengine/data/fb2.css");
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

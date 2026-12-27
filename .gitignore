@@ -1,7 +1,7 @@
-/target
+target/
+dist/
+Generated/
+*.xcodeproj/
+**/app/build/
 .DS_Store
 *.local.*
-/app/Generated
-/app/*.xcodeproj
-/app/build
-/dist

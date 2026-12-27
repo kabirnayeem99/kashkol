@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 fn vendor(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../vendor")
+        .join("../../../vendor")
         .join(path)
 }
 
@@ -185,7 +185,7 @@ fn engine() {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=../../vendor");
+    println!("cargo:rerun-if-changed=../../../vendor");
     engine();
     freetype();
     text_libraries();

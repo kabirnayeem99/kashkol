@@ -22,7 +22,7 @@ targets:
       - path: Generated
         excludes: ["*.modulemap", "*.h"]
       # For hyphenation in the reader
-      - path: ../vendor/crengine/data/hyph
+      - path: ../../vendor/crengine/data/hyph
         type: folder
         buildPhase: resources
     info:
