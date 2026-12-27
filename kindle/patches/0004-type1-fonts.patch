@@ -1,0 +1,10 @@
+PDFs embed Type 1 fonts, which MuPDF draws with this FreeType.
+
+--- a/freetype/kashkol/ftmodule.h
++++ b/freetype/kashkol/ftmodule.h
+@@ -8,3 +8,5 @@
+ FT_USE_MODULE( FT_Module_Class, sfnt_module_class )
+ FT_USE_MODULE( FT_Renderer_Class, ft_smooth_renderer_class )
+ FT_USE_MODULE( FT_Renderer_Class, ft_raster1_renderer_class )
++// Kindle: for PDFs, through MuPDF
++FT_USE_MODULE( FT_Driver_ClassRec, t1_driver_class )

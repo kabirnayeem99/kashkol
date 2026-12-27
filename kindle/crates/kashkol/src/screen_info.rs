@@ -1,0 +1,99 @@
+//! What `fbink -e` says about the screen, and whether it is safe to draw on.
+
+use crate::layout::Key;
+use crate::model;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Geometry {
+    pub key: Key,
+    pub stride: u32,
+    pub tested: bool,
+}
+
+/// Accepts a portrait screen with one grey byte to a pixel.
+pub fn parse(text: &str) -> Result<Geometry, String> {
+    let field = |name: &str| {
+        text.split([';', '\n'])
+            .find_map(|part| part.trim().strip_prefix(name)?.strip_prefix('='))
+            .map(|v| v.trim_matches('\''))
+    };
+    let value = |name: &str| -> Result<i32, String> {
+        field(name)
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| format!("fbink did not report {name}"))
+    };
+    let key = Key {
+        width: value("screenWidth")?,
+        height: value("screenHeight")?,
+        dpi: value("DPI")?,
+        rotation: value("currentRota")?,
+    };
+    let (bits, stride) = (value("BPP")?, value("lineLength")?);
+    let understood = (400..=4000).contains(&key.width)
+        && (key.width..=4000).contains(&key.height)
+        && (100..=600).contains(&key.dpi)
+        && (0..=3).contains(&key.rotation)
+        && bits == 8
+        && (key.width..=8192).contains(&stride)
+        && value("invertedGrayscale")? == 0;
+    if !understood {
+        return Err(format!(
+            "screen not understood: {}x{} at {} ppi, {bits} bits, line {stride}, rotation {}",
+            key.width, key.height, key.dpi, key.rotation
+        ));
+    }
+    Ok(Geometry {
+        tested: model::tested(
+            field("deviceName").unwrap_or(""),
+            field("deviceCodename").unwrap_or(""),
+            key.width,
+            key.height,
+        ),
+        key,
+        stride: stride as u32,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PW4: &str = "viewWidth=1072;viewHeight=1448;screenWidth=1072;screenHeight=1448;DPI=300;BPP=8;lineLength=1088;invertedGrayscale=0;deviceName='PaperWhite 4';deviceCodename='Moonshine';currentRota=3;canRotate=1;\n";
+
+    #[test]
+    fn only_an_understood_screen_is_drawn_on() {
+        assert_eq!(
+            parse(PW4),
+            Ok(Geometry {
+                key: Key::PW4,
+                stride: 1088,
+                tested: true
+            })
+        );
+        for (from, to) in [
+            ("screenWidth=1072", "screenWidth=1448"),
+            ("BPP=8", "BPP=32"),
+            ("BPP=8", "bpp=8"),
+            ("lineLength=1088", "lineLength=1000"),
+            ("currentRota=3", "currentRota=7"),
+            ("invertedGrayscale=0", "invertedGrayscale=1"),
+            ("DPI=300", "DPI=0"),
+        ] {
+            assert!(parse(&PW4.replace(from, to)).is_err(), "{to}");
+        }
+        assert!(parse("").is_err());
+    }
+
+    #[test]
+    fn another_model_is_understood_but_not_tested() {
+        let other = PW4
+            .replace("1072", "1236")
+            .replace("1448", "1648")
+            .replace("1088", "1248")
+            .replace("PaperWhite 4", "PaperWhite 5")
+            .replace("Moonshine", "Rex");
+        let geometry = parse(&other).unwrap();
+        assert!(!geometry.tested);
+        assert_eq!(geometry.key.width, 1236);
+    }
+}

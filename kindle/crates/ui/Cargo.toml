@@ -1,0 +1,22 @@
+[package]
+name = "ui"
+description = "Kashkol's interface for e-ink: canvas, text, icons, widgets, settings screens"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ab_glyph_rasterizer = { version = "0.1", default-features = false, features = ["std"] }
+rustybuzz = "0.20"
+ttf-parser = "0.25"
+unicode-bidi = "0.3"
+
+[build-dependencies]
+png = "0.18"
+
+[dev-dependencies]
+png = "0.18"
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "kashkol-mupdf"
+version = "0.1.0"
+edition = "2021"
+# MuPDF is AGPL, so is what links it
+license = "AGPL-3.0-or-later"
+publish = false
+links = "mupdf"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[dependencies]
+libz-sys = { version = "1", default-features = false, features = ["static"] }
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }

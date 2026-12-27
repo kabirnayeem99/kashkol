@@ -1,0 +1,53 @@
+Says in the book's properties that a chapter is encrypted (DRM), so that the
+program can refuse the book.
+
+--- a/crengine/src/epubfmt.cpp
++++ b/crengine/src/epubfmt.cpp
+@@ -810,13 +810,14 @@
+     LVContainerRef _container;
+     LVHashTable<lString32, encryption_method_t> _encrypted_items;
+     bool _has_unsupported_encrypted_items;
++    bool _has_encrypted_text; // Kashkol
+     bool _has_adobe_obfuscated_items;
+     bool _has_idpf_obfuscated_items;
+     LVArray<lUInt8> _adobeManglingKey;
+     LVArray<lUInt8> _idpfFontManglingKey;
+ public:
+     EncryptedDataContainer(LVContainerRef baseContainer) : _container(baseContainer), _encrypted_items(16),
+-            _has_unsupported_encrypted_items(false), _has_adobe_obfuscated_items(false), _has_idpf_obfuscated_items(false) { }
++            _has_unsupported_encrypted_items(false), _has_encrypted_text(false), _has_adobe_obfuscated_items(false), _has_idpf_obfuscated_items(false) { }
+ 
+     virtual LVContainer * GetParentContainer() { return _container->GetParentContainer(); }
+     //virtual const LVContainerItemInfo * GetObjectInfo(const lChar32 * pname);
+@@ -866,6 +867,11 @@
+         else {
+             _has_unsupported_encrypted_items = true;
+             encryption_method = UNSUPPORTED_ENCRYPTION;
++            // Kashkol
++            lString32 name = uri;
++            name.lowercase();
++            if ( name.endsWith(U".xhtml") || name.endsWith(U".html") || name.endsWith(U".htm") )
++                _has_encrypted_text = true;
+             printf("CRE: encrypted (DRM) EPUB item: %s\n", UnicodeToUtf8(uri).c_str());
+         }
+         // Add the uri with and without a leading /, so we don't have to
+@@ -911,6 +917,9 @@
+     bool hasIdpfObfuscatedItems() {
+         return _has_idpf_obfuscated_items;
+     }
++
++    // Kashkol: a chapter of the book itself cannot be read
++    bool hasEncryptedText() { return _has_encrypted_text; }
+ 
+     bool hasUnsupportedEncryptedItems() {
+         return _has_unsupported_encrypted_items;
+@@ -1068,6 +1077,9 @@
+         // Don't fail yet, it's possible only some fonts are obfuscated with
+         // an unsupported algorithm, and the HTML text is readable.
+     }
++    // Kashkol: the program may refuse the book instead of showing what is left
++    if (decryptor->hasEncryptedText())
++        m_doc->getProps()->setString("doc.kashkol.protected", "1");
+     m_doc->setContainer(m_arc);
+ 
+     if ( progressCallback )

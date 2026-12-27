@@ -1,0 +1,15 @@
+[package]
+name = "kashkol-stats"
+description = "Reading statistics in KOReader's statistics.sqlite3, by KOReader's rules"
+version = "0.1.0"
+edition = "2024"
+# Follows KOReader's statistics plugin.
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+md-5 = "0.10"
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache"] }
+
+[lints.rust]
+unsafe_code = "forbid"

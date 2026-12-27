@@ -1,0 +1,114 @@
+//! One entry to each of the e-reader's services.
+//!
+//! - Creating [`Services`] touches no file and starts no thread.
+//! - Each service is opened by its first job, which runs off the caller's
+//!   thread; [`Task`] gives the answer and cancels.
+//! - [`Services::release`] on low memory, [`Services::close`] (or dropping)
+//!   at exit: what was read or marked is written first.
+//! - [`Config::wake`] is called whenever there is an answer to take.
+//!
+//! The network is used only by a Wikipedia job and by
+//! [`Calibre::connect`], both asked for by the user.
+
+mod connection;
+mod lane;
+mod states;
+
+pub use connection::{Calibre, Connection, CoverSink, DeleteRequest, Notice};
+pub use lane::{Lane, State, Task, Token, Wake};
+pub use states::{DictionaryState, Reading, Recording, Shelf, ShelfState, Web};
+
+pub use kashkol_calibre as calibre;
+pub use kashkol_categories as categories;
+pub use kashkol_lookup as lookup;
+pub use kashkol_reading_data as reading_data;
+pub use kashkol_stats as stats;
+pub use kashkol_wiki as wiki;
+
+use std::path::PathBuf;
+
+pub struct Config {
+    /// The folder of the StarDict dictionaries.
+    pub dictionaries: PathBuf,
+    /// KOReader's `statistics.sqlite3`.
+    pub statistics: PathBuf,
+    pub statistics_settings: kashkol_stats::Settings,
+    /// Where KOReader is installed, for its reading data.
+    pub koreader: PathBuf,
+    pub app_version: String,
+    /// What the user wants certain tags to be.
+    pub category_overrides: Vec<(String, kashkol_categories::Override)>,
+    pub covers: CoverSink,
+    pub wake: Wake,
+}
+
+pub struct Services {
+    pub dictionary: Lane<DictionaryState>,
+    pub statistics: Lane<Recording>,
+    pub reading: Lane<states::Reading>,
+    pub wikipedia: Lane<Web>,
+    pub categories: Lane<ShelfState>,
+    pub calibre: Calibre,
+    closed: bool,
+}
+
+impl Services {
+    pub fn new(config: Config) -> Self {
+        let wake = config.wake;
+        let lane = || wake.clone();
+        Self {
+            dictionary: Lane::new(DictionaryState::new(config.dictionaries), lane()),
+            statistics: Lane::new(
+                Recording::new(&config.statistics, config.statistics_settings),
+                lane(),
+            ),
+            reading: Lane::new(states::Reading::new(config.koreader), lane()),
+            wikipedia: Lane::new(Web::new(config.app_version), lane()),
+            categories: Lane::new(ShelfState::new(config.category_overrides), lane()),
+            calibre: Calibre::new(config.covers, lane()),
+            closed: false,
+        }
+    }
+
+    /// For low memory. Lookups under way are cancelled, writes are not, and a
+    /// calibre connection goes on. Returns what could not be written; it is
+    /// kept and tried again.
+    pub fn release(&self) -> Vec<String> {
+        self.end(false)
+    }
+
+    /// For exit: disconnects, writes and closes all. Returns what was lost.
+    pub fn close(mut self) -> Vec<String> {
+        self.shut()
+    }
+
+    fn shut(&mut self) -> Vec<String> {
+        if self.closed {
+            return Vec::new();
+        }
+        self.closed = true;
+        self.calibre.close();
+        self.end(true)
+    }
+
+    fn end(&self, close: bool) -> Vec<String> {
+        self.dictionary.cancel_all();
+        self.wikipedia.cancel_all();
+        [
+            self.statistics.end(close),
+            self.reading.end(close),
+            self.dictionary.end(close),
+            self.wikipedia.end(close),
+            self.categories.end(close),
+        ]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect()
+    }
+}
+
+impl Drop for Services {
+    fn drop(&mut self) {
+        self.shut();
+    }
+}

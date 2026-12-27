@@ -1,0 +1,138 @@
+PNG, JPEG, GIF and WebP are decoded by the program (MuPDF), not by macOS.
+
+--- a/crengine/include/crsetup.h
++++ b/crengine/include/crsetup.h
+@@ -29,7 +29,8 @@
+ #define USE_NANOSVG                          1
+ #define USE_STB_IMAGE                        1 // only used with USE_NANOSVG==1
+ 
+-#define USE_IMAGEIO                          1 // Kashkol: macOS decodes the bitmap formats
++#define USE_IMAGEIO                          0
++#define USE_KASHKOL_IMAGES                   1 // Kindle: MuPDF decodes the bitmap formats
+ 
+ /// Miscellaneous.
+ #define MATHML_SUPPORT                       1
+--- /dev/null
++++ b/crengine/include/kashkol_images.h
+@@ -0,0 +1,14 @@
++// Kashkol: the picture decoder the engine calls, set once before use
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++
++extern "C" {
++struct KkImageDecoder {
++    // 1 and the size if the picture can be shown
++    int32_t (*size)(const uint8_t *data, size_t length, uint32_t *width, uint32_t *height);
++    // Fills width * height pairs of grey and alpha, 255 for opaque
++    int32_t (*decode)(const uint8_t *data, size_t length, uint8_t *pixels, uint32_t width, uint32_t height);
++};
++void kk_set_image_decoder(const KkImageDecoder *decoder);
++}
+--- a/crengine/src/lvimg.cpp
++++ b/crengine/src/lvimg.cpp
+@@ -48,6 +48,10 @@
+ #include <webp/types.h>
+ #endif
+ 
++#if (USE_KASHKOL_IMAGES==1) // Kashkol
++#include "kashkol_images.h"
++#endif
++
+ #if (USE_IMAGEIO==1)
+ #include <CoreGraphics/CoreGraphics.h>
+ #include <ImageIO/ImageIO.h>
+@@ -2461,6 +2465,81 @@
+         }
+         free( pixels );
+         CGImageRelease( image );
++        return ok;
++    }
++};
++
++#endif
++
++#if (USE_KASHKOL_IMAGES==1)
++
++static KkImageDecoder kashkol_decoder = { NULL, NULL };
++
++extern "C" void kk_set_image_decoder( const KkImageDecoder * decoder ) { kashkol_decoder = *decoder; }
++
++/// Kashkol: PNG, JPEG, GIF and WebP, decoded by MuPDF
++class LVExternalImageSource : public LVNodeImageSource
++{
++    // A damaged or absurd file must not make us ask for absurd amounts of memory
++    static const lvsize_t MAX_FILE = 32 * 1024 * 1024;
++
++public:
++    LVExternalImageSource( ldomNode * node, LVStreamRef stream ) : LVNodeImageSource( node, stream ) {}
++
++    static bool CheckPattern( const lUInt8 * b, int len )
++    {
++        if ( len < 12 )
++            return false;
++        return !memcmp( b, "\x89PNG", 4 ) || !memcmp( b, "\xFF\xD8\xFF", 3 ) || !memcmp( b, "GIF8", 4 )
++            || ( !memcmp( b, "RIFF", 4 ) && !memcmp( b + 8, "WEBP", 4 ) );
++    }
++
++    virtual bool Decode( LVImageDecoderCallback * callback )
++    {
++        if ( _stream.isNull() || !kashkol_decoder.size || !kashkol_decoder.decode )
++            return false;
++        // The size alone is asked for often, and is known after the first time
++        if ( !callback && _width > 0 )
++            return true;
++        const lvsize_t length = _stream->GetSize();
++        if ( length == 0 || length > MAX_FILE )
++            return false;
++        lUInt8 * data = (lUInt8 *)malloc( length );
++        if ( !data )
++            return false;
++        lvsize_t bytesRead = 0;
++        _stream->SetPos( 0 );
++        uint32_t w = 0, h = 0;
++        if ( _stream->Read( data, length, &bytesRead )!=LVERR_OK || bytesRead!=length
++                || !kashkol_decoder.size( data, length, &w, &h ) ) {
++            free( data );
++            return false;
++        }
++        _width = w;
++        _height = h;
++        if ( !callback ) {
++            free( data );
++            return true;
++        }
++        uint8_t * pixels = (uint8_t *)malloc( (size_t)w * h * 2 );
++        lUInt32 * line = (lUInt32 *)malloc( (size_t)w * 4 );
++        const bool ok = pixels && line && kashkol_decoder.decode( data, length, pixels, w, h );
++        free( data );
++        if ( ok ) {
++            callback->OnStartDecode( this );
++            for ( uint32_t y=0; y<h; y++ ) {
++                const uint8_t * from = pixels + (size_t)y * w * 2;
++                for ( uint32_t x=0; x<w; x++, from+=2 ) {
++                    // The engine's alpha is 0 for opaque
++                    const lUInt32 a = from[1];
++                    line[x] = a ? ( 255 - a ) << 24 | from[0] * 0x010101u : 0xFFFFFFFF;
++                }
++                callback->OnLineDecoded( this, y, line );
++            }
++            callback->OnEndDecode( this, false );
++        }
++        free( line );
++        free( pixels );
+         return ok;
+     }
+ };
+@@ -2491,6 +2570,11 @@
+         img = new LVImageIOSource( node, stream );
+     else
+ #endif
++#if (USE_KASHKOL_IMAGES==1) // Kashkol
++    if ( LVExternalImageSource::CheckPattern( hdr, (int)bytesRead ) )
++        img = new LVExternalImageSource( node, stream );
++    else
++#endif
+ #if (USE_LIBPNG==1)
+     if ( LVPngImageSource::CheckPattern( hdr, (lUInt32)bytesRead ) )
+         img = new LVPngImageSource( node, stream );

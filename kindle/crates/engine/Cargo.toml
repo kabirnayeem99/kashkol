@@ -1,0 +1,20 @@
+[package]
+name = "kashkol-engine"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+links = "crengine"
+
+# The one crate that calls C++, so the only one with unsafe code
+[lints.rust]
+unused = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[dependencies]
+kashkol-mupdf = { path = "../mupdf" }
+libz-sys = { version = "1", default-features = false, features = ["static"] }
+thiserror = "2"
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }

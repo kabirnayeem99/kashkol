@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Build Kashkol Serif: Literata plus the Bengali script of Noto Serif Bengali.
+
+usage: build-fonts SOURCE_DIR [--out DIR] [--keep-glyph-names]
+
+SOURCE_DIR holds literata/ and notoserifbengali/. Needs fontTools (made with
+4.68; another version may give different bytes). Same input, same output.
+"""
+
+import argparse
+import shutil
+import tempfile
+from pathlib import Path
+
+from fontTools import subset
+from fontTools.merge import Merger
+from fontTools.ttLib import TTFont
+from fontTools.ttLib.scaleUpem import scale_upem
+
+FAMILY = "Kashkol Serif"
+VERSION = "1.000"
+
+# Size of the Bengali outlines relative to Literata (both are 1000 units/em).
+BENGALI_SCALE = 1.0
+
+# Line box in font units, the same for all four styles (Literata's is 1177/308).
+# 500 below holds the deepest word in a 51,000-word Bengali book list (486);
+# 1140 above holds Literata's tallest glyph.
+ASCENT = 1140
+DESCENT = 500
+
+# Bengali block, danda, double danda, ZWNJ, ZWJ, dotted circle.
+BENGALI = [*range(0x0980, 0x0A00), 0x0964, 0x0965, 0x200C, 0x200D, 0x25CC]
+
+# output style -> (Literata style, Bengali weight)
+STYLES = {
+    "Regular": ("Regular", "Regular"),
+    "Bold": ("Bold", "Bold"),
+    "Italic": ("Italic", "Regular"),
+    "BoldItalic": ("BoldItalic", "Bold"),
+}
+
+# Variable-font axis data and vertical layout: unused for horizontal static text.
+UNUSED = ["STAT", "vhea", "vmtx", "meta", "DSIG"]
+
+
+def load(path):
+    return TTFont(path, recalcTimestamp=False)
+
+
+def latin_part(path, out):
+    font = load(path)
+    for tag in UNUSED:
+        if tag in font:
+            del font[tag]
+    # Stylistic-set menu labels; nothing on the device shows them.
+    for record in font["GSUB"].table.FeatureList.FeatureRecord:
+        record.Feature.FeatureParams = None
+    font.save(out)
+
+
+def bengali_part(path, out):
+    options = subset.Options()
+    options.layout_features = ["*"]
+    options.layout_scripts = ["*"]
+    options.hinting = False  # ttfautohint data: large, and not wanted at 300 ppi
+    options.glyph_names = True  # the merger tells glyphs apart by name
+    options.notdef_outline = False  # Literata's .notdef is the one used
+    options.drop_tables += UNUSED
+    options.recalc_timestamp = False
+    font = subset.load_font(path, options)
+    subsetter = subset.Subsetter(options)
+    subsetter.populate(unicodes=BENGALI)
+    subsetter.subset(font)
+    if BENGALI_SCALE != 1.0:
+        upem = font["head"].unitsPerEm
+        scale_upem(font, round(upem * BENGALI_SCALE))
+        font["head"].unitsPerEm = upem
+    font.save(out)
+
+
+def keep_latin_features_in_bengali_runs(font, latin):
+    """Digits and punctuation inside Bengali text are shaped with the Bengali
+    script tags, so those tags need Literata's kerning and figure styles too."""
+    for table in ("GSUB", "GPOS"):
+        records = font[table].table.FeatureList.FeatureRecord
+        theirs = latin[table].table
+        default = next(s.Script.DefaultLangSys
+                       for s in theirs.ScriptList.ScriptRecord
+                       if s.ScriptTag == "DFLT")
+        wanted = {theirs.FeatureList.FeatureRecord[i].FeatureTag
+                  for i in default.FeatureIndex}
+        scripts = {s.ScriptTag: s.Script for s in font[table].table.ScriptList.ScriptRecord}
+        shared = scripts["DFLT"].DefaultLangSys.FeatureIndex
+        for tag in ("bng2", "beng"):
+            script = scripts[tag]
+            for langsys in [script.DefaultLangSys,
+                            *(r.LangSys for r in script.LangSysRecord)]:
+                have = {records[i].FeatureTag for i in langsys.FeatureIndex}
+                langsys.FeatureIndex += [
+                    i for i in shared
+                    if records[i].FeatureTag in wanted - have
+                ]
+                langsys.FeatureIndex.sort()
+                langsys.FeatureCount = len(langsys.FeatureIndex)
+
+
+def set_names(font, style, copyrights):
+    full = f"{FAMILY} {'Bold Italic' if style == 'BoldItalic' else style}"
+    postscript = f"{FAMILY.replace(' ', '')}-{style}"
+    names = {
+        0: "\n".join(copyrights),
+        1: FAMILY,
+        2: "Bold Italic" if style == "BoldItalic" else style,
+        3: f"{VERSION};{postscript}",
+        4: full,
+        5: f"Version {VERSION}",
+        6: postscript,
+        10: "A modified version of Literata and Noto Serif Bengali, "
+        "merged for the Kashkol e-reader.",
+        13: "This Font Software is licensed under the SIL Open Font License, "
+        "Version 1.1. This license is available with a FAQ at: "
+        "https://openfontlicense.org",
+        14: "https://openfontlicense.org",
+    }
+    table = font["name"]
+    table.names = []
+    for name_id, value in names.items():
+        table.setName(value, name_id, 3, 1, 0x409)
+
+
+def build(source, out, style, work, keep_glyph_names):
+    latin_style, bengali_style = STYLES[style]
+    latin_path = source / "literata" / f"Literata-{latin_style}.ttf"
+    bengali_path = (
+        source / "notoserifbengali" / f"NotoSerifBengali-{bengali_style}.ttf"
+    )
+    parts = [work / f"{style}-latin.ttf", work / f"{style}-bengali.ttf"]
+    latin_part(latin_path, parts[0])
+    bengali_part(bengali_path, parts[1])
+
+    font = Merger().merge([str(p) for p in parts])
+    font.recalcTimestamp = False
+
+    # Everything font-wide comes from Literata; only the line box is ours.
+    latin = load(latin_path)
+    for tag, attrs in {
+        "head": ["created", "modified", "macStyle", "fontRevision", "flags",
+                 "lowestRecPPEM"],
+        "OS/2": ["usWeightClass", "usWidthClass", "fsSelection", "fsType",
+                 "sxHeight", "sCapHeight", "panose", "achVendID"],
+        "hhea": ["caretSlopeRise", "caretSlopeRun", "caretOffset"],
+        "post": ["italicAngle", "underlinePosition", "underlineThickness"],
+    }.items():
+        for attr in attrs:
+            setattr(font[tag], attr, getattr(latin[tag], attr))
+    hhea, os2 = font["hhea"], font["OS/2"]
+    hhea.ascent, hhea.descent, hhea.lineGap = ASCENT, -DESCENT, 0
+    os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = ASCENT, -DESCENT, 0
+    os2.usWinAscent, os2.usWinDescent = ASCENT, DESCENT
+    os2.recalcUnicodeRanges(font)
+
+    keep_latin_features_in_bengali_runs(font, latin)
+
+    set_names(font, style, [
+        latin["name"].getDebugName(0),
+        load(bengali_path)["name"].getDebugName(0),
+    ])
+    if not keep_glyph_names:
+        font["post"].formatType = 3.0
+    font.save(out / f"KashkolSerif-{style}.ttf")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--out", type=Path, default=Path(__file__).parent)
+    parser.add_argument("--keep-glyph-names", action="store_true",
+                        help="for testing; the shipped fonts have none")
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as work:
+        for style in STYLES:
+            build(args.source, args.out, style, Path(work), args.keep_glyph_names)
+    shutil.copyfile(args.source / "literata" / "OFL.txt",
+                    args.out / "OFL-Literata.txt")
+    shutil.copyfile(args.source / "notoserifbengali" / "NotoSerifBengali-OFL.txt",
+                    args.out / "OFL-NotoSerifBengali.txt")
+
+
+if __name__ == "__main__":
+    main()

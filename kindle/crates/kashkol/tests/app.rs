@@ -1,0 +1,284 @@
+//! The app driven as the Kindle drives it, with a pretend screen.
+//!
+//! Needs the fonts: `KASHKOL_FONTS`, else `rust/fonts`.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use kashkol::app::{App, Device, Ended, Event, Limits};
+use kashkol::canvas::Canvas;
+use kashkol::layout::{Key, Layout};
+use kashkol::library::Library;
+use kashkol::log::Log;
+use kashkol::screens::{Refresh, Stats};
+use kashkol::text::Fonts;
+use kashkol::touch::Gesture;
+
+const EXIT: Event = Event::Touch(Gesture::Tap { x: 994, y: 55 });
+const TEST: Event = Event::Touch(Gesture::Tap { x: 790, y: 55 });
+const UP: Event = Event::Touch(Gesture::Swipe { dy: -500 });
+
+fn fonts_folder() -> PathBuf {
+    std::env::var_os("KASHKOL_FONTS").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts"),
+        PathBuf::from,
+    )
+}
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let path = std::env::temp_dir().join(format!("kashkol-app-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(path.join("books")).unwrap();
+        Folder(path)
+    }
+
+    fn book(&self, name: &str) -> PathBuf {
+        let path = self.0.join("books").join(name);
+        fs::write(&path, "not really a book").unwrap();
+        path
+    }
+
+    fn app(&self) -> App {
+        let fonts = Fonts::open(&fonts_folder()).expect("set KASHKOL_FONTS to the font folder");
+        let library = Library::open(&self.0.join("books"), Some(self.0.join("cache")));
+        App::new(
+            fonts,
+            library,
+            Stats::default(),
+            Log::new(self.0.join("log")),
+            Layout::compute(Key::PW4),
+        )
+    }
+
+    fn log(&self) -> String {
+        fs::read_to_string(self.0.join("log")).unwrap_or_default()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Default)]
+struct Pretend {
+    /// What happened, in order.
+    history: Vec<String>,
+    grabbed: bool,
+}
+
+impl Device for Pretend {
+    fn show(&mut self, canvas: &Canvas, refresh: Refresh) -> io::Result<()> {
+        assert!(canvas.pixels.iter().any(|&p| p < 128), "a blank screen");
+        self.history.push(format!("{refresh:?}"));
+        Ok(())
+    }
+
+    fn grab(&mut self, on: bool) -> io::Result<()> {
+        if on != self.grabbed {
+            self.history.push(if on { "grab" } else { "ungrab" }.into());
+        }
+        self.grabbed = on;
+        Ok(())
+    }
+
+    fn sleeping(&mut self, on: bool) {
+        self.history.push(format!("sleeping {on}"));
+    }
+}
+
+/// Sends the events a moment apart, so that each finds the screen finished.
+fn drive(app: &mut App, events: Vec<Event>, limits: Limits) -> (Ended, Pretend) {
+    let (sender, receiver) = mpsc::channel();
+    let mut device = Pretend::default();
+    let player = std::thread::spawn(move || {
+        for event in events {
+            std::thread::sleep(Duration::from_millis(150));
+            if sender.send(event).is_err() {
+                return;
+            }
+        }
+        // Keep the channel open so that only the limits end the run.
+        std::thread::sleep(Duration::from_secs(2));
+    });
+    let ended = app
+        .run(&mut device, &receiver, limits, Instant::now(), Some(5))
+        .unwrap();
+    drop(receiver);
+    player.join().unwrap();
+    assert!(!device.grabbed, "the touchscreen was not given back");
+    // Whether the covers are filled in before the next event depends on speed.
+    device.history.retain(|h| h != "Partial");
+    (ended, device)
+}
+
+#[test]
+fn exit_ends_the_run_and_gives_the_touchscreen_back() {
+    let folder = Folder::new("exit");
+    folder.book("A Book - A Writer.pdf");
+    let (ended, device) = drive(&mut folder.app(), vec![EXIT], Limits::default());
+    assert_eq!(ended, Ended::Exit);
+    assert_eq!(device.history, ["grab", "Full", "ungrab"]);
+}
+
+#[test]
+fn an_empty_and_a_missing_folder_still_show_a_screen_with_exit() {
+    for name in ["empty", "missing"] {
+        let folder = Folder::new(name);
+        if name == "missing" {
+            fs::remove_dir(folder.0.join("books")).unwrap();
+        }
+        let mut app = folder.app();
+        assert_eq!(app.library.error.is_some(), name == "missing");
+        let (ended, _) = drive(&mut app, vec![UP, EXIT], Limits::default());
+        assert_eq!(ended, Ended::Exit);
+    }
+}
+
+#[test]
+fn scrolling_moves_whole_rows_and_stops_at_the_ends() {
+    let folder = Folder::new("scroll");
+    for i in 0..20 {
+        folder.book(&format!("Book {i:02}.pdf"));
+    }
+    let mut app = folder.app();
+    // Five rows of four, three on screen.
+    let down = Event::Touch(Gesture::Swipe { dy: 500 });
+    drive(&mut app, vec![down, UP, EXIT], Limits::default());
+    assert_eq!(app.top_row(), 1);
+    let far = || Event::Touch(Gesture::Swipe { dy: -1400 });
+    drive(&mut app, vec![far(), far(), far(), EXIT], Limits::default());
+    assert_eq!(app.top_row(), 2);
+    assert!(folder.log().contains("scroll "), "{}", folder.log());
+}
+
+#[test]
+fn nothing_is_drawn_or_grabbed_while_asleep() {
+    let folder = Folder::new("sleep");
+    folder.book("A Book.pdf");
+    let events = vec![
+        Event::Sleep,
+        // Touches on the sleep screen, even on Exit, are not for the app.
+        EXIT,
+        TEST,
+        Event::Sleep,
+        Event::Wake,
+        EXIT,
+    ];
+    let (ended, device) = drive(&mut folder.app(), events, Limits::default());
+    assert_eq!(ended, Ended::Exit);
+    assert_eq!(
+        device.history,
+        [
+            "grab",
+            "Full",
+            "ungrab",
+            "sleeping true",
+            "sleeping false",
+            "grab",
+            "Full",
+            "ungrab"
+        ]
+    );
+}
+
+#[test]
+fn it_ends_by_itself() {
+    let folder = Folder::new("limits");
+    let short = Duration::from_millis(600);
+    let limits = Limits {
+        idle: short,
+        total: Duration::from_secs(60),
+    };
+    assert_eq!(drive(&mut folder.app(), vec![], limits).0, Ended::Idle);
+
+    // Touching again and again does not pass the total limit.
+    let limits = Limits {
+        idle: Duration::from_secs(60),
+        total: short,
+    };
+    let taps = (0..8).map(|_| Event::Touch(Gesture::Tap { x: 5, y: 500 }));
+    let (ended, _) = drive(&mut folder.app(), taps.collect(), limits);
+    assert_eq!(ended, Ended::TimeLimit);
+
+    // Nor does sleeping.
+    let (ended, _) = drive(&mut folder.app(), vec![Event::Sleep], limits);
+    assert_eq!(ended, Ended::TimeLimit);
+}
+
+#[test]
+fn a_lost_touchscreen_ends_the_run() {
+    let folder = Folder::new("lost");
+    let (ended, _) = drive(&mut folder.app(), vec![Event::InputLost], Limits::default());
+    assert_eq!(ended, Ended::InputLost);
+}
+
+#[test]
+fn damaged_and_vanished_books_and_covers_are_shown_by_name() {
+    let folder = Folder::new("damaged");
+    let damaged = folder.book("Damaged - Nobody.epub");
+    let gone = folder.book("Gone.epub");
+    folder.book("Covered.pdf");
+    let sdr = folder.0.join("books/Covered.sdr");
+    fs::create_dir(&sdr).unwrap();
+    fs::write(sdr.join("cover.jpg"), b"\xff\xd8 rubbish").unwrap();
+    let mut app = folder.app();
+    fs::remove_file(gone).unwrap();
+    let (ended, _) = drive(&mut app, vec![EXIT], Limits::default());
+    assert_eq!(ended, Ended::Exit);
+    assert_eq!(app.library.books.len(), 3);
+    assert_eq!(fs::read(damaged).unwrap(), b"not really a book");
+    assert_eq!(
+        fs::read_dir(sdr).unwrap().count(),
+        1,
+        "something was written"
+    );
+    assert!(!folder.log().contains("Covered"), "a title was logged");
+}
+
+fn program(folder: &Folder, fonts: &Path, script: &str) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_kashkol"))
+        .arg("--books")
+        .arg(folder.0.join("books"))
+        .arg("--fonts")
+        .arg(fonts)
+        .arg("--log")
+        .arg(folder.0.join("log"))
+        .arg("--pictures")
+        .arg(folder.0.join("pictures"))
+        .args(["--script", script])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn the_program_runs_and_a_crash_logs_only_its_place() {
+    let folder = Folder::new("program");
+    folder.book("Secret Title.pdf");
+    let run = program(&folder, &fonts_folder(), "tap 994 55");
+    assert!(run.status.success(), "{}", folder.log());
+    assert!(folder.0.join("pictures/01-full.png").exists());
+
+    let crash = program(&folder, &fonts_folder(), "panic");
+    assert!(!crash.status.success());
+    let log = folder.log();
+    assert!(log.contains("crashed at "), "{log}");
+    assert!(!log.contains("Secret"), "{log}");
+}
+
+#[test]
+fn missing_fonts_end_the_program_before_anything_is_drawn() {
+    let folder = Folder::new("fonts");
+    let run = program(&folder, &folder.0, "tap 994 55");
+    assert!(!run.status.success());
+    assert!(folder.log().contains("fonts cannot be read"));
+    assert!(!folder.0.join("pictures").exists());
+}
