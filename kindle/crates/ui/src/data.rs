@@ -183,6 +183,10 @@ pub enum Key {
     ClockStyle,
     Version,
     StartedWith,
+    /// The app cannot start itself again: leaving does not offer it.
+    NoRestart,
+    /// The app has a page of measured figures, linked from About.
+    HasTestPage,
     Device,
     Screen,
     StorageFree,
@@ -222,6 +226,8 @@ pub enum Key {
     ScanTotal,
     /// "216 books · updated today".
     LibraryNote,
+    /// The Kindle shows its own sleep screen, so none can be chosen.
+    SystemSleepScreen,
     FailedCount,
     FailedName(usize),
     /// The folder shown in the picker.
@@ -237,6 +243,8 @@ pub enum Key {
     FoundCount,
     FoundTitle(usize),
     FoundNote(usize),
+    /// What was searched for before, the newest first; none at the end.
+    PastSearch(usize),
 }
 
 /// A grey picture the app may have.
@@ -313,8 +321,14 @@ pub enum Action {
     /// Install it at some later start.
     UpdateLater,
     Highlights,
+    Statistics,
+    /// The host's page of measured figures, from About.
+    TestPage,
     /// A book the search found.
     OpenFound(usize),
+    /// Search again for [`Key::PastSearch`] of this number.
+    SearchPast(usize),
+    ForgetSearches,
     /// Fill the folder keys and open [`Page::FolderPicker`](crate::screens::Page).
     ChooseFolder,
     OpenFolder(usize),

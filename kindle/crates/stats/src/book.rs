@@ -46,7 +46,7 @@ pub fn partial_md5(path: &Path) -> io::Result<String> {
 }
 
 impl Book {
-    fn authors_stored(&self) -> &str {
+    pub(crate) fn authors_stored(&self) -> &str {
         self.authors.as_deref().unwrap_or("N/A")
     }
 

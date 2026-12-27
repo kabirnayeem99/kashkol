@@ -145,10 +145,48 @@ start_framework() {
         status lab126_gui 2>/dev/null | grep -q 'start/running'
 }
 
+# With the framework stopped, the Kindle does not go to sleep unless someone
+# holds the name com.lab126.kaf and answers that the framework has started.
+# KOReader holds it from its own process; a script cannot, so a few lines run
+# by KOReader's luajit, with the Kindle's own liblipclua, hold it as long as
+# the launcher lives. $1 is KOReader's folder.
+hold_framework_name() {
+    cat >"${RUN}/kaf.lua" <<'END'
+package.cpath = "/usr/lib/lua/?.so;" .. package.cpath
+local ffi = require("ffi")
+ffi.cdef("int kill(int, int); unsigned int sleep(unsigned int);")
+local launcher, ready = tonumber(arg[1]), arg[2]
+local handle = assert(require("liblipclua").init("com.lab126.kaf"))
+local started = handle:register_int_property("frameworkStarted", "r")
+started.value = 1
+assert(io.open(ready, "w")):close()
+while ffi.C.kill(launcher, 0) == 0 do
+    ffi.C.sleep(5)
+end
+handle:close()
+END
+    rm -f "${RUN}/kaf.ready"
+    [ -x "$1/luajit" ] || return 1
+    "$1/luajit" "${RUN}/kaf.lua" "$$" "${RUN}/kaf.ready" &
+    holder=$!
+    echo "${holder}" >"${RUN}/kaf.pid"
+    tries=0
+    while [ ! -e "${RUN}/kaf.ready" ]; do
+        if ! alive "${holder}" || [ "${tries}" -ge 100 ]; then
+            end_process "${RUN}/kaf.pid" luajit
+            return 1
+        fi
+        usleep 100000
+        tries=$((tries + 1))
+    done
+}
+
 # Undo, in reverse order, whatever is marked as done. Safe to run again.
 restore() {
     end_process "${RUN}/app.pid" kashkol
     end_process "${RUN}/power.pid" lipc-wait-event
+    # Before the framework is started again: it takes the same name.
+    end_process "${RUN}/kaf.pid" luajit
     if [ -e "${STATE}/volumd" ]; then
         log "resuming volumd"
         killall -CONT volumd
@@ -198,7 +236,8 @@ restore() {
 
 clean_up() {
     rm -f "${RUN}/fb.dump" "${RUN}/app.pid" "${RUN}/power.pid" "${RUN}/busy" \
-        "${RUN}/kashkol" "${RUN}/fbink" "${RUN}/height" "${RUN}/width"
+        "${RUN}/kashkol" "${RUN}/fbink" "${RUN}/height" "${RUN}/width" \
+        "${RUN}/kaf.lua" "${RUN}/kaf.ready" "${RUN}/kaf.pid" "${RUN}/blanket"
     # With the framework still to be started, the next run must find this out.
     [ -e "${STATE}/framework" ] || rm -rf "${STATE}" "${RUN}/lock"
 }
@@ -367,6 +406,14 @@ if bounded "${RUN}/fbink" -e >"${RUN}/height"; then
     mv -f "${RUN}/height.new" "${RUN}/height"
 fi
 
+# A Kindle with ads shows its own sleep screen, and is left to. Told apart as
+# KOReader does it, an unanswered question counting as ads.
+ADS_FLAG="--ads"
+if bounded lipc-get-prop com.lab126.blanket load >"${RUN}/blanket"; then
+    grep -q ad_screensaver "${RUN}/blanket" || ADS_FLAG=""
+fi
+log "blanket modules: $(tr '\n' ' ' <"${RUN}/blanket"), ads: ${ADS_FLAG:-none}"
+
 # Each mark is made before the change it stands for.
 AWESOME_FLAG=""
 if [ "${MODE}" = "normal" ]; then
@@ -395,10 +442,7 @@ elif status lab126_gui 2>/dev/null | grep -q 'start/running'; then
     stop lab126_gui
     usleep 1250000
     trap 'log "terminated"; finish 143' TERM
-    # As KOReader does, so that the splash is not drawn over the app. KOReader
-    # publishes frameworkStarted itself, which a script cannot: it is only set.
-    lipc-set-prop com.lab126.kaf frameworkStarted 1 ||
-        log "frameworkStarted could not be set"
+    # As KOReader does, so that the splash is not drawn over the app.
     log "unloading the splash and screensaver modules"
     : >"${STATE}/blanket"
     lipc-set-prop com.lab126.blanket unload splash
@@ -410,11 +454,22 @@ if [ -e "${KASHKOL_UPSTART:-/etc/upstart}/volumd.conf" ]; then
     killall -STOP volumd
 fi
 log "memory after stopping: $(memory)"
-say "Loading fonts" "" 300
+# Before the app, which listens for the Kindle's going to sleep.
+NOTICE=""
+if [ "${MODE}" != "normal" ]; then
+    if hold_framework_name "${KASHKOL_KOREADER:-/mnt/us/koreader}"; then
+        log "holding com.lab126.kaf, for sleep"
+    else
+        log "com.lab126.kaf could not be held: no sleep"
+        NOTICE="Sleep does not work in this mode."
+    fi
+fi
+say "Loading fonts" "${NOTICE}" 300
+[ -z "${NOTICE}" ] || usleep 3000000
 
 # For the guard: an app that hangs before its first screen is noticed too.
 echo "starting" >"${RUN}/busy"
-# AWESOME_FLAG is one word or nothing.
+# Each flag is one word or nothing.
 # shellcheck disable=SC2086
 "${RUN}/kashkol" \
     --books "${KASHKOL_BOOKS:-/mnt/us/books}" \
@@ -429,7 +484,7 @@ echo "starting" >"${RUN}/busy"
     --log "${LOG}" \
     --fbink "${RUN}/fbink" \
     --power-pid "${RUN}/power.pid" \
-    --mode "${MODE}" ${AWESOME_FLAG} &
+    --mode "${MODE}" ${AWESOME_FLAG} ${ADS_FLAG} &
 app=$!
 echo "${app}" >"${RUN}/app.pid"
 wait "${app}"

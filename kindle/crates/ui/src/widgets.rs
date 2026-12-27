@@ -181,6 +181,13 @@ pub enum Kind {
         filled: bool,
         icon: Option<Icon>,
     },
+    /// A button with a bold label `px` high: the main action of a screen, or
+    /// a small one in a header.
+    Strong {
+        label: String,
+        filled: bool,
+        px: i32,
+    },
     /// A round button of the quick panel with its name under it.
     Quick {
         icon: Icon,
@@ -518,6 +525,15 @@ impl Painting<'_> {
                 }
                 self.line(canvas, label, style, x + side + gap, cy, width + 1);
             }
+            Kind::Strong { label, filled, px } => {
+                let radius = self.s(24);
+                canvas.round(a, radius, if *filled { BLACK } else { WHITE });
+                canvas.round_frame(a, radius, border, BLACK);
+                let style = self.look.text(*px).bold();
+                let style = style.ink(if *filled { WHITE } else { BLACK });
+                let width = self.width_of(label, style).min(a.w - 2 * border);
+                self.line(canvas, label, style, cx - width / 2, cy, width + 1);
+            }
             Kind::Link(label) => {
                 let style = self.look.text(32);
                 let width = self.width_of(label, style).min(a.w);
@@ -705,7 +721,8 @@ impl Painting<'_> {
                 let pill = Rect::new(a.x, a.y + self.s(12), a.w, a.h - self.s(24));
                 canvas.round_frame(pill, pill.h / 2, border, BLACK);
                 let style = self.look.text(34);
-                let width = self.width_of(label, style).min(a.w - 2 * border);
+                // A long label is cut, with room left beside it.
+                let width = self.width_of(label, style).min(a.w - 2 * self.s(17));
                 self.line(canvas, label, style, cx - width / 2, cy, width + 1);
             }
             Kind::Chosen(label) => {
@@ -806,7 +823,7 @@ impl Painting<'_> {
                     canvas.image(a.x, a.y, a.w as u32, grey);
                 }
             }
-            Kind::Art => art(canvas, a, border),
+            Kind::Art => art(canvas, a),
             Kind::ReadingLine(line) => self.reading_line(canvas, a, line),
         }
     }
@@ -840,7 +857,9 @@ impl Painting<'_> {
                 self.handle(canvas, a.x + a.w / 2, y, self.s(64), false);
             }
         }
-        let (side, gap) = (self.s(48), self.s(14));
+        // The line at home has the larger signs of the design.
+        let side = self.s(if status.date.is_some() { 48 } else { 56 });
+        let gap = self.s(14);
         let mut x = a.right() - pad - side;
         // Where the battery is not known, Wi-Fi takes its place.
         if status.battery.is_empty() {
@@ -1022,7 +1041,7 @@ impl Painting<'_> {
 
 /// The drawing, shrunk to the area by averaging, in a frame with slightly
 /// rounded corners.
-fn art(canvas: &mut Canvas, a: Rect, border: i32) {
+fn art(canvas: &mut Canvas, a: Rect) {
     let side = drawing::DRAWING_SIDE;
     let (w, h) = (a.w.max(1) as usize, a.h.max(1) as usize);
     let radius = a.w.min(a.h) * 11 / 100;
@@ -1047,7 +1066,8 @@ fn art(canvas: &mut Canvas, a: Rect, border: i32) {
             }
         }
     }
-    canvas.round_frame(a, radius, border, BLACK);
+    // As thick against the drawing as its own lines.
+    canvas.round_frame(a, radius, (a.w * 7 / 400).max(1), BLACK);
 }
 
 /// The part of a [`Kind::RowButton`]'s area that shows.

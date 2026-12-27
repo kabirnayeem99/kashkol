@@ -7,6 +7,7 @@ use std::path::Path;
 
 use crate::canvas::{Canvas, Rect, WHITE};
 use crate::library;
+use crate::picture::{self, Grey};
 use crate::text::{Fonts, Style};
 
 /// The picture kept in `folder` under `name`, or drawn now and kept there. A
@@ -104,6 +105,28 @@ pub fn cover(
 }
 
 /// [`cover`], kept in `folder` for the next time.
+/// The pattern of a book's cover without words, for one too small to read.
+pub fn title_cover_art(
+    folder: Option<&Path>,
+    title: &str,
+    (width, height): (usize, usize),
+) -> Vec<u8> {
+    let hash = library::hash(&[title.as_bytes()]);
+    let name = format!("art-{hash:016x}-{width}x{height}.grey");
+    kept(folder, &name, width * height, || {
+        // Drawn large and made small: drawn small, little but the frame is left.
+        let (w, h) = (width * 4, height * 4);
+        let mut pixels = vec![255; w * h];
+        ornament::draw_cover(&mut pixels, w, h, ornament::cover_variation(title));
+        let large = Grey {
+            width: w,
+            height: h,
+            pixels,
+        };
+        picture::cover(&large, width, height)
+    })
+}
+
 pub fn title_cover(
     folder: Option<&Path>,
     fonts: &mut Fonts,

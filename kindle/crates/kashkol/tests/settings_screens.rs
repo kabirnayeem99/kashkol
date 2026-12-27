@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::fonts_folder;
+use common::{fonts_folder, golden};
 use kashkol::app::Event;
 use kashkol::canvas::{Canvas, Rect};
 use kashkol::layout::{Key, Layout};
@@ -24,7 +24,7 @@ use kashkol_engine::{Document, Look};
 use kashkol_services::calibre::Server;
 use kashkol_services::stats::Settings;
 use kashkol_services::{Config, Services};
-use reading_data::{AppSettings, FullRefresh, Locations, SleepScreen};
+use reading_data::{Annotation, AppSettings, FullRefresh, Locations, NewHighlight, SleepScreen};
 
 struct Frame {
     fonts: Fonts,
@@ -135,6 +135,46 @@ impl Frame {
 }
 
 #[test]
+fn the_highlights_of_a_book() {
+    let root = std::env::temp_dir().join(format!("kashkol-highlights-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("book.epub");
+    std::fs::write(&path, vec![1u8; 5000]).unwrap();
+    let mut sidecar = Locations::default().open(path.to_str().unwrap()).unwrap();
+    for (n, text) in ["A made-up line about the sea.", "Another, further on."]
+        .into_iter()
+        .enumerate()
+    {
+        let start = format!("/body/p[{n}]/text().0");
+        sidecar.put_annotation(Annotation::highlight(&NewHighlight {
+            start: &start,
+            end: &start,
+            text,
+            chapter: Some("The Harbour"),
+            page_number: Some(1),
+            drawer: "lighten",
+            color: "gray",
+            datetime: "2026-01-01 10:00:00",
+        }));
+    }
+    let mut frame = Frame::new(&root);
+    frame.book = Some(Fake {
+        sidecar,
+        path,
+        language: "en",
+        look: Look::default(),
+        laid_out: 0,
+    });
+    let mut screen = frame
+        .with(|context, _| registry::open(Place::Highlights, context))
+        .unwrap();
+    frame.draw(screen.as_mut(), "highlights");
+    golden("highlights", &frame.canvas);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn settings_are_changed_by_taps_and_written() {
     let root = std::env::temp_dir().join(format!("kashkol-settings-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -160,6 +200,7 @@ fn settings_are_changed_by_taps_and_written() {
     drop(frame);
     let kept = AppSettings::load(&file).unwrap().0;
     assert_eq!(kept.full_refresh, FullRefresh::EveryPage);
+    assert!(kept.faster_refresh);
     assert!(kept.swipe_pages);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -295,13 +336,32 @@ fn the_statistics_show_what_was_read() {
         (661, "stats-books"),
         (911, "stats-calendar"),
     ] {
-        frame.tap(screen.as_mut(), x, 235);
+        frame.tap(screen.as_mut(), x, 165);
         answered(&mut frame, screen.as_mut(), &events);
         frame.draw(screen.as_mut(), name);
     }
+    // A tab reached from another looks as one drawn afresh, and all that
+    // differs from what was there is told.
+    for x in [411, 911, 661, 161, 911, 411] {
+        let shown = frame.canvas.pixels.clone();
+        frame.tap(screen.as_mut(), x, 165);
+        let mut told = frame.with(|context, canvas| screen.update(canvas, context));
+        answered(&mut frame, screen.as_mut(), &events);
+        told.extend(frame.with(|context, canvas| screen.update(canvas, context)));
+        for (at, (was, is)) in shown.iter().zip(&frame.canvas.pixels).enumerate() {
+            let (column, row) = ((at % 1072) as i32, (at / 1072) as i32);
+            assert!(was == is || told.iter().any(|a| a.contains(column, row)));
+        }
+        let switched = frame.canvas.pixels.clone();
+        frame.draw(screen.as_mut(), "stats-again");
+        assert!(switched == frame.canvas.pixels, "left over at {x}");
+    }
+    frame.tap(screen.as_mut(), 911, 165);
+    answered(&mut frame, screen.as_mut(), &events);
+    frame.draw(screen.as_mut(), "stats-calendar");
     // A day with reading on it, and then its first book.
     let mut day = None;
-    for (x, y) in (0..42).map(|i| (116 + 139 * (i % 7), 520 + 124 * (i / 7))) {
+    for (x, y) in (0..42).map(|i| (116 + 139 * (i % 7), 450 + 124 * (i / 7))) {
         if let Outcome::Push(pushed) = frame.tap(screen.as_mut(), x, y) {
             day = Some(pushed);
             break;
@@ -310,12 +370,12 @@ fn the_statistics_show_what_was_read() {
     let mut day = day.expect("a day to open");
     answered(&mut frame, day.as_mut(), &events);
     frame.draw(day.as_mut(), "stats-day");
-    let Outcome::Push(mut book) = frame.tap(day.as_mut(), 500, 475) else {
+    let Outcome::Push(mut book) = frame.tap(day.as_mut(), 500, 405) else {
         panic!("no book to open");
     };
     answered(&mut frame, book.as_mut(), &events);
     frame.draw(book.as_mut(), "stats-book");
-    assert_eq!(frame.tap(book.as_mut(), 60, 130), Outcome::Back);
+    assert_eq!(frame.tap(book.as_mut(), 60, 60), Outcome::Back);
     drop(frame);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -395,7 +455,7 @@ fn every_sleep_screen_draws_something_and_is_kept() {
 /// A name, the row of the first page, and what is tapped on the page it opens.
 type Page = (&'static str, i32, &'static [(i32, i32)]);
 const PAGES: [Page; 3] = [
-    ("display", 355, &[(171, 384)]),
+    ("display", 355, &[(281, 404), (171, 684)]),
     ("reading", 465, &[]),
     ("gestures", 575, &[(957, 369)]),
 ];

@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 use kashkol_services::stats::Totals;
 use reading_data::SleepScreen;
-use ui::canvas::{BLACK, DARK, WHITE as PAPER};
+use ui::canvas::{BLACK, DARK, PALE, WHITE as PAPER};
 use ui::draw::Retained;
+use ui::icons::{self, Icon};
 use ui::widgets::{Kind, Look, Node};
 
 use crate::canvas::{Canvas, WHITE};
@@ -19,7 +20,8 @@ use crate::picture;
 use crate::screens::Context;
 use crate::screens::nodes::{self, Build, Flat};
 use crate::screens::settings::now;
-use crate::statistics::{Overview, overview};
+use crate::screens::statistics::WEEKDAYS;
+use crate::statistics::{Overview, overview, weekday};
 
 /// A picture file larger than this is left alone.
 const MAX_PICTURE: u64 = 20 * 1024 * 1024;
@@ -50,7 +52,11 @@ pub fn picture(canvas: &mut Canvas, context: &mut Context) -> bool {
         }
         SleepScreen::Drawing => drawing(canvas, context),
         SleepScreen::CurrentPage => last_page(canvas, context, cache.as_deref()),
-        SleepScreen::Cover => cover(canvas, context, book.as_deref()),
+        // With no book open, the drawing.
+        SleepScreen::Cover => match book.as_deref() {
+            Some(book) => cover(canvas, context, book),
+            None => drawing(canvas, context),
+        },
         // Without a picture, as its page says, the statistics.
         SleepScreen::Pictures => own_picture(canvas, context, turn) || statistics(canvas, context),
         SleepScreen::Patterns => false,
@@ -112,16 +118,22 @@ fn screen_look(context: &Context) -> Look {
     Look::new(key.width, key.height, key.dpi)
 }
 
+/// Two short lines with a star between, its middle at `middle`, `y`.
+fn ornament_line(b: &mut Build<()>, middle: i32, y: i32) {
+    b.fill(middle - 158, y - 2, 110, 4, PALE);
+    b.fill(middle + 48, y - 2, 110, 4, PALE);
+    let area = b.area(middle - 28, y - 28, 56, 56);
+    let star = Kind::Icon(Icon(&icons::STAR8), b.look.s(56));
+    b.nodes.push(Node::new(area, star));
+}
+
+/// Kashkol's drawing in the middle of the screen.
 fn drawing(canvas: &mut Canvas, context: &mut Context) -> bool {
-    let look = screen_look(context);
-    let side = look.width * 2 / 3;
-    let area = ui::canvas::Rect::new(
-        (look.width - side) / 2,
-        (look.height - side) / 2,
-        side,
-        side,
-    );
-    draw_nodes(canvas, context, look, vec![Node::new(area, Kind::Art)])
+    let mut b: Build<()> = Build::new(screen_look(context), 0);
+    let area = b.area(336, 494, 400, 400);
+    b.nodes.push(Node::new(area, Kind::Art));
+    ornament_line(&mut b, 536, 942);
+    draw_nodes(canvas, context, b.look, b.nodes)
 }
 
 /// The page of the open book without anything over it, else as it was when the
@@ -151,10 +163,7 @@ fn last_page(canvas: &mut Canvas, context: &mut Context, cache: Option<&Path>) -
     true
 }
 
-fn cover(canvas: &mut Canvas, context: &mut Context, book: Option<&Path>) -> bool {
-    let Some(book) = book else {
-        return false;
-    };
+fn cover(canvas: &mut Canvas, context: &mut Context, book: &Path) -> bool {
     let size = (canvas.width as usize, canvas.height as usize);
     let (info, pixels) = context.library.details_of(book, size);
     canvas.pixels = pixels
@@ -267,40 +276,55 @@ fn week(overview: &Overview) -> Totals {
     }
 }
 
+/// A white box with a black edge and round corners.
+fn boxed(b: &mut Build<()>, (x, y, w, h): (i32, i32, i32, i32), radius: i32) {
+    b.rounded((x, y, w, h), radius, BLACK, Flat::Nothing);
+    b.rounded(
+        (x + 4, y + 4, w - 8, h - 8),
+        radius - 4,
+        PAPER,
+        Flat::Nothing,
+    );
+}
+
+/// The open book's page with what was read in a box over it. With no book
+/// open, the drawing.
 fn statistics(canvas: &mut Canvas, context: &mut Context) -> bool {
+    let Some(book) = context.book.as_ref().map(|b| b.path().to_owned()) else {
+        return drawing(canvas, context);
+    };
     let Some(found) = figures(context) else {
         return false;
     };
-    let mut b: Build<()> = Build::new(screen_look(context), 0);
-    let big = found.today.pages.to_string();
-    b.text(&big, (60, 330, 952, 260), 200, true, true);
-    let what = if found.today.pages == 1 {
-        "page today"
-    } else {
-        "pages today"
-    };
-    b.text(what, (60, 590, 952, 60), 44, false, true);
-    let line = format!(
-        "{} this week · {} in a row",
-        counted(week(&found).pages, "page"),
-        counted(found.streak.into(), "day")
-    );
-    b.text(&line, (60, 680, 952, 54), 36, false, true);
-    let most = found
-        .week
-        .iter()
-        .map(|d| d.1.pages)
-        .max()
-        .unwrap_or(0)
-        .max(1);
-    for (i, (_, day)) in found.week.iter().enumerate() {
-        let tall = (220 * day.pages / most) as i32;
-        let grey = if i == 6 { BLACK } else { DARK };
-        let bar = (262 + 80 * i as i32, 1050 - tall, 50, tall);
-        b.rounded(bar, 10, grey, Flat::Bottom);
+    let info = context.library.details_of(&book, (1, 1)).0;
+    let cache = context.shared.sources.cache.clone();
+    if !last_page(canvas, context, cache.as_deref()) {
+        canvas.clear();
     }
-    b.fill(246, 1050, 580, 3, BLACK);
-    draw_nodes(canvas, context, b.look, b.nodes)
+    let mut b: Build<()> = Build::new(screen_look(context), 0);
+    boxed(&mut b, (108, 360, 856, 624), 36);
+    b.text(&info.title, (156, 408, 760, 84), 60, true, true);
+    b.text(&info.authors, (156, 498, 760, 56), 40, false, true);
+    ornament_line(&mut b, 536, 590);
+    let today = found.today.pages.to_string();
+    let week_pages = week(&found).pages.to_string();
+    for (x, number, what) in [(276, &today, "today"), (556, &week_pages, "this week")] {
+        b.text(number, (x, 636, 240, 76), 60, true, true);
+        b.text(what, (x, 712, 240, 52), 40, false, true);
+    }
+    let most = found.week.iter().map(|d| d.1.pages).max().unwrap_or(0);
+    for (i, (date, day)) in found.week.iter().enumerate().take(7) {
+        let x = 326 + 60 * i as i32;
+        let tall = (80 * day.pages / most.max(1)) as i32;
+        let grey = if i == 6 { BLACK } else { DARK };
+        b.rounded((x + 12, 884 - tall, 36, tall), 6, grey, Flat::Bottom);
+        let letter = &WEEKDAYS[weekday(*date)][..1];
+        b.text(letter, (x, 896, 60, 44), 32, false, true);
+    }
+    b.fill(326, 884, 420, 3, BLACK);
+    let mut once = Retained::default();
+    nodes::render(&mut once, canvas, context.shared, b.look, b.nodes);
+    true
 }
 
 /// A box at the foot of a picture: the book, and what was read.
@@ -310,19 +334,17 @@ fn card(canvas: &mut Canvas, context: &mut Context, book: Option<&Path>) {
     };
     let title = book.map(|b| context.library.details_of(b, (1, 1)).0.title);
     let mut b: Build<()> = Build::new(screen_look(context), 0);
-    let (top, height) = (1448 - 260, 200);
-    b.fill(60, top, 952, height, BLACK);
-    b.fill(64, top + 4, 944, height - 8, PAPER);
+    boxed(&mut b, (60, 1203, 952, 185), 24);
     let line = format!(
         "{} today · {} this week",
         counted(found.today.pages, "page"),
         week(&found).pages
     );
     if let Some(title) = &title {
-        b.text(title, (90, top + 30, 892, 76), 48, true, true);
-        b.text(&line, (90, top + 115, 892, 54), 36, false, true);
+        b.text(title, (100, 1231, 872, 68), 48, true, true);
+        b.text(&line, (100, 1307, 872, 54), 40, false, true);
     } else {
-        b.text(&line, (90, top + 72, 892, 60), 40, false, true);
+        b.text(&line, (100, 1267, 872, 60), 40, false, true);
     }
     let mut once = Retained::default();
     nodes::render(&mut once, canvas, context.shared, b.look, b.nodes);

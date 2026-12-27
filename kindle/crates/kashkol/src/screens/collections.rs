@@ -1,165 +1,229 @@
-//! All categories, to pick one from, and what else can be picked: how far a
-//! book is and its language.
+//! "Sort and filter": the categories, how far a book is, its language and the
+//! order of the grid. Each choice takes effect at once.
 
-use crate::canvas::{BLACK, Canvas, DARK, LIGHT, Rect, WHITE};
-use crate::layout::Layout;
-use crate::screens::{Context, Outcome, Refresh, Screen, back_area, back_arrow, exit_area, header};
-use crate::view::{Category, Filter, Language, Show, books_count};
+use ui::icons::{self, Icon};
+use ui::widgets::{Kind, Node};
 
-/// What a row picks.
-#[derive(Clone, Debug)]
-struct Row {
-    label: String,
-    detail: String,
-    chosen: bool,
-    filter: Filter,
+use crate::canvas::{Canvas, Rect};
+use crate::screens::{Context, Outcome, Place, Refresh, STATUS, Screen, components, draw_status};
+use crate::view::{Category, Language, Show, Sort};
+
+/// Rows of category chips on one page: more would push the rest off.
+const CHIP_ROWS: i32 = 5;
+
+#[derive(Clone, Debug, PartialEq)]
+enum Choice {
+    Category(Category),
+    /// The categories that did not fit.
+    Further(usize),
+    Show(Show),
+    Language(Language),
+    Sort(Sort),
 }
 
-pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
-    Some(Box::new(Collections {
-        rows: rows(context),
-        top: 0,
-    }))
+#[derive(Default)]
+struct SortFilter {
+    /// The first category on this page.
+    first: usize,
+    taps: Vec<(Rect, Choice)>,
 }
 
-fn rows(context: &Context) -> Vec<Row> {
-    let shelf = &context.library.shelf;
-    let now = &shelf.filter;
-    let row = |label: &str, detail: String, filter: Filter| Row {
-        label: label.to_owned(),
-        detail,
-        chosen: *now == filter,
-        filter,
-    };
-    let category = |category| Filter {
-        category,
-        ..Filter::default()
-    };
-    let mut rows = vec![row(
-        "All books",
-        books_count(shelf.catalog.books.len()),
-        Filter::default(),
-    )];
-    for (label, show) in [
-        ("Unread", Show::Unread),
-        ("Reading", Show::Reading),
-        ("Read", Show::Read),
-    ] {
-        let filter = Filter {
-            show,
-            ..Filter::default()
-        };
-        rows.push(row(label, String::new(), filter));
+pub fn open(_context: &mut Context) -> Option<Box<dyn Screen>> {
+    Some(Box::new(SortFilter::default()))
+}
+
+fn theirs(a: Rect) -> ui::canvas::Rect {
+    ui::canvas::Rect::new(a.x, a.y, a.w, a.h)
+}
+
+fn close_area(context: &Context) -> Rect {
+    let s = |v| context.layout.scale(v);
+    let width = context.layout.key.width;
+    Rect::new(width - s(18 + 106), s(STATUS + 3), s(106), s(106))
+}
+
+fn words(text: &str, px: i32, bold: bool) -> Kind {
+    Kind::Text {
+        text: text.into(),
+        px,
+        bold,
+        centred: false,
+        lines: 1,
     }
-    for (label, language) in [
-        ("English", Language::English),
-        ("বাংলা", Language::Bangla),
-        ("اردو", Language::Urdu),
-    ] {
-        let filter = Filter {
-            language,
-            ..Filter::default()
-        };
-        rows.push(row(label, String::new(), filter));
-    }
-    for c in shelf.categories.categories() {
-        let filter = category(Category::Named(c.name.clone()));
-        rows.push(row(&c.name, books_count(c.books.len()), filter));
-    }
-    let without = shelf.categories.without_category().len();
-    if without > 0 {
-        rows.push(row(
-            "No category",
-            books_count(without),
-            category(Category::Without),
-        ));
-    }
-    rows
 }
 
-struct Collections {
-    rows: Vec<Row>,
-    top: usize,
-}
-
-fn row_height(layout: &Layout) -> i32 {
-    layout.scale(110)
-}
-
-/// Rows that fit under the header.
-fn fitting(layout: &Layout) -> usize {
-    ((layout.key.height - layout.header()) / row_height(layout)).max(1) as usize
-}
-
-impl Screen for Collections {
-    fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
+impl SortFilter {
+    /// The chips from `y` on; returns where they end.
+    fn categories(&mut self, context: &mut Context, y: i32, nodes: &mut Vec<Node>) -> i32 {
         let layout = context.layout;
-        header(canvas, context, "Show", layout.scale(180));
-        back_arrow(canvas, context);
-        let (left, right) = (layout.margin(), layout.key.width - layout.margin());
-        let shown = self.rows.iter().skip(self.top).take(fitting(&layout));
-        for (at, row) in shown.enumerate() {
-            let y = layout.header() + at as i32 * row_height(&layout);
-            let ink = if row.chosen { WHITE } else { BLACK };
-            if row.chosen {
-                canvas.fill(
-                    Rect::new(0, y, layout.key.width, row_height(&layout)),
-                    BLACK,
-                );
-            }
-            let style = context.style(36).ink(ink);
-            context
-                .fonts
-                .label(canvas, &row.label, style, left, y + layout.scale(68));
-            let style = context.style(30).ink(if row.chosen { WHITE } else { DARK });
-            let detail = context.fonts.single(&row.detail, style);
-            let x = right - detail.width as i32;
-            context.fonts.draw(
-                canvas,
-                &detail,
-                x as f32,
-                (y + layout.scale(68)) as f32,
-                style,
-            );
-            canvas.fill(Rect::new(left, y, right - left, 2), LIGHT);
+        let s = |v| layout.scale(v);
+        let shelf = &context.library.shelf;
+        let now = shelf.filter.category.clone();
+        let mut list = vec![("All".to_owned(), Category::All)];
+        for c in shelf.categories.categories() {
+            let label = format!("{} · {}", c.name, c.books.len());
+            list.push((label, Category::Named(c.name)));
         }
+        let without = shelf.categories.without_category().len();
+        if without > 0 {
+            list.push((format!("No category · {without}"), Category::Without));
+        }
+        let (left, right) = (layout.margin(), layout.key.width - layout.margin());
+        let (pitch, between) = (s(93), s(16));
+        let more = "More ›";
+        let mut wide = |text: &str| {
+            let style = context.style(34).bold();
+            let width = context.fonts.single(text, style).width.ceil() as i32;
+            (width + s(34)).clamp(s(92), right - left)
+        };
+        let more_wide = wide(more);
+        let first = if self.first < list.len() {
+            self.first
+        } else {
+            0
+        };
+        let (mut x, mut row) = (left, 0);
+        for (at, (label, category)) in list.iter().enumerate().skip(first) {
+            let w = wide(label);
+            // The last row keeps room for the way to the rest.
+            let last = row == CHIP_ROWS - 1 && at + 1 < list.len();
+            let kept = if last { more_wide + between } else { 0 };
+            if x > left && x + w + kept > right {
+                if row == CHIP_ROWS - 1 {
+                    break;
+                }
+                (x, row) = (left, row + 1);
+            }
+            let area = Rect::new(x, y + row * pitch - s(5), w, s(104));
+            let kind = if *category == now {
+                Kind::Chosen(label.clone())
+            } else {
+                Kind::Chip(label.clone())
+            };
+            nodes.push(Node::new(theirs(area), kind));
+            self.taps.push((area, Choice::Category(category.clone())));
+            x += w + between;
+        }
+        let shown = self.taps.len();
+        if first > 0 || first + shown < list.len() {
+            let next = if first + shown < list.len() {
+                first + shown
+            } else {
+                0
+            };
+            let area = Rect::new(x, y + row * pitch - s(5), more_wide, s(104));
+            nodes.push(Node::new(theirs(area), Kind::Chip(more.into())));
+            self.taps.push((area, Choice::Further(next)));
+        }
+        y + row * pitch + s(80)
+    }
+
+    /// A heading and its choices side by side; returns where they end.
+    fn segments(
+        &mut self,
+        context: &mut Context,
+        y: i32,
+        nodes: &mut Vec<Node>,
+        title: &str,
+        choices: &[(&str, Choice, bool)],
+    ) -> i32 {
+        let layout = context.layout;
+        let s = |v| layout.scale(v);
+        let mut x = layout.margin();
+        let head = Rect::new(x, y, layout.key.width - 2 * x, s(56));
+        nodes.push(Node::new(theirs(head), words(title, 36, false)));
+        let y = y + s(62);
+        for (at, (label, choice, chosen)) in choices.iter().enumerate() {
+            let style = context.style(40);
+            let w = context.fonts.single(label, style).width.ceil() as i32 + s(48);
+            let area = Rect::new(x, y, w.max(s(106)), s(106));
+            let kind = Kind::Segment {
+                label: (*label).into(),
+                selected: *chosen,
+                first: at == 0,
+                last: at + 1 == choices.len(),
+            };
+            nodes.push(Node::new(theirs(area), kind));
+            self.taps.push((area, choice.clone()));
+            x += area.w;
+        }
+        y + s(106)
+    }
+}
+
+impl Screen for SortFilter {
+    fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
+        draw_status(canvas, context);
+        let layout = context.layout;
+        let s = |v| layout.scale(v);
+        self.taps.clear();
+        let title = Rect::new(s(60), s(STATUS), s(800), s(112));
+        let close = Kind::Icon(Icon(&icons::CLOSE), s(56));
+        let mut nodes = vec![
+            Node::new(theirs(title), words("Sort and filter", 48, true)),
+            Node::new(theirs(close_area(context)), close),
+        ];
+        let y = s(STATUS + 112);
+        let head = Rect::new(s(60), y, s(400), s(56));
+        nodes.push(Node::new(theirs(head), words("Category", 36, false)));
+        let y = self.categories(context, y + s(62), &mut nodes) + s(18);
+
+        let shelf = &context.library.shelf;
+        let (show, language, sort) = (shelf.filter.show, shelf.filter.language, shelf.sort);
+        let choices = [
+            ("All", Show::All),
+            ("Unread", Show::Unread),
+            ("Reading", Show::Reading),
+            ("Read", Show::Read),
+        ]
+        .map(|(label, v)| (label, Choice::Show(v), v == show));
+        let y = self.segments(context, y, &mut nodes, "Show", &choices) + s(18);
+        let choices = [
+            ("All", Language::All),
+            ("English", Language::English),
+            ("বাংলা", Language::Bangla),
+            ("اردو", Language::Urdu),
+        ]
+        .map(|(label, v)| (label, Choice::Language(v), v == language));
+        let y = self.segments(context, y, &mut nodes, "Language", &choices) + s(18);
+        let choices = [
+            ("Recent", Sort::Recent),
+            ("Title", Sort::Title),
+            ("Author", Sort::Author),
+            ("Added", Sort::Added),
+        ]
+        .map(|(label, v)| (label, Choice::Sort(v), v == sort));
+        self.segments(context, y, &mut nodes, "Sort by", &choices);
+        components(canvas, context, nodes);
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        let layout = context.layout;
-        if exit_area(&layout).contains(x, y) {
-            return Outcome::Exit;
-        }
-        if back_area(&layout).contains(x, y) {
+        if close_area(context).contains(x, y) {
             return Outcome::Back;
         }
-        if y < layout.header() {
-            return Outcome::Nothing;
+        if y < context.layout.scale(STATUS) {
+            return Outcome::Open(Place::QuickPanel);
         }
-        let at = ((y - layout.header()) / row_height(&layout)) as usize;
-        if at >= fitting(&layout) {
-            return Outcome::Nothing;
-        }
-        let Some(row) = self.rows.get(self.top + at) else {
+        let choice = self.taps.iter().find(|t| t.0.contains(x, y));
+        let Some((_, choice)) = choice else {
             return Outcome::Nothing;
         };
-        context.library.shelf.filter = row.filter.clone();
-        context.library.shelf.arrange();
-        Outcome::Back
-    }
-
-    fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
-        let step = (fitting(&context.layout) - 1).max(1);
-        let last = self.rows.len().saturating_sub(fitting(&context.layout));
-        let top = if dy < 0 {
-            (self.top + step).min(last)
-        } else {
-            self.top.saturating_sub(step)
-        };
-        if top == self.top {
-            return Outcome::Nothing;
+        let shelf = &mut context.library.shelf;
+        match choice.clone() {
+            Choice::Category(category) => {
+                // An author or series picked elsewhere gives way.
+                (shelf.filter.author, shelf.filter.series) = (None, None);
+                shelf.filter.category = category;
+            }
+            Choice::Further(first) => {
+                self.first = first;
+                return Outcome::Redraw(Refresh::Partial);
+            }
+            Choice::Show(show) => shelf.filter.show = show,
+            Choice::Language(language) => shelf.filter.language = language,
+            Choice::Sort(sort) => shelf.set_sort(sort),
         }
-        self.top = top;
+        shelf.arrange();
         Outcome::Redraw(Refresh::Partial)
     }
 }

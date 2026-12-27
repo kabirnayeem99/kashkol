@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="830" height="496" viewBox="0 0 830 496">
-  <!-- Made into hero.png by hero.py. The screens are the pictures the apps made. -->
+  <!-- Made into hero-devices.png by hero.py. The screens are the pictures the apps made. -->
   <defs>
     <linearGradient id="deck" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#d4d7dc"/><stop offset="1" stop-color="#8b8f97"/>
@@ -21,5 +21,5 @@
   <g filter="url(#shadow)">
     <rect x="556" y="92" width="264" height="380" rx="16" fill="#232427" stroke="#6b6f77" stroke-width="1.5"/>
   </g>
-  <image x="584.7" y="133" width="206.6" height="279.07" href="screens/paperwhite-home.png"/>
+  <image x="584.7" y="133" width="206.6" height="279.07" href="screens/paperwhite-library.png"/>
 </svg>

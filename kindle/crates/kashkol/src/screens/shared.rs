@@ -26,6 +26,13 @@ pub struct Sources {
     pub data: Option<PathBuf>,
     /// The app's own settings file.
     pub settings: Option<PathBuf>,
+    /// The program that lays a book out in a second process. Without it books
+    /// are only opened whole.
+    pub preparer: Option<PathBuf>,
+    /// The place to show the next book at instead of where it was left, as
+    /// for a highlight. That alone is no progress: the saved place stays
+    /// until a page is turned.
+    pub at: Option<String>,
 }
 
 /// A result from another thread, given to [`crate::screens::Screen::event`].
@@ -87,13 +94,23 @@ impl Drop for Lent<'_> {
     }
 }
 
+/// A time and a charge to show instead of the Kindle's, for pictures.
+#[derive(Clone, Copy, Debug)]
+pub struct Fixed {
+    pub time: i64,
+    pub battery: Option<(u32, bool)>,
+}
+
 #[derive(Default)]
 pub struct Shared {
+    pub fixed: Option<Fixed>,
     pub sources: Sources,
     pub settings: AppSettings,
     pub services: Option<Services>,
     /// Whether Wi-Fi is on. Nothing uses the network while it is not.
     pub wifi: bool,
+    /// The Kindle shows its own sleep screen, so the app's is never seen.
+    pub system_sleeps: bool,
     pub post: Post,
     ui_fonts: Option<ui::text::Fonts>,
     writer: Writer,
@@ -162,6 +179,13 @@ fn load_settings(sources: &Sources) -> AppSettings {
 }
 
 /// The open book, for screens shown over its pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preparation {
+    Running,
+    /// The second process could not lay the book out.
+    Failed,
+}
+
 pub trait Book {
     fn path(&self) -> &Path;
     fn language(&self) -> &str;
@@ -186,6 +210,11 @@ pub trait Book {
     /// be read without them.
     fn fonts_forced(&self) -> bool {
         false
+    }
+    /// Set while only a chapter is laid out: there is then no list of
+    /// chapters, no search and no page numbers.
+    fn preparing(&self) -> Option<Preparation> {
+        None
     }
     /// Whether the page changed since this was last asked.
     fn take_changed(&mut self) -> bool;

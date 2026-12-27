@@ -21,7 +21,9 @@ pub mod library;
 mod library_update;
 mod nodes;
 pub mod opening;
+pub mod overlay;
 pub mod panel;
+pub mod preparing;
 pub mod reading;
 pub mod registry;
 pub mod search;
@@ -39,11 +41,15 @@ use std::any::Any;
 use std::path::PathBuf;
 
 pub use registry::Place;
-pub use shared::{Book, Message, Post, ServicesChanged, Shared, Sources};
+pub use shared::{Book, Fixed, Message, Post, Preparation, ServicesChanged, Shared, Sources};
+
+use ui::icons::{self, Icon};
+use ui::widgets::{Kind, Look, Node, StatusBar};
 
 use crate::canvas::{BLACK, Canvas, Rect};
 use crate::layout::Layout;
 use crate::library::Library;
+use crate::screens::settings::{battery, clock_and_date, now};
 use crate::text::{Fonts, Style};
 
 /// How the panel should show a new picture.
@@ -74,6 +80,10 @@ pub enum Outcome {
     Open(Place),
     /// Read this book.
     Read(PathBuf),
+    /// Read this book from a place in it, without moving the saved one.
+    ReadAt(PathBuf, String),
+    /// Read this book, all of it laid out before it is shown.
+    ReadWhole(PathBuf),
     /// Close this screen.
     Back,
     /// Close all of them, back to the library.
@@ -92,6 +102,8 @@ impl std::fmt::Debug for Outcome {
             Outcome::Replace(_) => f.write_str("Replace"),
             Outcome::Open(p) => write!(f, "Open({p:?})"),
             Outcome::Read(p) => write!(f, "Read({})", p.display()),
+            Outcome::ReadAt(p, at) => write!(f, "ReadAt({}, {at})", p.display()),
+            Outcome::ReadWhole(p) => write!(f, "ReadWhole({})", p.display()),
             Outcome::Back => f.write_str("Back"),
             Outcome::Home => f.write_str("Home"),
             Outcome::Exit => f.write_str("Exit"),
@@ -110,7 +122,8 @@ impl PartialEq for Outcome {
             (Outcome::Redraw(a), Outcome::Redraw(b)) => a == b,
             (Outcome::Update(a), Outcome::Update(b)) => a == b,
             (Outcome::Open(a), Outcome::Open(b)) => a == b,
-            (Outcome::Read(a), Outcome::Read(b)) => a == b,
+            (Outcome::Read(a), Outcome::Read(b))
+            | (Outcome::ReadWhole(a), Outcome::ReadWhole(b)) => a == b,
             _ => false,
         }
     }
@@ -257,58 +270,110 @@ pub fn back_area(layout: &Layout) -> Rect {
     Rect::new(s(12), s(18), s(120), s(74))
 }
 
-pub fn button(canvas: &mut Canvas, context: &mut Context, area: Rect, label: &str) {
-    boxed(canvas, context, area);
-    let style = context.style(34).bold();
-    context.fonts.label_centred(
-        canvas,
-        label,
-        style,
-        area.x + area.w / 2,
-        area.y + area.h / 2 + context.layout.scale(12),
-    );
+fn theirs(area: Rect) -> ui::canvas::Rect {
+    ui::canvas::Rect::new(area.x, area.y, area.w, area.h)
 }
 
-/// A white box with a thin black line and the corners of the design's
-/// buttons.
-pub fn boxed(canvas: &mut Canvas, context: &mut Context, area: Rect) {
-    let radius = context.layout.scale(24);
-    let border = context.layout.scale(2).max(1);
-    let theirs = ui::canvas::Rect::new(area.x, area.y, area.w, area.h);
-    context.shared.with_ui(canvas, |c, _| {
-        c.round(theirs, radius, ui::canvas::WHITE);
-        c.round_frame(theirs, radius, border, ui::canvas::BLACK);
-    });
+/// Draws components of the `ui` crate over what is on the canvas.
+pub fn components(canvas: &mut Canvas, context: &mut Context, nodes: Vec<Node>) {
+    let key = context.layout.key;
+    let look = Look::new(key.width, key.height, key.dpi);
+    nodes::render(&mut Default::default(), canvas, context.shared, look, nodes);
 }
 
-/// A button showing an arrow that points back.
-pub fn back_arrow(canvas: &mut Canvas, context: &mut Context) {
+/// A button as the app's own screens have them: bold, the filled one larger.
+pub fn button_node(area: Rect, label: &str, filled: bool) -> Node {
+    let kind = Kind::Strong {
+        label: label.into(),
+        filled,
+        px: if filled { 40 } else { 34 },
+    };
+    Node::new(theirs(area), kind)
+}
+
+/// The bar at the top of a screen: the title from `left` and the way out of it,
+/// which is the arrow at [`back_area`] with `back`, and else Exit.
+pub fn top_bar(canvas: &mut Canvas, context: &mut Context, title: &str, left: i32, back: bool) {
     let layout = context.layout;
-    let area = back_area(&layout);
-    let s = |v| layout.scale(v);
-    let (x, y) = (area.x + s(30), area.y + area.h / 2);
-    boxed(canvas, context, area);
-    canvas.fill(Rect::new(x, y - s(3), s(60), s(6).max(1)), BLACK);
-    for step in 0..s(22) {
-        for side in [-1, 1] {
-            canvas.fill(
-                Rect::new(x + step, y + side * step - s(3), s(5).max(1), s(6).max(1)),
-                BLACK,
-            );
-        }
+    let exit = exit_area(&layout);
+    let foot = layout.header() - 4;
+    let mut nodes = vec![Node::new(
+        ui::canvas::Rect::new(0, foot, layout.key.width, 2),
+        Kind::Fill(BLACK),
+    )];
+    if !title.is_empty() {
+        let area = ui::canvas::Rect::new(left, 0, exit.x - left, foot);
+        let kind = Kind::Text {
+            text: title.into(),
+            px: 46,
+            bold: true,
+            centred: false,
+            lines: 1,
+        };
+        nodes.push(Node::new(area, kind));
     }
+    if !back {
+        nodes.push(button_node(exit, "Exit", false));
+    }
+    if back {
+        let arrow = Kind::Icon(Icon(&icons::PREVP), layout.scale(64));
+        nodes.push(Node::new(theirs(back_area(&layout)), arrow));
+    }
+    components(canvas, context, nodes);
 }
 
-/// The title bar with the Exit button every screen carries.
-pub fn header(canvas: &mut Canvas, context: &mut Context, title: &str, left: i32) {
+/// The status line at the top: a tap or a swipe down on it opens the panel.
+pub const STATUS: i32 = 80;
+
+pub fn draw_status(canvas: &mut Canvas, context: &mut Context) {
     let layout = context.layout;
-    let style = context.style(44).bold();
-    context
-        .fonts
-        .label(canvas, title, style, left, layout.scale(70));
-    button(canvas, context, exit_area(&layout), "Exit");
-    canvas.fill(
-        Rect::new(0, layout.header() - 4, layout.key.width, 2),
-        BLACK,
+    let (now, charge) = match context.shared.fixed {
+        Some(fixed) => (fixed.time, fixed.battery),
+        None => (now(), battery()),
+    };
+    let (time, _) = clock_and_date(now, &context.shared.settings);
+    let (percent, charging) = charge.unwrap_or((0, false));
+    let status = StatusBar {
+        time,
+        date: None,
+        wifi: icons::wifi(context.shared.wifi, false, false, 3),
+        battery: charge.map_or_else(String::new, |(p, _)| format!("{p}%")),
+        battery_icon: icons::battery(i64::from(percent), charging),
+    };
+    let area = Rect::new(0, 0, layout.key.width, layout.scale(STATUS));
+    components(
+        canvas,
+        context,
+        vec![Node::new(theirs(area), Kind::Status(status))],
     );
 }
+
+/// The way back of a page with a status line: beside its title, under it.
+pub fn head_back_area(layout: &Layout) -> Rect {
+    let s = |v| layout.scale(v);
+    Rect::new(s(18), s(STATUS + 3), s(106), s(106))
+}
+
+/// The status line, the arrow back and the title of a page. What the page
+/// holds starts at [`PAGE_TOP`].
+pub fn page_head(canvas: &mut Canvas, context: &mut Context, title: &str) {
+    draw_status(canvas, context);
+    let layout = context.layout;
+    let s = |v| layout.scale(v);
+    let back = head_back_area(&layout);
+    let x = back.x + back.w - s(9);
+    let text = Kind::Text {
+        text: title.into(),
+        px: 48,
+        bold: true,
+        centred: false,
+        lines: 1,
+    };
+    let area = ui::canvas::Rect::new(x, s(STATUS), layout.key.width - x - s(24), s(112));
+    let arrow = Kind::Icon(Icon(&icons::PREVP), s(64));
+    let nodes = vec![Node::new(theirs(back), arrow), Node::new(area, text)];
+    components(canvas, context, nodes);
+}
+
+/// Where a page's own things start.
+pub const PAGE_TOP: i32 = STATUS + 112;

@@ -1,7 +1,12 @@
 //! What the tests share. Not every test file uses all of it.
 #![allow(dead_code)]
 
+use std::fs::{self, File};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
+
+use kashkol::canvas::Canvas;
+use kashkol::desktop::write_png;
 
 pub fn fonts_folder() -> PathBuf {
     std::env::var_os("KASHKOL_FONTS").map_or_else(
@@ -52,4 +57,32 @@ pub fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     out.extend(at.to_le_bytes());
     out.extend([0, 0]);
     out
+}
+
+/// Compares the canvas with `golden/NAME.png`; `KASHKOL_BLESS=1` rewrites it.
+pub fn golden(name: &str, canvas: &Canvas) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/{name}.png"));
+    if std::env::var_os("KASHKOL_BLESS").is_some() {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_png(&path, canvas).unwrap();
+        return;
+    }
+    let mut reader = png::Decoder::new(BufReader::new(File::open(&path).expect("no golden")))
+        .read_info()
+        .unwrap();
+    let mut wanted = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut wanted).unwrap();
+    let different = wanted
+        .iter()
+        .zip(&canvas.pixels)
+        .filter(|(a, b)| a != b)
+        .count();
+    if wanted != canvas.pixels {
+        let actual = std::env::temp_dir().join(format!("kashkol-{name}-actual.png"));
+        write_png(&actual, canvas).unwrap();
+        panic!(
+            "{name}: {different} pixels differ, see {}",
+            actual.display()
+        );
+    }
 }

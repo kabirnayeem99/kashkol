@@ -111,7 +111,7 @@ fn highlight(n: u32, text: &str) -> Annotation {
         end: &format!("/body/DocFragment[{n}]/body/p[1]/text().9"),
         text,
         chapter: Some("پہلا باب"),
-        page_number: n,
+        page_number: Some(n),
         drawer: "underscore",
         color: "gray",
         datetime: "2026-12-27 10:00:00",
@@ -147,7 +147,7 @@ fn koreader_finds_and_reads_what_is_written() {
             book.set_position(&place(2), 1.0 / 3.0);
             book.set_status(ReadingStatus::OnHold, "2026-12-27");
             book.put_annotation(highlight(2, "নদীর ওপারে\nدریا \"کنارے\""));
-            book.put_annotation(Annotation::bookmark("/x[3]", "in باب", 3, "d"));
+            book.put_annotation(Annotation::bookmark("/x[3]", "in باب", Some(3), "d"));
             assert_eq!(book.save().unwrap(), Saved::Written);
 
             let (file, table) = ko.open(&path);

@@ -12,6 +12,7 @@ use common::{fonts_folder, zip};
 use kashkol::canvas::Canvas;
 use kashkol::layout::{Key, Layout};
 use kashkol::library::Library;
+use kashkol::screens::Fixed;
 use kashkol::screens::book_search;
 use kashkol::screens::reading::Reading;
 use kashkol::screens::{Book, Context, Outcome, Refresh, Screen, Shared, Sources, Stats, contents};
@@ -122,6 +123,12 @@ impl Desk {
     }
 
     fn golden(&mut self, name: &str) {
+        if let Some(folder) = std::env::var_os("KASHKOL_PICTURES") {
+            write_png(
+                &Path::new(&folder).join(format!("{name}.png")),
+                &self.canvas.pixels,
+            );
+        }
         let mut pixels = self.canvas.pixels.clone();
         pixels[..80 * 1072].fill(255);
         golden(name, &pixels);
@@ -450,10 +457,12 @@ fn screens_about_the_book() {
     let root = std::env::temp_dir().join(format!("kashkol-inbook-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let sources = Sources {
+        at: None,
         fonts: fonts_folder(),
         cache: Some(root.join("cache")),
         data: Some(root.join("data")),
         settings: Some(root.join("settings.lua")),
+        preparer: None,
     };
     // Places are kept once KOReader's data has been looked for.
     reading_data::import::Import {
@@ -479,6 +488,11 @@ fn screens_about_the_book() {
         canvas: Canvas::new(1072, 1448),
         shared: Shared::new(sources.clone()),
     };
+    // The line under the page has a clock in it.
+    desk.shared.fixed = Some(Fixed {
+        time: 1_798_833_900,
+        battery: Some((80, false)),
+    });
     let settings = desk.shared.settings.clone();
     let open_book = |name: &str, data: &[u8]| {
         let path: PathBuf = root.join(format!("{name}.epub"));

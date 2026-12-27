@@ -372,6 +372,18 @@ impl Book {
         Ok(earlier(&self.table))
     }
 
+    /// The chapter the place is in, for lists of books. It is saved with the
+    /// place; an empty title takes it out.
+    pub fn set_chapter_title(&mut self, title: &str) {
+        let known = self.table.str("chapter_title");
+        if known.as_deref().unwrap_or_default() == title {
+            return;
+        }
+        let title = (!title.is_empty()).then(|| title.to_owned().into());
+        self.table.set("chapter_title", title);
+        self.changed();
+    }
+
     /// For page turns: writes at most once every `interval`
     pub fn save_if_due(&mut self, now: Instant, interval: Duration) -> Result<Saved> {
         if self

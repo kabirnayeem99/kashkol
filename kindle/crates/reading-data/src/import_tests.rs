@@ -223,6 +223,67 @@ fn a_replaced_file_keeps_its_place_and_a_moved_one_too() {
 }
 
 #[test]
+fn a_moved_book_takes_along_its_mark_and_when_it_was_read() {
+    let tree = Tree::new();
+    tree.run();
+    let data = tree.path("data");
+    let own = Locations::own(&data);
+    let (old, new) = (tree.book("beside.epub"), tree.book("moved.epub"));
+    let mut book = tree.open("beside.epub");
+    book.set_status(ReadingStatus::Finished, "2026-12-28");
+    book.save().unwrap();
+    note_read(&data, &old, 500).unwrap();
+    let time = |path: &str| history(&data).iter().find(|e| e.0 == path).map(|e| e.1);
+    let was = time(&old);
+
+    fs::rename(&old, &new).unwrap();
+    own.follow_moves([new.as_str()]);
+    let moved = tree.open("moved.epub");
+    assert_eq!(moved.status(), Some(ReadingStatus::Finished));
+    assert_eq!(moved.annotations().len(), 1);
+    assert_eq!(time(&new), was);
+
+    // Back under its old name: what was read since comes along.
+    let mut moved = tree.open("moved.epub");
+    moved.set_position(&Place::Page(40), 0.9);
+    moved.save().unwrap();
+    fs::rename(&new, &old).unwrap();
+    own.follow_moves([old.as_str()]);
+    assert_eq!(tree.open("beside.epub").position().page, Some(40));
+
+    // Another book under a name one was moved from starts afresh.
+    fs::rename(&old, &new).unwrap();
+    own.follow_moves([new.as_str()]);
+    tree.put("books/beside.epub", "quite another book");
+    own.follow_moves([old.as_str(), new.as_str()]);
+    assert_eq!(tree.open("beside.epub").position().page, None);
+    assert!(tree.open("beside.epub").annotations().is_empty());
+    assert_eq!(time(&old), None);
+    assert_eq!(tree.open("moved.epub").position().page, Some(40));
+}
+
+#[test]
+fn a_file_replaced_and_then_moved_is_still_known() {
+    let tree = Tree::new();
+    tree.run();
+    let data = tree.path("data");
+    let own = Locations::own(&data);
+    // New metadata written into it, and seen by a check without opening it.
+    tree.put(
+        "books/beside.epub",
+        "one, with another cover written into it",
+    );
+    let old = tree.book("beside.epub");
+    own.follow_moves([old.as_str()]);
+    assert_eq!(tree.open("beside.epub").position().page, Some(7));
+    let new = tree.book("renamed.epub");
+    fs::rename(&old, &new).unwrap();
+    own.follow_moves([new.as_str()]);
+    assert_eq!(tree.open("renamed.epub").position().page, Some(7));
+    assert_eq!(tree.open("renamed.epub").annotations().len(), 1);
+}
+
+#[test]
 fn cut_off_at_any_write_it_starts_again() {
     let tree = Tree::new();
     let before = tree.theirs();
@@ -351,6 +412,10 @@ fn both_names_of_the_books_folder_are_one() {
     assert!(!collections.contains("base-us"), "{collections}");
     assert_eq!(collections.matches("beside.epub").count(), 1);
     assert!(collections.contains("settings"));
+    for path in [theirs("beside.epub"), tree.book("beside.epub")] {
+        assert_eq!(crate::collections(&data, &path), ["Favorites"]);
+    }
+    assert!(crate::collections(&data, &tree.book("hashed.pdf")).is_empty());
     // What is beside the book was found too.
     let own = Locations::own(&data);
     let folder = own.own_folder(&theirs("beside.epub")).unwrap();

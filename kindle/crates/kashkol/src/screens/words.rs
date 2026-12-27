@@ -263,7 +263,9 @@ impl Words {
                         .push(overlay::question_area(&context.layout, area));
                     return Outcome::Update(Refresh::Partial);
                 }
-                let (page, chapter) = (book.page(), book.chapter_title().to_owned());
+                let chapter = book.chapter_title().to_owned();
+                // No page number while only a part of the book is laid out.
+                let page = book.preparing().is_none().then(|| book.page());
                 let settings = &context.shared.settings;
                 let now = now(settings.utc_offset_minutes);
                 if let (Some(selecting), Some(sidecar)) = (&self.selecting, book.sidecar()) {
@@ -331,8 +333,24 @@ impl Words {
         }
     }
 
+    /// Whether a selection, with its bar or question, lies over the page.
+    pub fn is_over(&self) -> bool {
+        self.selecting.is_some()
+    }
+
     pub fn take_damage(&mut self) -> Vec<Rect> {
         std::mem::take(&mut self.damage)
+    }
+
+    /// Nothing is selected.
+    pub fn idle(&self) -> bool {
+        self.selecting.is_none()
+    }
+
+    /// Another layout of the book, or other pages of it.
+    pub fn forget_layout(&mut self) {
+        self.laid = None;
+        self.page_changed();
     }
 
     /// Another page, or another layout: the selection is gone.

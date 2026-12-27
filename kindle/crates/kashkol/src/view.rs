@@ -126,7 +126,10 @@ fn order(catalog: &Catalog, books: &mut [u32], filter: &Filter, sort: Sort) {
     }
     match sort {
         Sort::Recent | Sort::Added => {
-            books.sort_by_key(|&i| (std::cmp::Reverse(newest(book(i), sort)), i));
+            books.sort_by_key(|&i| {
+                let at = std::cmp::Reverse(newest(book(i), sort));
+                (at, std::cmp::Reverse(book(i).modified), i)
+            });
         }
         Sort::Title => books.sort_by_cached_key(|&i| (fold(&book(i).title), i)),
         Sort::Author => books.sort_by_cached_key(|&i| {

@@ -2,27 +2,30 @@
 //! books in a grid moved over in whole rows.
 
 use std::any::Any;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use kashkol_services::Task;
+use kashkol_services::stats::partial_md5;
+
 use ui::icons::{self, Icon};
 use ui::marks::{self, Mark};
+use ui::screens::Page;
 use ui::widgets::{Kind, Look, Node};
 
-use crate::canvas::{BLACK, Canvas, DARK, LIGHT, Rect, WHITE};
+use crate::canvas::{BLACK, Canvas, LIGHT, Rect, WHITE};
 use crate::catalog::{Book, Progress};
 use crate::decorations;
 use crate::layout::Layout;
 use crate::library::{Card, Info};
 use crate::screens::details::Details;
-use crate::screens::nodes;
-use crate::screens::test_page::TestPage;
 use crate::screens::{
-    Context, Outcome, Place, Refresh, Screen, ServicesChanged, boxed, exit_area, header,
+    Context, Outcome, Place, Refresh, STATUS, Screen, ServicesChanged, components, draw_status,
+    head_back_area, page_head,
 };
+use crate::screens::{overlay, settings};
 use crate::shelf::Checked;
-use crate::statistics::{self, Overview};
-use crate::view::{Category, Filter, Grid, Item, Language, Show, Sort, books_count, counted};
+use crate::text::{Line, Style};
+use crate::view::{Category, Filter, Grid, Item, Language, Show, Sort, books_count};
 
 /// A full refresh after this many scrolls.
 const FULL_EVERY: u32 = 6;
@@ -51,9 +54,13 @@ pub struct LibraryScreen {
     version: u64,
     /// The filter rows were moved over.
     filter: Filter,
+    sort: Sort,
+    /// A book found gone, for which the folder was asked to be read again.
+    gone: Option<PathBuf>,
     chips: Vec<(Rect, Chip)>,
-    pages: Option<Task<Option<Overview>, ()>>,
-    today: Option<(u64, u64)>,
+    /// The time left being asked for, and of which book in which state.
+    left: Option<(PathBuf, Task<Option<u64>, ()>)>,
+    asked: Option<(PathBuf, i64, u16)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,88 +68,193 @@ enum Chip {
     Category(Category),
     More,
     Sort,
-    Up,
 }
 
+/// Where what is under the search box starts.
+const TOP: i32 = 192;
+/// The row of categories and the order.
+const CHIPS: i32 = 136;
+/// What the strip of the book being read adds above the chips.
+const STRIP: i32 = 220;
+
+/// The three dots.
 pub fn menu_area(layout: &Layout) -> Rect {
-    let exit = exit_area(layout);
-    Rect::new(
-        exit.x - layout.scale(120),
-        exit.y,
-        layout.scale(104),
-        exit.h,
-    )
+    let s = |v| layout.scale(v);
+    Rect::new(layout.key.width - s(12 + 106), s(86), s(106), s(106))
 }
 
 fn search_area(layout: &Layout) -> Rect {
+    let s = |v| layout.scale(v);
+    let right = menu_area(layout).x - s(14);
+    Rect::new(s(60), s(86), right - s(60), s(106))
+}
+
+/// The glass in a folder's header.
+fn folder_search(layout: &Layout) -> Rect {
     let menu = menu_area(layout);
-    let left = layout.scale(36);
-    Rect::new(left, menu.y, menu.x - layout.scale(24) - left, menu.h)
+    Rect::new(menu.x - layout.scale(120), menu.y, menu.w, menu.h)
 }
 
 /// The design's search box: a pill with a glass and the word.
 fn draw_search(canvas: &mut Canvas, context: &mut Context) {
     let layout = context.layout;
     let area = search_area(&layout);
-    let (border, side) = (layout.scale(4).max(1), layout.scale(52));
-    let left = area.x + layout.scale(32);
+    let (border, side) = (layout.scale(4).max(1), layout.scale(56));
+    let left = area.x + layout.scale(40);
     context.shared.with_ui(canvas, |c, _| {
         c.round_frame(theirs(area), area.h / 2, border, BLACK);
         let y = area.y + (area.h - side) / 2;
         icons::Painter::default().draw(c, Icon(&icons::SEARCH), left, y, side);
     });
-    let style = context.style(36).ink(DARK);
-    let after = left + side + layout.scale(20);
-    let baseline = area.y + area.h / 2 + layout.scale(13);
+    let after = left + side + layout.scale(22);
+    words(canvas, context, "Search", context.style(40), after, area);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Script {
+    Latin,
+    Bangla,
+    Urdu,
+}
+
+/// The script of a title, which sets the height of its lines.
+fn script(text: &str) -> Script {
+    let first = text.chars().find(|c| c.is_alphabetic());
+    match first {
+        Some('\u{980}'..='\u{9ff}') => Script::Bangla,
+        Some('\u{600}'..='\u{6ff}') => Script::Urdu,
+        _ => Script::Latin,
+    }
+}
+
+/// Draws wrapped lines of the height `tall` from `at`, each in the middle of
+/// its own, and centred in `centred` if given. Returns the bottom.
+fn set_lines(
+    canvas: &mut Canvas,
+    context: &mut Context,
+    lines: &[Line],
+    style: Style,
+    (x, mut top): (i32, i32),
+    tall: i32,
+    centred: Option<i32>,
+) -> i32 {
+    for line in lines {
+        let left = x as f32 + centred.map_or(0.0, |w| (w as f32 - line.width) / 2.0);
+        let baseline = top as f32 + (tall as f32 - line.height) / 2.0 + line.ascent;
+        context.fonts.draw(canvas, line, left, baseline, style);
+        top += tall;
+    }
+    top
+}
+
+/// The two ways to a first book: "Get books" and "Connect to computer".
+pub fn none_buttons(layout: &Layout) -> [Rect; 2] {
+    let s = |v| layout.scale(v);
+    [(s(300), s(718)), (s(480), s(822))]
+        .map(|(w, y)| Rect::new((layout.key.width - w) / 2, y, w, s(80)))
+}
+
+/// Before there is any book.
+fn draw_none(canvas: &mut Canvas, context: &mut Context) {
+    let layout = context.layout;
+    let s = |v| layout.scale(v);
+    let middle = layout.key.width / 2;
+    let side = s(128);
+    context.shared.with_ui(canvas, |c, _| {
+        icons::Painter::default().draw(c, Icon(&icons::BOOKS), middle - side / 2, s(420), side);
+    });
+    let style = context.style(60).bold();
     context
         .fonts
-        .label(canvas, "Search", style, after, baseline);
+        .label_centred(canvas, "No books yet", style, middle, s(636));
+    let nodes = none_buttons(&layout)
+        .into_iter()
+        .zip(["Get books", "Connect to computer"])
+        .map(|(area, label)| {
+            let kind = Kind::Strong {
+                label: label.into(),
+                filled: false,
+                px: 36,
+            };
+            Node::new(theirs(area), kind)
+        })
+        .collect();
+    components(canvas, context, nodes);
 }
 
-/// The rows of the grid are this far apart.
+/// "5h left", or minutes under an hour.
+fn left_words(seconds: u64) -> String {
+    let minutes = (seconds + 30) / 60;
+    if minutes < 60 {
+        format!("{}m left", minutes.max(1))
+    } else {
+        format!("{}h left", (minutes + 30) / 60)
+    }
+}
+
+/// A line of text, its middle at the middle of `area`.
+fn words(canvas: &mut Canvas, context: &mut Context, text: &str, style: Style, x: i32, area: Rect) {
+    let baseline = area.y + area.h / 2 + (style.px * 0.34) as i32;
+    context.fonts.label(canvas, text, style, x, baseline);
+}
+
+/// The height of a row of the grid: a cover and up to two lines under it.
 fn row_height(layout: &Layout) -> i32 {
-    layout.cover_height + layout.scale(82)
+    layout.cover_height + layout.scale(103)
 }
 
-/// Where the chips are without the book being read above them.
-fn grid_top(layout: &Layout) -> i32 {
-    layout.header() + layout.scale(110)
+/// Where the chips are with nothing scrolled: under the strip of the book
+/// being read, if there is one.
+fn chips_top(layout: &Layout, head: bool) -> i32 {
+    layout.scale(TOP + if head { STRIP } else { 0 })
 }
 
-/// The height of the book being read and, if `pages` are known, the line about
-/// them.
-fn head_height(layout: &Layout, pages: bool) -> i32 {
-    layout.scale(if pages { 424 } else { 350 })
-}
-
-/// Where the cover in place `slot` of the screen goes, without the book being
-/// read above the grid.
+/// Where the cover in place `slot` goes, without the book being read above the
+/// grid and with no folders in it.
 pub fn cover_area(layout: &Layout, slot: usize) -> Rect {
-    cell(layout, grid_top(layout), slot)
+    let (column, row) = (slot as i32 % layout.columns, slot as i32 / layout.columns);
+    cell(
+        layout,
+        column,
+        layout.scale(TOP + CHIPS) + row * row_height(layout),
+    )
 }
 
-fn cell(layout: &Layout, top: i32, slot: usize) -> Rect {
-    let (column, row) = (slot as i32 % layout.columns, slot as i32 / layout.columns);
+fn cell(layout: &Layout, column: i32, top: i32) -> Rect {
     Rect::new(
         layout.margin() + column * (layout.cover_width + layout.gap()),
-        top + row * row_height(layout) + layout.scale(4),
+        top,
         layout.cover_width,
         layout.cover_height,
     )
 }
 
-/// The cover of the book being read.
-fn current_area(layout: &Layout) -> Rect {
-    Rect::new(
-        layout.margin(),
-        layout.header() + layout.scale(24),
-        layout.scale(200),
-        layout.scale(300),
-    )
+/// The strip of the book being read: a tap anywhere on it goes on reading.
+pub fn strip_area(layout: &Layout) -> Rect {
+    let width = layout.key.width - 2 * layout.margin();
+    Rect::new(layout.margin(), layout.scale(220), width, layout.scale(186))
+}
+
+/// Its cover.
+pub fn strip_cover(layout: &Layout) -> Rect {
+    let strip = strip_area(layout);
+    Rect::new(strip.x, strip.y, layout.scale(124), strip.h)
 }
 
 fn cover_size(area: Rect) -> (usize, usize) {
     (area.w as usize, area.h as usize)
+}
+
+/// Every size at which a screen has a cover kept: the grid, the book being
+/// read, the details and a folder's small ones.
+pub(crate) fn cover_sizes(layout: &Layout) -> [(usize, usize); 4] {
+    let grid = cell(layout, 0, 0);
+    [
+        cover_size(grid),
+        cover_size(strip_cover(layout)),
+        cover_size(crate::screens::details::cover_area(layout)),
+        cover_size(stacked(layout, grid, 0, 1)),
+    ]
 }
 
 fn look(layout: &Layout) -> Look {
@@ -219,6 +331,31 @@ pub fn title_cover(canvas: &mut Canvas, context: &mut Context, area: Rect, info:
     canvas.image(area.x, area.y, size.0 as u32, &pixels);
 }
 
+/// Rounds off a cover: paper outside the corners, and the design's line.
+fn round_cover(canvas: &mut Canvas, context: &mut Context, area: Rect) {
+    let layout = context.layout;
+    // A small cover has a thinner line.
+    let small = area.w < layout.scale(120);
+    let radius = layout.scale(if small { 6 } else { 8 });
+    let border = layout.scale(if small { 3 } else { 4 }).max(1);
+    let half = radius as f32;
+    for dy in 0..radius {
+        for dx in 0..radius {
+            if (half - dx as f32 - 0.5).hypot(half - dy as f32 - 0.5) <= half {
+                continue;
+            }
+            for x in [area.x + dx, area.x + area.w - 1 - dx] {
+                for y in [area.y + dy, area.y + area.h - 1 - dy] {
+                    canvas.fill(Rect::new(x, y, 1, 1), WHITE);
+                }
+            }
+        }
+    }
+    context.shared.with_ui(canvas, |c, _| {
+        c.round_frame(theirs(area), radius, border, BLACK)
+    });
+}
+
 /// A cover, or its stand-in, with a line around it. A stand-in is drawn anew
 /// only if `make`: the first screen does not wait for them. False if one is
 /// still to be drawn, and the frame is left empty.
@@ -244,15 +381,15 @@ pub(super) fn draw_cover(
             }
         }
     }
-    canvas.frame(area, 1, DARK);
+    round_cover(canvas, context, area);
     done
 }
 
 /// Where the small cover `at` of a folder's four goes.
 fn stacked(layout: &Layout, area: Rect, at: usize, of: usize) -> Rect {
     let front = marks::front(look(layout), theirs(area));
-    let gap = layout.scale(8);
-    let width = ((front.w - 3 * gap) / 2).min((front.h - 3 * gap) / 3);
+    let (gap, room) = (layout.scale(8), layout.scale(32));
+    let width = ((front.w - room) / 2).min((front.h - room) / 3) & !1;
     let height = width * 3 / 2;
     let (column, row) = (at as i32 % 2, at as i32 / 2);
     let across = if of == 1 { 1 } else { 2 };
@@ -270,20 +407,36 @@ struct Shown {
     /// The book being read, in the list.
     current: Option<usize>,
     head: bool,
+    chips_top: i32,
     grid_top: i32,
     grid: Grid,
-    /// The top of one more row shows below the whole ones.
-    peek: bool,
+    /// The places in the list that are in the grid: all but the book in the
+    /// strip.
+    items: Vec<usize>,
+    /// The height of every row of the grid.
+    heights: Vec<i32>,
+    /// What the rows have under the chips once the head is scrolled away.
+    view: i32,
 }
 
 impl Shown {
-    /// The items with something on the screen, the first row being `top`.
-    fn drawn(&self, top: usize) -> std::ops::Range<usize> {
-        let mut drawn = self.grid.visible(top);
-        if self.peek {
-            drawn.end = (drawn.end + self.grid.columns).min(self.grid.items);
-        }
-        drawn
+    /// How many whole rows are on the screen, from `top`.
+    fn rows(&self, top: usize, layout: &Layout) -> usize {
+        ui::scroll::shown(&self.heights, layout.key.height - self.grid_top, top)
+    }
+
+    /// The items on the screen, the first row being `top`.
+    fn drawn(&self, top: usize, layout: &Layout) -> std::ops::Range<usize> {
+        let from = (top * self.grid.columns).min(self.grid.items);
+        let to = (from + self.rows(top, layout) * self.grid.columns).min(self.grid.items);
+        from..to
+    }
+
+    /// Where the item in place `slot` of the screen is.
+    fn cell(&self, top: usize, slot: usize, layout: &Layout) -> Rect {
+        let columns = self.grid.columns;
+        let above: i32 = self.heights.iter().skip(top).take(slot / columns).sum();
+        cell(layout, (slot % columns) as i32, self.grid_top + above)
     }
 }
 
@@ -296,25 +449,30 @@ impl LibraryScreen {
             .current()
             .filter(|_| shelf.filter.folder.as_os_str().is_empty());
         let head = current.is_some() && !self.past_head;
-        let mut grid_top = grid_top(&layout);
-        if head {
-            grid_top += head_height(&layout, self.today.is_some());
-        }
-        let room = layout.key.height - grid_top;
-        // A row may end a little below the screen: only its spacing is lost.
-        let rows = ((room + layout.scale(12)) / row_height(&layout)).max(1);
-        let peek = room - rows * row_height(&layout) > layout.scale(80);
-        let rows = rows as usize;
+        let chips_top = chips_top(&layout, head);
+        let columns = layout.columns.max(1) as usize;
+        let items: Vec<usize> = (0..shelf.items.len())
+            .filter(|&at| match shelf.items[at] {
+                Item::Book(book) => current != Some(book as usize),
+                Item::Folder { .. } => true,
+            })
+            .collect();
+        let rows = items.len().div_ceil(columns);
+        let heights = vec![row_height(&layout); rows];
+        let view = layout.key.height - layout.scale(TOP + CHIPS);
         Shown {
-            peek,
             current,
             head,
-            grid_top,
+            chips_top,
+            grid_top: chips_top + layout.scale(CHIPS),
             grid: Grid {
-                columns: layout.columns as usize,
-                rows,
-                items: shelf.items.len(),
+                columns,
+                rows: ui::scroll::shown(&heights, view, 0).max(1),
+                items: items.len(),
             },
+            items,
+            heights,
+            view,
         }
     }
 
@@ -338,26 +496,17 @@ impl LibraryScreen {
         card: Option<Card>,
         make: bool,
     ) -> bool {
-        let layout = context.layout;
-        let below = Rect::new(
-            area.x - layout.gap() / 2 + 2,
-            area.y + area.h,
-            area.w + layout.gap() - 4,
-            row_height(&layout) - area.h - layout.scale(4),
-        );
-        canvas.fill(below, WHITE);
         let mut done = true;
-        let caption = match context.library.shelf.items.get(item) {
+        match context.library.shelf.items.get(item) {
             Some(Item::Folder {
                 name,
                 books,
                 covers,
                 ..
             }) => {
-                let text = format!("{name} · {books}");
-                let covers = covers.clone();
-                Self::draw_stack(canvas, context, area, &covers);
-                text
+                let (name, books, covers) = (name.clone(), *books, covers.clone());
+                Self::draw_stack(canvas, context, area, &name, &covers);
+                Self::draw_caption(canvas, context, area, &name, books);
             }
             Some(Item::Book(index)) => {
                 let index = *index as usize;
@@ -374,46 +523,111 @@ impl LibraryScreen {
                     .get(index)
                     .and_then(mark_of);
                 draw_mark(canvas, context, area, mark);
-                card.info.title
+                Self::draw_title(canvas, context, area, index);
             }
-            None => return done,
-        };
-        let style = context.style(25);
-        context.fonts.paragraph_lines(
-            canvas,
-            &caption,
-            style,
-            (below.x, below.y + layout.scale(4)),
-            below.w,
-            2,
-            true,
-        );
+            None => {}
+        }
         done
     }
 
-    /// A folder: two sheets, the front one with up to four of its covers.
-    fn draw_stack(canvas: &mut Canvas, context: &mut Context, area: Rect, covers: &[u32]) {
+    /// The title under a cover, in up to two lines.
+    fn draw_title(canvas: &mut Canvas, context: &mut Context, area: Rect, index: usize) {
+        let layout = context.layout;
+        let s = |v| layout.scale(v);
+        let below = area.y + area.h;
+        canvas.fill(Rect::new(area.x, below, area.w, s(91)), WHITE);
+        let Some(book) = context.library.shelf.catalog.books.get(index) else {
+            return;
+        };
+        let title = book.title.to_string();
+        let tall = if script(&title) == Script::Urdu {
+            42
+        } else {
+            38
+        };
+        let lines = context
+            .fonts
+            .wrap(&title, context.style(28), area.w as f32, 2);
+        let style = context.style(28);
+        let at = (area.x, below + s(7));
+        set_lines(canvas, context, &lines, style, at, s(tall), Some(area.w));
+    }
+
+    /// A folder's name in bold, and how many books it has.
+    fn draw_caption(
+        canvas: &mut Canvas,
+        context: &mut Context,
+        area: Rect,
+        name: &str,
+        books: impl std::fmt::Display,
+    ) {
+        let layout = context.layout;
+        let below = area.y + area.h + layout.scale(7);
+        let line = Rect::new(area.x, below, area.w, layout.scale(38));
+        canvas.fill(line, WHITE);
+        let (bold, plain) = (context.style(28).bold(), context.style(28));
+        let count = format!(" · {books}");
+        let count_width = context.fonts.single(&count, plain).width as i32;
+        let room = area.w - count_width;
+        let wide = context.fonts.single(name, bold).width.ceil() as i32;
+        let name_width = wide.min(room);
+        let x = area.x + (area.w - name_width - count_width) / 2;
+        let lines = context.fonts.wrap(name, bold, (name_width + 1) as f32, 1);
+        set_lines(canvas, context, &lines, bold, (x, line.y), line.h, None);
+        words(canvas, context, &count, plain, x + name_width, line);
+    }
+
+    /// A folder: two sheets, the front one with up to four of its covers, or
+    /// with its name if it has none.
+    fn draw_stack(
+        canvas: &mut Canvas,
+        context: &mut Context,
+        area: Rect,
+        name: &str,
+        covers: &[u32],
+    ) {
         canvas.fill(area, WHITE);
         let look = look(&context.layout);
         context
             .shared
             .with_ui(canvas, |c, _| marks::folder(c, look, theirs(area)));
         let layout = context.layout;
-        for (at, &index) in covers.iter().enumerate() {
+        // Only what takes no work: the rest stays an empty frame.
+        let pixels: Vec<Option<Vec<u8>>> = covers
+            .iter()
+            .enumerate()
+            .map(|(at, &index)| {
+                let size = cover_size(stacked(&layout, area, at, covers.len()));
+                context.library.cached(index as usize, size)?.cover
+            })
+            .collect();
+        // With no picture to show, the folder's name.
+        if pixels.iter().all(Option::is_none) {
+            let front = marks::front(look, theirs(area));
+            let style = context.style(36).bold();
+            let width = front.w - layout.scale(24);
+            let at = (
+                front.x + layout.scale(12),
+                front.y + front.h / 2 - layout.scale(24),
+            );
+            context
+                .fonts
+                .paragraph_lines(canvas, name, style, at, width, 1, true);
+            return;
+        }
+        for (at, cover) in pixels.into_iter().enumerate() {
             let small = stacked(&layout, area, at, covers.len());
-            // Only what takes no work: the rest stays an empty frame.
-            let card = context.library.cached(index as usize, cover_size(small));
-            if let Some(pixels) = card.and_then(|c| c.cover) {
+            if let Some(pixels) = cover {
                 canvas.image(small.x, small.y, small.w as u32, &pixels);
             }
-            canvas.frame(small, 1, DARK);
+            round_cover(canvas, context, small);
         }
     }
 
     fn draw_head(&mut self, canvas: &mut Canvas, context: &mut Context, index: usize) {
         let layout = context.layout;
         let s = |v| layout.scale(v);
-        let area = current_area(&layout);
+        let area = strip_cover(&layout);
         let card = context.library.cached(index, cover_size(area));
         let known = card.is_some();
         let card = card.unwrap_or_else(|| Card {
@@ -427,65 +641,118 @@ impl LibraryScreen {
         let Some(book) = context.library.shelf.catalog.books.get(index) else {
             return;
         };
-        let (permille, chapter) = (book.permille, book.chapter.clone());
-        let x = area.x + area.w + s(40);
-        let width = layout.key.width - layout.margin() - x;
-        let style = context.style(44).bold();
-        let mut y = context.fonts.paragraph_lines(
-            canvas,
-            &card.info.title,
-            style,
-            (x, area.y),
-            width,
-            2,
-            false,
+        let (title, authors) = (book.title.to_string(), book.authors.to_string());
+        let (permille, read, path) = (book.permille, book.read, book.path.clone());
+        self.ask_left(context, index, (path.clone(), read, permille));
+        let left = context.library.shelf.time_left(&path);
+        let strip = strip_area(&layout);
+        let go = Rect::new(
+            strip.x + strip.w - s(190),
+            strip.y + (strip.h - s(80)) / 2,
+            s(190),
+            s(80),
         );
-        for (text, px) in [(card.info.authors.as_str(), 32), (&chapter, 28)] {
-            let style = context.style(px);
-            y = context
-                .fonts
-                .paragraph_lines(canvas, text, style, (x, y + s(8)), width, 1, false);
-        }
-        // The button and how far the book is, side by side.
-        let go = continue_area(&layout);
-        rounded(canvas, context, go, layout.scale(24), BLACK);
-        let style = context.style(40).bold().ink(WHITE);
-        context
-            .fonts
-            .label_centred(canvas, "Continue", style, go.x + go.w / 2, go.y + s(50));
-        let left = go.x + go.w + s(32);
-        let bar = Rect::new(
-            left,
-            go.y + s(48),
-            layout.key.width - layout.margin() - left,
-            s(16),
-        );
+        let kind = Kind::Strong {
+            label: "Continue".into(),
+            filled: false,
+            px: 32,
+        };
+        components(canvas, context, vec![Node::new(theirs(go), kind)]);
+        let x = area.x + area.w + s(28);
+        let width = go.x - s(28) - x;
+        // Urdu is set smaller, on taller lines, and its title keeps to one.
+        let (px, tall, most) = match script(&title) {
+            Script::Latin => (40, 48, 2),
+            Script::Bangla => (40, 50, 2),
+            Script::Urdu => (36, 66, 1),
+        };
+        let title_style = context.style(px).bold();
+        let title = context.fonts.wrap(&title, title_style, width as f32, most);
+        let (px, under) = match script(&authors) {
+            Script::Urdu => (28, 54),
+            _ => (32, 42),
+        };
+        let author_style = context.style(px);
+        let authors = match authors.is_empty() {
+            true => Vec::new(),
+            false => context.fonts.wrap(&authors, author_style, width as f32, 1),
+        };
+        // The whole is centred on the cover.
+        let height = title.len() as i32 * s(tall) + authors.len() as i32 * s(under) + s(4 + 40);
+        let y = strip.y + ((strip.h - height) / 2).max(0);
+        let y = set_lines(canvas, context, &title, title_style, (x, y), s(tall), None);
+        let at = (x, y);
+        let y = set_lines(canvas, context, &authors, author_style, at, s(under), None);
+        let percent = format!("{}%", ((permille + 5) / 10).max(1));
+        let style = context.style(32);
+        // The bar keeps the room of the longest words after it, so that
+        // nothing moves when the time comes.
+        let longest = context.fonts.single("99% · 99h left", style).width;
+        let room = longest.ceil() as i32;
+        let text = match left {
+            Some(seconds) => format!("{percent} · {}", left_words(seconds)),
+            None => percent,
+        };
+        let line = Rect::new(x, y + s(4), width, s(40));
+        let bar = Rect::new(x, line.y + s(15), width - room - s(22), s(10));
+        words(canvas, context, &text, style, bar.x + bar.w + s(22), line);
         let done = (bar.w * i32::from(permille) / 1000).max(bar.h).min(bar.w);
         rounded(canvas, context, bar, bar.h / 2, LIGHT);
         let done = Rect::new(bar.x, bar.y, done, bar.h);
         rounded(canvas, context, done, bar.h / 2, BLACK);
-        let style = context.style(32).bold();
-        let percent = format!("{}%", (permille + 5) / 10);
-        context
-            .fonts
-            .label(canvas, &percent, style, left, go.y + s(30));
     }
 
-    fn draw_today(&self, canvas: &mut Canvas, context: &mut Context) {
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
-        let Some((today, week)) = self.today else {
+    /// Asks for the folder to be read again, once, if `book` is not there.
+    fn look_again(&mut self, context: &mut Context, book: &Path) {
+        if self.gone.as_deref() != Some(book) && !book.is_file() {
+            self.gone = Some(book.to_owned());
+            context.library.shelf.check(false);
+        }
+    }
+
+    /// Has the time left in the book in the strip worked out, once for each
+    /// state of the book.
+    fn ask_left(&mut self, context: &mut Context, index: usize, state: (PathBuf, i64, u16)) {
+        let Some(services) = &context.shared.services else {
             return;
         };
-        let top = layout.header() + s(340);
-        let width = layout.key.width - 2 * layout.margin();
-        canvas.fill(Rect::new(layout.margin(), top, width, s(3).max(1)), LIGHT);
-        let pages = counted(today as usize, "page");
-        let text = format!("{pages} today · {week} this week");
-        let style = context.style(36);
-        context
-            .fonts
-            .label(canvas, &text, style, layout.margin(), top + s(52));
+        if self.asked.as_ref() == Some(&state) {
+            return;
+        }
+        let Some(file) = context.library.books.get(index).cloned() else {
+            return;
+        };
+        let permille = state.2;
+        let task = services.statistics.run(move |recording, _| {
+            let md5 = partial_md5(&file).ok()?;
+            recording.statistics.left_of(&md5, permille).ok().flatten()
+        });
+        self.left = Some((state.0.clone(), task));
+        self.asked = Some(state);
+    }
+
+    /// The words of a chip, cut short with "…" if it would be too wide.
+    fn chip_words(context: &mut Context, text: &str) -> String {
+        let most = context.layout.scale(220) as f32;
+        let style = context.style(34).bold();
+        let mut words = text.to_owned();
+        let mut kept = text.chars().count();
+        while kept > 1 && context.fonts.single(&words, style).width > most {
+            kept -= 1;
+            let start: String = text.chars().take(kept).collect();
+            words = format!("{}…", start.trim_end());
+        }
+        words
+    }
+
+    /// How wide a chip with these words is, `more` with its small arrow.
+    fn chip_width(context: &mut Context, text: &str, more: bool) -> i32 {
+        let layout = context.layout;
+        let s = |v| layout.scale(v);
+        let style = context.style(34).bold();
+        let text = context.fonts.single(text, style).width.ceil() as i32;
+        let arrow = if more { s(8 + 24) } else { 0 };
+        (text + arrow + s(34)).max(s(92))
     }
 
     fn draw_chip(
@@ -493,29 +760,45 @@ impl LibraryScreen {
         canvas: &mut Canvas,
         context: &mut Context,
         area: Rect,
-        label: &str,
-        chosen: bool,
+        (label, chosen, more): (&str, bool, bool),
         chip: Chip,
     ) {
+        let layout = context.layout;
+        let s = |v| layout.scale(v);
+        let ink = if chosen { WHITE } else { BLACK };
+        // The node's pill is inset by 12 above and below; 80 of it show.
+        let pill = Rect::new(area.x, area.y + (area.h - s(104)) / 2, area.w, s(104));
+        let arrow = if more { s(8 + 24) } else { 0 };
+        let text = if more { "" } else { label };
         let kind = if chosen {
-            Kind::Chosen(label.to_owned())
+            Kind::Chosen(text.to_owned())
         } else {
-            Kind::Chip(label.to_owned())
+            Kind::Chip(text.to_owned())
         };
-        let node = Node::new(theirs(area), kind);
-        let look = look(&context.layout);
-        nodes::render(
-            &mut Default::default(),
-            canvas,
-            context.shared,
-            look,
-            vec![node],
-        );
+        components(canvas, context, vec![Node::new(theirs(pill), kind)]);
+        if more {
+            // Words and a small arrow share the pill.
+            let style = context.style(34).ink(ink);
+            let style = if chosen { style.bold() } else { style };
+            let room = pill.w - arrow - s(34);
+            let wide = (context.fonts.single(label, style).width.ceil() as i32).min(room);
+            let x = pill.x + (pill.w - wide - arrow) / 2;
+            words(canvas, context, label, style, x, pill);
+            let (x, y) = ((x + wide + s(8)) as f32, (pill.y + pill.h / 2) as f32);
+            let u = |v: i32| s(v) as f32;
+            let points = [
+                (x + u(5), y - u(3)),
+                (x + u(12), y + u(4)),
+                (x + u(19), y - u(3)),
+            ];
+            context.shared.with_ui(canvas, |c, _| {
+                icons::Painter::default().line_in(c, &points, u(3).max(1.0), ink)
+            });
+        }
         self.chips.push((area, chip));
     }
 
-    /// The row of categories and the order; in a folder, the way back and its
-    /// name.
+    /// The row of categories and the order.
     fn draw_chips(&mut self, canvas: &mut Canvas, context: &mut Context, top: i32) {
         let layout = context.layout;
         let s = |v| layout.scale(v);
@@ -529,131 +812,141 @@ impl LibraryScreen {
             Sort::Author => "Author",
             Sort::Added => "Added",
         };
+        // In a folder, only the categories of the books in it.
+        let books = &context.library.books;
+        let folder = context.library.shelf.folder().join(&filter.folder);
+        let within = !filter.folder.as_os_str().is_empty();
         let names: Vec<String> = shelf
             .categories
             .categories()
             .into_iter()
+            .filter(|c| {
+                !within
+                    || c.books.iter().any(|&b| {
+                        books
+                            .get(b as usize)
+                            .is_some_and(|p| p.starts_with(&folder))
+                    })
+            })
             .map(|c| c.name)
             .collect();
-        let width = |context: &mut Context, text: &str| {
-            let style = context.style(34);
-            (context.fonts.single(text, style).width as i32 + s(56)).min(s(320))
-        };
-        let sort_width = width(context, sort);
-        let sort_area = Rect::new(right - sort_width, top, sort_width, s(100));
-        self.draw_chip(canvas, context, sort_area, sort, false, Chip::Sort);
-        let end = sort_area.x - s(20);
-        if !filter.folder.as_os_str().is_empty() {
-            let back = Rect::new(left, top, s(160), s(100));
-            self.draw_chip(canvas, context, back, "Back", false, Chip::Up);
-            let name = filter
-                .folder
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            let style = context.style(40).bold();
-            let x = back.x + back.w + s(20);
-            context.fonts.paragraph_lines(
-                canvas,
-                &name,
-                style,
-                (x, top + s(24)),
-                end - x,
-                1,
-                false,
-            );
+        let height = s(CHIPS);
+        // The order: its word and the sign.
+        let style = context.style(36);
+        let wide = context.fonts.single(sort, style).width.ceil() as i32;
+        let side = s(56);
+        let area = Rect::new(
+            right - wide - s(12) - side,
+            top,
+            wide + s(12) + side,
+            height,
+        );
+        words(canvas, context, sort, style, area.x, area);
+        context.shared.with_ui(canvas, |c, _| {
+            let y = area.y + (area.h - side) / 2;
+            icons::Painter::default().draw(c, Icon(&icons::SORT), right - side, y, side);
+        });
+        self.chips.push((area, Chip::Sort));
+        let end = area.x - s(18);
+        let other = picked(&filter).map(|o| Self::chip_words(context, &o));
+        // With one category there is nothing to choose.
+        if names.len() < 2 && other.is_none() && filter.category == Category::All {
             return;
         }
-        let other = picked(&filter);
         let more = other.as_deref().unwrap_or("More");
-        let more_width = width(context, more);
+        let more_width = Self::chip_width(context, more, true);
         let mut list = vec![("All".to_owned(), Category::All)];
-        list.extend(names.into_iter().map(|n| (n.clone(), Category::Named(n))));
+        list.extend(
+            names
+                .into_iter()
+                .map(|n| (Self::chip_words(context, &n), Category::Named(n))),
+        );
         if filter.category == Category::Without {
             list.push(("No category".to_owned(), Category::Without));
         }
         // The chosen one comes right after All if it would not be seen.
         let chosen = list.iter().position(|c| c.1 == filter.category);
-        let room = end - more_width - s(10);
+        let (room, between) = (end - more_width - s(10), s(10));
         if let Some(at) = chosen.filter(|&at| at > 1) {
             let upto: i32 = list[..=at]
                 .iter()
-                .map(|c| width(context, &c.0) + s(10))
+                .map(|c| Self::chip_width(context, &c.0, false) + between)
                 .sum();
-            if left + upto > room {
+            if left + upto - between > room {
                 let item = list.remove(at);
                 list.insert(1, item);
             }
         }
         let mut x = left;
         for (label, category) in list {
-            let w = width(context, &label);
+            let w = Self::chip_width(context, &label, false);
             if x + w > room {
                 break;
             }
-            let area = Rect::new(x, top, w, s(100));
+            let area = Rect::new(x, top, w, height);
             let chosen = filter.category == category && other.is_none();
             self.draw_chip(
                 canvas,
                 context,
                 area,
-                &label,
-                chosen,
+                (&label, chosen, false),
                 Chip::Category(category),
             );
-            x += w + s(10);
+            x += w + between;
         }
-        let area = Rect::new(x.min(room), top, more_width, s(100));
-        self.draw_chip(canvas, context, area, more, other.is_some(), Chip::More);
-    }
-
-    fn scroll_bar(&self, canvas: &mut Canvas, layout: &Layout, shown: &Shown) {
-        let rows = shown.grid.total_rows();
-        if rows <= shown.grid.rows {
+        // A folder has no sheet behind it.
+        if within {
             return;
         }
-        let top = shown.grid_top + layout.scale(4);
-        let track = layout.key.height - top - layout.scale(4);
-        let thumb = ((i64::from(track) * shown.grid.rows as i64 / rows as i64) as i32)
-            .max(layout.scale(30));
-        let last = shown.grid.last_top().max(1) as i64;
-        let offset = i64::from(track - thumb) * (self.top_row as i64).min(last) / last;
-        let x = layout.key.width - layout.scale(9);
-        canvas.fill(Rect::new(x + layout.scale(2), top, 2, track), LIGHT);
-        canvas.fill(
-            Rect::new(x, top + offset as i32, layout.scale(6).max(2), thumb),
-            BLACK,
-        );
+        let area = Rect::new(x, top, more_width, height);
+        let label = (more, other.is_some(), true);
+        self.draw_chip(canvas, context, area, label, Chip::More);
     }
 
-    /// Moves a screenful of rows, repeating the last one. False at the end.
+    /// The bar in the right margin with a triangle at each end.
+    fn scroll_bar(&self, canvas: &mut Canvas, context: &mut Context, shown: &Shown) {
+        let layout = context.layout;
+        let s = |v| layout.scale(v);
+        let rows = shown.heights.len();
+        // A screenful of rows is one step of the bar; the head counts as one
+        // row more.
+        let per = shown.rows(self.top_row, &layout).max(1).min(rows);
+        // With all rows on the screen there is nowhere to scroll to.
+        let head = usize::from(shown.current.is_some() && rows > per);
+        let steps = vec![1; rows + head];
+        let at = if shown.head { 0 } else { self.top_row + head };
+        let top = shown.grid_top - s(38);
+        let column = ui::canvas::Rect::new(
+            layout.key.width - s(40),
+            top,
+            s(40),
+            layout.key.height + s(22) - top,
+        );
+        let view = per as i32;
+        let nodes = ui::scroll::nodes(look(&layout), column, &steps, view, at, false);
+        components(canvas, context, nodes);
+    }
+
+    /// Moves a screenful of rows. False at the end.
     fn step(&mut self, context: &Context, down: bool) -> bool {
         let shown = self.shown(context);
-        let grid = shown.grid;
         if down {
-            if grid.total_rows() <= self.top_row + grid.rows {
+            if self.top_row + shown.rows(self.top_row, &context.layout) >= shown.heights.len() {
                 return false;
             }
-            // With a row glimpsed below, that one is next; else the last
-            // row is shown again.
-            let step = grid.rows - usize::from(!shown.peek && grid.rows > 1);
             if shown.head {
+                // The book being read goes first; the rows stay.
                 self.past_head = true;
-                self.top_row = step;
             } else {
-                self.top_row += step.max(1);
+                self.top_row = ui::scroll::down(&shown.heights, shown.view, self.top_row);
             }
-            let after = self.shown(context).grid;
-            self.top_row = self.top_row.min(after.last_top());
         } else if self.top_row == 0 {
             if !self.past_head || shown.current.is_none() {
                 return false;
             }
             self.past_head = false;
         } else {
-            let step = grid.rows - usize::from(!shown.peek && grid.rows > 1);
-            self.top_row = self.top_row.saturating_sub(step);
+            self.top_row = ui::scroll::up(&shown.heights, shown.view, self.top_row);
         }
         true
     }
@@ -663,55 +956,29 @@ impl LibraryScreen {
         let layout = context.layout;
         let shown = self.shown(context);
         shown
-            .drawn(self.top_row)
+            .drawn(self.top_row, &layout)
             .enumerate()
             .find(|&(slot, _)| {
-                let mut area = cell(&layout, shown.grid_top, slot);
-                area.h = row_height(&layout) - layout.scale(8);
+                let mut area = shown.cell(self.top_row, slot, &layout);
+                area.h += layout.scale(84);
                 area.contains(x, y)
             })
-            .map(|(_, item)| item)
+            .map(|(_, at)| shown.items[at])
     }
 
     /// The book being read, or the one in the grid, at a point.
     fn book_at(&self, x: i32, y: i32, context: &Context) -> Option<PathBuf> {
         let shown = self.shown(context);
         let index = match shown.current {
-            Some(current) if shown.head && current_area(&context.layout).contains(x, y) => current,
+            Some(current) if shown.head && strip_area(&context.layout).contains(x, y) => current,
             _ => Self::book_of(context, self.item_at(x, y, context)?)?,
         };
         context.library.books.get(index).cloned()
     }
 
-    /// Asks the statistics for the pages read, off the event loop.
-    fn ask_pages(&mut self, context: &mut Context) {
-        let Some(services) = &context.shared.services else {
-            return;
-        };
-        let now = std::time::UNIX_EPOCH
-            .elapsed()
-            .map_or(0, |d| d.as_secs() as i64);
-        self.pages = Some(
-            services
-                .statistics
-                .run(move |recording, _| statistics::overview(&recording.statistics, now).ok()),
-        );
-    }
-
     fn redraw(&mut self) -> Outcome {
         Outcome::Redraw(Refresh::Partial)
     }
-}
-
-/// The button that goes on with the book being read.
-fn continue_area(layout: &Layout) -> Rect {
-    let cover = current_area(layout);
-    Rect::new(
-        cover.x + cover.w + layout.scale(40),
-        cover.y + cover.h - layout.scale(72),
-        layout.scale(250),
-        layout.scale(72),
-    )
 }
 
 /// What is picked besides a category, for the chip that says so.
@@ -739,67 +1006,75 @@ impl Screen for LibraryScreen {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let layout = context.layout;
         context.library.shelf.notice_reading();
+        // The book of the strip, deleted or renamed while the app runs.
+        let current = context.library.shelf.catalog.current();
+        if let Some(file) = current.and_then(|i| context.library.books.get(i).cloned()) {
+            self.look_again(context, &file);
+        }
         if context.library.shelf.wants_check() {
             let post = context.shared.post.clone();
             context.library.shelf.start(move || post.send(Checked));
-            self.ask_pages(context);
         }
-        if self.filter != context.library.shelf.filter {
+        let shelf = &context.library.shelf;
+        if self.filter != shelf.filter || self.sort != shelf.sort {
             // Another list starts at its top.
-            self.filter = context.library.shelf.filter.clone();
+            self.sort = shelf.sort;
+            self.filter = shelf.filter.clone();
             (self.top_row, self.past_head) = (0, false);
         }
         self.version = context.library.shelf.version;
         let shown = self.shown(context);
-        self.top_row = self.top_row.min(shown.grid.last_top());
+        self.top_row = self
+            .top_row
+            .min(ui::scroll::last_top(&shown.heights, shown.view));
         self.pending.clear();
-        header(canvas, context, "", 0);
-        let books = context.library.books.len();
-        if HIDDEN.contains(&Place::Search) {
-            let style = context.style(44).bold();
-            let name = context.fonts.single("Kashkol", style);
-            let (x, baseline) = (layout.scale(36), layout.scale(70));
-            context
-                .fonts
-                .draw(canvas, &name, x as f32, baseline as f32, style);
-            let style = context.style(28).ink(DARK);
-            let after = x + name.width as i32 + layout.scale(36);
-            context
-                .fonts
-                .label(canvas, &books_count(books), style, after, baseline);
-        } else {
+        let folder = context.library.shelf.filter.folder.clone();
+        if folder.as_os_str().is_empty() {
+            draw_status(canvas, context);
             draw_search(canvas, context);
+        } else {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            page_head(canvas, context, &name);
+            let area = folder_search(&layout);
+            let side = layout.scale(56);
+            context.shared.with_ui(canvas, |c, _| {
+                let (x, y) = (area.x + (area.w - side) / 2, area.y + (area.h - side) / 2);
+                icons::Painter::default().draw(c, Icon(&icons::SEARCH), x, y, side);
+            });
         }
         let menu = menu_area(&layout);
-        boxed(canvas, context, menu);
         for at in -1..=1 {
             let (x, y) = (
-                menu.x + menu.w / 2 + at * layout.scale(24),
-                menu.y + menu.h / 2,
+                menu.x + menu.w / 2,
+                menu.y + menu.h / 2 + at * layout.scale(19),
             );
-            let radius = layout.scale(6).max(1);
+            let radius = layout.scale(5).max(1);
             let dot = Rect::new(x - radius, y - radius, 2 * radius, 2 * radius);
             rounded(canvas, context, dot, radius, BLACK);
         }
-        if books == 0 {
-            let message = context.library.error.unwrap_or("There are no books here.");
-            let style = context.style(36);
+        if context.library.books.is_empty() && context.library.error.is_none() {
+            draw_none(canvas, context);
+            return;
+        }
+        if context.library.books.is_empty() {
+            let message = context.library.error.unwrap_or_default();
+            let style = context.style(60).bold();
             context.fonts.label_centred(
                 canvas,
                 message,
                 style,
                 layout.key.width / 2,
-                layout.key.height * 2 / 5,
+                layout.scale(640),
             );
             return;
         }
         if let Some(current) = shown.current.filter(|_| shown.head) {
             self.draw_head(canvas, context, current);
-            self.draw_today(canvas, context);
         }
-        self.draw_chips(canvas, context, shown.grid_top - layout.scale(108));
-        for (slot, item) in shown.drawn(self.top_row).enumerate() {
-            let area = cell(&layout, shown.grid_top, slot);
+        self.draw_chips(canvas, context, shown.chips_top);
+        for (slot, at) in shown.drawn(self.top_row, &layout).enumerate() {
+            let item = shown.items[at];
+            let area = shown.cell(self.top_row, slot, &layout);
             let book = Self::book_of(context, item);
             let card = book.and_then(|index| context.library.cached(index, cover_size(area)));
             let unread = book.is_some() && card.is_none();
@@ -824,7 +1099,7 @@ impl Screen for LibraryScreen {
                 shown.grid_top + layout.scale(100),
             );
         }
-        self.scroll_bar(canvas, &layout, &shown);
+        self.scroll_bar(canvas, context, &shown);
     }
 
     fn busy(&self) -> bool {
@@ -839,16 +1114,22 @@ impl Screen for LibraryScreen {
         let shown = self.shown(context);
         match self.pending.remove(0) {
             Wanted::Current => {
-                let area = current_area(&layout);
+                let area = strip_cover(&layout);
                 if let Some(index) = shown.current
                     && let Some(card) = context.library.card(index, cover_size(area))
                 {
                     draw_cover(canvas, context, area, &card, true);
+                    // The size of the grid too: opening shows it, and so
+                    // does the grid once another book is in the strip.
+                    let size = (layout.cover_width, layout.cover_height);
+                    context
+                        .library
+                        .card(index, (size.0 as usize, size.1 as usize));
                 }
             }
             Wanted::Stack(slot) => {
-                let item = shown.drawn(self.top_row).start + slot;
-                let area = cell(&layout, shown.grid_top, slot);
+                let item = shown.items[shown.drawn(self.top_row, &layout).start + slot];
+                let area = shown.cell(self.top_row, slot, &layout);
                 if let Some(Item::Folder { covers, .. }) = context.library.shelf.items.get(item) {
                     let size = cover_size(stacked(&layout, area, 0, 1));
                     for index in covers.clone() {
@@ -858,8 +1139,8 @@ impl Screen for LibraryScreen {
                 }
             }
             Wanted::Cell(slot) => {
-                let item = shown.drawn(self.top_row).start + slot;
-                let area = cell(&layout, shown.grid_top, slot);
+                let item = shown.items[shown.drawn(self.top_row, &layout).start + slot];
+                let area = shown.cell(self.top_row, slot, &layout);
                 if let Some(index) = Self::book_of(context, item) {
                     let card = context.library.card(index, cover_size(area));
                     Self::draw_cell(canvas, context, area, item, card, true);
@@ -872,21 +1153,60 @@ impl Screen for LibraryScreen {
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         context.library.shelf.gate.touched();
         let layout = context.layout;
-        if exit_area(&layout).contains(x, y) {
-            return Outcome::Exit;
+        if y < layout.scale(STATUS) {
+            // The clock goes back to the top; the rest is the panel.
+            if x < layout.scale(200) && (self.past_head || self.top_row > 0) {
+                (self.top_row, self.past_head) = (0, false);
+                return self.redraw();
+            }
+            return Outcome::Open(Place::QuickPanel);
         }
         if menu_area(&layout).contains(x, y) {
-            return Outcome::Push(Box::new(Menu));
+            return Outcome::Push(Box::new(overlay::open(&layout, Page::Menu)));
         }
-        if !HIDDEN.contains(&Place::Search) && search_area(&layout).contains(x, y) {
+        let within = !context.library.shelf.filter.folder.as_os_str().is_empty();
+        if within && head_back_area(&layout).contains(x, y) {
+            let shelf = &mut context.library.shelf;
+            shelf.filter.folder.pop();
+            shelf.arrange();
+            return self.redraw();
+        }
+        let search = if within {
+            folder_search(&layout)
+        } else {
+            search_area(&layout)
+        };
+        if search.contains(x, y) {
             return Outcome::Open(Place::Search);
+        }
+        if context.library.books.is_empty() {
+            let [get, computer] = none_buttons(&layout);
+            if get.contains(x, y) {
+                return Outcome::Open(Place::Calibre);
+            }
+            if computer.contains(x, y) {
+                return Outcome::Push(settings::open_at(context, Page::Usb));
+            }
+            return Outcome::Nothing;
         }
         let shown = self.shown(context);
         if shown.head
-            && continue_area(&layout).contains(x, y)
+            && strip_area(&layout).contains(x, y)
             && let Some(book) = shown.current.and_then(|i| context.library.books.get(i))
         {
-            return Outcome::Read(book.clone());
+            let book = book.clone();
+            self.look_again(context, &book);
+            return Outcome::Read(book);
+        }
+        // The triangles of the scroll bar.
+        let ends = [shown.grid_top, layout.key.height - layout.scale(100)];
+        if x >= layout.key.width - layout.scale(56)
+            && let Some(at) = ends
+                .iter()
+                .position(|&top| y >= top && y < top + layout.scale(100))
+        {
+            let dy = if at == 0 { 1 } else { -1 };
+            return self.swipe(dy, context);
         }
         let chip = self
             .chips
@@ -898,22 +1218,16 @@ impl Screen for LibraryScreen {
             match chip {
                 Chip::Category(category) => {
                     shelf.filter = Filter {
+                        folder: shelf.filter.folder.clone(),
                         category,
                         ..Filter::default()
                     };
                 }
-                Chip::Up => {
-                    shelf.filter.folder.pop();
-                }
                 Chip::More => return Outcome::Open(Place::Collections),
                 Chip::Sort => {
-                    shelf.sort = match shelf.sort {
-                        Sort::Recent => Sort::Title,
-                        Sort::Title => Sort::Author,
-                        Sort::Author => Sort::Added,
-                        Sort::Added => Sort::Recent,
-                    };
-                    (self.top_row, self.past_head) = (0, false);
+                    let button = self.chips.iter().find(|c| c.1 == Chip::Sort);
+                    let button = button.map_or_else(|| Rect::new(0, 0, 0, 0), |c| c.0);
+                    return Outcome::Push(Box::new(SortMenu { button }));
                 }
             }
             shelf.arrange();
@@ -926,8 +1240,11 @@ impl Screen for LibraryScreen {
             context.library.shelf.arrange();
             return self.redraw();
         }
-        self.book_at(x, y, context)
-            .map_or(Outcome::Nothing, Outcome::Read)
+        let Some(book) = self.book_at(x, y, context) else {
+            return Outcome::Nothing;
+        };
+        self.look_again(context, &book);
+        Outcome::Read(book)
     }
 
     fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
@@ -958,15 +1275,12 @@ impl Screen for LibraryScreen {
             return self.redraw();
         }
         if event.is::<ServicesChanged>()
-            && let Some(overview) = self.pages.as_ref().and_then(Task::try_take)
+            && let Some((book, task)) = &self.left
+            && let Some(seconds) = task.try_take()
         {
-            self.pages = None;
-            let today = overview.filter(|o| !o.empty).map(|o| {
-                let week = o.week.iter().map(|d| d.1.pages).sum();
-                (o.today.pages, week)
-            });
-            if today != self.today {
-                self.today = today;
+            let changed = context.library.shelf.set_time_left(book, seconds);
+            self.left = None;
+            if changed {
                 return self.redraw();
             }
         }
@@ -974,72 +1288,92 @@ impl Screen for LibraryScreen {
     }
 }
 
-/// The places reached from the library, under its ⋯ button.
-struct Menu;
-
-/// The places whose screens are not made yet: nothing leads to them.
-const HIDDEN: [Place; 0] = [];
-
-/// What the menu has; no place is the test page.
-const MENU: [(&str, Option<Place>); 5] = [
-    ("Get books from calibre", Some(Place::Calibre)),
-    ("Collections", Some(Place::Collections)),
-    ("Statistics", Some(Place::Statistics)),
-    ("Settings", Some(Place::Settings)),
-    ("Test page", None),
-];
-
-/// The entries of the menu that are shown.
-pub fn menu_entries() -> impl Iterator<Item = (&'static str, Option<Place>)> {
-    MENU.into_iter()
-        .filter(|(_, place)| place.is_none_or(|p| !HIDDEN.contains(&p)))
+/// The entries of the menu, as `ui` draws it.
+pub fn menu_entries() -> [&'static str; 4] {
+    ["Highlights", "Statistics", "Get books", "Exit Kashkol"]
 }
 
-/// Where the entry `at` of those shown is.
+/// Where the entry `at` is.
 pub fn menu_row(layout: &Layout, at: usize) -> Rect {
     let width = layout.scale(640);
     Rect::new(
         layout.key.width - width - layout.scale(24),
-        layout.header() + at as i32 * layout.scale(112),
+        layout.scale(196 + 4) + at as i32 * layout.scale(112),
         width,
         layout.scale(112),
     )
 }
 
-impl Menu {
-    fn whole(layout: &Layout) -> Rect {
-        let mut area = menu_row(layout, 0);
-        area.h *= menu_entries().count() as i32;
-        area
+/// The orders the sort button offers.
+pub const SORTS: [(Sort, &str); 4] = [
+    (Sort::Recent, "Recently read"),
+    (Sort::Title, "Title"),
+    (Sort::Author, "Author"),
+    (Sort::Added, "Recently added"),
+];
+
+/// The box under the sort button, drawn like the menu.
+pub struct SortMenu {
+    button: Rect,
+}
+
+impl SortMenu {
+    /// Under the button at `button`, moved in where it would leave the screen.
+    pub fn whole(layout: &Layout, button: Rect) -> Rect {
+        let s = |v| layout.scale(v);
+        let (width, height) = (s(560), s(112) * SORTS.len() as i32 + s(8));
+        let x = (layout.key.width - s(24) - width).max(s(12));
+        let under = button.y + s(116);
+        let y = under.min(layout.key.height - height - s(12)).max(s(12));
+        Rect::new(x, y, width, height)
+    }
+
+    /// Where the order `at` of [`SORTS`] is.
+    pub fn row(layout: &Layout, button: Rect, at: usize) -> Rect {
+        let whole = Self::whole(layout, button);
+        Rect::new(
+            whole.x,
+            whole.y + layout.scale(4) + at as i32 * layout.scale(112),
+            whole.w,
+            layout.scale(112),
+        )
     }
 }
 
-impl Screen for Menu {
+impl Screen for SortMenu {
+    // All of it takes taps: one beside the box closes it.
     fn area(&self, layout: &Layout) -> Option<Rect> {
-        Some(Self::whole(layout))
+        Some(Rect::new(0, 0, layout.key.width, layout.key.height))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let layout = context.layout;
-        let whole = Self::whole(&layout);
-        let radius = layout.scale(24);
-        let border = layout.scale(4).max(1);
-        context.shared.with_ui(canvas, |c, _| {
-            c.round(theirs(whole), radius, WHITE);
-            c.round_frame(theirs(whole), radius, border, BLACK);
-        });
-        for (at, (label, _)) in menu_entries().enumerate() {
-            let row = menu_row(&layout, at);
+        let s = |v| layout.scale(v);
+        let whole = Self::whole(&layout, self.button);
+        let panel = Kind::Panel {
+            radius: s(36),
+            border: s(4).max(1),
+            ink: BLACK,
+        };
+        components(canvas, context, vec![Node::new(theirs(whole), panel)]);
+        for (at, (sort, label)) in SORTS.iter().enumerate() {
+            let row = Self::row(&layout, self.button, at);
+            let current = *sort == context.library.shelf.sort;
             let style = context.style(40);
-            context.fonts.label(
-                canvas,
-                label,
-                style,
-                row.x + layout.scale(40),
-                row.y + layout.scale(70),
-            );
+            let style = if current { style.bold() } else { style };
+            words(canvas, context, label, style, row.x + s(40), row);
+            if current {
+                let (x, y) = (row.x + row.w - s(84), row.y + row.h / 2);
+                let at = |dx: i32, dy: i32| ((x + s(dx)) as f32, (y + s(dy)) as f32);
+                let tick = [at(0, 2), at(12, 14), at(36, -12)];
+                let wide = s(6).max(2) as f32;
+                context.shared.with_ui(canvas, |c, _| {
+                    icons::Painter::default().line_in(c, &tick, wide, BLACK);
+                });
+            }
             if at > 0 {
-                let line = Rect::new(row.x + border, row.y, row.w - 2 * border, border);
+                let thick = s(4).max(1);
+                let line = Rect::new(row.x + thick, row.y, row.w - 2 * thick, thick);
                 canvas.fill(line, LIGHT);
             }
         }
@@ -1047,14 +1381,17 @@ impl Screen for Menu {
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         let layout = context.layout;
-        let chosen = menu_entries()
-            .enumerate()
-            .find(|&(at, _)| menu_row(&layout, at).contains(x, y));
+        let chosen =
+            (0..SORTS.len()).find(|&at| Self::row(&layout, self.button, at).contains(x, y));
+        if let Some(at) = chosen {
+            context.library.shelf.set_sort(SORTS[at].0);
+        }
+        // A tap beside the box closes it and changes nothing. After a choice
+        // the grid is drawn anew, not put back as it was.
         match chosen {
-            Some((_, (_, Some(place)))) => crate::screens::registry::open(place, context)
-                .map_or(Outcome::Back, Outcome::Replace),
-            Some(_) => Outcome::Replace(Box::new(TestPage)),
-            None => Outcome::Nothing,
+            Some(_) => Outcome::Home,
+            None if Self::whole(&layout, self.button).contains(x, y) => Outcome::Nothing,
+            None => Outcome::Back,
         }
     }
 }

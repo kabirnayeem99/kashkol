@@ -6,10 +6,12 @@
 
 An ebook library. Books stay plain files.
 
-<img src="docs/hero.png" width="830" alt="Kashkol on a Mac and on a Kindle: the same library of books">
+<img src="docs/hero-devices.png" width="830" alt="Kashkol on a Mac and on a Kindle: the same library of books">
 
-<img src="docs/screens/paperwhite-page.png" width="32%" alt="Kashkol for Kindle: a page of a book">
-<img src="docs/screens/paperwhite-statistics-week.png" width="32%" alt="Kashkol for Kindle: reading statistics">
+<img src="docs/screens/paperwhite-library.png" width="24%" alt="Kashkol for Kindle: the library, with the book being read, 5 hours left in it, above the covers">
+<img src="docs/screens/paperwhite-reading.png" width="24%" alt="Kashkol for Kindle: a page of a book">
+<img src="docs/screens/paperwhite-week.png" width="24%" alt="Kashkol for Kindle: the pages read each day of the week">
+<img src="docs/screens/paperwhite-sleep.png" width="24%" alt="Kashkol for Kindle: the sleep screen, a card with the pages read over the page">
 
 </div>
 

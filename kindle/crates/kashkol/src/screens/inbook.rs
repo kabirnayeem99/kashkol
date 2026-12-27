@@ -8,15 +8,16 @@ use ui::scroll;
 use ui::widgets::{Act, Kind, Look, Node, Row, StatusBar};
 
 use crate::layout::Layout;
-use crate::screens::Context;
 use crate::screens::nodes::Build;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::toolbar::RIGHT_TO_LEFT;
+use crate::screens::{Context, STATUS};
 
 /// Heights in the design's measure.
-const STATUS: i32 = 80;
 const TITLE: i32 = 112;
 const TABS: i32 = 110;
+/// Where each tab's word is, and how wide, as drawn in the design.
+const WORDS: [(i32, i32); 3] = [(60, 182), (293, 216), (560, 202)];
 /// Where a list starts under the title, and under the tabs.
 pub(super) const UNDER_TITLE: i32 = STATUS + TITLE;
 pub(super) const UNDER_TABS: i32 = UNDER_TITLE + TABS;
@@ -34,22 +35,27 @@ pub(super) fn look(layout: &Layout) -> Look {
 /// A white screen with the status line.
 fn blank<T: Copy>(context: &mut Context) -> Build<T> {
     let look = look(&context.layout);
-    let (time, date) = clock_and_date(now(), &context.shared.settings);
-    let charge = battery();
-    let (percent, charging) = charge.unwrap_or((0, false));
-    let status = StatusBar {
-        time,
-        date: Some(date),
-        wifi: icons::wifi(context.shared.wifi, false, false, 3),
-        battery: charge.map_or_else(String::new, |(p, _)| format!("{p}%")),
-        battery_icon: icons::battery(i64::from(percent), charging),
-    };
+    let status = status_bar(context);
     let mut b = Build::new(look, 0);
     let whole = Area::new(0, 0, look.width, look.height);
     b.nodes.push(Node::new(whole, Kind::Fill(WHITE)));
     let line = Area::new(0, 0, look.width, look.s(STATUS));
     b.nodes.push(Node::new(line, Kind::Status(status)));
     b
+}
+
+/// What the status line says now.
+pub(super) fn status_bar(context: &Context) -> StatusBar {
+    let (time, _) = clock_and_date(now(), &context.shared.settings);
+    let charge = battery();
+    let (percent, charging) = charge.unwrap_or((0, false));
+    StatusBar {
+        time,
+        date: None,
+        wifi: icons::wifi(context.shared.wifi, false, false, 3),
+        battery: charge.map_or_else(String::new, |(p, _)| format!("{p}%")),
+        battery_icon: icons::battery(i64::from(percent), charging),
+    }
 }
 
 /// The title from `left` on, and a button at `at`.
@@ -102,13 +108,15 @@ pub(super) fn page_back<T: Copy>(context: &mut Context, text: &str, back: T) -> 
 
 /// The row of tabs under the title; `on` is the one shown.
 pub(super) fn tabs<T: Copy>(b: &mut Build<T>, tabs: &[(&str, T)], on: usize) {
-    for (i, &(name, tap)) in tabs.iter().enumerate() {
-        let x = 60 + 300 * i as i32;
-        b.text(name, (x, UNDER_TITLE, 260, 100), 40, i == on, true);
+    for (i, (&(name, tap), (x, w))) in tabs.iter().zip(WORDS).enumerate() {
+        // Room for the bold word, about the same middle.
+        b.text(name, (x - 20, UNDER_TITLE, w + 40, 100), 40, i == on, true);
         if i == on {
-            b.fill(x + 30, UNDER_TITLE + 96, 200, 10, BLACK);
+            b.fill(x, UNDER_TITLE + 96, w, 10, BLACK);
         }
-        b.taps.push((b.area(x, UNDER_TITLE, 300, TABS), tap));
+        // To halfway to the neighbours.
+        b.taps
+            .push((b.area(x - 26, UNDER_TITLE, w + 52, TABS), tap));
     }
     b.fill(0, UNDER_TABS - 4, 1072, 4, PALE);
 }

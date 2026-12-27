@@ -3,13 +3,42 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 const MAX_BYTES: u64 = 64 << 10;
+
+/// The time of day to a millisecond, in UTC, to put events in order.
+pub fn clock() -> String {
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    let s = now.as_secs() % 86_400;
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        s / 3600,
+        s / 60 % 60,
+        s % 60,
+        now.subsec_millis()
+    )
+}
 
 #[derive(Clone, Default)]
 pub struct Log(Option<PathBuf>);
 
+/// The app's log, for what has no [`Log`] at hand.
+static APP: OnceLock<Log> = OnceLock::new();
+
+/// Writes to the log set by [`Log::install`], if one is.
+pub fn note(text: &str) {
+    if let Some(log) = APP.get() {
+        log.line(text);
+    }
+}
+
 impl Log {
+    /// Makes this the log that [`note`] writes to.
+    pub fn install(&self) {
+        let _ = APP.set(self.clone());
+    }
+
     pub fn new(path: PathBuf) -> Self {
         Log(Some(path))
     }

@@ -892,7 +892,9 @@ impl Build<'_> {
             .get(Key::SleepScreen)
             .int()
             .clamp(0, SLEEP_SCREENS.len() as i64 - 1) as usize;
-        if self.has(Key::SleepScreen) {
+        if d.get(Key::SystemSleepScreen).on() {
+            self.heading("This Kindle shows its own sleep screen, with ads");
+        } else if self.has(Key::SleepScreen) {
             let act = Act::Open(Page::SleepPicture);
             self.open("Sleep screen", SLEEP_SCREENS[chosen], act);
         }
@@ -1067,6 +1069,10 @@ impl Build<'_> {
             if self.has(key) && !unknown {
                 self.row(row(title, value), None, 96);
             }
+        }
+        if d.get(Key::HasTestPage).on() {
+            let open = Act::Do(Action::TestPage);
+            self.link("Test page", open, 12);
         }
         if d.shows(Shows::Group(Page::Credits)) {
             let open = Act::Open(Page::Credits);
@@ -1343,6 +1349,14 @@ impl Build<'_> {
         };
         let heading = if network.is_empty() { title } else { network };
         self.head(if library { "" } else { heading }, true);
+        if library {
+            // The arrow comes down to the middle of the field beside it.
+            let y = self.s(100);
+            let back = |n: &&mut Node| matches!(n.act, Some(Act::Back));
+            if let Some(node) = self.layout.fixed.iter_mut().find(back) {
+                node.area.y = y;
+            }
+        }
         let margin = self.s(60);
         // The library's search has its field beside the back arrow.
         let field = if library {
@@ -1359,6 +1373,12 @@ impl Build<'_> {
             Rect::new(margin, y, self.w() - 2 * margin, self.s(106))
         };
         self.field(field, purpose, state);
+        if matches!(purpose, Purpose::Search | Purpose::BookSearch)
+            && self.data.get(Key::Entry).text().is_empty()
+        {
+            let gap = if library { 0 } else { self.s(8) };
+            self.past_searches(field.bottom() + gap);
+        }
         let above = if state.hidden {
             self.look.height
         } else {
@@ -1368,6 +1388,44 @@ impl Build<'_> {
         if library {
             let top = field.bottom() + self.s(14);
             self.layout.body = Rect::new(0, top, self.w(), (above - top).max(0));
+        }
+    }
+
+    /// What was searched for before, under an empty field: a heading with
+    /// "Clear", then a chip for each, over as many lines as they need.
+    fn past_searches(&mut self, top: i32) {
+        let data = self.data;
+        let past: Vec<&str> = (0..)
+            .map_while(|i| match data.get(Key::PastSearch(i)) {
+                Value::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        if past.is_empty() {
+            return;
+        }
+        let margin = self.s(60);
+        let heading = Rect::new(margin, top + self.s(25), self.s(600), self.s(50));
+        let kind = label_text("Recent searches", 36, 1);
+        self.layout.fixed.push(Node::new(heading, kind));
+        let link = Rect::new(self.w() - self.s(180), top, self.s(140), self.s(100));
+        let clear = Node::new(link, Kind::Link("Clear".into()));
+        let clear = clear.act(Act::Do(Action::ForgetSearches));
+        self.layout.fixed.push(clear);
+        // A chip is drawn 12 inside its box, above and below.
+        let (mut x, mut y) = (margin, top + self.s(100 - 12));
+        for (i, text) in past.into_iter().enumerate() {
+            let width = self.fonts.single(text, self.look.text(34)).width.ceil() as i32;
+            let width = (width.min(self.s(420)) + self.s(2 * 17)).max(self.s(92));
+            if x + width > self.w() - margin {
+                (x, y) = (margin, y + self.s(96));
+            }
+            let area = Rect::new(x, y, width, self.s(104));
+            let chip = Node::new(area, Kind::Chip(text.into()));
+            self.layout
+                .fixed
+                .push(chip.act(Act::Do(Action::SearchPast(i))));
+            x += width + self.s(16);
         }
     }
 
@@ -1865,6 +1923,7 @@ impl Build<'_> {
         let (wide, each) = (self.s(640).min(w - 2 * self.s(24)), self.s(112));
         let entries = [
             ("Highlights", Act::Do(Action::Highlights)),
+            ("Statistics", Act::Do(Action::Statistics)),
             ("Get books", Act::Open(Page::Catalogues)),
             ("Exit Kashkol", Act::Open(Page::Exit)),
         ];
@@ -1872,7 +1931,7 @@ impl Build<'_> {
             w - self.s(24) - wide,
             self.s(196),
             wide,
-            each * 3 + 2 * self.s(20),
+            each * 4 + 2 * self.s(4),
         );
         let outside = Node::new(Rect::new(0, 0, w, self.look.height), Kind::Hit);
         self.layout.fixed.push(outside.act(Act::Back));
@@ -1882,7 +1941,7 @@ impl Build<'_> {
             ink: BLACK,
         };
         self.layout.fixed.push(Node::new(area, frame));
-        let mut y = area.y + self.s(20);
+        let mut y = area.y + self.s(4);
         for (i, (label, act)) in entries.into_iter().enumerate() {
             let at = Rect::new(area.x + self.s(4), y, wide - 2 * self.s(4), each);
             if i > 0 {
@@ -2056,15 +2115,14 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
             b.dialog("Keyboard language", "", &choices);
         }
         Page::Panel => b.panel(),
-        Page::Exit => b.dialog(
-            "Close Kashkol?",
-            "",
-            &[
-                ("Exit to Kindle", true, Act::Do(Action::Exit)),
-                ("Restart", true, Act::Do(Action::Restart)),
-                ("Cancel", false, Act::Back),
-            ],
-        ),
+        Page::Exit => {
+            let mut choices = vec![("Exit to Kindle", true, Act::Do(Action::Exit))];
+            if !data.get(Key::NoRestart).on() {
+                choices.push(("Restart", true, Act::Do(Action::Restart)));
+            }
+            choices.push(("Cancel", false, Act::Back));
+            b.dialog("Close Kashkol?", "", &choices);
+        }
         Page::Menu => b.menu(),
     }
     b.layout

@@ -18,13 +18,23 @@ use kashkol::screens::{Refresh, Stats};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
 
-const EXIT: Event = Event::Touch(Gesture::Tap { x: 994, y: 55 });
+/// The menu, "Exit Kashkol" and "Exit to Kindle".
+const EXIT: [Event; 3] = [
+    Event::Touch(Gesture::Tap { x: 1007, y: 139 }),
+    Event::Touch(Gesture::Tap { x: 728, y: 592 }),
+    Event::Touch(Gesture::Tap { x: 536, y: 636 }),
+];
 const TEST: Event = Event::Touch(Gesture::Tap { x: 790, y: 55 });
 const UP: Event = Event::Touch(Gesture::Swipe {
     x: 0,
     y: 700,
     dy: -500,
 });
+
+fn then_exit(mut events: Vec<Event>) -> Vec<Event> {
+    events.extend(EXIT);
+    events
+}
 
 fn fonts_folder() -> PathBuf {
     std::env::var_os("KASHKOL_FONTS").map_or_else(
@@ -77,6 +87,8 @@ struct Pretend {
     /// What happened, in order.
     history: Vec<String>,
     grabbed: bool,
+    /// A Kindle with ads, which shows its own sleep screen.
+    ads: bool,
 }
 
 impl Device for Pretend {
@@ -94,6 +106,10 @@ impl Device for Pretend {
         Ok(())
     }
 
+    fn system_sleeps(&self) -> bool {
+        self.ads
+    }
+
     fn sleeping(&mut self, on: bool) {
         self.history.push(format!("sleeping {on}"));
     }
@@ -101,8 +117,16 @@ impl Device for Pretend {
 
 /// Sends the events a moment apart, so that each finds the screen finished.
 fn drive(app: &mut App, events: Vec<Event>, limits: Limits) -> (Ended, Pretend) {
+    drive_on(Pretend::default(), app, events, limits)
+}
+
+fn drive_on(
+    mut device: Pretend,
+    app: &mut App,
+    events: Vec<Event>,
+    limits: Limits,
+) -> (Ended, Pretend) {
     let (sender, receiver) = mpsc::channel();
-    let mut device = Pretend::default();
     let player = std::thread::spawn(move || {
         for event in events {
             std::thread::sleep(Duration::from_millis(150));
@@ -128,7 +152,7 @@ fn drive(app: &mut App, events: Vec<Event>, limits: Limits) -> (Ended, Pretend) 
 fn exit_ends_the_run_and_gives_the_touchscreen_back() {
     let folder = Folder::new("exit");
     folder.book("A Book - A Writer.pdf");
-    let (ended, device) = drive(&mut folder.app(), vec![EXIT], Limits::default());
+    let (ended, device) = drive(&mut folder.app(), then_exit(vec![]), Limits::default());
     assert_eq!(ended, Ended::Exit);
     assert_eq!(device.history, ["grab", "Full", "ungrab"]);
 }
@@ -142,7 +166,7 @@ fn an_empty_and_a_missing_folder_still_show_a_screen_with_exit() {
         }
         let mut app = folder.app();
         assert_eq!(app.library.error.is_some(), name == "missing");
-        let (ended, _) = drive(&mut app, vec![UP, EXIT], Limits::default());
+        let (ended, _) = drive(&mut app, then_exit(vec![UP]), Limits::default());
         assert_eq!(ended, Ended::Exit);
     }
 }
@@ -160,7 +184,7 @@ fn scrolling_moves_whole_rows_and_stops_at_the_ends() {
         y: 700,
         dy: 500,
     });
-    drive(&mut app, vec![down, UP, EXIT], Limits::default());
+    drive(&mut app, then_exit(vec![down, UP]), Limits::default());
     assert_eq!(app.top_row(), 2);
     let far = || {
         Event::Touch(Gesture::Swipe {
@@ -169,7 +193,11 @@ fn scrolling_moves_whole_rows_and_stops_at_the_ends() {
             dy: -1400,
         })
     };
-    drive(&mut app, vec![far(), far(), far(), EXIT], Limits::default());
+    drive(
+        &mut app,
+        then_exit(vec![far(), far(), far()]),
+        Limits::default(),
+    );
     assert_eq!(app.top_row(), 2);
     assert!(folder.log().contains("scroll "), "{}", folder.log());
 }
@@ -198,15 +226,11 @@ fn what_comes_right_after_waking_is_not_lost() {
 fn nothing_is_drawn_or_grabbed_while_asleep() {
     let folder = Folder::new("sleep");
     folder.book("A Book.pdf");
-    let events = vec![
-        Event::Sleep,
-        // Touches on the sleep screen, even on Exit, are not for the app.
-        EXIT,
-        TEST,
-        Event::Sleep,
-        Event::Wake,
-        EXIT,
-    ];
+    let mut events = vec![Event::Sleep];
+    // Touches on the sleep screen, even on the way out, are not for the app.
+    events.extend(EXIT);
+    events.extend([TEST, Event::Sleep, Event::Wake]);
+    events.extend(EXIT);
     let (ended, device) = drive(&mut folder.app(), events, Limits::default());
     assert_eq!(ended, Ended::Exit);
     assert_eq!(
@@ -216,14 +240,72 @@ fn nothing_is_drawn_or_grabbed_while_asleep() {
             "Full",
             // The sleep picture.
             "Full",
+            "sleeping true",
+            "sleeping false",
+            "Full",
+            "ungrab"
+        ]
+    );
+}
+
+#[test]
+fn a_kindle_with_ads_keeps_its_own_sleep_screen_and_is_drawn_over_twice() {
+    let folder = Folder::new("ads");
+    folder.book("A Book.pdf");
+    let device = Pretend {
+        ads: true,
+        ..Pretend::default()
+    };
+    // Long enough after waking for the second drawing.
+    let waits = (0..24).map(|_| Event::Touch(Gesture::Lift { x: 0, y: 0 }));
+    let events = [Event::Sleep, Event::Wake].into_iter().chain(waits);
+    let events = then_exit(events.collect());
+    let (ended, device) = drive_on(device, &mut folder.app(), events, Limits::default());
+    assert_eq!(ended, Ended::Exit);
+    assert_eq!(
+        device.history,
+        [
+            "grab",
+            "Full",
+            // No picture of the app's own.
             "ungrab",
             "sleeping true",
             "sleeping false",
             "grab",
             "Full",
+            "Full",
             "ungrab"
         ]
     );
+}
+
+#[test]
+fn sleeping_and_waking_again_and_again_ends_where_it_began() {
+    let folder = Folder::new("again");
+    folder.book("A Book.pdf");
+    let events = [
+        // Told twice, woken at once, and woken without having slept.
+        Event::Sleep,
+        Event::Sleep,
+        Event::Wake,
+        Event::Sleep,
+        Event::Wake,
+        Event::Wake,
+    ];
+    let (ended, device) = drive(
+        &mut folder.app(),
+        then_exit(events.into()),
+        Limits::default(),
+    );
+    assert_eq!(ended, Ended::Exit);
+    let count = |what: &str| device.history.iter().filter(|h| *h == what).count();
+    assert_eq!((count("sleeping true"), count("sleeping false")), (2, 2));
+    // One grab for all of it: the app's picture never lets the touchscreen go.
+    assert_eq!((count("grab"), count("ungrab")), (1, 1));
+    let log = folder.log();
+    for step in ["sleep at ", "asleep after ", "wake at ", "page back after "] {
+        assert_eq!(log.matches(step).count(), 2, "{step}: {log}");
+    }
 }
 
 #[test]
@@ -268,7 +350,7 @@ fn damaged_and_vanished_books_and_covers_are_shown_by_name() {
     fs::write(sdr.join("cover.jpg"), b"\xff\xd8 rubbish").unwrap();
     let mut app = folder.app();
     fs::remove_file(gone).unwrap();
-    let (ended, _) = drive(&mut app, vec![EXIT], Limits::default());
+    let (ended, _) = drive(&mut app, then_exit(vec![]), Limits::default());
     assert_eq!(ended, Ended::Exit);
     assert_eq!(app.library.books.len(), 3);
     assert_eq!(fs::read(damaged).unwrap(), b"not really a book");

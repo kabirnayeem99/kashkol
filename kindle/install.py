@@ -61,7 +61,9 @@ PROGRAM_FILES = (
     "extensions/kashkol/config.xml",
     "extensions/kashkol/menu.json",
     "documents/kashkol.sh",
+    "documents/kashkol-no-framework.sh",
 )
+# Not the second entry: older packages have none and can be restored.
 REQUIRED = (
     "kashkol/bin/kashkol",
     "kashkol/kashkol.sh",
@@ -73,7 +75,8 @@ DATA_TREES = ("kashkol/data",)
 DATA_FILES = ("kashkol/settings",)
 # Order of copying: what starts Kashkol comes after what it needs.
 LAST = ("kashkol/bin/kashkol", "kashkol/kashkol.sh", "extensions/kashkol/config.xml",
-        "extensions/kashkol/menu.json", "documents/kashkol.sh")
+        "extensions/kashkol/menu.json", "documents/kashkol.sh",
+        "documents/kashkol-no-framework.sh")
 SPARE = 20 * 1024 * 1024
 CHUNK = 1024 * 1024
 DEFAULT_BACKUPS = Path.home() / "kashkol-backups"
@@ -92,6 +95,7 @@ ZIP_PARTS = {
     "1-copy-to-Kindle-root/kashkol/": "kashkol/",
     "2-copy-into-extensions/kashkol/": "extensions/kashkol/",
     "3-copy-into-documents/kashkol.sh": "documents/kashkol.sh",
+    "3-copy-into-documents/kashkol-no-framework.sh": "documents/kashkol-no-framework.sh",
 }
 ZIP_NOTE = "INSTALL.txt"
 
@@ -614,7 +618,7 @@ def install(package: str | None = None, *, yes: bool = False, untested_model: bo
             f"Kindle: {root}\n"
             f"Kashkol: {what}\n"
             f"1. Back up Kashkol's present files and reading data to {backups}.\n"
-            f"2. Write {len(files)} files: kashkol/, extensions/kashkol/, documents/kashkol.sh.\n"
+            f"2. Write {len(files)} files: kashkol/, extensions/kashkol/, documents/kashkol*.sh.\n"
             f"3. Delete {len(old)} program files that the package no longer has.\n"
             "Reading data, books and KOReader are not changed."
         )

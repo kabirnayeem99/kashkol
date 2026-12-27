@@ -93,6 +93,32 @@ fn fifty_pages_or_five_minutes_make_a_flush_due() {
 }
 
 #[test]
+fn a_page_read_again_is_not_a_new_page() {
+    let folder = Folder::new("again");
+    let mut stats = open(&folder);
+    let mut session = stats.start(book(), 10, NOW);
+    // Pages 1 and 2, and two days later 1 and 2 again, and 3.
+    let later = NOW + 2 * 86_400;
+    let _ = session.turn(1, NOW);
+    let _ = session.turn(2, NOW + 60);
+    session.pause(NOW + 90);
+    session.resume(later);
+    let _ = session.turn(1, later + 10);
+    let _ = session.turn(2, later + 20);
+    let _ = session.turn(3, later + 60);
+    let _ = session.turn(4, later + 120);
+    session.close(later + 150);
+    stats.flush(&mut session, later + 150).unwrap();
+    let id = session.book_id().unwrap();
+    let new = stats.book_new_pages(id).unwrap();
+    let found = stats.book(id).unwrap().unwrap();
+    assert_eq!(new.len(), 2, "{new:?}");
+    assert_eq!(new.iter().map(|d| d.1).sum::<u64>(), found.pages_read);
+    let days = stats.book_days(id).unwrap();
+    assert!(days.iter().map(|d| d.1.pages).sum::<u64>() > found.pages_read);
+}
+
+#[test]
 fn a_new_layout_is_rescaled() {
     let folder = Folder::new("layout");
     let mut stats = open(&folder);
@@ -195,4 +221,83 @@ fn nothing_is_touched_until_needed_and_all_can_be_released() {
     stats.release();
     assert_eq!(rows(&folder).len(), 2);
     assert_eq!(stats.books().unwrap()[0].seconds, 50);
+}
+
+/// Turns through `pages` pages, a minute on each.
+fn read(session: &mut kashkol_stats::Session, pages: u32) {
+    for page in 1..=pages + 1 {
+        let _ = session.turn(page, NOW + 60 * i64::from(page));
+    }
+}
+
+#[test]
+fn few_quick_pages_tell_no_pace() {
+    let folder = Folder::new("few");
+    let mut stats = open(&folder);
+    let mut session = stats.start(book(), 100, NOW);
+    for page in 1..=6 {
+        let _ = session.turn(page, NOW + 6 * i64::from(page));
+    }
+    assert_eq!(stats.pace(&mut session).unwrap(), None);
+    stats.flush(&mut session, NOW + 36).unwrap();
+    assert_eq!(stats.pace_of(session.book_id().unwrap()).unwrap(), None);
+    // The same pages again are not other ones.
+    let mut again = stats.start(book(), 100, NOW + 100);
+    for turn in 0..40 {
+        let _ = again.turn(1 + turn % 6, NOW + 100 + 6 * i64::from(turn));
+    }
+    assert_eq!(stats.pace(&mut again).unwrap(), None);
+}
+
+#[test]
+fn twenty_pages_tell_a_pace() {
+    let folder = Folder::new("twenty");
+    let mut stats = open(&folder);
+    let mut session = stats.start(book(), 100, NOW);
+    read(&mut session, 19);
+    assert_eq!(stats.pace(&mut session).unwrap(), None);
+    let _ = session.turn(21, NOW + 60 * 21);
+    assert_eq!(stats.pace(&mut session).unwrap(), Some(60.0));
+    stats.flush(&mut session, NOW + 2000).unwrap();
+    let id = session.book_id().unwrap();
+    assert_eq!(stats.pace_of(id).unwrap(), Some(60.0));
+    // A quarter read: 75 pages of 100 are left.
+    assert_eq!(stats.left_of(&book().md5, 250).unwrap(), Some(4500));
+    assert_eq!(stats.left_of("unknown", 250).unwrap(), None);
+    let mut again = stats.start(book(), 100, NOW + 3000);
+    assert_eq!(stats.pace(&mut again).unwrap(), Some(60.0));
+}
+
+#[test]
+fn an_older_record_of_the_book_lends_its_pace() {
+    let folder = Folder::new("older");
+    let mut stats = open(&folder);
+    let mut old = stats.start(book(), 100, NOW);
+    read(&mut old, 25);
+    stats.flush(&mut old, NOW + 3000).unwrap();
+    let recorded = rows(&folder);
+
+    // The file changed: another fingerprint, and twice the pages.
+    let changed = Book {
+        md5: "2".repeat(32),
+        ..book()
+    };
+    let mut new = stats.start(changed.clone(), 200, NOW + 4000);
+    assert_eq!(stats.pace(&mut new).unwrap(), Some(30.0));
+    assert_eq!(rows(&folder), recorded, "only read");
+    // Its own few quick pages do not count against that.
+    let _ = new.turn(1, NOW + 4000);
+    let _ = new.turn(2, NOW + 4006);
+    let _ = new.turn(3, NOW + 4012);
+    stats.flush(&mut new, NOW + 4012).unwrap();
+    assert_eq!(stats.pace(&mut new).unwrap(), Some(30.0));
+    let id = new.book_id().unwrap();
+    assert_eq!(stats.pace_of(id).unwrap(), Some(30.0));
+
+    let other = Book {
+        authors: Some("Someone Else".into()),
+        ..changed
+    };
+    let mut other = stats.start(other, 200, NOW + 5000);
+    assert_eq!(stats.pace(&mut other).unwrap(), None);
 }

@@ -198,7 +198,7 @@ mark.sel{background:#000;color:#fff;text-decoration:none}
     <h3>Icon sizes (px)</h3>
     <p>24 (status line under a page), 40 (small), 56 (normal). Large pictures on empty and waiting screens and the folder sign: 128. Scroll triangles (32 × 28), the close cross (32), the panel handle and the cover check mark (46) are drawn shapes, not icons.</p>
     <h3>Interface text sizes (px)</h3>
-    <p>22 (status line, lettering on the smallest marks), 32, 36, 40, 48, 60. The book’s own text follows the reader’s Size setting and is not part of this list. Lettering on a drawn cover is part of the cover picture: it is drawn once and saved with the cover.</p>
+    <p>22 (status line, lettering on the smallest marks), 28 (titles under the covers, at most two lines), 32, 36, 40, 48, 60. The book’s own text follows the reader’s Size setting and is not part of this list. Lettering on a drawn cover is part of the cover picture: it is drawn once and saved with the cover.</p>
     <h3>Small controls</h3>
     <p>Button inside a list row: 60 px high, 32 px text, 2 px border, radius 12; its tap area is the full row height and at least 90 px wide. Quiet link: 32 px regular text with a 2 px underline, no border; tap area at least 90 px high and wider than the text. Both turn black with white text the moment they are pressed. Main buttons keep their size.</p>
     <h3>Waiting screens</h3>
@@ -215,7 +215,8 @@ mark.sel{background:#000;color:#fff;text-decoration:none}
       <tr><td>Reading settings (Aa)</td><td>0, 631, 1072 × 817</td></tr>
       <tr><td>Dictionary and Wikipedia card</td><td>0, 697, 1072 × 751</td></tr>
       <tr><td>Selection bar</td><td>62, 16, 950 × 148</td></tr>
-      <tr><td>Library menu</td><td>408, 196, 640 × 344</td></tr>
+      <tr><td>Library menu</td><td>408, 196, 640 × 456</td></tr>
+      <tr><td>Sort popup</td><td>488, 528, 560 × 456 (y 312 when the current book has scrolled away)</td></tr>
       <tr><td>Statistics day card</td><td>108, 360, 856 × 620</td></tr>
       <tr><td>Keyboard</td><td>0, 989, 1072 × 459 (Bangla: 0, 877, 1072 × 571)</td></tr>
       <tr><td>Keyboard hide tab</td><td>917, 901, 150 × 91 (Bangla: 917, 789, 150 × 91). A rectangle of its own: closing the keyboard redraws it too</td></tr>
@@ -323,7 +324,7 @@ function seg(items, on){ return '<div class="seg">'+items.map(function(t,i){retu
 var B = {
   lb:['নদীর ওপারের পুরোনো বাড়িটির হারিয়ে যাওয়া দিনগুলোর দীর্ঘ গল্প','অনামিকা সেন','p5','bn',0], lu:['دریا کنارے کے پرانے گھر میں گزرے ہوئے دنوں کی بہت لمبی کہانی','نمونہ مصنف','p3','ur',0],
   lt:['The Life and Opinions of Tristram Shandy, Gentleman','Laurence Sterne','p3','',0.32], nc:['A Room with a View','E. M. Forster','gen','',0.12],
-  pp:['Pride and Prejudice','Jane Austen','p2','',0.01], fr:['Frankenstein','Mary Shelley','p1','',0.45], tm:['The Time Machine','H. G. Wells','p4','',0],
+  pp:['Pride and Prejudice','Jane Austen','p2','',0.01], cp:['Crime and Punishment','Fyodor Dostoevsky','p1','',0.63], fr:['Frankenstein','Mary Shelley','p1','',0.45], tm:['The Time Machine','H. G. Wells','p4','',0],
   md:['Moby-Dick','Herman Melville','p3','',0], dr:['Dracula','Bram Stoker','p5','',0], wa:['Walden','Henry D. Thoreau','p0','',1],
   em:['Emma','Jane Austen','p4','',0], ki:['Kidnapped','R. L. Stevenson','p2','',0], ji:['Jane Eyre','Charlotte Brontë','p1','',0],
   gi:['গীতাঞ্জলি','রবীন্দ্রনাথ ঠাকুর','p3','bn',0], nd:['নদীর ধারের বাড়ি','অনামিকা সেন','p0','bn',0.2],
@@ -375,18 +376,15 @@ function homeTop(){ return status()+searchRow().replace('padding:6px 24px 0 60px
 function textOf(k){ var l=B[k][3]; return {cls:l||'', rtl:l==='ur', lh:l==='ur'?2.1:l==='bn'?1.3:1.2}; }
 function bar(p){ return '<div style="height:20px;background:#ccc;direction:ltr"><div style="height:20px;background:#000;width:'+Math.max(1.5,p)+'%"></div></div>'; }
 function leftIn(t){ return '<span style="display:inline-flex;align-items:center;gap:12px">'+ic('closedbook',56)+t+'</span>'; }
-/* the book being read */
+/* the book being read: one slim strip, all of it opens the book; a long press shows its details */
 function current(c){
-  var b=B[c.k], x=textOf(c.k), ur=x.rtl, long=false;
-  var two=ur&&b[0].length>30, ts=two?40:48, lh=two?2:ur?2.1:x.lh;
-  return '<div style="margin:64px 60px 56px;height:420px;display:flex;gap:40px"><div'+go('details')+'>'+cover(c.k,280,420)+'</div>'+
-    '<div style="flex:1;min-width:0;display:flex;flex-direction:column;'+(ur?'direction:rtl;text-align:right':'')+'">'+
-    '<div style="flex:1;display:flex;flex-direction:column;justify-content:center">'+
-    '<div'+go('details')+' style="flex:none"><div data-clamp="2" data-min="'+ts+'" class="'+x.cls+'"'+(ur?' dir="rtl" data-drop="1"':'')+' style="font-size:'+ts+'px;font-weight:700;line-height:'+lh+'">'+b[0]+'</div></div>'+
-    '<div data-clamp="1" data-author="1" data-min="26" class="'+x.cls+'"'+(ur?' dir="rtl"':'')+' style="font-size:36px;line-height:'+(ur?2.05:x.lh)+';margin-top:'+(ur?0:long?4:14)+'px">'+b[1]+'</div>'+
-    '<div data-chapter="1" data-clamp="1" data-min="26" class="'+x.cls+'"'+(ur?' dir="rtl"':'')+' style="font-size:32px;line-height:'+(ur?2:x.lh)+';margin-top:'+(ur?0:long?0:10)+'px">'+c.chapter+'</div></div>'+
-    '<div'+go(readerOf(c.k))+' style="align-self:flex-start;height:100px;margin:14px 0;display:flex;align-items:center;flex:none"><div class="cont" style="height:80px;padding:0 46px;background:#000;color:#fff;font-weight:600;font-size:40px;line-height:84px;border-radius:'+RAD+';direction:ltr;line-height:80px">Continue</div></div>'+
-    '<div style="direction:ltr;flex:none">'+bar(c.pct)+'<div style="display:flex;justify-content:space-between;align-items:center;font-size:36px;line-height:44px;margin-top:2px"><span style="font-weight:600">'+c.pct+'%</span>'+leftIn(c.left)+'</div></div></div></div>';
+  var b=B[c.k], x=textOf(c.k), ur=x.rtl, dir=ur?' dir="rtl"':'';
+  return '<div'+go(readerOf(c.k))+' data-strip="1" style="margin:28px 60px 6px;height:186px;display:flex;gap:28px;align-items:center">'+cover(c.k,124,186)+
+    '<div style="flex:1;min-width:0;'+(ur?'text-align:left':'')+'">'+
+    '<div data-clamp="'+(ur?1:2)+'" data-min="40" class="'+x.cls+'"'+dir+' style="text-align:left;font-size:'+(ur?36:40)+'px;font-weight:'+(ur?400:700)+';line-height:'+(ur?'66px':x.cls==='bn'?'50px':'48px')+'">'+b[0]+'</div>'+
+    '<div data-clamp="1" data-author="1" data-min="32" class="'+x.cls+'"'+dir+' style="text-align:left;font-size:'+(ur?28:32)+'px;line-height:'+(ur?'54px':'42px')+'">'+b[1]+'</div>'+
+    '<div style="display:flex;align-items:center;gap:22px;margin-top:4px;height:40px;direction:ltr"><div style="flex:1;height:10px;border-radius:5px;background:#ccc;overflow:hidden"><div style="height:10px;background:#000;width:'+Math.max(1.5,c.pct)+'%"></div></div><span style="font-size:32px;white-space:nowrap">'+c.pct+'% · '+c.left+' left</span></div></div>'+
+    '<div style="width:190px;height:80px;flex:none;box-sizing:border-box;border:4px solid #000;border-radius:24px;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:700">Continue</div></div>';
 }
 /* ---------- book details ---------- */
 var descOpen=false, SERIES={'Anne of Green Gables':['ag','aa','ai']};
@@ -516,17 +514,20 @@ function delAsk(){
   return details()+'<div class="abs" style="left:0;right:0;top:0;bottom:0"'+go('details')+'></div><div class="dlg" style="left:136px;width:800px;top:460px;text-align:center"><div style="font-weight:700;font-size:48px;padding:10px 50px 20px">Delete “Pride and Prejudice” from this Kindle?</div><div style="padding:0 60px 30px">The file is removed. This cannot be undone.</div>'+
     '<div'+go('details')+' style="margin:0 60px 20px;height:106px;line-height:106px;background:#000;color:#fff;font-weight:600;border-radius:'+RAD+'">Cancel</div><div class="flat"'+go('lib')+' style="font-weight:400">Delete</div></div>';
 }
-function statsLine(){ return '<div'+go('stats')+' style="margin:0 60px 30px;height:130px;border-top:3px solid #ccc;display:flex;align-items:center;justify-content:space-between;font-size:36px"><span>23 pages today · 195 this week</span>'+ic('nextp',40)+'</div>'; }
-/* one screen: the book being read, one line of figures, then every folder and book */
+/* one screen: the book being read, then every folder and book, each with its title */
+function titled(k,cell,w){
+  var l=B[k][3], ur=l==='ur';
+  return '<div'+go(readerOf(k))+' style="width:'+w+'px">'+cell+'<div data-title="1" data-clamp="2" data-min="28" class="'+l+'"'+(ur?' dir="rtl"':'')+' style="margin-top:7px;text-align:center;font-size:28px;line-height:'+(ur?'42px':'38px')+'">'+B[k][0]+'</div></div>';
+}
 function cellsFor(skip,w){
-  var keys=['pp','lt','lb','lu','dg','fr','wa','tm','dk','nd','ti','mm','ji','md','dr','em','hb','ww','ms','ss','lv','bl','ts','ri','sa','gu','se','gi','ki','vi','iv','nc','ai','ag','aa'].filter(function(k){return k!==skip&&shown(k);});
-  return (pick||filt?[]:[cell('cl',w),cell('bn',w),cell('po',w)]).concat(keys.map(function(k){ return k==='fr'?cropped(k,w):tagged(k,w,w*1.5); }));
+  var keys=['pp','cp','lt','lb','lu','dg','fr','wa','tm','dk','nd','ti','mm','ji','md','dr','em','hb','ww','ms','ss','lv','bl','ts','ri','sa','gu','se','gi','ki','vi','iv','nc','ai','ag','aa'].filter(function(k){return k!==skip&&shown(k);});
+  return (pick||filt?[]:[cell('cl',w),cell('bn',w),cell('po',w)]).concat(keys.map(function(k){ return titled(k,k==='fr'?cropped(k,w):tagged(k,w,w*1.5),w); }));
 }
 function screenOne(c,opt){
   opt=opt||{};
-  var w=COLS.w, rows=gridRows(opt.keys?opt.keys.map(function(k){ return tagged(k,w,w*1.5); }):cellsFor(c&&c.k,w),w), ROW=w*1.5+40;
+  var w=COLS.w, rows=gridRows(opt.keys?opt.keys.map(function(k){ return titled(k,tagged(k,w,w*1.5),w); }):cellsFor(c&&c.k,w),w), ROW=w*1.5+103;
   if(!c) return homeTop()+filterRow()+scroller(rows,ROW,328,1120,'ABCD');
-  var head={h:596,html:current(c)+statsLine()};
+  var head={h:356,html:current(c)};
   head.sticky=filterRow(false,opt.names); head.sh=136;
   return homeTop()+scroller(rows,ROW,192,1256,'ABCD',head,opt.k);
 }
@@ -550,7 +551,7 @@ function homeNone(){
 }
 /* categories come from the books’ tags; the largest are first */
 var CAT={'Mystery':['hb','ww','ms','ss','lv','bl'],'Thriller':['ts','dr','ri','sa','gu'],'Classics':['pp','em','md','ji','mm'],'Science fiction':['tm','fr','lt','nc'],'Adventure':['ki','ti','iv'],'Poetry':['gi','dg'],'Romance':['se','ag','aa','ai']};
-var NOCAT=['wa','lb','lu','dk','nd','vi'];
+var NOCAT=['cp','wa','lb','lu','dk','nd','vi'];
 var BNCAT={'Mystery':'রহস্য','Thriller':'বৈজ্ঞানিক কল্পকাহিনি','Classics':'ধ্রুপদী','Science fiction':'ভ্রমণকাহিনি','Adventure':'ইতিহাস','Poetry':'کلاسیکی اردو شاعری','Romance':'প্রেমের উপন্যাস'};
 var FCAT={'Gothic':['md','dr'],'Adventure':['ki','gu','iv'],'Romance':['em','se','vi']};
 /* what is chosen: a category, and a status or language filter from the sheet */
@@ -583,7 +584,7 @@ function filterRow(inFolder,names){
   var chips=inFolder?chipsFor(FCAT,fpick,false):chipsFor(CAT,pick,names,filt);
   return '<div style="display:flex;justify-content:space-between;gap:18px;padding:0 60px;height:136px;font-size:36px">'+
    '<div class="chips">'+chips+'</div>'+
-   '<div'+go('sort')+' style="display:flex;align-items:center;gap:12px;height:136px;flex:none;justify-content:flex-end">Recent'+ic('sort',56)+'</div></div>';
+   '<div'+go('sortpop')+' style="display:flex;align-items:center;gap:12px;height:136px;flex:none;justify-content:flex-end">'+sortBy+ic('sort',56)+'</div></div>';
 }
 var fpick=null;
 function libPage(n){ return '<div class="abs" style="left:0;right:0;top:1186px;height:106px;display:flex;justify-content:center;align-items:center;gap:40px;font-size:36px;padding-right:0">'+hit('prevp',null,'off')+'<span style="min-width:150px;text-align:center">1 of '+n+'</span>'+hit('nextp')+'</div>'; }
@@ -595,11 +596,11 @@ function stack(f,w,h){
   return '<div class="stk" style="position:relative;width:'+w+'px;height:'+h+'px;flex:none"><div style="position:absolute;left:14px;top:0;width:'+fw+'px;height:'+fh+'px;border:4px solid #000;border-radius:10px"></div><div style="position:absolute;left:0;top:14px;width:'+fw+'px;height:'+fh+'px;border:4px solid #000;border-radius:10px;background:#fff;overflow:hidden">'+inner+'</div></div>';
 }
 function count(n){ return n+(n===1?' book':' books'); }
-function cell(f,w){ var d=F[f]; return '<div data-caption="1"'+go('inside')+' style="width:'+w+'px;text-align:center">'+stack(f,w,w*1.5)+'<div style="font-size:32px;line-height:44px;white-space:nowrap;display:flex;justify-content:center"><b data-clamp="1" data-min="24" style="display:block;max-width:'+(w-60)+'px">'+d[0]+'</b>'+(d[2]?'&nbsp;· '+d[2]:'')+'</div></div>'; }
+function cell(f,w){ var d=F[f]; return '<div data-caption="1"'+go('inside')+' style="width:'+w+'px;text-align:center">'+stack(f,w,w*1.5)+'<div style="margin-top:7px;font-size:28px;line-height:38px;white-space:nowrap;display:flex;justify-content:center"><b data-clamp="1" data-min="24" style="display:block;max-width:'+(w-60)+'px">'+d[0]+'</b>'+(d[2]?'&nbsp;· '+d[2]:'')+'</div></div>'; }
 /* columns = floor((width - 2 x margin + gap) / (minimum cover + gap)), at 300 ppi scaled by dpi, never under 3 */
 function columns(width,dpi){ var s=dpi/300, m=60*s, g=32*s, min=214*s, n=Math.max(3,Math.floor((width-2*m+g)/(min+g))); return {n:n,w:Math.floor((width-2*m-(n-1)*g)/n)}; }
 var COLS=columns(1072,300);
-function gridRows(cells,w){ var n=COLS.n, out=[], hs=[]; for(var i=0;i<cells.length;i+=n){ var row=cells.slice(i,i+n); hs.push(w*1.5+40+(row.join('').indexOf('data-caption')>=0?44:0)); out.push('<div style="display:grid;grid-template-columns:repeat('+n+','+w+'px);justify-content:space-between;align-items:start;margin:0 60px">'+row.join('')+'</div>'); } out.hs=hs; return out; }
+function gridRows(cells,w){ var n=COLS.n, out=[], hs=[]; for(var i=0;i<cells.length;i+=n){ var row=cells.slice(i,i+n); hs.push(w*1.5+103); out.push('<div style="display:grid;grid-template-columns:repeat('+n+','+w+'px);justify-content:space-between;align-items:start;margin:0 60px">'+row.join('')+'</div>'); } out.hs=hs; return out; }
 function gridOf(items){ return '<div style="display:grid;grid-template-columns:repeat(3,236px);grid-auto-rows:438px;gap:6px 80px;justify-content:center;padding-top:4px">'+items+'</div>'; }
 function cropped(k,w){
   var wide=k==='pp', W=wide?480:300, H=wide?450:600, words=wide?['Pride and','Prejudice']:['Frankenstein'];
@@ -631,9 +632,9 @@ function folderScr(){
   return '<div class="abs" style="left:100px;right:100px;top:600px;text-align:center"><p style="font-weight:700;font-size:48px">Removed</p><p style="margin-top:24px">The Library is now part of screen 3 (scrolled: 3S).</p><div class="btn" style="margin-top:60px"'+go('lib')+'>Go to screen 3</div></div>';
 }
 function inside(){
-  var cells=['md','dr','em','ki','se','vi','gu','iv','md','dr','em','ki'].filter(function(k){return !fpick||FCAT[fpick].indexOf(k)>=0;}).map(function(k){return tagged(k,COLS.w,COLS.w*1.5);});
+  var cells=['md','dr','em','ki','se','vi','gu','iv','md','dr','em','ki'].filter(function(k){return !fpick||FCAT[fpick].indexOf(k)>=0;}).map(function(k){return titled(k,tagged(k,COLS.w,COLS.w*1.5),COLS.w);});
   return status()+'<div style="display:flex;align-items:center;gap:14px;padding:0 18px;height:112px">'+hit('prevp','lib')+'<div style="flex:1;font-size:48px;font-weight:600;margin-left:-23px">Classics</div>'+hit('search','libsearch')+hit('dots','libmenu')+'</div>'+filterRow(true)+
-    scroller(gridRows(cells,COLS.w),361,328,1120,'ABCD');
+    scroller(gridRows(cells,COLS.w),COLS.w*1.5+103,328,1120,'ABCD');
 }
 function listScr(){
   var unused=['cl','bn'].map(function(f){ var d=F[f]; return '<div'+go('inside')+' style="display:flex;align-items:center;gap:36px;height:200px;border-top:4px solid #ccc">'+stack(f,108,162)+'<div style="flex:1"><div style="font-size:40px;font-weight:700">'+d[0]+'</div><div style="font-size:32px">'+count(d[2])+'</div></div>'+ic('nextp')+'</div>'; }).join('');
@@ -658,7 +659,7 @@ var KB={en:{label:'EN',rows:['qwertyuiop','asdfghjkl','⇧zxcvbnm⌫'],up:['QWER
  bn:{label:'বাং',rows:['কখগঘঙচছজঝঞ','টঠডঢণতথদধন','পফবভমযরলশষ','⇧সহািীুে্⌫'],up:['অআইঈউঊঋএঐও','ঔূৃৈোৌংঃঁৎ','\u09dc,\u09dd,\u09df,০,১,২,৩,৪,৫,৬','⇧৭৮৯।,.?⌫']},
  ur:{label:'اردو',rows:['قوعرتےءیہپ','اسدفگھجکل','⇧زشچطبنم⌫'],up:['آؤئڈٹڑںحثة','ظغذضصخژۃ۔،','⇧ؐأَِّ؟ۂ⌫']}};
 var SYM=['1234567890','-/:;()&@"\'','#%*+=_.,⌫','?!<>[]{}$'];
-var TYPED={libsearch:['en','jane'],kshift:['en','Jane ',1],ksym:['en','jane 2',0,1],kbn:['bn','নদী'],kur:['ur','دریا'],wpass:['en','kitab1234'],klist:['en','jane',0,0,1]};
+var TYPED={libsearch:['en','jane'],kshift:['en','Jane ',1],ksym:['en','jane 2',0,1],kbn:['bn','নদী'],kur:['ur','دریا'],libsearch0:['en',''],find0:['en',''],wpass:['en','kitab1234'],klist:['en','jane',0,0,1]};
 var kbd=null, kbdFor='';
 function kstate(id){ if(kbdFor!==id){ var p=TYPED[id]; kbdFor=id; kbd={layout:p[0],text:p[1],shift:!!p[2],sym:!!p[3],hidden:false,seen:false,list:!!p[4]}; } return kbd; }
 function kb(action){
@@ -682,7 +683,7 @@ function field(icon,extra,mask){
 }
 function searchScr(id){
   var k=kstate(id), found={en:[['Emma','Jane Austen · English'],['Jane Eyre','Charlotte Brontë · English'],['Pride and Prejudice','Jane Austen · English']],bn:[['নদীর ধারের বাড়ি','অনামিকা সেন · বাংলা']],ur:[['دریا کنارے کا گھر','نمونہ مصنف · اردو']]}[k.layout];
-  return status()+'<div style="display:flex;align-items:center;padding:6px 60px 14px 18px">'+hit('prevp','lib')+field('search')+'</div>'+
+  return status()+'<div style="display:flex;align-items:center;padding:6px 60px 14px 18px">'+hit('prevp','lib')+field('search')+'</div>'+(PAST[id]?pastBlock(id):'')+
     (k.text?found.map(function(f){ var u=k.layout==='ur'?' class="ur" dir="rtl" style="text-align:right;line-height:1.9"':''; return row('<div data-clamp="2"'+u+'>'+f[0]+'</div>',{sub:'<div data-clamp="1"'+u+'>'+f[1]+'</div>',go:k.layout==='ur'?'rur':k.layout==='bn'?'rbn':'ren'}); }).join(''):'')+
     (k.hidden?'':'<div class="abs" data-act="key" data-k="hide" style="left:0;right:0;top:620px;height:150px"></div>')+kb('Search');
 }
@@ -715,8 +716,26 @@ function recent(){
   return '<div class="abs" style="left:100px;right:100px;top:600px;text-align:center"><p style="font-weight:700;font-size:48px">Removed</p><p style="margin-top:24px">Now part of screen 3.</p><div class="btn" style="margin-top:60px"'+go('lib')+'>Go to screen 3</div></div>';
 }
 function libMenu(){
-  var items=[['Highlights','hl'],['Get books','opds'],['Exit Kashkol','exit']];
-  return library()+'<div class="abs"'+go('lib')+' style="left:0;right:0;top:0;bottom:0"></div><div class="abs" style="right:24px;top:196px;width:640px;background:#fff;border:4px solid #000">'+items.map(function(x,i){return '<div'+go(x[1])+' style="height:112px;display:flex;align-items:center;padding:0 40px;'+(i?'border-top:4px solid #ccc':'')+'">'+x[0]+'</div>';}).join('')+'</div>';
+  var items=[['Highlights','hl'],['Statistics','stats'],['Get books','opds'],['Exit Kashkol','exit']];
+  return library()+'<div class="abs"'+go('lib')+' style="left:0;right:0;top:0;bottom:0"></div><div class="abs" style="right:24px;top:196px;width:640px;background:#fff;border:4px solid #000;border-radius:36px;overflow:hidden">'+items.map(function(x,i){return '<div'+go(x[1])+' style="height:112px;display:flex;align-items:center;padding:0 40px;'+(i?'border-top:4px solid #ccc':'')+'">'+x[0]+'</div>';}).join('')+'</div>';
+}
+
+function sortPop(){
+  var items=[['Recently read','Recent'],['Title','Title'],['Author','Author'],['Recently added','Added']];
+  var tick='<svg width="44" height="44" viewBox="0 0 46 46" style="flex:none"><path d="M8 24L19 35L39 12" fill="none" stroke="#000" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  return library()+'<div class="abs"'+go('lib')+' style="left:0;right:0;top:0;bottom:0"></div><div class="abs" style="right:24px;top:528px;width:560px;box-sizing:border-box;background:#fff;border:4px solid #000;border-radius:36px;overflow:hidden">'+items.map(function(x,i){return '<div data-act="sortpick" data-v="'+x[1]+'" style="height:112px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;padding:0 40px 0 44px;cursor:pointer;'+(i?'border-top:4px solid #ccc;':'')+(sortBy===x[1]?'font-weight:700':'')+'">'+x[0]+(sortBy===x[1]?tick:'')+'</div>';}).join('')+'</div>';
+}
+/* searches kept from before: at most three */
+var PAST={libsearch0:['jane','নদী','austen'],find0:['Bennet','Netherfield','ball']};
+function pastBlock(id){
+  var k=kstate(id); if(k.cleared||k.text) return '';
+  return '<div style="display:flex;align-items:center;justify-content:space-between;margin:0 60px;height:100px;font-size:36px"><span>Recent searches</span><div class="qlink" data-act="pastclear" style="margin-right:-20px;font-size:32px;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:8px;cursor:pointer">Clear</div></div>'+
+    '<div style="display:flex;flex-wrap:wrap;gap:16px;margin:0 60px">'+PAST[id].map(function(q){ var bn=/[\u0980-\u09ff]/.test(q); return '<div class="chip" data-act="past" data-q="'+q+'"><span'+(bn?' class="bn"':'')+' style="max-width:420px;white-space:nowrap;text-overflow:ellipsis">'+q+'</span></div>'; }).join('')+'</div>';
+}
+function libSearch0(){ return searchScr('libsearch0'); }
+function find0(){
+  var k=kstate('find0'), v=k.text.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  return head('Search in book','ren')+'<div data-act="key" data-k="open" style="margin:24px 60px 8px;border:4px solid #000;border-radius:24px;height:112px;display:flex;align-items:center;gap:20px;padding:0 28px">'+ic('search')+'<span style="flex:1;white-space:pre">'+v+(k.hidden?'':'<span style="border-left:4px solid #000;margin:0 2px">&#8203;</span>')+'</span></div>'+pastBlock('find0')+kb('Search');
 }
 
 /* ---------- reading ---------- */
@@ -1288,10 +1307,10 @@ var S = [
  ['installing','Start','Installing an update',function(){ return busy({say:'Installing version 0.2',done:1,of:3,to:'restarting'}); },'Saving your place, installing, restarting.',''],
  ['bigbook','Start','Opening a big book',function(){ return busy({say:'Opening the book',done:1,of:2,to:'ren',top:'<div style="display:flex;justify-content:center">'+cover('pp',420,630)+'</div>'}); },'First opening only: the book’s cover, or its title, instead of the logo.',''],
  ['startfail','Start','Start failed',function(){ return busy({say:'Kashkol could not start.',more:'Going back to your Kindle.',done:2,of:4,to:'kual'}); },'What went wrong, then what happens next. The bar stays where it stopped.',''],
- ['lib','Library','Home',library,'Continue opens the book; its cover or title opens the details. In the grid a tap opens a book, a long press its details. Swipe up to scroll. Columns = floor((width − 2 × 60 + 32) / (214 + 32)) at 300 ppi, scaled by dpi, at least 3; covers then fill the width. The Paperwhite 4 gets 4.','The top line shows the battery all the time, like the Kindle. Show it only when low?'],
- ['libs','Library','Scrolled',libScrolled,'The book and the figures have scrolled away; search and the chip row stay, with three full rows. Tap the clock to go back to the top.',''],
+ ['lib','Library','Home',library,'The whole strip of the current book opens it (the Continue button is its sign); a long press on the strip shows its details. The current book is not repeated in the grid. In the grid a tap opens a book, a long press its details. Swipe up to scroll. Columns = floor((width − 2 × 60 + 32) / (214 + 32)) at 300 ppi, scaled by dpi, at least 3; covers then fill the width. The Paperwhite 4 gets 4.','The top line shows the battery all the time, like the Kindle. Show it only when low?'],
+ ['libs','Library','Scrolled',libScrolled,'The current book has scrolled away; search and the chip row stay, with two full rows. Tap the clock to go back to the top.',''],
  ['homenone','Library','No books',homeNone,'Before any book is on the Kindle.',''],
- ['homenew','Library','Nothing read yet',homeNew,'First start: no current book and no figures, only the books.',''],
+ ['homenew','Library','Nothing read yet',homeNew,'First start: no current book, so the chips and the grid move up.',''],
  ['homebn','Library','Bangla book',homeBn,'A Bangla title as the current book.',''],
  ['homeur','Library','Urdu book',homeUr,'The Urdu title reads right to left; the cover stays on the left.',''],
  ['homelong','Library','Very long title',homeLong,'At most two lines, then an ellipsis. The full title is only on the details page.',''],
@@ -1312,7 +1331,7 @@ var S = [
  ['libmore','Library','Category chosen from More',libMore,'A category that is not in the row takes the place after All, so the choice stays visible.',''],
  ['libfilt','Library','Filter from the sheet',libFilt,'A status or language filter shows its name on the More chip, filled.',''],
  ['catbn','Library','Bangla and Urdu categories',libCatBn,'A long name is cut at a whole word or letter cluster, with an ellipsis.','The category names are samples.'],
- ['inside','Library','Inside a folder',inside,'Only the folder: no current book and no figures. The chips are this folder’s categories; with fewer than two, only the sort is shown. The back arrow returns to screen 3.',''],
+ ['inside','Library','Inside a folder',inside,'Only the folder: no current book. The chips are this folder’s categories; with fewer than two, only the sort is shown. The back arrow returns to screen 3.',''],
  ['kshift','Library','Keyboard: shift',kShift,'Shift once gives one capital. Delete is at the right of the last letter row.',''],
  ['ksym','Library','Keyboard: symbols',kSym,'123 shows digits and signs; ABC goes back.',''],
  ['kbn','Library','Keyboard: Bangla',kBn,'Four letter rows. Shift has the vowels and digits.',''],
@@ -1320,8 +1339,10 @@ var S = [
  ['klist','Library','Keyboard: languages',kList,'A long press on the globe lists the languages by their own names; a tap switches to the next one.',''],
  ['marks','Library','Sample: progress on covers',marks,'On white, grey, black, drawn and busy covers. No number on a cover; the exact percent is in the details and beside the current book.',''],
  ['mdone','Library','Sample: finished and new covers',marksDone,'Finished: a black circle with a white check. New: nothing.',''],
- ['sort','Library','Sort and filter',sortScr,'One full sheet, opened by More or the sort control: categories with counts, status, language, view and sort.',''],
+ ['sort','Library','Sort and filter',sortScr,'One full sheet, opened by More: categories with counts, status, language, view and sort.',''],
+ ['sortpop','Library','Sort popup',sortPop,'Opened by the sort control at the end of the chip row. A check mark shows the current order; a tap chooses and closes, a tap outside only closes.',''],
  ['libsearch','Library','Search',libSearch,'Finds title, author, series or file name. Bengali and Urdu letter variants match.',''],
+ ['libsearch0','Library','Search: empty field',libSearch0,'The last three searches as chips; a tap searches again. Clear forgets them. With nothing searched yet there is only the field and the keyboard.',''],
  ['recent','Library','removed, now part of 3',recent,'Removed, now part of screen 3.',''],
  ['libmenu','Library','Menu',libMenu,'The three-dot menu: only what is not already on the screen or in the panel.',''],
  ['ren','Reading','Reading page: English',function(){return reader('');},'Tap the middle for the toolbar, the top edge for the quick panel, the small X at the top left to close the book.','Battery is hidden until it is 40% or lower.'],
@@ -1357,6 +1378,7 @@ var S = [
  ['wread','Reading','Wikipedia: article',wread,'Plain text, no pictures; scrolls in whole lines. Loaded when you tapped Read more, not before.','The text is a made-up sample. Back returns to the card.'],
  ['hl','Reading','Highlights',highlights,'Highlights from this book or all books. Tap one to jump to it.','No notes, because you hide “Add note” now. Want notes?'],
  ['find','Reading','Search in book',find,'Each result shows the words around it.',''],
+ ['find0','Reading','Search in book: empty field',find0,'The last three searches in this book or any other, as chips, with Clear.',''],
  ['stats','Statistics','Statistics: overview',stats,'Four figures, this week in pages or minutes, and last week. All numbers are made up.',''],
  ['stime','Statistics','Statistics: time',stime,'Reading by hour of the day and over 12 months.',''],
  ['sbooks','Statistics','Statistics: books',sbooks,'Time and speed per book, and the share of each language.',''],
@@ -1420,7 +1442,7 @@ var S = [
 
 /* ---------- page logic ---------- */
 var cur = 0, $ = function(i){return document.getElementById(i);};
-var SUB={rdefoff:'33C',fontbn:'33D',startnf2:'2B',startmid:'2C',startscan:'2D',startcov:'2E',closing:'2F',closing2:'2G',restarting:'2H',installing:'2I',bigbook:'2J',startfail:'2K',upchk:'39E',uplat:'39F',upnew:'39G',updl:'39H',uprdy:'39I',upfail:'39J',upnet:'39K',upbat:'39L',upback:'39M',libnight:'3N2',credits:'39B',credend:'39C',lictext:'39D',delask:'3J',details:'3I',libs:'3S',homenone:'3B',homenew:'3D',homebn:'3E',homeur:'3F',homelong:'3G',homenc:'3H',list:'4B',inside:'4C',libcat:'3K',libmore:'3M',libfilt:'3P',catbn:'3N',lset:'27L',lrun:'27M',lask:'27N',bfolder:'27F',fempty:'27G',fmissing:'3Q',qbusy:'15D',qthree:'15E',qnight:'15F',warm:'15C',tbmid:'12B',tblong:'12C',tbbn:'12D',tbur:'12E',tbwait:'12F',kshift:'6B',ksym:'6C',kbn:'6D',kur:'6E',marks:'3C',mdone:'3C2',klist:'6F',wpass:'28B',artEn:'3X',artBn:'3Y',artUr:'3Z',spat0:'23D',spat1:'23E',spat2:'23F',spat3:'23G',chEn:'9C',chUr:'9D',lrebuild:'27O',dfull:'3R',dnew:'3T',dbook_bn:'3U',dbook_ur:'3V',dopen:'3W',ren9b:'9B',quick0:'15B',stime:'22B',sbooks:'22C',scal:'22D',sday:'22E',book:'22F',sempty:'22G',sleepown:'23B',sleepcard:'23C',sline:'33B',sleeppick:'36B',sleeppickempty:'36C',dnone:'17N',woff:'17O',wready:'17R',wfind:'17S',wiki:'17W',wmany:'17M',wnone:'17E',wcon:'17C',wread:'17X'};
+var SUB={sortpop:'5B',libsearch0:'6A',find0:'21B',rdefoff:'33C',fontbn:'33D',startnf2:'2B',startmid:'2C',startscan:'2D',startcov:'2E',closing:'2F',closing2:'2G',restarting:'2H',installing:'2I',bigbook:'2J',startfail:'2K',upchk:'39E',uplat:'39F',upnew:'39G',updl:'39H',uprdy:'39I',upfail:'39J',upnet:'39K',upbat:'39L',upback:'39M',libnight:'3N2',credits:'39B',credend:'39C',lictext:'39D',delask:'3J',details:'3I',libs:'3S',homenone:'3B',homenew:'3D',homebn:'3E',homeur:'3F',homelong:'3G',homenc:'3H',list:'4B',inside:'4C',libcat:'3K',libmore:'3M',libfilt:'3P',catbn:'3N',lset:'27L',lrun:'27M',lask:'27N',bfolder:'27F',fempty:'27G',fmissing:'3Q',qbusy:'15D',qthree:'15E',qnight:'15F',warm:'15C',tbmid:'12B',tblong:'12C',tbbn:'12D',tbur:'12E',tbwait:'12F',kshift:'6B',ksym:'6C',kbn:'6D',kur:'6E',marks:'3C',mdone:'3C2',klist:'6F',wpass:'28B',artEn:'3X',artBn:'3Y',artUr:'3Z',spat0:'23D',spat1:'23E',spat2:'23F',spat3:'23G',chEn:'9C',chUr:'9D',lrebuild:'27O',dfull:'3R',dnew:'3T',dbook_bn:'3U',dbook_ur:'3V',dopen:'3W',ren9b:'9B',quick0:'15B',stime:'22B',sbooks:'22C',scal:'22D',sday:'22E',book:'22F',sempty:'22G',sleepown:'23B',sleepcard:'23C',sline:'33B',sleeppick:'36B',sleeppickempty:'36C',dnone:'17N',woff:'17O',wready:'17R',wfind:'17S',wiki:'17W',wmany:'17M',wnone:'17E',wcon:'17C',wread:'17X'};
 var NUM = (function(){ var n=0; return S.map(function(s){ return SUB[s[0]] || String(++n); }); })();
 function idx(id){ for(var i=0;i<S.length;i++) if(S[i][0]===id) return i; return -1; }
 function scr(i, scale){ return '<div class="scr" style="transform:scale('+scale+')">'+S[i][3]()+'</div>'; }
@@ -1523,6 +1545,9 @@ $('prev').onclick=function(){show(cur-1);}; $('next').onclick=function(){show(cu
 $('holder').addEventListener('click', function(e){
   var el = e.target.closest('[data-act],[data-go]'); if(!el) return;
   var a = el.dataset.act;
+  if(a==='sortpick'){ sortBy=el.dataset.v; show(idx('lib')); return; }
+  if(a==='pastclear'){ kbd.cleared=true; show(cur); return; }
+  if(a==='past'){ if(S[cur][0]==='find0'){ show(idx('find')); return; } kbd.text=el.dataset.q; kbd.layout=/[\u0980-\u09ff]/.test(kbd.text)?'bn':'en'; kbd.hidden=true; show(cur); return; }
   if(a==='totop'){ var tl=$('holder').querySelector('.list'); if(tl&&+tl.dataset.k>0){ setK(tl,0); return; } show(idx('light')); return; }
   if(a==='closebook'){ show(idx(opened)); return; }
   if(a==='wk'){ var u=el.dataset.u; $('holder').querySelector('#wk').innerHTML=weekChart(u); $('holder').querySelector('#wkn').textContent=weekNote(u); el.parentNode.querySelector('.on').classList.remove('on'); el.classList.add('on'); return; }

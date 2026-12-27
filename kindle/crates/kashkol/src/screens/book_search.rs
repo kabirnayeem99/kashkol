@@ -5,9 +5,12 @@
 //! The engine searches in one go, so it is asked in idle time, after the screen
 //! has said that it is searching.
 
+use std::path::PathBuf;
+
 use kashkol_engine::{Document, Match};
+use reading_data::{Searches, forget_searches, keep_search, searches};
 use ui::canvas::{BLACK, Rect as Area};
-use ui::data::{Data, Key, Purpose, Value};
+use ui::data::{Action, Data, Key, Purpose, Value};
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
 use ui::screens::Page;
@@ -17,9 +20,10 @@ use ui::widgets::{Act, Kind, Node, Row};
 use crate::canvas::{Canvas, Rect};
 use crate::screens::inbook::{self, List};
 use crate::screens::nodes::{self, Build};
+use crate::screens::preparing;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::words::overlay;
-use crate::screens::{Book, Context, Outcome, Place, Refresh, Screen};
+use crate::screens::{Book, Context, Outcome, Place, Refresh, STATUS, Screen};
 
 /// No more results than this are asked for.
 const MOST: u32 = 1000;
@@ -229,12 +233,14 @@ struct Entry {
     date: String,
     battery: Option<(u32, bool)>,
     wifi: bool,
+    past: Vec<String>,
 }
 
 impl Data for Entry {
     fn get(&self, key: Key) -> Value<'_> {
         match key {
             Key::Entry => Value::Text(&self.text),
+            Key::PastSearch(i) => self.past.get(i).map_or(Value::None, |s| Value::Text(s)),
             Key::KeyboardLanguage => Value::Int(self.language),
             Key::Clock => Value::Text(&self.clock),
             Key::Date => Value::Text(&self.date),
@@ -286,6 +292,8 @@ struct BookSearch {
     found: Found,
     screen: Retained,
     taps: Vec<(Area, Tap)>,
+    /// Where the searches are kept.
+    data: Option<PathBuf>,
 }
 
 impl BookSearch {
@@ -300,6 +308,7 @@ impl BookSearch {
             date,
             battery: battery(),
             wifi: context.shared.wifi,
+            past: Vec::new(),
         };
         BookSearch {
             view,
@@ -308,6 +317,7 @@ impl BookSearch {
             found,
             screen: Retained::default(),
             taps: Vec::new(),
+            data: context.shared.sources.data.clone(),
         }
     }
 
@@ -321,6 +331,10 @@ impl BookSearch {
         self.entry.text.clone_from(&self.found.query);
         self.ui = Ui::new(self.ui.look());
         self.ui.open(Page::TextEntry(Purpose::BookSearch));
+        self.entry.past = self
+            .data
+            .as_deref()
+            .map_or_else(Vec::new, |d| searches(d, Searches::Books));
         Outcome::Redraw(Refresh::Partial)
     }
 
@@ -335,6 +349,10 @@ impl BookSearch {
             from: self.found.from.take(),
             ..Found::default()
         };
+        if let Some(data) = &self.data {
+            // Lost searches are no harm, and nothing of them goes to the log.
+            let _ = keep_search(data, Searches::Books, &self.found.query);
+        }
         self.view = View::Searching;
         Outcome::Redraw(Refresh::Partial)
     }
@@ -443,6 +461,17 @@ impl BookSearch {
         match self.ui.tap(x, y, &mut self.entry) {
             Reply::Nothing => Outcome::Nothing,
             Reply::Closed(_) => Outcome::Back,
+            Reply::Do(Action::SearchPast(i)) => {
+                let text = self.entry.past.get(i).cloned().unwrap_or_default();
+                self.search(&text)
+            }
+            Reply::Do(Action::ForgetSearches) => {
+                if let Some(data) = &self.data {
+                    let _ = forget_searches(data, Searches::Books);
+                }
+                self.entry.past.clear();
+                Outcome::Update(Refresh::Partial)
+            }
             Reply::Do(_) => {
                 let text = self.entry.text.clone();
                 self.search(&text)
@@ -466,6 +495,9 @@ impl Screen for BookSearch {
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         if self.view == View::Typing {
             return self.typed(x, y);
+        }
+        if y < context.layout.scale(STATUS) {
+            return Outcome::Open(Place::QuickPanel);
         }
         let tap = self.taps.iter().rev().find(|(area, _)| area.contains(x, y));
         let Some(&(_, tap)) = tap else {
@@ -505,7 +537,7 @@ impl Screen for BookSearch {
             return Vec::new();
         }
         if let Some(document) = context.book.as_deref().and_then(|b| b.document()) {
-            self.found.matches = document.search(&self.found.query, MOST);
+            self.found.matches = document.search(&self.found.query, MOST).unwrap_or_default();
             let chapters = document.contents().unwrap_or_default();
             self.found.chapters = chapters.into_iter().map(|c| (c.page, c.title)).collect();
         }
@@ -520,6 +552,9 @@ pub(super) fn open_with(
     book: &mut dyn Book,
     context: &Context,
 ) -> Option<Box<dyn Screen>> {
+    if let Some(screen) = preparing::instead(book) {
+        return Some(screen);
+    }
     let from = book.document()?.place(book.page()).ok();
     let found = Found {
         from,

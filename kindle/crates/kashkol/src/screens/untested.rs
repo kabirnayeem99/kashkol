@@ -2,7 +2,7 @@
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
-use crate::screens::{Context, Outcome, Screen, button, exit_area, header};
+use crate::screens::{Context, Outcome, Screen, button_node, components, exit_area, top_bar};
 
 #[derive(Default)]
 pub struct Untested;
@@ -20,7 +20,7 @@ pub fn continue_area(layout: &Layout) -> Rect {
 impl Screen for Untested {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let layout = context.layout;
-        header(canvas, context, "Kashkol", layout.scale(36));
+        top_bar(canvas, context, "Kashkol", layout.scale(36), false);
         let style = context.style(40);
         context.fonts.paragraph(
             canvas,
@@ -31,7 +31,8 @@ impl Screen for Untested {
             continue_area(&layout).y,
             true,
         );
-        button(canvas, context, continue_area(&layout), "Continue");
+        let go = button_node(continue_area(&layout), "Continue", false);
+        components(canvas, context, vec![go]);
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {

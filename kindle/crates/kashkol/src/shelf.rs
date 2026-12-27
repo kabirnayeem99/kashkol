@@ -1,6 +1,7 @@
 //! The library as it stands: the saved list, what is picked out of it and the
 //! check for changes running behind the screen.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
@@ -12,6 +13,16 @@ use crate::view::{Filter, Item, Sort, categories, items};
 
 /// The saved list's name in the data folder.
 const INDEX: &str = "library.kki";
+/// The time left in the book being read, as last worked out.
+const LEFT: &str = "library.left";
+/// The order chosen for the grid, beside it.
+const ORDER: &str = "library.order";
+const ORDERS: [(Sort, &str); 4] = [
+    (Sort::Recent, "recent"),
+    (Sort::Title, "title"),
+    (Sort::Author, "author"),
+    (Sort::Added, "added"),
+];
 
 /// Sent to the screens when a check for changes has its answer.
 pub struct Checked;
@@ -38,6 +49,7 @@ pub struct Shelf {
     pub unavailable: bool,
     /// Date of the history of reading when it was last looked at.
     history: Option<std::time::SystemTime>,
+    left: Option<String>,
 }
 
 impl Shelf {
@@ -63,6 +75,15 @@ impl Shelf {
             ..Shelf::default()
         };
         shelf.history = shelf.history_date();
+        shelf.left = shelf
+            .index
+            .as_deref()
+            .and_then(|i| std::fs::read_to_string(i.with_file_name(LEFT)).ok());
+        let chosen = shelf
+            .order_file()
+            .and_then(|f| std::fs::read_to_string(f).ok());
+        let chosen = ORDERS.iter().find(|o| chosen.as_deref() == Some(o.1));
+        shelf.sort = chosen.map_or(Sort::Recent, |o| o.0);
         if catalog.books.is_empty() {
             let count = Arc::new(AtomicUsize::new(0));
             let control = Control {
@@ -95,13 +116,18 @@ impl Shelf {
                 std::sync::atomic::Ordering::Relaxed,
             );
             match found {
-                Ok(found) => {
+                Ok(mut found) => {
+                    shelf.recorded(&mut found.catalog);
                     shelf.set(found.catalog);
                     shelf.wanted = quick.then_some(false);
                 }
                 Err(_) => shelf.unavailable = true,
             }
         } else {
+            shelf.catalog = catalog;
+            // What was opened since the list was saved is in front at once.
+            let mut catalog = std::mem::take(&mut shelf.catalog);
+            shelf.recorded(&mut catalog);
             shelf.catalog = catalog;
             shelf.categories = categories(&shelf.catalog);
             shelf.arrange();
@@ -115,6 +141,76 @@ impl Shelf {
 
     pub fn path(&self, index: usize) -> Option<PathBuf> {
         Some(self.folder.join(&self.catalog.books.get(index)?.path))
+    }
+
+    fn order_file(&self) -> Option<PathBuf> {
+        Some(self.index.as_deref()?.with_file_name(ORDER))
+    }
+
+    /// Orders the grid anew, and so again after the next start.
+    pub fn set_sort(&mut self, sort: Sort) {
+        self.sort = sort;
+        self.arrange();
+        let word = ORDERS.iter().find(|o| o.0 == sort).map_or("", |o| o.1);
+        if let Some(file) = self.order_file() {
+            // Not kept only means choosing again.
+            let new = file.with_extension("new");
+            let _ = std::fs::write(&new, word).and_then(|()| std::fs::rename(&new, &file));
+        }
+    }
+
+    /// The seconds left in the book at `book` (relative to the folder), as
+    /// last told. Kept, so that the first picture has it.
+    pub fn time_left(&self, book: &Path) -> Option<u64> {
+        let (seconds, path) = self.left.as_deref()?.split_once('\t')?;
+        (Path::new(path) == book).then(|| seconds.parse().ok())?
+    }
+
+    /// True if that changes what [`Shelf::time_left`] says.
+    pub fn set_time_left(&mut self, book: &Path, seconds: Option<u64>) -> bool {
+        if self.time_left(book) == seconds {
+            return false;
+        }
+        self.left = seconds.map(|s| format!("{s}\t{}", book.display()));
+        if let Some(index) = self.index.as_deref() {
+            let file = index.with_file_name(LEFT);
+            let new = file.with_extension("new");
+            let text = self.left.as_deref().unwrap_or_default();
+            // Not kept only means no time until it is told again.
+            let _ = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, &file));
+        }
+        true
+    }
+
+    /// Puts into `catalog` when each book was last opened, from the record
+    /// written as a book opens: it is newer than anything a check has found.
+    /// No book is looked at.
+    fn recorded(&self, catalog: &mut Catalog) {
+        let Some(data) = self.data.as_deref() else {
+            return;
+        };
+        let folder = self.folder.to_string_lossy();
+        let folder = PathBuf::from(&*reading_data::canonical(&folder));
+        let opened: HashMap<PathBuf, i64> = reading_data::history(data)
+            .into_iter()
+            .filter_map(|(book, time)| {
+                let below = Path::new(&book).strip_prefix(&folder).ok()?;
+                Some((below.to_owned(), time))
+            })
+            .collect();
+        for book in &mut catalog.books {
+            match opened.get(&book.path) {
+                Some(&time) => {
+                    book.read = time;
+                    if book.progress == Progress::Unread {
+                        book.progress = Progress::Reading;
+                    }
+                }
+                // Never opened: after all that were, the newest first.
+                None if book.progress == Progress::Unread => book.read = 0,
+                None => {}
+            }
+        }
     }
 
     /// Takes a new list and keeps it.
@@ -174,6 +270,10 @@ impl Shelf {
         let date = self.history_date();
         if date != self.history {
             self.history = date;
+            let mut catalog = std::mem::take(&mut self.catalog);
+            self.recorded(&mut catalog);
+            self.catalog = catalog;
+            self.arrange();
             self.check(false);
         }
     }
@@ -230,8 +330,9 @@ impl Shelf {
 
     fn apply(&mut self, answer: Option<Result<crate::catalog::Scanned, ScanError>>) -> bool {
         match answer {
-            Some(Ok(found)) => {
+            Some(Ok(mut found)) => {
                 self.unavailable = false;
+                self.recorded(&mut found.catalog);
                 let changed = found.catalog != self.catalog;
                 if changed {
                     self.set(found.catalog);
@@ -244,5 +345,57 @@ impl Shelf {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::catalog::Book;
+
+    /// Putting the record of openings into a saved list costs little, however
+    /// long the list.
+    #[test]
+    fn a_start_with_5000_books_opens_none_and_stays_quick() {
+        let data = std::env::temp_dir().join(format!("kashkol-order-{}", std::process::id()));
+        std::fs::create_dir_all(data.join("store")).unwrap();
+        // Books that are not there: nothing could be opened.
+        let folder = data.join("nowhere");
+        let books = (0..5000)
+            .map(|i| Book {
+                path: format!("{i:04}.epub").into(),
+                title: format!("Book {i}").into(),
+                modified: i,
+                ..Book::default()
+            })
+            .collect();
+        Catalog { books }.save(&data.join(INDEX)).unwrap();
+        let entries: String = (0..500)
+            .map(|i| {
+                let file = folder.join(format!("{:04}.epub", i * 7));
+                format!(
+                    "[{}] = {{ [\"file\"] = \"{}\", [\"time\"] = {} }},\n",
+                    i + 1,
+                    file.display(),
+                    9000 - i
+                )
+            })
+            .collect();
+        std::fs::write(
+            data.join("store/history.lua"),
+            format!("return {{\n{entries}}}\n"),
+        )
+        .unwrap();
+        let count = AtomicUsize::new(0);
+        let started = Instant::now();
+        let shelf = Shelf::open(&folder, Some(data.clone()), None, &count, true);
+        let took = started.elapsed();
+        eprintln!("5000 books with 500 opened: start {took:?}");
+        assert!(matches!(shelf.items.first(), Some(Item::Book(0))));
+        assert!(matches!(shelf.items.get(1), Some(Item::Book(7))));
+        assert!(took.as_millis() < 1500, "{took:?}");
+        std::fs::remove_dir_all(data).unwrap();
     }
 }

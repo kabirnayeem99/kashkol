@@ -4,19 +4,25 @@
 use std::path::{Path, PathBuf};
 
 use reading_data::{Locations, ReadingStatus};
+use ui::canvas::PALE;
+use ui::icons::{self, Icon};
 use ui::rich::{self, Paragraph};
 use ui::screens::Block;
-use ui::widgets::{Kind, Look, Node, Row};
+use ui::widgets::{Act, Kind, Look, Node, Row};
 
-use crate::canvas::{BLACK, Canvas, DARK, Rect, WHITE};
+use crate::canvas::{BLACK, Canvas, Rect};
 use crate::catalog::{Book, Progress};
 use crate::description;
 use crate::layout::Layout;
 use crate::library::{Card, Info};
-use crate::screens::library::{draw_cover, rounded};
+use crate::screens::highlights;
+use crate::screens::library::draw_cover;
 use crate::screens::nodes;
+use crate::screens::settings::clock_and_date;
+use crate::screens::words::marks::Marks;
 use crate::screens::{
-    Context, Outcome, Refresh, Screen, back_area, back_arrow, boxed, exit_area, header,
+    Context, Outcome, PAGE_TOP, Place, Refresh, STATUS, Screen, button_node, components,
+    head_back_area, page_head,
 };
 
 /// Lines of the description before "Read more".
@@ -24,9 +30,18 @@ const SHORT: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
+    Highlights,
     More,
     Finished,
     Delete,
+}
+
+/// What a tap beside the cover does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Head {
+    Read,
+    Author,
+    Series,
 }
 
 pub struct Details {
@@ -39,46 +54,33 @@ pub struct Details {
     top: usize,
     heights: Vec<i32>,
     taps: Vec<(Rect, Action)>,
+    /// What can be tapped beside the cover, and the height of it all.
+    head: Vec<(Rect, Head)>,
+    head_height: i32,
+    /// The category pills as last drawn.
+    pills: Vec<(Rect, String)>,
     /// Said under the actions when one failed.
     failed: Option<&'static str>,
 }
 
 fn body(layout: &Layout) -> Rect {
-    let top = layout.header();
+    let top = layout.scale(PAGE_TOP);
     Rect::new(0, top, layout.key.width, layout.key.height - top)
 }
 
-fn cover_area(layout: &Layout) -> Rect {
+pub(crate) fn cover_area(layout: &Layout) -> Rect {
     Rect::new(
         layout.margin(),
-        layout.header() + layout.scale(30),
+        layout.scale(PAGE_TOP + 16),
         layout.scale(260),
         layout.scale(390),
     )
 }
 
-/// The button that opens the book.
-pub fn read_area(layout: &Layout) -> Rect {
+/// Where the column beside the cover starts.
+fn beside(layout: &Layout) -> i32 {
     let cover = cover_area(layout);
-    Rect::new(
-        cover.x + cover.w + layout.scale(40),
-        // Below the series line, however long the title is.
-        cover.y + cover.h - layout.scale(100),
-        layout.scale(300),
-        layout.scale(100),
-    )
-}
-
-/// The author's line.
-fn author_area(layout: &Layout) -> Rect {
-    let cover = cover_area(layout);
-    let x = cover.x + cover.w + layout.scale(40);
-    Rect::new(
-        x,
-        cover.y + layout.scale(140),
-        layout.key.width - layout.margin() - x,
-        layout.scale(70),
-    )
+    cover.x + cover.w + layout.scale(40)
 }
 
 fn size_of(path: &Path) -> Option<String> {
@@ -86,6 +88,13 @@ fn size_of(path: &Path) -> Option<String> {
     let tenths = (bytes * 10 + (1 << 19)) >> 20;
     let kind = path.extension()?.to_string_lossy().to_uppercase();
     Some(format!("{kind} · {}.{} MB", tenths / 10, tenths % 10))
+}
+
+/// "3 Jun", from a file's time; nothing for a time that was never set.
+fn day_of(time: i64) -> Option<String> {
+    let (_, date) = clock_and_date(time, &Default::default());
+    let (_, day) = date.split_once(' ')?;
+    Some(day.to_owned())
 }
 
 fn language_name(code: &str) -> &str {
@@ -108,6 +117,9 @@ impl Details {
             top: 0,
             heights: Vec::new(),
             taps: Vec::new(),
+            head: Vec::new(),
+            head_height: 0,
+            pills: Vec::new(),
             failed: None,
         }
     }
@@ -117,15 +129,18 @@ impl Details {
         self.book.is_file().then_some(index)
     }
 
+    /// The cover and, beside it, the title, who wrote it, its series and the
+    /// button, one under the other.
     fn draw_head(&mut self, canvas: &mut Canvas, context: &mut Context, book: &Book, card: &Card) {
         let layout = context.layout;
         let s = |v| layout.scale(v);
         let cover = cover_area(&layout);
         draw_cover(canvas, context, cover, card, true);
-        let x = cover.x + cover.w + s(40);
-        let width = layout.key.width - s(100) - x;
+        self.head.clear();
+        let x = beside(&layout);
+        let width = layout.key.width - layout.margin() - x;
         let style = context.style(48).bold();
-        context.fonts.paragraph_lines(
+        let mut y = context.fonts.paragraph_lines(
             canvas,
             &card.info.title,
             style,
@@ -134,55 +149,56 @@ impl Details {
             2,
             false,
         );
-        let author = author_area(&layout);
-        let style = context.style(36);
-        context.fonts.paragraph_lines(
-            canvas,
-            &card.info.authors,
-            style,
-            (x, author.y + s(8)),
-            width,
-            1,
-            false,
-        );
-        if !book.series.is_empty() {
-            let series = if book.series_index > 0.0 {
-                format!("Book {} of {}", book.series_index, book.series)
-            } else {
-                book.series.to_string()
+        let series = if book.series_index > 0.0 {
+            format!("Book {} of {}", book.series_index, book.series)
+        } else {
+            book.series.to_string()
+        };
+        for (text, px, target) in [
+            (card.info.authors.as_str(), 40, Head::Author),
+            (&series, 36, Head::Series),
+        ] {
+            if text.is_empty() {
+                continue;
+            }
+            let row = Rect::new(x, y, width, s(100));
+            let style = context.style(px);
+            let top = row.y + (row.h - (style.px * 1.35) as i32) / 2;
+            context
+                .fonts
+                .paragraph_lines(canvas, text, style, (x, top), width - s(60), 1, false);
+            chevron(canvas, context, row, x + width - s(40));
+            self.head.push((row, target));
+            y += row.h;
+        }
+        let label = match book.progress {
+            Progress::Reading | Progress::OnHold => "Continue",
+            _ => "Read",
+        };
+        // As small as the one on the library's page.
+        let style = context.style(40).bold();
+        let wide = context.fonts.single(label, style).width as i32 + s(92);
+        let go = Rect::new(x, y + s(12), wide.max(s(300)), s(80));
+        components(canvas, context, vec![button_node(go, label, true)]);
+        self.head.push((go, Head::Read));
+        y = go.y + go.h;
+        if book.progress != Progress::Unread {
+            let text = match book.progress {
+                Progress::Read => "Finished".to_owned(),
+                _ => format!("{}%", ((book.permille + 5) / 10).max(1)),
             };
-            let style = context.style(32).ink(DARK);
-            context.fonts.paragraph_lines(
+            let style = context.style(36);
+            y = context.fonts.paragraph_lines(
                 canvas,
-                &series,
+                &text,
                 style,
-                (x, author.y + author.h + s(4)),
+                (x, y + s(12)),
                 width,
                 1,
                 false,
             );
         }
-        let read = read_area(&layout);
-        rounded(canvas, context, read, s(24), BLACK);
-        let label = match book.progress {
-            Progress::Reading | Progress::OnHold => "Continue",
-            _ => "Read",
-        };
-        let style = context.style(40).bold().ink(WHITE);
-        context
-            .fonts
-            .label_centred(canvas, label, style, read.x + read.w / 2, read.y + s(64));
-        if book.progress != Progress::Unread {
-            let text = match book.progress {
-                Progress::Read => "Finished".to_owned(),
-                _ => format!("{}%", (book.permille + 5) / 10),
-            };
-            let style = context.style(34);
-            let after = read.x + read.w + s(32);
-            context
-                .fonts
-                .label(canvas, &text, style, after, read.y + s(62));
-        }
+        self.head_height = y.max(cover.y + cover.h) + s(30) - body(&layout).y;
     }
 
     /// Everything that scrolls, as blocks; the first is the head, which is
@@ -191,15 +207,16 @@ impl Details {
         &mut self,
         context: &mut Context,
         book: &Book,
-        categories: String,
+        categories: &[String],
+        marked: usize,
     ) -> Vec<(Block, Option<Action>)> {
         let layout = context.layout;
         let s = |v| layout.scale(v);
         let look = Look::new(layout.key.width, layout.key.height, layout.key.dpi);
-        let (x, width) = (layout.margin(), layout.key.width - layout.margin() - s(100));
+        let (x, width) = (layout.margin(), layout.key.width - 2 * layout.margin());
         let mut blocks = vec![(
             Block {
-                height: s(470),
+                height: self.head_height,
                 nodes: Vec::new(),
             },
             None,
@@ -214,19 +231,91 @@ impl Details {
                 blocks.extend(lines.into_iter().map(|b| (b, None)));
             });
             if cut {
-                let area = ui::canvas::Rect::new(x, s(16), s(300), s(100));
+                let area = ui::canvas::Rect::new(x, s(20), s(260), s(80));
                 let kind = Kind::Button {
                     label: "Read more".into(),
                     filled: false,
                     icon: None,
                 };
                 let block = Block {
-                    height: s(132),
+                    height: s(124),
                     nodes: vec![Node::new(area, kind)],
                 };
                 blocks.push((block, Some(Action::More)));
             }
+            let gap = Block {
+                height: s(24),
+                nodes: Vec::new(),
+            };
+            blocks.push((gap, None));
         }
+        // A fact: its name and what it is, under a pale line.
+        let fact = |name: &str, value: String| {
+            let text = |text: String, at: i32, wide: i32| {
+                let kind = Kind::Text {
+                    text,
+                    px: 36,
+                    bold: false,
+                    centred: false,
+                    lines: 1,
+                };
+                Node::new(ui::canvas::Rect::new(at, s(3), wide, s(81)), kind)
+            };
+            let line = ui::canvas::Rect::new(x, 0, width, s(3).max(1));
+            let mut row = Row::new("");
+            row.value = value;
+            row.rule = false;
+            row.one_line = true;
+            Block {
+                height: s(84),
+                nodes: vec![
+                    Node::new(line, Kind::Fill(PALE)),
+                    text(name.into(), x, width / 3),
+                    Node::new(ui::canvas::Rect::new(x, s(3), width, s(81)), Kind::Row(row)),
+                ],
+            }
+        };
+        if !categories.is_empty() {
+            let labels: Vec<String> = categories.iter().map(|c| format!("{c}  ›")).collect();
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            let (left, room) = (x + s(240), width - s(240));
+            let mut chips = None;
+            context.shared.with_ui(&mut Canvas::new(0, 0), |_, fonts| {
+                let more = Act::Back;
+                chips = Some(ui::book::chips(
+                    look, fonts, &labels, left, room, false, more,
+                ));
+            });
+            if let Some(mut block) = chips {
+                // To the right edge, and centred in the row.
+                let end = block.nodes.iter().map(|n| n.area.right()).max();
+                let shift = x + width - end.unwrap_or(x + width);
+                for node in &mut block.nodes {
+                    node.area.x += shift;
+                    node.area.y += s(4);
+                }
+                let row = fact("Categories", String::new());
+                block.nodes.extend(row.nodes);
+                block.height = s(108);
+                blocks.push((block, None));
+            }
+        }
+        if !book.language.is_empty() {
+            let name = language_name(&book.language).to_owned();
+            blocks.push((fact("Language", name), None));
+        }
+        if let Some(file) = size_of(&self.book) {
+            blocks.push((fact("File", file), None));
+        }
+        if let Some(added) = day_of(book.modified) {
+            blocks.push((fact("Added", added), None));
+        }
+        let rule = ui::canvas::Rect::new(x, s(26), width, s(4).max(1));
+        let gap = Block {
+            height: s(30),
+            nodes: vec![Node::new(rule, Kind::Fill(BLACK))],
+        };
+        blocks.push((gap, None));
         let row = |title: &str, value: String, chevron| {
             let mut row = Row::new(title);
             row.value = value;
@@ -240,15 +329,16 @@ impl Details {
                 )],
             }
         };
-        if !categories.is_empty() {
-            blocks.push((row("Categories", categories, false), None));
+        if marked > 0 {
+            let block = row("Highlights", marked.to_string(), true);
+            blocks.push((block, Some(Action::Highlights)));
         }
-        if !book.language.is_empty() {
-            let name = language_name(&book.language).to_owned();
-            blocks.push((row("Language", name, false), None));
-        }
-        if let Some(file) = size_of(&self.book) {
-            blocks.push((row("File", file, false), None));
+        let data = context.shared.sources.data.as_deref();
+        let names = data
+            .zip(self.book.to_str())
+            .map_or_else(Vec::new, |(d, b)| reading_data::collections(d, b));
+        if !names.is_empty() {
+            blocks.push((row("Collections", names.join(", "), false), None));
         }
         if context.shared.sources.data.is_some() {
             let label = if book.progress == Progress::Read {
@@ -266,6 +356,14 @@ impl Details {
             blocks.push((row(failed, String::new(), false), None));
         }
         blocks
+    }
+
+    /// How many highlights the book has.
+    fn marked(&self, context: &Context) -> usize {
+        let data = context.shared.sources.data.as_deref();
+        data.zip(self.book.to_str())
+            .and_then(|(data, path)| Locations::own(data).open(path).ok())
+            .map_or(0, |kept| Marks::read(&kept).list().len())
     }
 
     fn finish(&mut self, context: &mut Context) {
@@ -306,10 +404,10 @@ impl Details {
 impl Screen for Details {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let layout = context.layout;
-        header(canvas, context, "", 0);
-        back_arrow(canvas, context);
+        page_head(canvas, context, "Book details");
         self.pending = false;
         self.taps.clear();
+        self.pills.clear();
         let Some(index) = self.index(context) else {
             let style = context.style(36);
             context.fonts.label_centred(
@@ -334,11 +432,7 @@ impl Screen for Details {
             .filter(|c| c.books.contains(&(index as u64)))
             .map(|c| c.name)
             .collect();
-        let mut blocks = self.blocks(context, &book, categories.join(", "));
-        self.heights = blocks.iter().map(|b| b.0.height).collect();
-        let area = body(&layout);
-        self.top = self.top.min(ui::scroll::last_top(&self.heights, area.h));
-        let count = ui::scroll::shown(&self.heights, area.h, self.top);
+        // Its height is known once it has been drawn.
         if self.top == 0 {
             let size = cover_size(&layout);
             let card = context.library.cached(index, size).unwrap_or_else(|| {
@@ -350,6 +444,12 @@ impl Screen for Details {
             });
             self.draw_head(canvas, context, &book, &card);
         }
+        let marked = self.marked(context);
+        let mut blocks = self.blocks(context, &book, &categories, marked);
+        self.heights = blocks.iter().map(|b| b.0.height).collect();
+        let area = body(&layout);
+        self.top = self.top.min(ui::scroll::last_top(&self.heights, area.h));
+        let count = ui::scroll::shown(&self.heights, area.h, self.top);
         let mut y = area.y;
         let mut nodes = Vec::new();
         for (block, action) in blocks.drain(..).skip(self.top).take(count) {
@@ -359,13 +459,18 @@ impl Screen for Details {
             }
             for mut node in block.nodes {
                 node.area.y += y;
+                if let Kind::Chip(label) = &node.kind {
+                    let area = Rect::new(node.area.x, node.area.y, node.area.w, node.area.h);
+                    let name = label.trim_end_matches("  ›").to_owned();
+                    self.pills.push((area, name));
+                }
                 nodes.push(node);
             }
             y += block.height;
         }
         let look = Look::new(layout.key.width, layout.key.height, layout.key.dpi);
         let wide = look.s(100);
-        let column = ui::canvas::Rect::new(look.width - wide, area.y, wide, area.h);
+        let column = ui::canvas::Rect::new(look.width - look.s(70), area.y, wide, area.h);
         nodes.extend(ui::scroll::nodes(
             look,
             column,
@@ -394,33 +499,48 @@ impl Screen for Details {
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         let layout = context.layout;
-        if exit_area(&layout).contains(x, y) {
-            return Outcome::Exit;
-        }
-        if back_area(&layout).contains(x, y) {
+        if head_back_area(&layout).contains(x, y) {
             return Outcome::Back;
+        }
+        if y < layout.scale(STATUS) {
+            return Outcome::Open(Place::QuickPanel);
         }
         let Some(index) = self.index(context) else {
             return Outcome::Nothing;
         };
-        if self.top == 0 {
-            if read_area(&layout).contains(x, y) {
+        let head = self.head.iter().find(|h| h.0.contains(x, y)).map(|h| h.1);
+        if let Some(target) = head.filter(|_| self.top == 0) {
+            if target == Head::Read {
                 return Outcome::Read(self.book.clone());
             }
-            // All of this author's books.
-            let authors = &context.library.shelf.catalog.books[index].authors;
-            if author_area(&layout).contains(x, y) && !authors.is_empty() {
-                let author = authors.split(", ").next().map(str::to_owned);
-                let shelf = &mut context.library.shelf;
-                shelf.filter = crate::view::Filter {
-                    author,
-                    ..Default::default()
-                };
-                shelf.arrange();
-                return Outcome::Back;
+            // All of this author's books, or of this series.
+            let book = &context.library.shelf.catalog.books[index];
+            let mut filter = crate::view::Filter::default();
+            if target == Head::Author {
+                filter.author = book.authors.split(", ").next().map(str::to_owned);
+            } else {
+                filter.series = Some(book.series.to_string());
             }
+            let shelf = &mut context.library.shelf;
+            shelf.filter = filter;
+            shelf.arrange();
+            return Outcome::Home;
+        }
+        let pill = self.pills.iter().find(|p| p.0.contains(x, y));
+        if let Some((_, name)) = pill {
+            // The books of that category.
+            let shelf = &mut context.library.shelf;
+            shelf.filter = crate::view::Filter {
+                category: crate::view::Category::Named(name.clone()),
+                ..Default::default()
+            };
+            shelf.arrange();
+            return Outcome::Home;
         }
         match self.taps.iter().find(|t| t.0.contains(x, y)).map(|t| t.1) {
+            Some(Action::Highlights) => {
+                return Outcome::Push(highlights::of(self.book.clone()));
+            }
             Some(Action::More) => self.whole = true,
             Some(Action::Finished) => self.finish(context),
             Some(Action::Delete) => {
@@ -473,7 +593,7 @@ impl Delete {
             (layout.key.width - layout.scale(800)) / 2,
             layout.scale(460),
             layout.scale(800),
-            layout.scale(608),
+            layout.scale(582),
         )
     }
 
@@ -481,7 +601,7 @@ impl Delete {
         let whole = Self::whole(layout);
         Rect::new(
             whole.x + layout.scale(60),
-            whole.y + layout.scale(360),
+            whole.y + layout.scale(316),
             whole.w - layout.scale(120),
             layout.scale(106),
         )
@@ -490,6 +610,7 @@ impl Delete {
     pub fn delete_area(layout: &Layout) -> Rect {
         let mut area = Self::cancel_area(layout);
         area.y += layout.scale(126);
+        area.h = layout.scale(116);
         area
     }
 }
@@ -503,39 +624,52 @@ impl Screen for Delete {
         let layout = context.layout;
         let s = |v| layout.scale(v);
         let whole = Self::whole(&layout);
-        boxed(canvas, context, whole);
-        let middle = whole.x + whole.w / 2;
-        let style = context.style(44).bold();
+        let panel = Kind::Panel {
+            radius: s(36),
+            border: s(4).max(1),
+            ink: BLACK,
+        };
+        let area = ui::canvas::Rect::new(whole.x, whole.y, whole.w, whole.h);
+        components(canvas, context, vec![Node::new(area, panel)]);
+        let style = context.style(48).bold();
         let question = format!("Delete “{}” from this Kindle?", self.title.title);
         context.fonts.paragraph_lines(
             canvas,
             &question,
             style,
-            (whole.x + s(50), whole.y + s(50)),
+            (whole.x + s(50), whole.y + s(44)),
             whole.w - s(100),
-            3,
+            2,
             true,
         );
-        let style = context.style(34);
         let after = if self.failed {
             "It could not be removed."
         } else {
             "The file is removed. This cannot be undone."
         };
-        context
-            .fonts
-            .label_centred(canvas, after, style, middle, whole.y + s(310));
-        let cancel = Self::cancel_area(&layout);
-        rounded(canvas, context, cancel, s(24), BLACK);
-        let style = context.style(40).bold().ink(WHITE);
-        context
-            .fonts
-            .label_centred(canvas, "Cancel", style, middle, cancel.y + s(68));
+        context.fonts.paragraph_lines(
+            canvas,
+            after,
+            context.style(40),
+            (whole.x + s(60), whole.y + s(188)),
+            whole.w - s(120),
+            2,
+            true,
+        );
         let delete = Self::delete_area(&layout);
-        let style = context.style(40);
-        context
-            .fonts
-            .label_centred(canvas, "Delete", style, middle, delete.y + s(68));
+        let buttons = vec![
+            button_node(Self::cancel_area(&layout), "Cancel", true),
+            // The second choice of a question is not bold.
+            Node::new(
+                ui::canvas::Rect::new(delete.x, delete.y, delete.w, delete.h),
+                Kind::Plain {
+                    label: "Delete".into(),
+                    bold: false,
+                    centred: true,
+                },
+            ),
+        ];
+        components(canvas, context, buttons);
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
@@ -552,4 +686,13 @@ impl Screen for Delete {
         }
         Outcome::Nothing
     }
+}
+
+/// The chevron of a row that leads on, from `x`.
+fn chevron(canvas: &mut Canvas, context: &mut Context, row: Rect, x: i32) {
+    let side = context.layout.scale(40);
+    let y = row.y + (row.h - side) / 2;
+    context.shared.with_ui(canvas, |c, _| {
+        icons::Painter::default().draw(c, Icon(&icons::NEXTP), x, y, side);
+    });
 }

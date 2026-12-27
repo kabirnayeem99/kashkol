@@ -21,6 +21,8 @@ pub const SUBSCRIPT: u8 = 16;
 /// The size of running text, and of a heading, which is only a little larger.
 const TEXT: i32 = 36;
 const HEADING: i32 = 40;
+/// The sizes of text and headings on a card, larger than on a page of text.
+const LARGE: (i32, i32) = (48, 60);
 
 /// Some words in one style: any of the flags above.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,10 +131,14 @@ fn column(look: Look, sort: Sort, rtl: bool, x: i32, width: i32) -> (i32, i32) {
 }
 
 fn style_of(look: Look, sort: Sort) -> (i32, Style) {
+    sized(look, sort, (TEXT, HEADING))
+}
+
+fn sized(look: Look, sort: Sort, (text, heading): (i32, i32)) -> (i32, Style) {
     if sort == Sort::Heading {
-        (HEADING, look.text(HEADING).bold())
+        (heading, look.text(heading).bold())
     } else {
-        (TEXT, look.text(TEXT))
+        (text, look.text(text))
     }
 }
 
@@ -178,6 +184,7 @@ fn paragraph_rows(
     paragraph: &Paragraph,
     before: Option<Sort>,
     width: i32,
+    sizes: (i32, i32),
 ) -> Vec<Row> {
     let sort = paragraph.sort;
     let list = |s| matches!(s, Sort::Bullet { .. } | Sort::Numbered { .. });
@@ -205,7 +212,7 @@ fn paragraph_rows(
     if flat.text.is_empty() {
         return Vec::new();
     }
-    let (px, style) = style_of(look, sort);
+    let (px, style) = sized(look, sort, sizes);
     let (_, free) = column(look, sort, false, 0, width);
     let lines = fonts.wrap_flat(&flat.text, &flat.spans, style, free.max(1) as f32);
     let rows = lines.into_iter().enumerate().map(|(i, line)| Row {
@@ -231,7 +238,7 @@ fn rows(
     let mut rows: Vec<Row> = Vec::new();
     let mut before = None;
     for paragraph in paragraphs {
-        let more = paragraph_rows(look, fonts, paragraph, before, width);
+        let more = paragraph_rows(look, fonts, paragraph, before, width, (TEXT, HEADING));
         if !more.is_empty() {
             before = Some(paragraph.sort);
         }
@@ -267,8 +274,39 @@ pub fn window(
     top: usize,
     view: i32,
 ) -> (Vec<Block>, Range<usize>) {
+    let sizes = (TEXT, HEADING);
+    window_sized(look, fonts, paragraphs, x, width, counts, top, view, sizes)
+}
+
+/// As [`window`], in the larger sizes of a card.
+#[allow(clippy::too_many_arguments)]
+pub fn window_large(
+    look: Look,
+    fonts: &mut Fonts,
+    paragraphs: &[Paragraph],
+    x: i32,
+    width: i32,
+    counts: &mut Vec<u16>,
+    top: usize,
+    view: i32,
+) -> (Vec<Block>, Range<usize>) {
+    window_sized(look, fonts, paragraphs, x, width, counts, top, view, LARGE)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn window_sized(
+    look: Look,
+    fonts: &mut Fonts,
+    paragraphs: &[Paragraph],
+    x: i32,
+    width: i32,
+    counts: &mut Vec<u16>,
+    top: usize,
+    view: i32,
+    sizes: (i32, i32),
+) -> (Vec<Block>, Range<usize>) {
     counts.resize(paragraphs.len(), u16::MAX);
-    let line = look.s(TEXT * 135 / 100).max(1);
+    let line = look.s(sizes.0 * 135 / 100).max(1);
     let screen = (view / line).max(1) as usize;
     let near = top.saturating_sub(screen)..top + 2 * screen;
     let mut blocks = Vec::new();
@@ -277,7 +315,7 @@ pub fn window(
     for (i, (paragraph, count)) in paragraphs.iter().zip(counts).enumerate() {
         let guess = if *count == u16::MAX {
             let letters: usize = paragraph.runs.iter().map(|r| r.text.chars().count()).sum();
-            let wide = letters * look.s(TEXT / 2).max(1) as usize;
+            let wide = letters * look.s(sizes.0 / 2).max(1) as usize;
             let least = usize::from(letters > 0 || paragraph.sort == Sort::Divider);
             wide.div_ceil(width.max(1) as usize).max(least)
         } else {
@@ -285,7 +323,7 @@ pub fn window(
         };
         let from = blocks.len();
         if from < near.end && from + guess > near.start {
-            let rows = paragraph_rows(look, fonts, paragraph, before, width);
+            let rows = paragraph_rows(look, fonts, paragraph, before, width, sizes);
             *count = rows.len().min(usize::from(u16::MAX) - 1) as u16;
             if !rows.is_empty() {
                 before = Some(paragraph.sort);

@@ -12,7 +12,7 @@ use kashkol::layout::{Key, Layout};
 use kashkol::library::Library;
 use kashkol::loading;
 use kashkol::log::Log;
-use kashkol::screens::{Post, ServicesChanged, Shared, Sources, Stats};
+use kashkol::screens::{Post, ServicesChanged, Shared, Sources, Stats, preparing, reading};
 use kashkol::text::Fonts;
 use kashkol_services::{Config, Services};
 use reading_data::import::Import;
@@ -26,6 +26,8 @@ struct Arguments {
     fbink: PathBuf,
     mode: String,
     awesome: bool,
+    /// The Kindle draws its own sleep screen.
+    ads: bool,
     layout: Option<PathBuf>,
     /// For laid out books.
     pages: Option<PathBuf>,
@@ -41,6 +43,9 @@ struct Arguments {
     power_pid: Option<PathBuf>,
     pictures: Option<PathBuf>,
     script: String,
+    /// With `--pictures`: the program that lays books out in a second
+    /// process, so that this can be tried without the Kindle's screen.
+    preparer: Option<PathBuf>,
 }
 
 fn arguments() -> Option<Arguments> {
@@ -61,6 +66,7 @@ fn arguments() -> Option<Arguments> {
             "--fbink" => parsed.fbink = rest.next()?.into(),
             "--mode" => parsed.mode = rest.next()?.into_string().ok()?,
             "--awesome-stopped" => parsed.awesome = true,
+            "--ads" => parsed.ads = true,
             "--layout" => parsed.layout = Some(rest.next()?.into()),
             "--pages" => parsed.pages = Some(rest.next()?.into()),
             "--koreader" => parsed.koreader = Some(rest.next()?.into()),
@@ -72,6 +78,7 @@ fn arguments() -> Option<Arguments> {
             "--power-pid" => parsed.power_pid = Some(rest.next()?.into()),
             "--pictures" => parsed.pictures = Some(rest.next()?.into()),
             "--script" => parsed.script = rest.next()?.into_string().ok()?,
+            "--preparer" => parsed.preparer = Some(rest.next()?.into()),
             _ => return None,
         }
     }
@@ -153,6 +160,9 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
     let started = Instant::now();
     let before = since_launch();
     let limits = Limits::default();
+    if let Some(pages) = &arguments.pages {
+        preparing::clear(pages);
+    }
     let fonts = Fonts::open(&arguments.fonts)
         .map_err(|e| std::io::Error::new(e.kind(), format!("fonts cannot be read: {e}")))?;
     let stats = Stats {
@@ -210,6 +220,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         let files = (arguments.books, arguments.cache, arguments.layout);
         let mut app = app(files, import, key, fonts, stats, log, sender.clone());
         places(&mut app);
+        app.shared.sources.preparer = arguments.preparer;
         let player = std::thread::spawn(move || desktop::play(script, sender));
         app.stats.screen = "desktop pictures".into();
         if arguments.untested {
@@ -230,6 +241,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
             std::path::Path::new("/dev/fb0"),
             arguments.fbink,
             arguments.awesome,
+            arguments.ads,
             sender.clone(),
         )?;
         let geometry = &device.geometry;
@@ -243,6 +255,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         let files = (arguments.books, arguments.cache, arguments.layout);
         let mut app = app(files, import, key, fonts, stats, log, sender);
         places(&mut app);
+        app.shared.sources.preparer = std::env::current_exe().ok();
         app.stats.screen = screen;
         if !tested {
             app.warn_untested();
@@ -257,7 +270,12 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (arguments.fbink, arguments.awesome, arguments.power_pid);
+        let _ = (
+            arguments.fbink,
+            arguments.awesome,
+            arguments.ads,
+            arguments.power_pid,
+        );
         let _: Option<&dyn Device> = None;
         Err(std::io::Error::other(
             "only --pictures works on this system",
@@ -286,6 +304,11 @@ fn main() -> ExitCode {
         println!("kashkol {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
+    // The second process of a book's first opening.
+    if std::env::args().nth(1).as_deref() == Some(preparing::LAY_OUT) {
+        let rest: Vec<_> = std::env::args_os().skip(2).collect();
+        kashkol_engine::end_process(preparing::lay_out(&rest, reading::LAYOUT_CACHE));
+    }
     // The launcher asks this before it pauses anything.
     if std::env::args().nth(1).as_deref() == Some("--check-screen") {
         return check_screen(std::env::args_os().nth(2).map(PathBuf::from));
@@ -304,6 +327,7 @@ fn main() -> ExitCode {
         panic_log.line(&format!("crashed at {place}"));
         eprintln!("kashkol crashed at {place}");
     }));
+    log.install();
     // The app is gone after this, and with it everything is written.
     match run(arguments, log.clone()) {
         Ok(ended) => {

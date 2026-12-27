@@ -3,7 +3,9 @@
 //! book's cover, what the engine is doing, and how far it has got.
 
 use std::any::Any;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
@@ -11,11 +13,14 @@ use kashkol_engine::{Opening as Watch, Stage};
 use reading_data::AppSettings;
 
 use crate::canvas::{BLACK, Canvas, DARK, LIGHT, Rect, WHITE};
+use crate::decorations;
 use crate::layout::Layout;
+use crate::library::Kept;
 use crate::screens::busy::Busy;
 use crate::screens::reading::Reading;
 use crate::screens::{
-    Context, Outcome, Post, Refresh, Screen, Sources, back_area, back_arrow, exit_area, header,
+    Context, Outcome, Post, Refresh, Screen, Sources, back_area, button_node, components,
+    exit_area, top_bar,
 };
 
 /// Quicker than this, the page comes without an opening screen.
@@ -34,6 +39,9 @@ struct Done;
 /// Posted every [`TICK`] while the screen is up and the book is not open.
 struct Tick;
 
+/// Posted when the book has been looked into for its cover.
+struct Looked(PathBuf, Option<Vec<u8>>);
+
 /// A cover as the library keeps it: grey pixels, `width` in a row.
 pub struct Cover {
     pub width: i32,
@@ -48,6 +56,10 @@ pub struct Opening {
     result: Receiver<Result>,
     watch: Watch,
     cover: Option<Cover>,
+    /// The book whose cover is looked for, and its authors.
+    wanted: (PathBuf, String),
+    /// The opening screen is gone: a cover not yet read need not be.
+    gone: Arc<AtomicBool>,
     ticks: u32,
     /// Closed when the opening thread ends. Taken by the thread that ticks.
     working: Option<Receiver<()>>,
@@ -89,6 +101,8 @@ pub fn start(
         result,
         watch,
         cover: None,
+        wanted: Default::default(),
+        gone: Arc::default(),
         ticks: 0,
         working: Some(working),
         shown: (Stage::Waiting, 0),
@@ -116,6 +130,59 @@ impl Opening {
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => Some(Err(NOT_STARTED)),
         }
+    }
+
+    /// Puts the book's cover on the screen: at once if one is kept, else
+    /// when it has been read on another thread and posted. A pattern stands
+    /// in only for a book that has none.
+    pub fn find_cover(&mut self, path: &Path, authors: String, context: &mut Context) {
+        self.wanted = (path.to_owned(), authors);
+        let size = Self::cover_size(&context.layout);
+        match context.library.kept_cover(path, &context.layout, size) {
+            Kept::Cover(pixels) => self.put_cover(Some(pixels), context),
+            Kept::NoCover => self.put_cover(None, context),
+            Kept::Unknown => {
+                let job = context.library.cover_job(path, size);
+                let post = context.shared.post.clone();
+                let (path, gone) = (path.to_owned(), self.gone.clone());
+                let looking = std::thread::Builder::new()
+                    .name("cover".into())
+                    .spawn(move || {
+                        if !gone.load(Ordering::Relaxed) {
+                            post.send(Looked(path, job.run()));
+                        }
+                    });
+                // Without a thread the screen stays with the title.
+                drop(looking);
+            }
+        }
+    }
+
+    fn cover_size(layout: &Layout) -> (usize, usize) {
+        (layout.cover_width as usize, layout.cover_height as usize)
+    }
+
+    /// The book's cover, or a pattern for a book without one.
+    fn put_cover(&mut self, pixels: Option<Vec<u8>>, context: &mut Context) {
+        let layout = context.layout;
+        let size = Self::cover_size(&layout);
+        let titled = pixels.is_none();
+        let pixels = pixels.unwrap_or_else(|| {
+            decorations::title_cover(
+                context.shared.sources.cache.as_deref(),
+                context.fonts,
+                &self.title,
+                &self.wanted.1,
+                size,
+            )
+        });
+        let cover = Cover {
+            width: layout.cover_width,
+            height: layout.cover_height,
+            pixels,
+            titled,
+        };
+        self.show_cover(cover, context.shared.settings.night_mode);
     }
 
     /// Shown in the middle of the screen, as it is also in night mode.
@@ -194,14 +261,17 @@ impl Drop for Opening {
     fn drop(&mut self) {
         // Nothing to stop once the book is open.
         self.watch.cancel();
+        self.gone.store(true, Ordering::Relaxed);
     }
 }
 
 impl Screen for Opening {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let layout = context.layout;
-        header(canvas, context, "", 0);
-        back_arrow(canvas, context);
+        top_bar(canvas, context, "", 0, true);
+        // Opening can take long: leaving is offered as well as going back.
+        let exit = button_node(exit_area(&context.layout), "Exit", false);
+        components(canvas, context, vec![exit]);
         let mut under = layout.key.height * 2 / 5;
         if let Some(cover) = &self.cover {
             let area = Rect::new(
@@ -243,7 +313,14 @@ impl Screen for Opening {
         vec![self.draw_lines(canvas, context)]
     }
 
-    fn event(&mut self, event: &dyn Any, _: &mut Context) -> Outcome {
+    fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
+        if let Some(Looked(path, pixels)) = event.downcast_ref() {
+            if *path != self.wanted.0 {
+                return Outcome::Nothing;
+            }
+            self.put_cover(pixels.clone(), context);
+            return Outcome::Redraw(Refresh::Partial);
+        }
         if event.is::<Tick>() {
             self.ticks += 1;
             let (stage, percent) = self.watch.progress();

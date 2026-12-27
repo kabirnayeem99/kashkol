@@ -7,11 +7,11 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::Sender;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::app::{Device, Event};
 use crate::canvas::{Canvas, Rect};
-use crate::log::Log;
+use crate::log::{Log, clock};
 use crate::model;
 use crate::refresh;
 use crate::screen_info::{Geometry, parse};
@@ -19,8 +19,6 @@ use crate::screens::Refresh;
 use crate::touch::{Axis, Panel, RECORD, Recogniser};
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(8);
-/// What the system needs to redraw after waking before the app draws over it.
-const WAKE_PAUSE: Duration = Duration::from_millis(2000);
 
 /// Runs a command, killing it if it takes too long.
 fn finish(mut child: Child, timeout: Duration) -> io::Result<()> {
@@ -68,13 +66,16 @@ pub struct Kindle {
     waking: Option<Child>,
     /// Everything is written inverted.
     night: bool,
+    faster: bool,
     /// The refresh in progress: `fbink` ends when the panel is done.
     refreshing: Option<Child>,
     pub geometry: Geometry,
     touch: evdev::Device,
-    /// Set when the launcher paused the window manager, which the app lets run
-    /// during sleep so the system can draw its sleep screen.
+    /// Set when the launcher paused the window manager.
     awesome: bool,
+    /// A Kindle with ads, which draws its own sleep screen. Only there is the
+    /// window manager let run during sleep, as KOReader does it.
+    ads: bool,
 }
 
 /// Asks `fbink` about the screen.
@@ -89,6 +90,7 @@ impl Kindle {
         framebuffer: &Path,
         fbink: PathBuf,
         awesome: bool,
+        ads: bool,
         events: Sender<Event>,
     ) -> io::Result<Kindle> {
         let geometry = screen(&fbink)?;
@@ -108,14 +110,16 @@ impl Kindle {
             waking: None,
             refreshing: None,
             night: false,
+            faster: false,
             geometry,
             touch,
             awesome,
+            ads,
         })
     }
 
     fn signal_awesome(&self, signal: &str) {
-        if !self.awesome {
+        if !self.awesome || !self.ads {
             return;
         }
         let child = Command::new("killall").args([signal, "awesome"]).spawn();
@@ -191,13 +195,14 @@ fn panel(device: &evdev::Device, geometry: &Geometry) -> Panel {
 fn read_touches(mut input: File, panel: Panel, events: &Sender<Event>) {
     let mut recogniser = Recogniser::new(panel);
     let mut record = [0; RECORD];
-    let mut last = Instant::now();
+    let mut last = SystemTime::now();
     while input.read_exact(&mut record).is_ok() {
         // After a long silence (such as sleep) a half-seen touch is forgotten.
-        if last.elapsed() > Duration::from_secs(10) {
+        // By the wall clock: the other one stands still while suspended.
+        if last.elapsed().is_ok_and(|t| t > Duration::from_secs(10)) {
             recogniser.reset();
         }
-        last = Instant::now();
+        last = SystemTime::now();
         if let Some(gesture) = recogniser.record(&record)
             && events.send(Event::Touch(gesture)).is_err()
         {
@@ -246,7 +251,7 @@ impl Kindle {
     /// Starts a refresh and does not wait for it. The one before must be over.
     fn refresh(&mut self, kind: Refresh, region: Option<&str>) -> io::Result<()> {
         // The tried Kindle is the one with REAGL.
-        let (waveform, full) = refresh::mode(kind, self.geometry.tested, self.night);
+        let (waveform, full) = refresh::mode(kind, self.geometry.tested, self.night, self.faster);
         let mut arguments = vec!["-q", "-W", waveform, "-w", "-s"];
         arguments.extend(region);
         if full {
@@ -265,6 +270,10 @@ impl Kindle {
 impl Device for Kindle {
     fn set_night(&mut self, on: bool) {
         self.night = on;
+    }
+
+    fn set_faster(&mut self, on: bool) {
+        self.faster = on;
     }
 
     fn wait(&mut self) -> io::Result<()> {
@@ -321,13 +330,18 @@ impl Device for Kindle {
         }
     }
 
+    fn system_sleeps(&self) -> bool {
+        self.ads
+    }
+
     fn sleeping(&mut self, on: bool) {
         let _ = self.wait();
         if on {
             self.signal_awesome("-CONT");
         } else {
-            std::thread::sleep(WAKE_PAUSE);
             self.signal_awesome("-STOP");
+            // powerd starts its timer anew on waking: so does the app.
+            self.woken = None;
         }
     }
 }
@@ -351,7 +365,11 @@ impl PowerEvents {
     pub fn start(events: Sender<Event>, pid_file: Option<&Path>, log: &Log) -> Option<PowerEvents> {
         let child = Command::new("lipc-wait-event")
             .args(["-m", "-s", "0", "com.lab126.powerd"])
-            .arg("goingToScreenSaver,outOfScreenSaver")
+            // The last four are only noted in the log.
+            .arg(
+                "goingToScreenSaver,outOfScreenSaver,exitingScreenSaver,\
+                 readyToSuspend,wakeupFromSuspend,resuming",
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn();
@@ -367,11 +385,14 @@ impl PowerEvents {
             let _ = std::fs::write(path, child.id().to_string());
         }
         let output = child.stdout.take()?;
+        let log = log.clone();
         std::thread::Builder::new()
             .name("power".into())
             .stack_size(64 << 10)
             .spawn(move || {
                 for line in BufReader::new(output).lines().map_while(Result::ok) {
+                    // Names and figures only.
+                    log.line(&format!("powerd {line} at {}", clock()));
                     let event = match line.split_whitespace().next() {
                         Some("goingToScreenSaver") => Event::Sleep,
                         Some("outOfScreenSaver") => Event::Wake,

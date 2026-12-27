@@ -81,6 +81,65 @@ impl Screen for Blank {
     }
 }
 
+/// A screen that changes in as many places as it was tapped from the left.
+struct Scattered(i32);
+
+impl Screen for Scattered {
+    fn draw(&mut self, _: &mut Canvas, _: &mut Context) {}
+
+    fn update(&mut self, canvas: &mut Canvas, _: &mut Context) -> Vec<Rect> {
+        let part = |i| Rect::new(100 * i, 200 * i, 50, 50);
+        (0..self.0)
+            .map(|i| {
+                canvas.fill(part(i), BLACK);
+                part(i)
+            })
+            .collect()
+    }
+
+    fn tap(&mut self, x: i32, _: i32, _: &mut Context) -> Outcome {
+        self.0 = x;
+        Outcome::Update(Refresh::Partial)
+    }
+}
+
+#[test]
+fn many_changed_parts_are_shown_as_one() {
+    let mut app = App::new(
+        Fonts::open(&fonts_folder()).unwrap(),
+        Library::empty(),
+        Stats::default(),
+        Log::default(),
+        Layout::compute(Key::PW4),
+    );
+    app.start_with(Box::new(Scattered(0)));
+    let (sender, events) = mpsc::channel();
+    for x in [2, 6] {
+        sender
+            .send(Event::Touch(Gesture::Tap { x, y: 700 }))
+            .unwrap();
+    }
+    sender.send(Event::Quit).unwrap();
+    let mut device = Shown::default();
+    app.run(
+        &mut device,
+        &events,
+        Limits::default(),
+        Instant::now(),
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(
+        device.parts.iter().map(|p| p.0).collect::<Vec<_>>(),
+        [
+            Rect::new(0, 0, 50, 50),
+            Rect::new(100, 200, 50, 50),
+            Rect::new(0, 0, 550, 1050)
+        ]
+    );
+}
+
 #[derive(Default)]
 struct Shown {
     whole: Vec<Vec<u8>>,

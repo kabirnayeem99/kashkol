@@ -63,8 +63,12 @@ extern "C" {
         look: *const KkLook,
         error: *mut i32,
         watch: *const KkWatch,
+        data: *const u8,
+        size: usize,
     ) -> *mut KkDoc;
     pub fn kk_close(doc: *mut KkDoc);
+    pub fn kk_save(doc: *mut KkDoc) -> i32;
+    pub fn kk_adopt(saved: *const c_char, book: *const c_char) -> i32;
     pub fn kk_needs_book_fonts(doc: *mut KkDoc) -> i32;
     pub fn kk_set_look(doc: *mut KkDoc, look: *const KkLook);
     pub fn kk_page_count(doc: *mut KkDoc) -> i32;
