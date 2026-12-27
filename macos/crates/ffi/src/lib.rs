@@ -6,7 +6,9 @@ mod web;
 use kashkol_core::book_tools::{find_k2pdfopt, Cancel, ResizeOptions};
 use kashkol_core::epub::ModifyOptions;
 use kashkol_core::library::{Library, SearchQuery, BOOK_FORMATS};
-use kashkol_core::{DeviceListener, DeviceService, DeviceSettings, Proposals, Tools};
+use kashkol_core::{
+    write_problem, DeviceListener, DeviceService, DeviceSettings, Proposals, Tools,
+};
 pub use reader::*;
 pub use search::*;
 use std::path::PathBuf;
@@ -249,6 +251,48 @@ impl Kashkol {
 
     pub fn restore_originals(&self, book_id: i64) -> Result<u32> {
         Ok(self.tools.restore_originals(book_id)?)
+    }
+
+    /// Writes the library's cover and details into the book's EPUB, keeping
+    /// the first original. Nothing for a book without one. An error says in
+    /// plain words why the file was left.
+    pub fn write_into_epub(&self, book_id: i64) -> Result<Option<ModifySummary>> {
+        let done = self
+            .tools
+            .embed_details(book_id, true)
+            .map_err(|e| failed(write_problem(&e).0))?;
+        Ok(done.map(|done| ModifySummary {
+            changed: !done.changes.is_empty(),
+            changes: done.changes,
+            warnings: done.warnings,
+        }))
+    }
+
+    /// What `write_into_epub` would do
+    pub fn preview_epub(&self, book_id: i64) -> Result<Option<EpubPreview>> {
+        let done = self
+            .tools
+            .embed_details(book_id, false)
+            .map_err(|e| failed(write_problem(&e).0))?;
+        Ok(done.map(|done| EpubPreview {
+            changes: !done.changes.is_empty(),
+            original_bytes: done.original_bytes,
+        }))
+    }
+
+    pub fn mark_for_writing(&self, book_ids: Vec<i64>) {
+        self.tools.mark_for_writing(&book_ids);
+    }
+
+    pub fn write_marked(&self) -> Vec<WriteProblem> {
+        let problems = self.tools.write_marked().into_iter();
+        problems
+            .map(|p| WriteProblem {
+                book_id: p.book_id,
+                title: p.title,
+                reason: p.reason,
+            })
+            .collect()
     }
 
     pub fn check(&self, book_id: i64) -> Result<Vec<Finding>> {

@@ -5,16 +5,23 @@ struct SettingsView: View {
     @AppStorage("devicePort") private var port = ""
     @AppStorage("devicePassword") private var password = ""
     @AppStorage("k2pdfoptPath") private var k2pdfopt = ""
+    @AppStorage("writeIntoEpubs") private var writeIntoEpubs = true
 
     var body: some View {
         Form {
-            Section("Library") {
+            Section {
                 LabeledContent("Folder") {
                     HStack {
                         Text(model.folder?.path ?? "None").textSelection(.enabled).truncationMode(.middle).lineLimit(1)
                         Button("Choose…") { chooseLibrary(model) }
                     }
                 }
+                Toggle("Write details into EPUB files", isOn: $writeIntoEpubs)
+            } header: {
+                Text("Library")
+            } footer: {
+                Text("When you change a book’s details or cover, or add a book, its EPUB is changed too, so that readers show them. The first original is kept, and Restore Original File brings it back.")
+                    .foregroundStyle(.secondary)
             }
             Section {
                 TextField("Port", text: $port, prompt: Text("9090"))

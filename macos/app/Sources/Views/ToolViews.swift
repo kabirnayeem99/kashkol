@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ToolButtons: View {
@@ -10,6 +11,7 @@ struct ToolButtons: View {
         let hasPdf = books.contains { $0.has("pdf") }
         Group {
             Button("Modify ePub…", systemImage: "wand.and.stars") { model.sheet = .modify(ids) }.disabled(!hasEpub)
+            Button("Write Details into EPUB", systemImage: "square.and.arrow.down") { model.writeIntoEpubs(books) }.disabled(!hasEpub)
             Button("Quality Check", systemImage: "checkmark.seal") { model.checkQuality(books) }
             Button("Count Pages", systemImage: "number") { model.countPages(books) }.disabled(!hasEpub && !hasPdf)
             Button("Resize Cover…", systemImage: "arrow.up.left.and.arrow.down.right") { model.sheet = .resizeCover(ids) }
@@ -55,6 +57,158 @@ extension AppModel {
             return Outcome(lines: ["The original file is back"])
         }
     }
+}
+
+/// What the fields written into an EPUB are made of, to tell whether an edit concerns the file
+private struct Written: Equatable {
+    let title: String
+    let authors, tags, languages: [String]
+    let series, description, publisher, pubdate: String?
+    let seriesIndex: Double?
+
+    init(_ book: Book) {
+        (title, authors, tags, languages) = (book.title, book.authors, book.tags, book.languages)
+        (series, description, publisher, pubdate) = (book.series, book.description, book.publisher, book.pubdate)
+        seriesIndex = book.seriesIndex
+    }
+}
+
+extension AppModel {
+    /// The books whose written details differ after `change`
+    nonisolated static func changedForFiles(_ core: Kashkol, _ ids: [Int64], by change: () throws -> Void) throws -> [Book] {
+        let before = try ids.map { Written(try core.book(id: $0)) }
+        try change()
+        return try zip(ids, before).compactMap { id, old in
+            let book = try core.book(id: id)
+            return Written(book) == old ? nil : book
+        }
+    }
+
+    /// After an edit, or for new books, if the setting says so. Waits a moment, so that
+    /// several quick edits make one write, and tries again what failed before.
+    func writeEdited(_ ids: [Int64]) {
+        guard Preferences.writeIntoEpubs, let core else { return }
+        core.markForWriting(bookIds: ids)
+        writeTask?.cancel()
+        writeTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            // A running job goes first
+            while job != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
+            guard !Task.isCancelled else { return }
+            let problems = (try? await offMain { core.writeMarked() }) ?? []
+            await reload()
+            indexBooks()
+            guard !problems.isEmpty else { return }
+            var lines = problems.prefix(8).map { "“\($0.title)”: \($0.reason)" }
+            if problems.count > 8 { lines.append("and \(problems.count - 8) more") }
+            alert = Alert(
+                title: "Not every EPUB file was changed",
+                message: lines.joined(separator: "\n")
+                    + "\n\nYour changes are saved in the library. Kashkol tries again at the next edit, or with Write Details into All EPUB Files.")
+        }
+    }
+
+    /// The ids of all books, to tell afterwards which are new
+    nonisolated static func allIDs(_ core: Kashkol) throws -> Set<Int64> {
+        Set(try core.search(text: "", sort: .title, descending: false).map(\.id))
+    }
+
+    func writeNew(since known: Set<Int64>) async {
+        guard let core, let now = try? await offMain({ try Self.allIDs(core) }) else { return }
+        let new = now.subtracting(known)
+        if !new.isEmpty { writeEdited(Array(new)) }
+    }
+
+    func writeIntoEveryEpub() {
+        guard let core else { return }
+        Task {
+            do {
+                writeIntoEpubs(try await offMain { try core.search(text: "", sort: .title, descending: false) })
+            } catch {
+                show(error, "The library could not be read")
+            }
+        }
+    }
+
+    /// First looks at what there is to do, then asks, then writes
+    func writeIntoEpubs(_ books: [Book]) {
+        let epubs = books.filter { $0.has("epub") }
+        guard !epubs.isEmpty, job == nil else { return }
+        let plan = WritePlan()
+        run(
+            "Looking at the books", epubs, title: \.title, reportAlways: false,
+            then: { [weak self] stopped in if !stopped { self?.ask(plan) } }
+        ) { core, book in
+            do {
+                if let preview = try core.previewEpub(bookId: book.id), preview.changes {
+                    plan.add(book, originals: preview.originalBytes)
+                }
+            } catch {
+                // Named in the report of the writing
+                plan.add(failed: book)
+            }
+            return nil
+        }
+    }
+
+    private func ask(_ plan: WritePlan) {
+        let (books, failed, originals, largest) = plan.found
+        guard !books.isEmpty else {
+            if failed.isEmpty {
+                alert = Alert(title: "Nothing to write", message: "The EPUB files already have the library’s details and covers.")
+            } else {
+                write(failed)
+            }
+            return
+        }
+        // The first originals are kept, and a change makes copies of a file for a moment
+        let needed = Int64(originals) + 3 * Int64(largest) + 100_000_000
+        let values = try? folder?.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        let free = values?.volumeAvailableCapacityForImportantUsage ?? 0
+        let style = ByteCountFormatStyle(style: .file)
+        if free > 0, free < needed {
+            alert = Alert(
+                title: "There is not enough room",
+                message: "Writing into \(amount(books.count)) needs \(needed.formatted(style)) of disk space, \(free.formatted(style)) are free. No file was changed.")
+            return
+        }
+        let question = NSAlert()
+        question.messageText = "Write details into the EPUB files of \(amount(books.count))?"
+        question.informativeText = "This needs \(needed.formatted(style)) of disk space, as the first original of every file is kept."
+        question.addButton(withTitle: "Write")
+        question.addButton(withTitle: "Cancel")
+        if question.runModal() == .alertFirstButtonReturn { write(books + failed) }
+    }
+
+    private func write(_ books: [Book]) {
+        run("Writing into EPUB files", books, title: \.title) { core, book in
+            guard let done = try core.writeIntoEpub(bookId: book.id) else { return nil }
+            let warnings = done.warnings.map { "Note: \($0)" }
+            if !done.changed { return warnings.isEmpty ? nil : .init(lines: warnings, symbol: "exclamationmark.triangle") }
+            return .init(lines: done.changes + warnings)
+        }
+    }
+}
+
+/// What a look at the books found, filled off the main thread
+private final class WritePlan: @unchecked Sendable {
+    private let lock = NSLock()
+    private var books: [Book] = []
+    private var failed: [Book] = []
+    private var originals: UInt64 = 0
+    private var largest: UInt64 = 0
+
+    func add(_ book: Book, originals bytes: UInt64) {
+        lock.withLock {
+            books.append(book)
+            originals += bytes
+            largest = max(largest, book.files.filter { $0.format == "epub" }.map(\.size).max() ?? 0)
+        }
+    }
+
+    func add(failed book: Book) { lock.withLock { failed.append(book) } }
+
+    var found: ([Book], [Book], UInt64, UInt64) { lock.withLock { (books, failed, originals, largest) } }
 }
 
 private struct ToolSheet<Content: View>: View {

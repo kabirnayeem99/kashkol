@@ -9,6 +9,7 @@
 //! Nothing is read or written until it is needed: recording pages needs no
 //! database at all before the first flush.
 
+mod adopt;
 mod book;
 mod error;
 mod questions;

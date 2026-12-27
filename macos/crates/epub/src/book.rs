@@ -18,6 +18,8 @@ use crate::tree::Tree;
 
 const CONTAINER_FILE: &str = "META-INF/container.xml";
 const OPF_TYPE: &str = "application/oebps-package+xml";
+/// The place in the archive of a file that is not in it yet; sorts them last.
+const ADDED: usize = usize::MAX;
 
 pub(crate) const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "bmp", "svg", "webp"];
 const FONT_EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "woff", "woff2"];
@@ -28,6 +30,8 @@ pub(crate) struct Book {
     files: BTreeMap<String, Entry>,
     texts: HashMap<String, Arc<Decoded>>,
     edited: BTreeSet<String>,
+    /// Pictures that were replaced or added
+    pictures: BTreeMap<String, Vec<u8>>,
     removed: bool,
     pub opf: Opf,
     other_renditions: HashSet<String>,
@@ -73,6 +77,7 @@ impl Book {
             files,
             texts: HashMap::new(),
             edited: BTreeSet::new(),
+            pictures: BTreeMap::new(),
             removed: false,
             opf,
             other_renditions,
@@ -89,7 +94,38 @@ impl Book {
     }
 
     pub fn is_changed(&self) -> bool {
-        self.removed || !self.edited.is_empty()
+        self.removed || !self.edited.is_empty() || !self.pictures.is_empty()
+    }
+
+    /// The bytes of a file as the book has it now.
+    pub fn bytes(&mut self, name: &str) -> Result<Vec<u8>> {
+        if let Some(picture) = self.pictures.get(name) {
+            return Ok(picture.clone());
+        }
+        let entry = self
+            .files
+            .get(name)
+            .ok_or_else(|| invalid(format!("{name} is missing")))?;
+        self.archive.read(entry)
+    }
+
+    /// Gives a file new bytes, adding it if the book has none of that name.
+    pub fn put_picture(
+        &mut self,
+        name: &str,
+        bytes: Vec<u8>,
+        changes: &mut Vec<Change>,
+        description: String,
+    ) {
+        self.files.entry(name.to_owned()).or_insert_with(|| Entry {
+            name: name.to_owned(),
+            index: ADDED,
+        });
+        self.pictures.insert(name.to_owned(), bytes);
+        changes.push(Change {
+            file: name.to_owned(),
+            description,
+        });
     }
 
     pub fn mimetype_ok(&self) -> bool {
@@ -494,6 +530,14 @@ impl Book {
                 .into_iter()
                 .map(|entry| {
                     let content = match self.texts.get(&entry.name) {
+                        _ if self.pictures.contains_key(&entry.name) => {
+                            let bytes = &self.pictures[&entry.name];
+                            if entry.index == ADDED {
+                                Content::Added(bytes)
+                            } else {
+                                Content::Replaced(entry.index, bytes)
+                            }
+                        }
                         Some(text) if self.edited.contains(&entry.name) => {
                             Content::Replaced(entry.index, text.text.as_bytes())
                         }

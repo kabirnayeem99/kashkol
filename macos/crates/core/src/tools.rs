@@ -5,19 +5,29 @@ use kashkol_epub::{
 };
 use kashkol_library::{Book, BookFile, Library};
 use kashkol_tools::{Cancel, K2Options, ResizeOptions};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[derive(Clone)]
 pub struct Tools {
-    library: Library,
+    pub(crate) library: Library,
+    /// Books whose EPUB still has to be given their details
+    pub(crate) marked: Arc<Mutex<BTreeSet<i64>>>,
+    /// Held while a book's file is written or put back
+    pub(crate) writing: Arc<Mutex<()>>,
 }
 
-struct Workspace(PathBuf);
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) struct Workspace(pub(crate) PathBuf);
 
 impl Workspace {
-    fn new() -> Result<Self> {
+    pub(crate) fn new() -> Result<Self> {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("kashkol-tool-{}-{n}", std::process::id()));
@@ -35,7 +45,7 @@ impl Drop for Workspace {
     }
 }
 
-fn find_file<'a>(book: &'a Book, format: &str) -> Option<&'a BookFile> {
+pub(crate) fn find_file<'a>(book: &'a Book, format: &str) -> Option<&'a BookFile> {
     book.files.iter().find(|f| f.format == format && !f.missing)
 }
 
@@ -59,7 +69,11 @@ fn cover(book: &Book) -> Result<Vec<u8>> {
 
 impl Tools {
     pub fn new(library: Library) -> Self {
-        Self { library }
+        Self {
+            library,
+            marked: Arc::default(),
+            writing: Arc::default(),
+        }
     }
 
     pub fn modify_epub(&self, book_id: i64, options: ModifyOptions) -> Result<ModifyReport> {
@@ -75,6 +89,9 @@ impl Tools {
     }
 
     pub fn restore_originals(&self, book_id: i64) -> Result<u32> {
+        let _writing = lock(&self.writing);
+        // Or the next write would change it again
+        lock(&self.marked).remove(&book_id);
         let book = self.library.book(book_id)?;
         let mut restored = 0;
         for file in book.files.iter().filter(|f| f.has_original) {

@@ -4,7 +4,7 @@ Only the files Kashkol needs, compiled by `macos/crates/crengine/build.rs`.
 
 | Folder | Version | From | License |
 |---|---|---|---|
-| crengine | 3bf141c8f963 (2026-12-20) | github.com/koreader/crengine | GPL 2, see below |
+| crengine | 3bf141c8f963 (2026-12-20) | github.com/koreader/crengine | GPL 2 or later, see below |
 | freetype | 2.15.0 | github.com/freetype/freetype | FreeType License or GPL 2 |
 | harfbuzz | 15.2.0 | github.com/harfbuzz/harfbuzz | Old MIT |
 | fribidi | 1.0.18 | github.com/fribidi/fribidi | LGPL 2.1 or later |
@@ -16,7 +16,9 @@ Only the files Kashkol needs, compiled by `macos/crates/crengine/build.rs`.
 
 Versions match KOReader's, so that a place in a book is the same on both. Update them together.
 
-CREngine's README says "GNU GPL license, version 2". Whether that allows GPL v3 is not settled yet.
+KOReader's copy of CREngine says "GNU GPL license, version 2" in its README. Most of its source files name no
+version. CoolReader, the project it comes from, says "either version 2 of the License, or (at your option) any
+later version" in its README and source files. Kashkol uses CREngine under GPL 3 on that basis.
 
 ## Changes
 

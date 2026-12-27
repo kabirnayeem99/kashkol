@@ -107,7 +107,7 @@ fn protocol() {
     assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
     assert_eq!(init["id"], "a");
     let tools = ask(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 8);
     assert_eq!(
         ask(json!({"jsonrpc": "2.0", "id": 1, "method": "x"}))["error"]["code"],
         -32601

@@ -998,7 +998,9 @@ dependencies = [
  "kashkol-tools",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
+ "zip",
 ]
 
 [[package]]

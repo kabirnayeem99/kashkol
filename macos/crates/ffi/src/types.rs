@@ -556,6 +556,19 @@ pub(crate) const MODIFY_ACTIONS: [(&str, &str, &str); 22] = [
 ];
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct EpubPreview {
+    pub changes: bool,
+    pub original_bytes: u64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WriteProblem {
+    pub book_id: i64,
+    pub title: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct ModifySummary {
     pub changed: bool,
     pub changes: Vec<String>,
@@ -635,6 +648,7 @@ pub struct FieldChange {
 pub struct Proposal {
     pub id: String,
     pub created_at: u64,
+    pub book_id: Option<i64>,
     pub book_title: String,
     pub book_exists: bool,
     pub reason: String,
@@ -710,6 +724,7 @@ pub(crate) fn proposal(p: core::Proposal, book: Option<lib::Book>) -> Proposal {
     Proposal {
         id: p.id,
         created_at: p.created_at,
+        book_id: book.as_ref().map(|b| b.id),
         book_title: book.as_ref().map_or(p.book_title, |b| b.title.clone()),
         book_exists: book.is_some(),
         reason: p.reason,

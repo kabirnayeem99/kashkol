@@ -16,3 +16,7 @@ kashkol-epub = { path = "../epub" }
 kashkol-koreader = { path = "../koreader" }
 kashkol-library = { path = "../library" }
 kashkol-tools = { path = "../tools" }
+
+[dev-dependencies]
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+tempfile = "3"

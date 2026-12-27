@@ -403,3 +403,32 @@ fn a_book_is_found_by_its_fingerprint() {
     assert_eq!(crate::book_of_fingerprint(&data, &unread), None);
     assert_eq!(crate::book_of_fingerprint(&data, "../history.lua"), None);
 }
+
+#[test]
+fn a_replaced_file_is_still_found_by_what_it_was() {
+    let tree = Tree::new();
+    let data = tree.path("data");
+    // Replaced before Kashkol's first start: KOReader's record still has the
+    // checksum of the old file.
+    let old = "0123456789abcdef0123456789abcdef";
+    tree.put(
+        "books/beside.sdr/metadata.epub.lua",
+        &lua_file(7, &format!("[\"partial_md5_checksum\"] = \"{old}\"")),
+    );
+    tree.run();
+    let book = PathBuf::from(tree.book("beside.epub"));
+    assert_eq!(crate::book_of_fingerprint(&data, old), Some(book.clone()));
+    let mut record = tree.open("beside.epub");
+    assert_eq!(record.renew_fingerprint().unwrap(), [old]);
+    record.save().unwrap();
+    let first = location::partial_md5(&book).unwrap();
+
+    // Replaced again, after it.
+    fs::write(&book, "one, with a new cover").unwrap();
+    let mut record = tree.open("beside.epub");
+    assert_eq!(record.renew_fingerprint().unwrap(), [old, first.as_str()]);
+    record.save().unwrap();
+    for md5 in [old, &first, &location::partial_md5(&book).unwrap()] {
+        assert_eq!(crate::book_of_fingerprint(&data, md5), Some(book.clone()));
+    }
+}

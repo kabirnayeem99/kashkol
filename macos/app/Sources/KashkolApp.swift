@@ -64,6 +64,8 @@ struct AppCommands: Commands {
             Button("Check Library Folder") { Task { await model.rescan() } }
                 .keyboardShortcut("r")
                 .disabled(model.core == nil)
+            Button("Write Details into All EPUB Files…") { model.writeIntoEveryEpub() }
+                .disabled(model.core == nil || model.job != nil)
         }
         CommandGroup(after: .textEditing) {
             Divider()
@@ -163,7 +165,7 @@ struct BookActions: View {
             Divider()
             Menu("Tools") { ToolButtons(model: model, books: books) }
                 .disabled(isReading)
-            Button("Undo Changes to Files") { model.restoreOriginals(books) }
+            Button("Restore Original File…") { restoreOriginalFiles(model, books) }
                 .disabled(isReading || !books.contains(where: \.hasOriginals))
             Divider()
             Button("Delete…", role: .destructive) { if !isForText(#selector(NSResponder.deleteToBeginningOfLine(_:))) { model.sheet = .delete(ids) } }
@@ -197,6 +199,19 @@ func chooseCover(_ model: AppModel, of id: Int64) {
         guard let url = urls.first else { return }
         do { model.setCover(id, try Data(contentsOf: url)) } catch { model.show(error, "The picture could not be read") }
     }
+}
+
+@MainActor
+func restoreOriginalFiles(_ model: AppModel, _ books: [Book]) {
+    let changed = books.filter(\.hasOriginals)
+    let question = NSAlert()
+    question.messageText = changed.count == 1
+        ? "Restore the original file of “\(changed[0].title)”?"
+        : "Restore the original files of \(amount(changed.count))?"
+    question.informativeText = "Changes made to the file are undone. What you edited stays in the library, and is written into the file again when you next edit the book."
+    question.addButton(withTitle: "Restore")
+    question.addButton(withTitle: "Cancel")
+    if question.runModal() == .alertFirstButtonReturn { model.restoreOriginals(changed) }
 }
 
 @MainActor

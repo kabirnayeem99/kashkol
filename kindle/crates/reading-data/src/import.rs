@@ -223,6 +223,9 @@ impl Import {
         let mut taken = false;
 
         let none = candidates.is_empty();
+        // What the record calls the file; the statistics know it by that even
+        // if the file was replaced since.
+        let mut recorded = None;
         match location::read_first(candidates) {
             Ok(Some(found)) => {
                 let file = sdr.join(location::file_name(book));
@@ -232,6 +235,10 @@ impl Import {
                     Some(found.modified),
                 )?;
                 taken = true;
+                recorded = found
+                    .table
+                    .str("partial_md5_checksum")
+                    .map(|md5| md5.into_owned());
             }
             Ok(None) if none => {}
             _ => report.skipped += 1,
@@ -286,9 +293,13 @@ impl Import {
 
         if taken {
             report.taken += 1;
-            if let Ok(md5) = location::partial_md5(Path::new(book)) {
+            let now = location::partial_md5(Path::new(book)).ok();
+            for md5 in now
+                .iter()
+                .chain(recorded.iter().filter(|r| now.as_ref() != Some(r)))
+            {
                 if let (Some(pointer), Some(text)) =
-                    (store::pointer(new, &md5), store::pointer_text(book))
+                    (store::pointer(new, md5), store::pointer_text(book))
                 {
                     write(
                         &pointer,

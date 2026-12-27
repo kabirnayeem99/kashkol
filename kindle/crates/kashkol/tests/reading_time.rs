@@ -175,3 +175,45 @@ fn days_and_months_are_counted_as_on_a_calendar() {
         assert_eq!(statistics::after(next, -i), date(1970, 1, 1));
     }
 }
+
+#[test]
+fn a_replaced_file_stays_one_book_in_the_statistics() {
+    let root = std::env::temp_dir().join(format!("kashkol-replaced-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let data = root.join("kashkol");
+    fs::create_dir_all(&data).unwrap();
+    let book = root.join("book.epub");
+    let services = services(&data);
+    let lane = &services.statistics;
+    // As the reading page does at each opening.
+    let read = |title: &str, now| {
+        let mut record = reading_data::Locations::own(&data)
+            .open(book.to_str().unwrap())
+            .unwrap();
+        let details = Details {
+            title: Some(title.into()),
+            before: record.renew_fingerprint().unwrap(),
+            ..Details::default()
+        };
+        record.set_position(&reading_data::Place::Page(1), 0.01);
+        record.save().unwrap();
+        for task in [
+            reading_time::open(lane, book.clone(), details, 100, 0, now),
+            reading_time::turn(lane, 1, now + 60),
+            reading_time::close(lane, now + 90),
+        ] {
+            task.wait().unwrap().unwrap();
+        }
+    };
+    fs::write(&book, vec![7u8; 5000]).unwrap();
+    read("Walden", NOW);
+    fs::write(&book, vec![8u8; 5000]).unwrap();
+    read("Walden, or Life in the Woods", NOW + 1000);
+    drop(services);
+    let statistics = kashkol_stats::Statistics::new(&data.join(DATABASE), Settings::default());
+    let books = statistics.books().unwrap();
+    assert_eq!(books.len(), 1, "{books:?}");
+    assert_eq!(books[0].title, "Walden, or Life in the Woods");
+    assert_eq!(books[0].seconds, 180);
+    fs::remove_dir_all(&root).unwrap();
+}

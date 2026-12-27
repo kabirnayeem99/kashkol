@@ -40,6 +40,9 @@ enum Preferences {
     static var webUser: String { store.string(forKey: "webUser").flatMap { $0.isEmpty ? nil : $0 } ?? "kashkol" }
     static var webPassword: String { store.string(forKey: "webPassword") ?? "" }
 
+    /// On until switched off
+    static var writeIntoEpubs: Bool { store.object(forKey: "writeIntoEpubs") as? Bool ?? true }
+
     static var devicePort: UInt16? { UInt16(store.string(forKey: "devicePort") ?? "") }
     static var devicePassword: String { store.string(forKey: "devicePassword") ?? "" }
     static var k2pdfoptPath: String { store.string(forKey: "k2pdfoptPath") ?? "" }
