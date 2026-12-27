@@ -1,0 +1,86 @@
+//! Every screen at the Paperwhite 4's size against a kept picture. Run with
+//! `KASHKOL_BLESS=1` after a change that is meant to be seen, and look at them.
+
+mod common;
+
+use std::path::Path;
+
+use common::{PAGES, Sample, centre, fonts, load, save, show, sixteen};
+use ui::data::{Key, Purpose, Value};
+use ui::keyboard::Press;
+use ui::screens::Page;
+use ui::widgets::{Act, Look};
+
+#[test]
+fn screens_look_as_before() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let update = std::env::var_os("KASHKOL_BLESS").is_some();
+    let mut fonts = fonts();
+    let sample = Sample::new();
+    let mut bare = sample.clone();
+    bare.put(Key::NoticeCount, Value::Int(0));
+    let mut busy = sample.clone();
+    busy.put(Key::Busy, Value::Text("Opening the book…"));
+    busy.put(Key::Message, Value::Text("Saved"));
+    let mut screens: Vec<_> = PAGES.iter().map(|&(n, p)| (n, p, &sample)).collect();
+    screens.push(("panel-bare", Page::Panel, &bare));
+    screens.push(("busy", Page::Settings, &busy));
+    let mut warm = sample.clone();
+    warm.put(Key::Warmth, Value::Int(6));
+    warm.put(Key::WarmthMax, Value::Int(24));
+    screens.push(("panel-warmth", Page::Panel, &warm));
+    let mut updating = sample.clone();
+    updating.put(Key::Scanning, Value::Int(1));
+    updating.put(Key::ScanDone, Value::Int(37));
+    updating.put(Key::ScanTotal, Value::Int(216));
+    screens.push(("library-updating", Page::Library, &updating));
+    let mut empty = sample.clone();
+    empty.put(Key::SubfolderCount, Value::Int(0));
+    screens.push(("folder-empty", Page::FolderPicker, &empty));
+    let mut missing = empty.clone();
+    missing.put(Key::FolderMissing, Value::Bool(true));
+    screens.push(("folder-missing", Page::FolderPicker, &missing));
+    let search = Page::TextEntry(Purpose::Search);
+    // Taps on the language key, and on shift.
+    screens.push(("keyboard-bangla", search, &sample));
+    screens.push(("keyboard-bangla-shift", search, &sample));
+    screens.push(("keyboard-urdu", search, &sample));
+    screens.push(("keyboard-symbols", search, &sample));
+    screens.push(("keyboard-shift", search, &sample));
+    let mut wrong = Vec::new();
+    for (name, page, data) in screens {
+        let (mut ui, mut canvas) = show(Look::PW4, page, data, &mut fonts);
+        let presses: &[Press] = match name {
+            "keyboard-bangla" => &[Press::Language],
+            "keyboard-bangla-shift" => &[Press::Language, Press::Shift],
+            "keyboard-urdu" => &[Press::Language, Press::Language],
+            "keyboard-shift" => &[Press::Shift],
+            "keyboard-symbols" => &[Press::Symbols],
+            _ => &[],
+        };
+        let mut data = data.clone();
+        for &press in presses {
+            let (x, y) = centre(&ui, Act::Key(press));
+            ui.tap(x, y, &mut data);
+            ui.render(&mut canvas, &mut fonts, &data);
+        }
+        let path = folder.join(format!("{name}.png"));
+        if update {
+            save(&path, &canvas);
+            continue;
+        }
+        let kept = load(&path).unwrap_or_default();
+        let now: Vec<u8> = canvas.pixels.iter().map(|&p| sixteen(p)).collect();
+        if kept != now {
+            save(
+                &std::env::temp_dir().join(format!("ui-{name}.png")),
+                &canvas,
+            );
+            wrong.push(name);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "changed (new pictures are in the temporary folder): {wrong:?}"
+    );
+}

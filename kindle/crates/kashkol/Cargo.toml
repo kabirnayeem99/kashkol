@@ -1,0 +1,25 @@
+[package]
+name = "kashkol"
+description = "An e-reader for the Kindle Paperwhite 4: library, book details and a test page"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+book-library = { path = "../book-library" }
+book-meta = { path = "../book-meta" }
+luadata = { path = "../luadata" }
+ab_glyph_rasterizer = { version = "0.1", default-features = false, features = ["std"] }
+png = "0.18"
+rustybuzz = "0.20"
+ttf-parser = "0.25"
+unicode-bidi = "0.3"
+zune-core = "0.5"
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13"
+
+[lints]
+workspace = true

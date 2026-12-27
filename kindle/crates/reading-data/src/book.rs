@@ -1,0 +1,393 @@
+use crate::annotation::{self, Annotation, AnnotationId};
+use crate::error::{Error, IoContext, Result};
+use crate::highlight::{self, Highlight, ReadingStatus};
+use crate::location::{self, Folders, Loaded, Locations};
+use crate::look::Look;
+use crate::lua::{self, Table, Value};
+use crate::merge::{merge, Newer};
+use crate::safe::{self, Existing};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Place {
+    /// In reflowable books. `dom_version` is the engine's current one, kept
+    /// only if the book has none yet.
+    Xpointer { xpointer: String, dom_version: u32 },
+    /// From 1, in PDFs and other books with fixed pages
+    Page(u32),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Position {
+    pub xpointer: Option<String>,
+    pub page: Option<u32>,
+    /// 0 to 1, as KOReader stores it
+    pub fraction: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Saved {
+    /// Nothing to write, or not yet time
+    No,
+    Written,
+    /// Written together with what KOReader did meanwhile, which is now also in
+    /// this [`Book`]
+    Merged,
+}
+
+/// The metadata of one book, read once and written when asked
+#[derive(Debug)]
+pub struct Book {
+    path: String,
+    locations: Locations,
+    table: Table,
+    /// As on disk when last read or written
+    base: Table,
+    disk: Option<Vec<u8>>,
+    last_read: Option<SystemTime>,
+    moved_at: Option<SystemTime>,
+    changed_at: Option<SystemTime>,
+    dirty: bool,
+    saved_at: Option<Instant>,
+}
+
+impl Locations {
+    /// Reads the book's metadata. `book` is its full path on this device,
+    /// which KOReader uses to name folders.
+    pub fn open(&self, book: &str) -> Result<Book> {
+        if !Path::new(book).is_file() {
+            return Err(Error::BookMissing(book.into()));
+        }
+        let found = location::load(&Folders::of(self, book), book)?;
+        let (table, disk, last_read) = match found {
+            Some(Loaded {
+                table,
+                bytes,
+                modified,
+                ..
+            }) => (table, Some(bytes), Some(modified)),
+            None => (Table::default(), None, None),
+        };
+        Ok(Book {
+            path: book.to_owned(),
+            locations: self.clone(),
+            base: table.clone(),
+            table,
+            disk,
+            last_read,
+            moved_at: None,
+            changed_at: None,
+            dirty: false,
+            saved_at: None,
+        })
+    }
+}
+
+impl Book {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Everything in the file, known or not
+    pub fn table(&self) -> &Table {
+        &self.table
+    }
+
+    /// When the metadata was last written, by either reader
+    pub fn last_read(&self) -> Option<SystemTime> {
+        self.last_read
+    }
+
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn position(&self) -> Position {
+        Position {
+            xpointer: self.table.str("last_xpointer").map(Into::into),
+            page: self
+                .table
+                .number("last_page")
+                .filter(|p| (1.0..=f64::from(u32::MAX)).contains(p))
+                .map(|p| p as u32),
+            fraction: self.table.number("percent_finished"),
+        }
+    }
+
+    /// Call on every page turn; it only marks a change. [`Book::save_if_due`]
+    /// and [`Book::save`] write it.
+    pub fn set_position(&mut self, place: &Place, fraction: f64) {
+        let mut t = position_of(&self.table);
+        match place {
+            Place::Xpointer {
+                xpointer,
+                dom_version,
+            } => {
+                t.set("last_xpointer", Some(xpointer.as_str().into()));
+                if self.table.get("cre_dom_version").is_none() {
+                    self.table
+                        .set("cre_dom_version", Some(f64::from(*dom_version).into()));
+                }
+            }
+            Place::Page(page) => t.set("last_page", Some(f64::from(*page).into())),
+        }
+        if fraction.is_finite() {
+            // Within the 14 digits KOReader keeps, so it reads back the same
+            let fraction = (fraction.clamp(0.0, 1.0) * 1e10).round() / 1e10;
+            t.set("percent_finished", Some(fraction.into()));
+        }
+        if t == position_of(&self.table) {
+            return;
+        }
+        for (key, value) in t.0 {
+            self.table.0.insert(key, value);
+        }
+        self.moved_at = Some(SystemTime::now());
+        self.changed();
+    }
+
+    pub fn status(&self) -> Option<ReadingStatus> {
+        match self.table.table("summary")?.str("status")?.as_ref() {
+            "reading" => Some(ReadingStatus::Reading),
+            "complete" => Some(ReadingStatus::Finished),
+            "abandoned" => Some(ReadingStatus::OnHold),
+            _ => None,
+        }
+    }
+
+    /// `today` is `YYYY-MM-DD`
+    pub fn set_status(&mut self, status: ReadingStatus, today: &str) {
+        if self.status() == Some(status) {
+            return;
+        }
+        let name = match status {
+            ReadingStatus::Reading => "reading",
+            ReadingStatus::Finished => "complete",
+            ReadingStatus::OnHold => "abandoned",
+        };
+        let mut summary = self.table.table("summary").cloned().unwrap_or_default();
+        summary.set("status", Some(name.into()));
+        summary.set("modified", Some(today.into()));
+        self.table.set("summary", Some(summary.into()));
+        self.changed();
+    }
+
+    /// Highlights and bookmarks, in the order of the book
+    pub fn annotations(&self) -> Vec<Annotation> {
+        annotation::of(&self.table)
+    }
+
+    /// The highlights in the form the rest of Kashkol uses
+    pub fn highlights(&self) -> Vec<Highlight> {
+        self.annotations()
+            .iter()
+            .filter_map(highlight::of)
+            .collect()
+    }
+
+    /// Adds it, or replaces the one at the same place
+    pub fn put_annotation(&mut self, new: Annotation) {
+        let mut list = self.annotations();
+        let id = new.id();
+        match list.iter_mut().find(|a| a.id() == id) {
+            Some(old) if *old == new => return,
+            Some(old) => *old = new,
+            None => {
+                let at = list.partition_point(|a| a.order() <= new.order());
+                list.insert(at, new);
+                // KOReader then sorts them by their place on the pages
+                self.table
+                    .set("annotations_externally_modified", Some(true.into()));
+            }
+        }
+        self.set_annotations(list);
+    }
+
+    pub fn remove_annotation(&mut self, id: &AnnotationId) -> bool {
+        let mut list = self.annotations();
+        let before = list.len();
+        list.retain(|a| a.id() != *id);
+        let removed = list.len() != before;
+        if removed {
+            self.set_annotations(list);
+        }
+        removed
+    }
+
+    /// Changes one; `now` is recorded as the time of the edit
+    pub fn edit_annotation(
+        &mut self,
+        id: &AnnotationId,
+        now: &str,
+        edit: impl FnOnce(&mut Annotation),
+    ) -> bool {
+        let mut list = self.annotations();
+        let Some(found) = list.iter_mut().find(|a| a.id() == *id) else {
+            return false;
+        };
+        let before = found.clone();
+        edit(found);
+        if *found != before {
+            found.0.set("datetime_updated", Some(now.into()));
+            self.set_annotations(list);
+        }
+        true
+    }
+
+    fn set_annotations(&mut self, list: Vec<Annotation>) {
+        // The counts KOReader shows in its book lists
+        if let Some(mut stats) = self.table.table("stats").cloned() {
+            let highlights = list.iter().filter(|a| a.is_highlight());
+            let notes = highlights
+                .clone()
+                .filter(|a| a.0.get("note").is_some())
+                .count();
+            stats.set(
+                "highlights",
+                Some(((highlights.count() - notes) as f64).into()),
+            );
+            stats.set("notes", Some((notes as f64).into()));
+            self.table.set("stats", Some(stats.into()));
+        }
+        self.table.set(
+            "annotations",
+            Some(Table::from_list(list.into_iter().map(|a| Value::Table(a.0))).into()),
+        );
+        self.changed();
+    }
+
+    pub fn look(&self) -> Look {
+        Look::read(&self.table)
+    }
+
+    pub fn set_look(&mut self, look: &Look) {
+        let mut table = self.table.clone();
+        look.write(&mut table);
+        if table != self.table {
+            self.table = table;
+            self.changed();
+        }
+    }
+
+    fn changed(&mut self) {
+        self.changed_at = Some(SystemTime::now());
+        self.dirty = true;
+    }
+
+    /// For page turns: writes at most once every `interval`
+    pub fn save_if_due(&mut self, now: Instant, interval: Duration) -> Result<Saved> {
+        if self
+            .saved_at
+            .is_some_and(|at| now.saturating_duration_since(at) < interval)
+        {
+            return Ok(Saved::No);
+        }
+        // Counted even if it fails, so a full disk is not tried at every page
+        if self.dirty {
+            self.saved_at = Some(now);
+        }
+        self.save()
+    }
+
+    /// Writes any changes now: on sleep and on closing the book. After an
+    /// error the old file is as it was and the changes are still here.
+    pub fn save(&mut self) -> Result<Saved> {
+        if !self.dirty {
+            return Ok(Saved::No);
+        }
+        if !Path::new(&self.path).is_file() {
+            return Err(Error::BookMissing(self.path.as_str().into()));
+        }
+        let folders = Folders::of(&self.locations, &self.path);
+        let found = location::load(&folders, &self.path)?;
+        let mut merged = false;
+        let mut out = match &found {
+            // A backup no newer than what was read is what is left of a
+            // damaged file, not a change: merging it would undo ours
+            Some(theirs)
+                if Some(&theirs.bytes) != self.disk.as_ref()
+                    && !(theirs.backup
+                        && self.last_read.is_some_and(|at| theirs.modified <= at)) =>
+            {
+                merged = true;
+                let later = |ours: Option<SystemTime>| ours.is_some_and(|at| at > theirs.modified);
+                merge(
+                    &self.base,
+                    &self.table,
+                    &theirs.table,
+                    &Newer {
+                        position: later(self.moved_at),
+                        rest: later(self.changed_at),
+                    },
+                )
+            }
+            _ => self.table.clone(),
+        };
+        self.complete(&mut out)?;
+
+        let bytes = self.write(&folders, &out)?;
+        self.base = out.clone();
+        self.table = out;
+        self.disk = Some(bytes);
+        self.last_read = Some(SystemTime::now());
+        self.moved_at = None;
+        self.changed_at = None;
+        self.dirty = false;
+        Ok(if merged {
+            Saved::Merged
+        } else {
+            Saved::Written
+        })
+    }
+
+    /// What KOReader expects every file to have
+    fn complete(&self, out: &mut Table) -> Result<()> {
+        out.set("doc_path", Some(self.path.as_str().into()));
+        if out.get("partial_md5_checksum").is_none() {
+            let md5 = location::partial_md5(Path::new(&self.path))?;
+            out.set("partial_md5_checksum", Some(md5.into()));
+        }
+        let mut summary = out.table("summary").cloned().unwrap_or_default();
+        if summary.get("status").is_none() {
+            summary.set("status", Some("reading".into()));
+            out.set("summary", Some(summary.into()));
+        }
+        Ok(())
+    }
+
+    fn write(&self, folders: &Folders, out: &Table) -> Result<Vec<u8>> {
+        let mut failure = None;
+        for folder in folders.for_writing(self.locations.preferred) {
+            let file = folder.join(location::file_name(&self.path));
+            let bytes = lua::file(&file.to_string_lossy(), out);
+            match write_in(folder, &file, &bytes) {
+                Ok(()) => return Ok(bytes),
+                Err(e) => failure = failure.or(Some(e)),
+            }
+        }
+        Err(failure.unwrap_or_else(|| Error::BookMissing(PathBuf::from(&self.path))))
+    }
+}
+
+fn write_in(folder: &Path, file: &Path, bytes: &[u8]) -> Result<()> {
+    fs::create_dir_all(folder).context("create", folder)?;
+    let existing = match safe::read(file, lua::MAX_BYTES)? {
+        Some(old) if lua::parse(&old).is_none_or(|t| t.is_empty()) => Existing::SetAside,
+        _ => Existing::Backup,
+    };
+    safe::write(file, bytes, existing)
+}
+
+fn position_of(table: &Table) -> Table {
+    let mut t = Table::default();
+    for name in ["last_xpointer", "last_page", "percent_finished"] {
+        t.set(name, table.get(name).cloned());
+    }
+    t
+}
+
+#[cfg(test)]
+#[path = "book_tests.rs"]
+mod tests;

@@ -1,0 +1,12 @@
+# Self-contained ARM programs for Kindles on firmware 5.16.3 or later (hard float).
+# Rust ships the linker and musl, so no C toolchain is needed.
+[target.armv7-unknown-linux-musleabihf]
+linker = "rust-lld"
+rustflags = ["-C", "link-self-contained=yes"]
+
+# The statistics use SQLite, built from source: cut down to what is used, and
+# for the Paperwhite 4's processor. The ARM build then needs a C compiler:
+# `cargo zigbuild`.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_FTS5 -USQLITE_ENABLE_RTREE -USQLITE_ENABLE_DBSTAT_VTAB -USQLITE_ENABLE_JSON1 -USQLITE_ENABLE_LOAD_EXTENSION -USQLITE_ENABLE_STAT4 -USQLITE_ENABLE_COLUMN_METADATA -USQLITE_SOUNDEX -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_DEFAULT_MEMSTATUS=0"
+CFLAGS_armv7_unknown_linux_musleabihf = "-mcpu=cortex_a9"

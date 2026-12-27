@@ -1,0 +1,644 @@
+//! The list of books, what is shown about each, and the cover cache.
+//!
+//! Books and `.sdr` folders are only ever read. The one folder written to is the
+//! cache, and nothing but the current screen is held in memory.
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::SystemTime;
+
+use book_library::{Disk, FileSystem, FileType, Kind, Options, ReadSeek, SortBy, Stat};
+use luadata::{Limits, Value};
+
+use crate::picture;
+
+/// The most the cover cache holds; the oldest entries go first.
+const CACHE_BYTES: u64 = 48 << 20;
+const MAGIC: &[u8; 4] = b"KKC1";
+/// Longest title or author list kept.
+const MAX_TEXT: usize = 600;
+const MAX_DESCRIPTION: usize = 6000;
+/// Largest custom cover file that is read.
+const MAX_CUSTOM_COVER: u64 = 16 << 20;
+/// `O_NOATIME` on ARM, so that reading a book does not change KOReader's
+/// "last read" order.
+#[cfg(target_os = "linux")]
+const O_NOATIME: i32 = 0o1000000;
+
+pub fn open_quietly(path: &Path) -> io::Result<File> {
+    // Opening a pipe would block, so look first.
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a file"));
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    options.custom_flags(O_NOATIME);
+    #[cfg(not(target_os = "linux"))]
+    options.custom_flags(0);
+    // Refused unless the caller owns the file.
+    options.open(path).or_else(|_| File::open(path))
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Info {
+    pub title: String,
+    pub authors: String,
+}
+
+pub struct Card {
+    pub info: Info,
+    /// Pixels at the size asked for, or `None` for a title cover.
+    pub cover: Option<Vec<u8>>,
+}
+
+pub struct Library {
+    pub books: Vec<PathBuf>,
+    pub error: Option<&'static str>,
+    cache: Option<PathBuf>,
+    written: u32,
+}
+
+/// What KOReader keeps beside a book that replaces the book's own details.
+#[derive(Default)]
+struct Custom {
+    cover: Option<PathBuf>,
+    metadata: Option<PathBuf>,
+}
+
+fn sdr_of(book: &Path) -> PathBuf {
+    let bytes = book.as_os_str().as_bytes();
+    let name = book.file_name().map_or(0, |n| n.len());
+    let end = bytes
+        .iter()
+        .rposition(|&c| c == b'.')
+        .filter(|&dot| dot >= bytes.len() - name)
+        .unwrap_or(bytes.len());
+    let mut sdr = bytes[..end].to_vec();
+    sdr.extend_from_slice(b".sdr");
+    PathBuf::from(std::ffi::OsStr::from_bytes(&sdr))
+}
+
+fn custom(book: &Path) -> Custom {
+    let mut custom = Custom::default();
+    let Ok(entries) = fs::read_dir(sdr_of(book)) else {
+        return custom;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name == "custom_metadata.lua" {
+            custom.metadata = Some(entry.path());
+        } else if name.as_bytes().starts_with(b"cover.") {
+            custom.cover = Some(entry.path());
+        }
+    }
+    custom
+}
+
+/// `title`, `authors` and `description` set by hand in KOReader.
+fn custom_props(path: &Path) -> [Option<String>; 3] {
+    let limits = Limits::default();
+    let mut data = Vec::new();
+    let read = open_quietly(path)
+        .and_then(|file| file.take(limits.max_bytes as u64).read_to_end(&mut data));
+    let parsed = read
+        .ok()
+        .and_then(|_| luadata::parse_selected(&data, limits, |k| k == b"custom_props").ok());
+    let props = parsed
+        .as_ref()
+        .and_then(|d| d.table.get("custom_props"))
+        .and_then(Value::as_table);
+    ["title", "authors", "description"].map(|key| {
+        props
+            .and_then(|p| p.get(key))
+            .and_then(Value::as_bytes)
+            .map(|v| String::from_utf8_lossy(v).into_owned())
+            .filter(|v| !v.trim().is_empty())
+    })
+}
+
+/// `Title - Author.epub`, as downloaded books are often named.
+fn from_file_name(book: &Path) -> Info {
+    let stem = book.file_stem().unwrap_or_default().to_string_lossy();
+    let (title, authors) = stem.rsplit_once(" - ").unwrap_or((&stem, ""));
+    Info {
+        title: title.trim().to_owned(),
+        authors: authors.trim().to_owned(),
+    }
+}
+
+fn clip(mut text: String, limit: usize) -> String {
+    let mut end = limit.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text
+}
+
+fn read_meta(book: &Path) -> Result<book_meta::Book, bool> {
+    let epub = book
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("epub"));
+    if !epub {
+        return Err(false);
+    }
+    // `true` marks a failure that may not happen again.
+    let file = open_quietly(book).map_err(|_| true)?;
+    let name = book.file_name().unwrap_or_default().to_string_lossy();
+    book_meta::read(file, &name).map_err(|e| matches!(e, book_meta::NotSure::Io(_)))
+}
+
+/// Details and cover pixels, and whether the answer is worth keeping.
+fn load(book: &Path, custom: &Custom, size: (usize, usize)) -> (Card, bool) {
+    let mut info = from_file_name(book);
+    let mut keep = fs::metadata(book).is_ok();
+    let meta = read_meta(book).map_err(|transient| keep &= !transient);
+    let mut picture = custom.cover.as_deref().and_then(|path| {
+        let mut data = Vec::new();
+        let file = open_quietly(path).ok()?;
+        file.take(MAX_CUSTOM_COVER).read_to_end(&mut data).ok()?;
+        picture::decode(&data)
+    });
+    if let Ok(meta) = meta {
+        if picture.is_none() {
+            picture = meta.cover.and_then(|c| picture::decode(&c.data));
+        }
+        if let Some(title) = meta.title.filter(|t| !t.trim().is_empty()) {
+            info.title = title;
+            info.authors = String::new();
+        }
+        if let Some(authors) = meta.authors {
+            info.authors = authors.replace('\n', ", ");
+        }
+    }
+    if let Some(path) = &custom.metadata {
+        let [title, authors, _] = custom_props(path);
+        info.title = title.unwrap_or(info.title);
+        info.authors = authors.map_or(info.authors, |a| a.replace('\n', ", "));
+    }
+    info.title = clip(info.title, MAX_TEXT);
+    info.authors = clip(info.authors, MAX_TEXT);
+    let cover = picture.map(|p| picture::cover(&p, size.0, size.1));
+    (Card { info, cover }, keep)
+}
+
+/// FNV-1a.
+fn hash(parts: &[&[u8]]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for part in parts {
+        for &byte in part.iter().chain(&[0]) {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+fn stamp(path: Option<&Path>) -> [u8; 16] {
+    let mut stamp = [0; 16];
+    if let Some(meta) = path.and_then(|p| fs::metadata(p).ok()) {
+        stamp[..8].copy_from_slice(&meta.size().to_le_bytes());
+        stamp[8..].copy_from_slice(&meta.mtime().to_le_bytes());
+    }
+    stamp
+}
+
+fn encode(card: &Card, (width, height): (usize, usize)) -> Vec<u8> {
+    let mut out = MAGIC.to_vec();
+    for text in [&card.info.title, &card.info.authors] {
+        out.extend_from_slice(&(text.len() as u16).to_le_bytes());
+        out.extend_from_slice(text.as_bytes());
+    }
+    let (w, h) = if card.cover.is_some() {
+        (width, height)
+    } else {
+        (0, 0)
+    };
+    out.extend_from_slice(&(w as u16).to_le_bytes());
+    out.extend_from_slice(&(h as u16).to_le_bytes());
+    if let Some(pixels) = &card.cover {
+        // Two of the 16 greys to a byte.
+        out.extend(
+            pixels
+                .chunks(2)
+                .map(|p| (p[0] & 0xf0) | (p.get(1).copied().unwrap_or(0) >> 4)),
+        );
+    }
+    out
+}
+
+fn parse(mut data: &[u8], size: (usize, usize)) -> Option<Card> {
+    fn take<'a>(data: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (head, tail) = data.split_at_checked(n)?;
+        *data = tail;
+        Some(head)
+    }
+    fn number(data: &mut &[u8]) -> Option<usize> {
+        let b = take(data, 2)?;
+        Some(usize::from(u16::from_le_bytes([b[0], b[1]])))
+    }
+    if take(&mut data, 4)? != MAGIC {
+        return None;
+    }
+    let mut texts = [String::new(), String::new()];
+    for text in &mut texts {
+        let length = number(&mut data)?;
+        *text = String::from_utf8(take(&mut data, length)?.to_vec()).ok()?;
+    }
+    let found = (number(&mut data)?, number(&mut data)?);
+    let cover = if found == (0, 0) {
+        None
+    } else {
+        if found != size || data.len() != (size.0 * size.1).div_ceil(2) {
+            return None;
+        }
+        let mut pixels: Vec<u8> = data
+            .iter()
+            .flat_map(|&b| [(b >> 4) * 17, (b & 15) * 17])
+            .collect();
+        pixels.truncate(size.0 * size.1);
+        Some(pixels)
+    };
+    let [title, authors] = texts;
+    Some(Card {
+        info: Info { title, authors },
+        cover,
+    })
+}
+
+/// Whether a file in the cache is one this program made.
+fn ours(name: &[u8]) -> bool {
+    name.split_at_checked(16).is_some_and(|(key, end)| {
+        key.iter().all(u8::is_ascii_hexdigit) && matches!(end, b".kkc" | b".tmp")
+    })
+}
+
+/// Removes the oldest cache files until they take at most `limit` bytes.
+fn prune(folder: &Path, limit: u64) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
+        .flatten()
+        .filter(|e| ours(e.file_name().as_bytes()))
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            Some((meta.modified().ok()?, meta.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total <= limit {
+        return;
+    }
+    files.sort();
+    for (_, length, path) in files {
+        if total <= limit * 3 / 4 {
+            break;
+        }
+        if fs::remove_file(path).is_ok() {
+            total -= length;
+        }
+    }
+}
+
+/// KOReader lists shell scripts, to run them. They are not books here: the
+/// shortcuts in the Kindle's `documents` folder are scripts.
+fn is_script(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("sh"))
+}
+
+/// The disk, counting the books a listing asks about.
+struct Counting<'a> {
+    found: &'a AtomicUsize,
+    /// A book can be asked about more than once.
+    met: RefCell<HashSet<(u64, u64)>>,
+}
+
+impl FileSystem for Counting<'_> {
+    fn read_dir(
+        &self,
+        path: &Path,
+        visit: &mut dyn FnMut(OsString, io::Result<FileType>),
+    ) -> io::Result<()> {
+        Disk.read_dir(path, visit)
+    }
+
+    fn stat(&self, path: &Path) -> io::Result<Stat> {
+        const BOOKS: [&str; 9] = [
+            "azw", "azw3", "cbz", "djvu", "epub", "fb2", "mobi", "pdf", "txt",
+        ];
+        let stat = Disk.stat(path)?;
+        let book = path
+            .extension()
+            .is_some_and(|e| BOOKS.iter().any(|b| e.eq_ignore_ascii_case(b)));
+        if book
+            && stat.file_type == FileType::File
+            && self.met.borrow_mut().insert((stat.device, stat.inode))
+        {
+            self.found.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(stat)
+    }
+
+    fn open(&self, path: &Path) -> io::Result<Box<dyn ReadSeek>> {
+        Disk.open(path)
+    }
+}
+
+impl Library {
+    /// No books yet, while they are being listed.
+    pub fn empty() -> Library {
+        Library {
+            books: Vec::new(),
+            error: None,
+            cache: None,
+            written: 0,
+        }
+    }
+
+    /// Lists `folder` with the books last read first, as this user's KOReader does.
+    pub fn open(folder: &Path, cache: Option<PathBuf>) -> Library {
+        Self::open_counting(folder, cache, &AtomicUsize::new(0))
+    }
+
+    /// As [`Library::open`], counting the books into `found` as they are met.
+    pub fn open_counting(folder: &Path, cache: Option<PathBuf>, found: &AtomicUsize) -> Library {
+        let cache = cache.filter(|c| fs::create_dir_all(c).is_ok());
+        if let Some(cache) = &cache {
+            prune(cache, CACHE_BYTES);
+        }
+        let options = Options {
+            sort: SortBy::LastRead,
+            flat: true,
+            ..Options::default()
+        };
+        let disk = Counting {
+            found,
+            met: RefCell::default(),
+        };
+        let (books, error) = match book_library::list_with(&disk, folder, &options, &()) {
+            Ok(listing) => (
+                listing
+                    .entries
+                    .iter()
+                    .filter(|e| e.kind == Kind::Book)
+                    .map(|e| listing.path(e))
+                    .filter(|path| !is_script(path))
+                    .collect(),
+                None,
+            ),
+            Err(_) => (Vec::new(), Some("The book folder cannot be read.")),
+        };
+        Library {
+            books,
+            error,
+            cache,
+            written: 0,
+        }
+    }
+
+    /// Forgets every kept cover, after the layout has changed.
+    pub fn clear_cache(&self) {
+        if let Some(cache) = &self.cache {
+            prune(cache, 0);
+        }
+    }
+
+    fn cache_file(&self, book: &Path, custom: &Custom, size: (usize, usize)) -> Option<PathBuf> {
+        let key = hash(&[
+            book.as_os_str().as_bytes(),
+            &stamp(Some(book)),
+            &stamp(custom.cover.as_deref()),
+            &stamp(custom.metadata.as_deref()),
+            &(size.0 as u32).to_le_bytes(),
+            &(size.1 as u32).to_le_bytes(),
+        ]);
+        Some(self.cache.as_ref()?.join(format!("{key:016x}.kkc")))
+    }
+
+    fn read_cached(&self, file: &Path, size: (usize, usize)) -> Option<Card> {
+        let mut data = Vec::new();
+        File::open(file)
+            .ok()?
+            .take(1 << 20)
+            .read_to_end(&mut data)
+            .ok()?;
+        parse(&data, size)
+    }
+
+    /// The card only if it takes no work to get.
+    pub fn cached(&self, index: usize, size: (usize, usize)) -> Option<Card> {
+        let book = self.books.get(index)?;
+        let file = self.cache_file(book, &custom(book), size)?;
+        self.read_cached(&file, size)
+    }
+
+    pub fn card(&mut self, index: usize, size: (usize, usize)) -> Option<Card> {
+        let book = self.books.get(index)?;
+        let custom = custom(book);
+        let file = self.cache_file(book, &custom, size);
+        if let Some(card) = file.as_deref().and_then(|f| self.read_cached(f, size)) {
+            return Some(card);
+        }
+        let (card, keep) = load(book, &custom, size);
+        if let Some(file) = file.filter(|_| keep) {
+            // A failure only means the work is done again.
+            let temporary = file.with_extension("tmp");
+            let written = File::create(&temporary)
+                .and_then(|mut f| f.write_all(&encode(&card, size)))
+                .and_then(|()| fs::rename(&temporary, &file));
+            if written.is_err() {
+                let _ = fs::remove_file(&temporary);
+            }
+            self.written += 1;
+            if self.written.is_multiple_of(100)
+                && let Some(cache) = &self.cache
+            {
+                prune(cache, CACHE_BYTES);
+            }
+        }
+        Some(card)
+    }
+
+    /// What can be shown at once for a book not yet read.
+    pub fn name_only(&self, index: usize) -> Info {
+        self.books
+            .get(index)
+            .map_or_else(Info::default, |b| from_file_name(b))
+    }
+
+    pub fn exists(&self, index: usize) -> bool {
+        self.books.get(index).is_some_and(|b| b.is_file())
+    }
+
+    pub fn description(&self, index: usize) -> Option<String> {
+        let book = self.books.get(index)?;
+        let custom = custom(book)
+            .metadata
+            .and_then(|m| custom_props(&m)[2].take());
+        let text = custom.or_else(|| read_meta(book).ok()?.description)?;
+        Some(plain_text(&clip(text, MAX_DESCRIPTION * 4))).filter(|t| !t.is_empty())
+    }
+}
+
+/// Removes HTML tags and decodes the common character references.
+pub fn plain_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(at) = rest.find(['<', '&']) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if rest.starts_with('<') {
+            let Some(end) = rest.find('>') else { break };
+            let tag = rest[1..end].trim_start_matches('/').to_ascii_lowercase();
+            let name = tag.split(|c: char| !c.is_ascii_alphanumeric()).next();
+            if matches!(
+                name,
+                Some("p" | "br" | "div" | "li" | "h1" | "h2" | "h3" | "h4")
+            ) {
+                out.push('\n');
+            }
+            rest = &rest[end + 1..];
+            continue;
+        }
+        let entity = rest
+            .find(';')
+            .filter(|&end| end <= 10)
+            .and_then(|end| Some((decode_entity(&rest[1..end])?, end)));
+        match entity {
+            Some((c, end)) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    if !rest.starts_with('<') {
+        out.push_str(rest);
+    }
+    let lines: Vec<&str> = out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    clip(lines.join("\n"), MAX_DESCRIPTION)
+}
+
+fn decode_entity(name: &str) -> Option<char> {
+    Some(match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => ' ',
+        "mdash" => '—',
+        "ndash" => '–',
+        "hellip" => '…',
+        "lsquo" => '‘',
+        "rsquo" => '’',
+        "ldquo" => '“',
+        "rdquo" => '”',
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let value = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => number.parse().ok()?,
+            };
+            char::from_u32(value)?
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn books_are_counted_while_they_are_listed() {
+        let folder = std::env::temp_dir().join(format!("kashkol-{}-count", std::process::id()));
+        fs::create_dir_all(folder.join("A.sdr")).unwrap();
+        for name in ["A.epub", "B.PDF", "notes.xyz", "A.sdr/metadata.epub.lua"] {
+            fs::write(folder.join(name), "x").unwrap();
+        }
+        let found = AtomicUsize::new(0);
+        let library = Library::open_counting(&folder, None, &found);
+        assert_eq!(library.books.len(), 2);
+        assert_eq!(found.load(Ordering::Relaxed), 2);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_shortcut_script_is_not_a_book() {
+        let folder = std::env::temp_dir().join(format!("kashkol-{}-scripts", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        for name in ["kashkol.sh", "other.SH", "A Book.epub"] {
+            fs::write(folder.join(name), "#!/bin/sh\n").unwrap();
+        }
+        let library = Library::open(&folder, None);
+        assert_eq!(library.books, [folder.join("A Book.epub")]);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_cache_entry_comes_back_and_a_damaged_one_does_not() {
+        let card = Card {
+            info: Info {
+                title: "উপন্যাস".into(),
+                authors: "A".into(),
+            },
+            cover: Some(vec![0, 17, 255, 34, 51, 68]),
+        };
+        let data = encode(&card, (2, 3));
+        let back = parse(&data, (2, 3)).unwrap();
+        assert_eq!((back.info, back.cover), (card.info, card.cover));
+        for end in 0..data.len() {
+            assert!(parse(&data[..end], (2, 3)).is_none(), "{end}");
+        }
+        assert!(parse(&data, (3, 2)).is_none());
+    }
+
+    #[test]
+    fn the_cache_is_bounded() {
+        let folder = std::env::temp_dir().join(format!("kashkol-prune-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        for i in 0..10 {
+            fs::write(folder.join(format!("{i:016x}.kkc")), [0; 100]).unwrap();
+        }
+        fs::write(folder.join("mine.kkc"), [0; 100]).unwrap();
+        fs::write(folder.join("keep.txt"), [0; 100]).unwrap();
+        prune(&folder, 500);
+        let left = fs::read_dir(&folder).unwrap().count();
+        // Three of ours, and the two that are not.
+        assert_eq!(left, 5);
+        prune(&folder, 0);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn sidecar_folder_and_names() {
+        assert_eq!(sdr_of(Path::new("/b/a.b.epub")), Path::new("/b/a.b.sdr"));
+        assert_eq!(sdr_of(Path::new("/b.c/a")), Path::new("/b.c/a.sdr"));
+        let info = from_file_name(Path::new("/b/The End - A. Writer.epub"));
+        assert_eq!((&*info.title, &*info.authors), ("The End", "A. Writer"));
+    }
+
+    #[test]
+    fn descriptions_lose_their_markup() {
+        let html = "<div><p>One &amp; two&#x2014;</p><P class=x>three &bogus; <b>four</b>";
+        assert_eq!(plain_text(html), "One & two—\nthree &bogus; four");
+        assert_eq!(plain_text("a < b"), "a");
+    }
+}

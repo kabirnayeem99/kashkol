@@ -1,0 +1,13 @@
+[package]
+name = "book-library"
+description = "Lists and sorts a book folder the way KOReader's file browser does"
+version.workspace = true
+edition.workspace = true
+license = "AGPL-3.0-only"
+publish.workspace = true
+
+[dependencies]
+luadata = { path = "../luadata" }
+
+[lints]
+workspace = true

@@ -1,0 +1,290 @@
+//! What the screens show and change. Storage and hardware are on the other side
+//! of [`Data`]; the interface only gets and sets values by key.
+
+/// A value of a key. Text is borrowed, so reading costs no allocation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Value<'a> {
+    #[default]
+    None,
+    Bool(bool),
+    Int(i64),
+    Text(&'a str),
+}
+
+impl<'a> Value<'a> {
+    pub fn on(self) -> bool {
+        self == Value::Bool(true)
+    }
+
+    pub fn int(self) -> i64 {
+        match self {
+            Value::Int(n) => n,
+            _ => 0,
+        }
+    }
+
+    /// The number of entries of a list; an absurd one is cut short.
+    pub fn count(self) -> usize {
+        self.int().clamp(0, 100_000) as usize
+    }
+
+    pub fn text(self) -> &'a str {
+        match self {
+            Value::Text(t) => t,
+            _ => "",
+        }
+    }
+}
+
+/// Keys that end in an index belong to lists; their length is the `…Count` key.
+/// "Choice" keys hold the number of the chosen entry, from 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Key {
+    // The status line at the top, the panel and About.
+    /// "10:42", already in the wanted clock style.
+    Clock,
+    /// "Friday, 25 June".
+    Date,
+    /// Per cent.
+    Battery,
+    Charging,
+    WifiOn,
+    WifiConnecting,
+    /// Joined to a network that leads nowhere.
+    WifiNoInternet,
+    /// 1 to 3 when connected, 0 when not.
+    WifiBars,
+    NightMode,
+    Ssh,
+    /// 0 to `LightMax`.
+    Light,
+    LightMax,
+    /// 0 to `WarmthMax`; none on a device without a warm light, and then the
+    /// panel shows no such row.
+    Warmth,
+    WarmthMax,
+    NoticeCount,
+    NoticeText(usize),
+    /// 0 information, 1 low battery, 2 books.
+    NoticeKind(usize),
+    /// A short text of what is happening, or none.
+    Busy,
+    /// A line at the bottom of the screen, or none.
+    Message,
+
+    // Wi-Fi.
+    NetworkCount,
+    NetworkName(usize),
+    NetworkBars(usize),
+    /// "Connected", "Saved", "Locked".
+    NetworkState(usize),
+    NetworkConnected(usize),
+    WifiOffAfterUse,
+
+    // SSH.
+    SshPort,
+    SshKeys,
+    SshStopOnExit,
+    /// Where to connect to while the server runs, or none.
+    SshAddress,
+
+    // Display.
+    /// Choice: every page, every 12, chapter only.
+    /// Choice: 0 clean, 1 faster.
+    ScreenRefresh,
+    RefreshEvery,
+    RefreshAtChapter,
+    RefreshPictures,
+    EdgeSwipeLight,
+
+    // Reading defaults and the reading status line.
+    EnglishLook,
+    BengaliLook,
+    UrduLook,
+    OwnLook,
+    CloseButton,
+    HighlightStyle,
+    Hyphenation,
+    ShowClock,
+    ShowRead,
+    ShowChapterLeft,
+    ShowBookLeft,
+    ShowProgressBar,
+    ShowLowBattery,
+    ReadPercent,
+    /// "6m".
+    ChapterLeft,
+    /// "5h".
+    BookLeft,
+
+    // Dictionaries and gestures.
+    DictionaryCount,
+    DictionaryName(usize),
+    DictionaryNote(usize),
+    DictionaryOn(usize),
+    BaseForm,
+    /// In the order of [`crate::screens::GESTURES`].
+    Gesture(usize),
+
+    // Sleep and battery.
+    /// Choice, in the order of [`crate::screens::SLEEP_SCREENS`].
+    SleepScreen,
+    /// Choice: 5, 10, 30 minutes, never.
+    SleepAfter,
+    /// Choice: 20, 30, 40 per cent, always.
+    BatteryShownBelow,
+    WarnAtLow,
+    SleepOnCover,
+    /// Choice: one picture, change each time.
+    PictureMode,
+    PictureCount,
+    /// Choice.
+    PictureChosen,
+    StatsOnPicture,
+    WholePicture,
+
+    // Time and About.
+    SyncClock,
+    TimeZone,
+    ClockStyle,
+    Version,
+    StartedWith,
+    Device,
+    Screen,
+    StorageFree,
+    Books,
+
+    // Catalogues.
+    CatalogueCount,
+    CatalogueName(usize),
+    CatalogueNote(usize),
+    /// The name of the catalogue being browsed.
+    CatalogueTitle,
+    ResultCount,
+    ResultTitle(usize),
+    ResultNote(usize),
+    /// 0 not fetched, 1 saved, 2 downloading, 3 waiting, 4 failed.
+    ResultState(usize),
+    /// Per cent of a download.
+    ResultProgress(usize),
+
+    /// What has been typed into the text field.
+    Entry,
+    /// The network whose password is asked for, as the page's title.
+    PasswordFor,
+    /// The name of the keyboard's action key, if not the usual one.
+    ActionName,
+    /// The keyboard language last used: 0 English, 1 Bangla, 2 Urdu.
+    KeyboardLanguage,
+    /// Whether a language takes part; on unless set off.
+    KeyboardLanguageOn(usize),
+
+    // The library and its folder.
+    /// The books folder's name.
+    BooksFolder,
+    /// Choice: 0 nothing runs, 1 updating, 2 rebuilding.
+    Scanning,
+    ScanDone,
+    ScanTotal,
+    /// "216 books · updated today".
+    LibraryNote,
+    FailedCount,
+    FailedName(usize),
+    /// The folder shown in the picker.
+    FolderPath,
+    FolderMissing,
+    FolderHasParent,
+    SubfolderCount,
+    SubfolderName(usize),
+    /// The number of books in it, or none if not known.
+    SubfolderBooks(usize),
+
+    /// What the library's search found for `Entry`.
+    FoundCount,
+    FoundTitle(usize),
+    FoundNote(usize),
+}
+
+/// A grey picture the app may have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picture {
+    /// One of the sleep pictures.
+    Sleep(usize),
+    /// The cover of a catalogue result.
+    Cover(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    English,
+    Bengali,
+    Urdu,
+}
+
+/// Why text is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Search,
+    CatalogueSearch,
+    Password,
+    NetworkName,
+    CatalogueAddress,
+}
+
+/// What the app has to do; the interface cannot do it itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Exit,
+    Restart,
+    Sleep,
+    /// Close the book and let the computer have the storage.
+    AllowUsb,
+    SetTimeNow,
+    ChangeTimeZone,
+    ChangeClockStyle,
+    OpenNetwork(usize),
+    OtherNetwork,
+    OpenCatalogue(usize),
+    AddCatalogue,
+    Download(usize),
+    ReadingFont(Language),
+    ChangeHighlightStyle,
+    ClearNotice(usize),
+    Highlights,
+    Licences,
+    /// A book the search found.
+    OpenFound(usize),
+    /// Fill the folder keys and open [`Page::FolderPicker`](crate::screens::Page).
+    ChooseFolder,
+    OpenFolder(usize),
+    FolderUp,
+    UseFolder,
+    UpdateLibrary,
+    RebuildLibrary,
+    CancelScan,
+    /// The keyboard's enter key; the text is in [`Key::Entry`].
+    Entered(Purpose),
+}
+
+/// A list whose rows are asked for only near what is on the screen. After a
+/// render, [`Ui::wanted`](crate::ui::Ui::wanted) says which rows those are; the
+/// app may forget the others. A row the app does not have yet is given as
+/// [`Value::None`] and shown as "…".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum List {
+    Found,
+    Results,
+    Failed,
+    Folders,
+    Notices,
+}
+
+pub trait Data {
+    fn get(&self, key: Key) -> Value<'_>;
+    fn set(&mut self, key: Key, value: Value<'_>);
+
+    /// Exactly `width` × `height` grey bytes, if there are any.
+    fn picture(&self, _which: Picture, _width: usize, _height: usize) -> Option<&[u8]> {
+        None
+    }
+}

@@ -1,0 +1,38 @@
+Glyph bitmaps are declared aligned to 16 and the compiler relies on it, but a
+32 bit malloc may give 8. A Cortex-A9 then stops the program (SIGBUS).
+
+--- a/crengine/include/lvfntman.h
++++ b/crengine/include/lvfntman.h
+@@ -123,6 +123,14 @@
+     void put( LVFontGlyphCacheItem * item );
+     void remove( LVFontGlyphCacheItem * item );
+ };
++
++// Kashkol: bmp is declared as aligned to 16, and the compiler relies on it. A
++// 32 bit malloc may give 8, and a Cortex-A9 then stops the program (SIGBUS)
++inline void * kkMalloc16( size_t size )
++{
++    void * ans = NULL;
++    return posix_memalign( &ans, 16, size ) ? NULL : ans;
++}
+ 
+ struct LVFontGlyphCacheItem
+ {
+@@ -155,7 +163,7 @@
+     static LVFontGlyphCacheItem * newItem( LVFontLocalGlyphCache * local_cache, lChar32 ch, int w, int h, int pitch = 0, lUInt8 pixfmt = 1 )
+     {
+         if (!pitch) pitch = w * pixfmt;
+-        LVFontGlyphCacheItem * item = (LVFontGlyphCacheItem *)malloc( offsetof(LVFontGlyphCacheItem, bmp)
++        LVFontGlyphCacheItem * item = (LVFontGlyphCacheItem *)kkMalloc16( offsetof(LVFontGlyphCacheItem, bmp)
+                                                                         + (pitch * h) );
+ 	if (item) {
+ 	    item->data.ch = ch;
+@@ -178,7 +186,7 @@
+     static LVFontGlyphCacheItem *newItem(LVFontLocalGlyphCache* local_cache, lUInt32 glyph_index, int w, int h, int pitch = 0, lUInt8 pixfmt = 1)
+     {
+         if (!pitch) pitch = w * pixfmt;
+-        LVFontGlyphCacheItem * item = (LVFontGlyphCacheItem *)malloc( offsetof(LVFontGlyphCacheItem, bmp)
++        LVFontGlyphCacheItem * item = (LVFontGlyphCacheItem *)kkMalloc16( offsetof(LVFontGlyphCacheItem, bmp)
+                                                                         + (pitch * h) );
+         if (item) {
+             item->data.gindex = glyph_index;

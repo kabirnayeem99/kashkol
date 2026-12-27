@@ -1,0 +1,10 @@
+[package]
+name = "luadata"
+description = "Bounded reader for the data files KOReader serialises as Lua tables"
+version.workspace = true
+edition.workspace = true
+license = "AGPL-3.0-only"
+publish.workspace = true
+
+[lints]
+workspace = true

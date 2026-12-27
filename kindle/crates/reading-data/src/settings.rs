@@ -1,0 +1,403 @@
+//! The app's own settings, in a text file of `key = value` lines.
+
+use crate::error::{IoContext, Result};
+use crate::safe::{self, Existing};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const SETTINGS_VERSION: u32 = 1;
+const MAX_BYTES: usize = 64 << 10;
+
+trait Setting: Sized {
+    fn parse(text: &str) -> Option<Self>;
+    fn text(&self) -> String;
+}
+
+impl Setting for bool {
+    fn parse(text: &str) -> Option<Self> {
+        text.parse().ok()
+    }
+    fn text(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl Setting for u32 {
+    fn parse(text: &str) -> Option<Self> {
+        text.parse().ok()
+    }
+    fn text(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl Setting for i32 {
+    fn parse(text: &str) -> Option<Self> {
+        text.parse().ok()
+    }
+    fn text(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl Setting for String {
+    fn parse(text: &str) -> Option<Self> {
+        Some(text.to_owned())
+    }
+    fn text(&self) -> String {
+        self.replace(['\n', '\r', '\0'], " ").trim().to_owned()
+    }
+}
+
+macro_rules! choice {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),+ }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name { $($variant),+ }
+
+        impl Setting for $name {
+            fn parse(text: &str) -> Option<Self> {
+                match text {
+                    $($text => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+            fn text(&self) -> String {
+                match self { $(Self::$variant => $text),+ }.to_owned()
+            }
+        }
+    };
+}
+
+choice!(FullRefresh { EveryPage = "page", Every12Pages = "12", ChapterOnly = "chapter" });
+choice!(SleepScreen {
+    Statistics = "statistics", Cover = "cover", Pictures = "pictures",
+    CurrentPage = "page", Drawing = "drawing", Blank = "blank"
+});
+choice!(Margins { Narrow = "narrow", Normal = "normal", Wide = "wide" });
+choice!(Spacing { Tight = "tight", Normal = "normal", Loose = "loose", VeryLoose = "very-loose" });
+choice!(TextAlignment { Justified = "justified", Left = "left" });
+choice!(HighlightStyle { Underline = "underscore", Lighten = "lighten", Strikeout = "strikeout", Invert = "invert" });
+choice!(LibraryView { Grid = "grid", List = "list" });
+choice!(LibrarySort { Recent = "recent", Title = "title", Author = "author", Added = "added" });
+choice!(LibraryShow { All = "all", Unread = "unread", Reading = "reading", Read = "read" });
+choice!(LibraryLanguage { All = "all", English = "en", Bangla = "bn", Urdu = "ur" });
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Catalogue {
+    pub name: String,
+    pub url: String,
+}
+
+/// `name | url ;; name | url`
+impl Setting for Vec<Catalogue> {
+    fn parse(text: &str) -> Option<Self> {
+        text.split(";;")
+            .filter(|part| !part.trim().is_empty())
+            .map(|part| {
+                let (name, url) = part.split_once('|')?;
+                Some(Catalogue {
+                    name: name.trim().to_owned(),
+                    url: url.trim().to_owned(),
+                })
+            })
+            .collect()
+    }
+    fn text(&self) -> String {
+        let clean = |s: &String| s.text().replace('|', "/").replace(";;", ";");
+        let parts: Vec<_> = self
+            .iter()
+            .map(|c| format!("{} | {}", clean(&c.name), clean(&c.url)))
+            .collect();
+        parts.join(" ;; ")
+    }
+}
+
+macro_rules! settings {
+    ($($(#[$doc:meta])* $field:ident: $type:ty = $key:literal, $default:expr;)+) => {
+        #[derive(Debug, Clone, PartialEq)]
+        pub struct AppSettings {
+            $($(#[$doc])* pub $field: $type,)+
+            /// Lines of keys this version does not know, kept as they are
+            unknown: Vec<(String, String)>,
+            version: u32,
+        }
+
+        impl Default for AppSettings {
+            fn default() -> Self {
+                Self {
+                    $($field: $default,)+
+                    unknown: Vec::new(),
+                    version: SETTINGS_VERSION,
+                }
+            }
+        }
+
+        impl AppSettings {
+            fn set(&mut self, key: &str, value: &str) {
+                match key {
+                    $($key => {
+                        if let Some(value) = <$type as Setting>::parse(value) {
+                            self.$field = value;
+                        }
+                    })+
+                    _ => self.unknown.push((key.to_owned(), value.to_owned())),
+                }
+            }
+
+            fn lines(&self) -> Vec<(&str, String)> {
+                vec![$(($key, Setting::text(&self.$field)),)+]
+            }
+        }
+    };
+}
+
+fn catalogues() -> Vec<Catalogue> {
+    [
+        (
+            "Project Gutenberg",
+            "https://www.gutenberg.org/ebooks.opds/",
+        ),
+        ("Standard Ebooks", "https://standardebooks.org/feeds/opds"),
+    ]
+    .map(|(name, url)| Catalogue {
+        name: name.to_owned(),
+        url: url.to_owned(),
+    })
+    .to_vec()
+}
+
+settings! {
+    wifi_off_after_use: bool = "wifi.off_after_use", true;
+
+    ssh_enabled: bool = "ssh.enabled", false;
+    ssh_port: u32 = "ssh.port", 2222;
+    ssh_off_on_close: bool = "ssh.off_on_close", true;
+
+    full_refresh: FullRefresh = "display.full_refresh", FullRefresh::Every12Pages;
+    refresh_at_chapter: bool = "display.refresh_at_chapter", true;
+    refresh_picture_pages: bool = "display.refresh_picture_pages", true;
+    /// 0 to 24
+    light: u32 = "display.light", 9;
+    night_mode: bool = "display.night_mode", false;
+
+    english_font: String = "reading.en.font", "Literata".to_owned();
+    english_size: u32 = "reading.en.size", 28;
+    english_scale: u32 = "reading.en.scale", 100;
+    bangla_font: String = "reading.bn.font", "Literata".to_owned();
+    bangla_size: u32 = "reading.bn.size", 28;
+    bangla_scale: u32 = "reading.bn.scale", 100;
+    urdu_font: String = "reading.ur.font", "Noto Nastaliq Urdu".to_owned();
+    urdu_size: u32 = "reading.ur.size", 28;
+    urdu_scale: u32 = "reading.ur.scale", 140;
+    /// 1 to 5
+    boldness: u32 = "reading.bold", 1;
+    margins: Margins = "reading.margins", Margins::Normal;
+    spacing: Spacing = "reading.spacing", Spacing::Normal;
+    alignment: TextAlignment = "reading.alignment", TextAlignment::Justified;
+    hyphenation: bool = "reading.hyphenation", true;
+    ignore_publisher_style: bool = "reading.ignore_publisher_style", false;
+    highlight_style: HighlightStyle = "reading.highlight_style", HighlightStyle::Underline;
+    highlight_color: String = "reading.highlight_color", "gray".to_owned();
+    show_close_button: bool = "reading.close_button", true;
+
+    status_line: bool = "status.shown", true;
+    status_clock: bool = "status.clock", true;
+    status_read_percent: bool = "status.read_percent", true;
+    status_chapter_left: bool = "status.chapter_left", true;
+    status_book_left: bool = "status.book_left", true;
+    status_progress_bar: bool = "status.progress_bar", true;
+    status_low_battery: bool = "status.low_battery", true;
+
+    dictionary_english: bool = "dictionary.en", true;
+    dictionary_urdu: bool = "dictionary.ur", true;
+    dictionary_bangla: bool = "dictionary.bn", true;
+    dictionary_base_forms: bool = "dictionary.base_forms", true;
+    /// Whether the dictionary card has a Wikipedia tab
+    wikipedia: bool = "dictionary.wikipedia", true;
+
+    tap_sides: bool = "gesture.tap_sides", true;
+    swipe_top_panel: bool = "gesture.swipe_top_panel", true;
+    tap_toolbar: bool = "gesture.tap_toolbar", true;
+    tap_corner_close: bool = "gesture.tap_corner_close", true;
+    tap_bottom_left_light: bool = "gesture.bottom_left_light", true;
+    tap_bottom_right_contents: bool = "gesture.bottom_right_contents", true;
+    swipe_left_edge_light: bool = "gesture.left_edge_light", true;
+    two_fingers_status: bool = "gesture.two_fingers_status", true;
+    slant_swipe_refresh: bool = "gesture.slant_refresh", true;
+
+    sleep_screen: SleepScreen = "sleep.screen", SleepScreen::Statistics;
+    /// 0 is never
+    sleep_after_minutes: u32 = "sleep.after_minutes", 10;
+    /// 100 is always
+    battery_shown_at: u32 = "sleep.battery_shown_at", 40;
+    low_battery_warning: bool = "sleep.warn_at_15", true;
+    sleep_on_cover: bool = "sleep.on_cover", true;
+    change_picture_each_time: bool = "sleep.change_picture", false;
+    /// The picture's file name in `kashkol/sleep`, if one is chosen
+    sleep_picture: String = "sleep.picture", String::new();
+    statistics_on_picture: bool = "sleep.statistics_on_picture", false;
+    show_whole_picture: bool = "sleep.whole_picture", false;
+
+    set_clock_on_wifi: bool = "time.set_on_wifi", true;
+    utc_offset_minutes: i32 = "time.utc_offset_minutes", 360;
+    clock_24_hours: bool = "time.24_hours", true;
+
+    library_view: LibraryView = "library.view", LibraryView::Grid;
+    library_sort: LibrarySort = "library.sort", LibrarySort::Recent;
+    library_show: LibraryShow = "library.show", LibraryShow::All;
+    library_language: LibraryLanguage = "library.language", LibraryLanguage::All;
+    /// 0 until worked out from the screen
+    grid_columns: u32 = "library.columns", 0;
+    cover_width: u32 = "library.cover_width", 0;
+    catalogues: Vec<Catalogue> = "catalogues", catalogues();
+
+    /// Seconds between saves of the place while pages are turned
+    save_interval_seconds: u32 = "position.save_interval_seconds", 30;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Loaded {
+    Read,
+    /// There was no file
+    Defaults,
+    /// The file could not be read, and is kept under this name
+    Replaced(PathBuf),
+}
+
+impl AppSettings {
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        if bytes.len() > MAX_BYTES || text.contains('\0') || !text.ends_with('\n') {
+            return None;
+        }
+        let mut settings = Self::default();
+        let mut version = None;
+        for line in text.trim_start_matches('\u{FEFF}').lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (key, value) = line.split_once('=')?;
+            match (key.trim(), value.trim()) {
+                ("version", value) => version = Some(value.parse::<u32>().ok()?),
+                (key, value) => settings.set(key, value),
+            }
+        }
+        // A newer version's number stays, so that it does not convert again
+        settings.version = version?.max(SETTINGS_VERSION);
+        Some(settings)
+    }
+
+    fn text(&self) -> String {
+        let mut out = format!("# Kashkol settings\nversion = {}\n", self.version);
+        let unknown = self.unknown.iter().map(|(k, v)| (k.as_str(), v.clone()));
+        for (key, value) in self.lines().into_iter().chain(unknown) {
+            out.push_str(&format!("{key} = {value}\n"));
+        }
+        out
+    }
+
+    /// Never fails for a damaged file: that one is kept beside as `.damaged`
+    pub fn load(path: &Path) -> Result<(Self, Loaded)> {
+        let read = |path: &Path| match safe::read(path, MAX_BYTES) {
+            Err(crate::Error::TooLarge(_)) => Ok(Some(Vec::new())),
+            other => other,
+        };
+        let bytes = match read(path)? {
+            Some(bytes) => Some(bytes),
+            // Power went between the two renames of a save
+            None => read(&safe::with_suffix(path, ".old"))?,
+        };
+        let Some(bytes) = bytes else {
+            return Ok((Self::default(), Loaded::Defaults));
+        };
+        if let Some(settings) = Self::parse(&bytes) {
+            return Ok((settings, Loaded::Read));
+        }
+        let kept = safe::with_suffix(path, ".damaged");
+        if path.exists() {
+            fs::rename(path, &kept).context("keep a copy of", path)?;
+        }
+        Ok((Self::default(), Loaded::Replaced(kept)))
+    }
+
+    /// Writes only if something differs
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let text = self.text();
+        let existing = match safe::read(path, MAX_BYTES) {
+            Ok(Some(old)) if old == text.as_bytes() => return Ok(()),
+            Ok(Some(old)) if Self::parse(&old).is_none() => Existing::SetAside,
+            Err(crate::Error::TooLarge(_)) => Existing::SetAside,
+            Ok(_) => Existing::Backup,
+            Err(e) => return Err(e),
+        };
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).context("create", folder)?;
+        }
+        safe::write(path, text.as_bytes(), existing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_keeps_unknown_keys_and_newer_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kashkol/settings.txt");
+        assert_eq!(AppSettings::load(&path).unwrap().1, Loaded::Defaults);
+        let mut s = AppSettings {
+            urdu_font: "نستعلیق = x # y".to_owned(),
+            sleep_screen: SleepScreen::Pictures,
+            utc_offset_minutes: -210,
+            ..AppSettings::default()
+        };
+        s.catalogues.push(Catalogue {
+            name: "বই".to_owned(),
+            url: "http://host/opds?a=1".to_owned(),
+        });
+        s.save(&path).unwrap();
+        assert_eq!(AppSettings::load(&path).unwrap(), (s.clone(), Loaded::Read));
+
+        let newer = s.text().replace("version = 1", "version = 7") + "new.key = a = b\n";
+        fs::write(&path, newer).unwrap();
+        let (read, _) = AppSettings::load(&path).unwrap();
+        read.save(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("version = 7\n") && text.contains("new.key = a = b\n"));
+
+        s.catalogues.clear();
+        assert!(AppSettings::parse(s.text().as_bytes())
+            .unwrap()
+            .catalogues
+            .is_empty());
+    }
+
+    #[test]
+    fn a_bad_value_is_the_default_and_damage_is_kept() {
+        let s = AppSettings::parse(b"version = 1\nssh.port = many\nlibrary.view = list\n").unwrap();
+        assert_eq!((s.ssh_port, s.library_view), (2222, LibraryView::List));
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.txt");
+        let huge = b"a = b\n".repeat(20_000);
+        for damaged in [
+            &b""[..],
+            b"\0\0\0",
+            b"version = 1\nssh.po",
+            b"ssh.port = 1\n",
+            b"\xff\n",
+            &huge,
+        ] {
+            fs::write(&path, damaged).unwrap();
+            let (read, how) = AppSettings::load(&path).unwrap();
+            assert_eq!(read, AppSettings::default());
+            let Loaded::Replaced(kept) = how else {
+                panic!("{how:?}");
+            };
+            assert_eq!(fs::read(kept).unwrap(), damaged);
+        }
+    }
+}

@@ -1,0 +1,24 @@
+{
+	"items": [
+		{
+			"name": "Kashkol",
+			"priority": 0,
+			"items": [
+				{
+					"name": "Start Kashkol",
+					"priority": 1,
+					"action": "/mnt/us/kashkol/kashkol.sh",
+					"params": "",
+					"status": false
+				},
+				{
+					"name": "Start Kashkol (no framework)",
+					"priority": 2,
+					"action": "/mnt/us/kashkol/kashkol.sh",
+					"params": "--no-framework",
+					"status": false
+				}
+			]
+		}
+	]
+}
