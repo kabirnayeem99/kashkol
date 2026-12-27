@@ -1,6 +1,7 @@
 //! The reading toolbar: the `ui` crate's bars at the top and bottom, over the
 //! page, which stays as it is between them.
 
+use crate::screens::reading::time_words;
 use ui::draw::{Refresh as Ink, Retained};
 use ui::icons;
 use ui::reading::{self, Tap, Toolbar};
@@ -21,8 +22,13 @@ pub struct At<'a> {
     pub pages: u32,
     /// Where each chapter starts, with its title, in order.
     pub chapters: &'a [(u32, String)],
+    /// While only a chapter is laid out: whether there is one before and one
+    /// after it. No page numbers are shown then.
+    pub preparing: Option<(bool, bool)>,
     /// Whether this page has a bookmark; `None` if none can be kept.
     pub marked: Option<bool>,
+    /// Seconds a page takes, once enough of the book has been timed.
+    pub pace: Option<f64>,
 }
 
 impl At<'_> {
@@ -55,15 +61,34 @@ impl At<'_> {
     fn shown(&self) -> Toolbar {
         let left = |end: u32| {
             let pages = end.saturating_sub(self.page + 1);
+            // In time where the pace is known, else in pages.
+            if let Some(pace) = self.pace {
+                return Some(time_words((f64::from(pages) * pace).round() as u64));
+            }
             let s = if pages == 1 { "" } else { "s" };
             Some(format!("{pages} page{s}"))
         };
         let language = self.language.split(['-', '_']).next().unwrap_or_default();
+        let rtl = RIGHT_TO_LEFT.contains(&language);
+        if let Some((previous, next)) = self.preparing {
+            return Toolbar {
+                chapter: String::new(),
+                rtl,
+                previous,
+                next,
+                position: None,
+                chapters: Vec::new(),
+                page: None,
+                percent: None,
+                chapter_left: None,
+                book_left: None,
+            };
+        }
         Toolbar {
             chapter: self
                 .chapter()
                 .map_or_else(String::new, |c| self.chapters[c].1.clone()),
-            rtl: RIGHT_TO_LEFT.contains(&language),
+            rtl,
             previous: self.previous().is_some(),
             next: self.next().is_some(),
             position: Some(self.permille(self.page)),
@@ -171,4 +196,28 @@ pub fn draw(canvas: &mut Canvas, context: &mut Context, at: &At) -> Targets {
         targets
     });
     targets.unwrap_or_default()
+}
+
+#[cfg(test)]
+mod left_tests {
+    use super::*;
+
+    #[test]
+    fn what_is_left_is_told_in_time_once_the_pace_is_known() {
+        let chapters = [(0, "One".to_owned()), (10, "Two".to_owned())];
+        let mut at = At {
+            language: "en",
+            page: 4,
+            pages: 100,
+            chapters: &chapters,
+            preparing: None,
+            marked: None,
+            pace: None,
+        };
+        assert_eq!(at.shown().chapter_left.as_deref(), Some("5 pages"));
+        at.pace = Some(60.0);
+        let shown = at.shown();
+        assert_eq!(shown.chapter_left.as_deref(), Some("5m"));
+        assert_eq!(shown.book_left.as_deref(), Some("1h 35m"));
+    }
 }

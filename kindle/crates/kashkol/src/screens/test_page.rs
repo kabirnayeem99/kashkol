@@ -2,7 +2,9 @@
 
 use crate::canvas::{BLACK, Canvas, Rect};
 use crate::layout::Layout;
-use crate::screens::{Context, Outcome, Refresh, Screen, back_area, button, exit_area, header};
+use crate::screens::{
+    Context, Outcome, Refresh, Screen, back_area, button_node, components, top_bar,
+};
 
 #[derive(Default)]
 pub struct TestPage;
@@ -21,8 +23,7 @@ impl Screen for TestPage {
         let layout = context.layout;
         let s = |v| layout.scale(v);
         let stats = context.stats;
-        header(canvas, context, "Test page", s(160));
-        button(canvas, context, back_area(&layout), "Back");
+        top_bar(canvas, context, "Test page", s(160), true);
         let touch = stats
             .touch
             .map_or_else(|| "none yet".into(), |(x, y)| format!("{x}, {y}"));
@@ -42,7 +43,8 @@ impl Screen for TestPage {
             let y = layout.header() + s(70) + row as i32 * s(58);
             context.fonts.label(canvas, line, style, s(36), y);
         }
-        button(canvas, context, full_area(&layout), "Full refresh");
+        let full = button_node(full_area(&layout), "Full refresh", false);
+        components(canvas, context, vec![full]);
         // The 16 greys.
         let step = (layout.key.width - s(72)) / 16;
         for level in 0..16 {
@@ -65,9 +67,7 @@ impl Screen for TestPage {
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         let layout = context.layout;
-        if exit_area(&layout).contains(x, y) {
-            Outcome::Exit
-        } else if back_area(&layout).contains(x, y) {
+        if back_area(&layout).contains(x, y) {
             Outcome::Back
         } else if full_area(&layout).contains(x, y) {
             Outcome::Redraw(Refresh::Full)

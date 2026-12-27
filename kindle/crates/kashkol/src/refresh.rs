@@ -6,19 +6,22 @@
 //! not flash. `fbink` (the commit KOReader v2026.07.1 builds, `92e12700`,
 //! `refresh_kindle_rex`) does not promote either by itself: the update is full
 //! only with `-f`. So it is asked for here.
+//!
+//! That is "Clean", the default. "Faster" in the settings leaves those turns
+//! as partial updates; the full refresh every few pages stays in both.
 
 use crate::screens::Refresh;
 
 /// The waveform's name as `fbink -W` takes it, and whether the update is full.
-pub fn mode(refresh: Refresh, reagl: bool, night: bool) -> (&'static str, bool) {
+pub fn mode(refresh: Refresh, reagl: bool, night: bool, faster: bool) -> (&'static str, bool) {
     match refresh {
         // KOReader's night waveforms for this platform.
-        Refresh::Partial | Refresh::Page if night && reagl => ("GLKW16", true),
+        Refresh::Partial | Refresh::Page if night && reagl => ("GLKW16", !faster),
         Refresh::Full if night && reagl => ("GCK16", true),
         Refresh::Partial => ("AUTO", false),
         Refresh::Fast => ("DU", false),
         // The Paperwhite 4's platform. On a Kindle not tried, the driver chooses.
-        Refresh::Page if reagl => ("REAGL", true),
+        Refresh::Page if reagl => ("REAGL", !faster),
         Refresh::Page => ("AUTO", false),
         Refresh::Full => ("GC16", true),
     }
@@ -28,21 +31,67 @@ pub fn mode(refresh: Refresh, reagl: bool, night: bool) -> (&'static str, bool) 
 mod tests {
     use super::*;
 
+    /// What the panel is asked for over a few page turns, the last of them
+    /// the full refresh that comes every few pages, then a change on screen.
+    fn reading(night: bool, faster: bool) -> Vec<(&'static str, bool)> {
+        use Refresh::{Fast, Full, Page, Partial};
+        [Page, Page, Full, Partial, Fast]
+            .map(|refresh| mode(refresh, true, night, faster))
+            .into()
+    }
+
     #[test]
-    fn the_modes_are_koreaders() {
+    fn clean_is_what_koreader_does() {
         // From framebuffer_mxcfb.lua for Rex: waveform_partial is GLR16
-        // (REAGL), waveform_ui AUTO, waveform_full GC16 with a full update.
-        for (refresh, wanted) in [
-            (Refresh::Page, ("REAGL", true)),
-            (Refresh::Partial, ("AUTO", false)),
-            (Refresh::Full, ("GC16", true)),
-            (Refresh::Fast, ("DU", false)),
-        ] {
-            assert_eq!(mode(refresh, true, false), wanted, "{refresh:?}");
+        // (REAGL), waveform_ui AUTO, waveform_full GC16 with a full update,
+        // and waveform_night and waveform_flashnight.
+        assert_eq!(
+            reading(false, false),
+            [
+                ("REAGL", true),
+                ("REAGL", true),
+                ("GC16", true),
+                ("AUTO", false),
+                ("DU", false)
+            ]
+        );
+        assert_eq!(
+            reading(true, false),
+            [
+                ("GLKW16", true),
+                ("GLKW16", true),
+                ("GCK16", true),
+                ("GLKW16", true),
+                ("DU", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn faster_turns_partially_and_still_clears_every_few_pages() {
+        assert_eq!(
+            reading(false, true),
+            [
+                ("REAGL", false),
+                ("REAGL", false),
+                ("GC16", true),
+                ("AUTO", false),
+                ("DU", false)
+            ]
+        );
+        assert_eq!(
+            reading(true, true),
+            [
+                ("GLKW16", false),
+                ("GLKW16", false),
+                ("GCK16", true),
+                ("GLKW16", false),
+                ("DU", false)
+            ]
+        );
+        // A Kindle not tried is left to its driver either way.
+        for faster in [false, true] {
+            assert_eq!(mode(Refresh::Page, false, false, faster), ("AUTO", false));
         }
-        assert_eq!(mode(Refresh::Page, false, false), ("AUTO", false));
-        // waveform_night and waveform_flashnight.
-        assert_eq!(mode(Refresh::Page, true, true), ("GLKW16", true));
-        assert_eq!(mode(Refresh::Full, true, true), ("GCK16", true));
     }
 }

@@ -13,6 +13,7 @@ mod adopt;
 mod book;
 mod error;
 mod questions;
+mod replay;
 mod session;
 
 use std::cell::OnceCell;
@@ -26,6 +27,7 @@ pub use error::Error;
 pub use questions::{
     BookPart, BookSummary, BookTime, Date, Finished, Streak, Totals, WeekComparison,
 };
+pub use replay::{Seen, Unended, Visit};
 pub use session::Session;
 
 /// The one schema version that is written, KOReader's current one.

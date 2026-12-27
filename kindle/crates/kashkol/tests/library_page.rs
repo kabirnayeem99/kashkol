@@ -70,10 +70,12 @@ fn library_page() {
         fs::write(books.join(name), b"made up").unwrap();
     }
     let sources = Sources {
+        at: None,
         fonts: fonts_folder(),
         cache: Some(root.join("cache")),
         data: Some(root.join("data")),
         settings: Some(root.join("settings.lua")),
+        preparer: None,
     };
     let key = Key {
         width: 1072,

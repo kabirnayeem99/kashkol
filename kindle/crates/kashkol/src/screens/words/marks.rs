@@ -163,7 +163,7 @@ pub fn highlight(
     book: &mut Book,
     selection: &Selection,
     chapter: Option<&str>,
-    page: u32,
+    page: Option<u32>,
     stamp: Stamp,
 ) -> AnnotationId {
     let drawer = match stamp.style {
@@ -177,7 +177,7 @@ pub fn highlight(
         end: &selection.end,
         text: &selection.text,
         chapter,
-        page_number: page + 1,
+        page_number: page.map(|p| p + 1),
         drawer,
         color: stamp.color,
         datetime: stamp.now,
@@ -237,11 +237,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("a folder");
         let (mut book, file) = book(dir.path());
         let chosen = selection(place(0, 1, 1), place(0, 2, 0));
-        let id = highlight(&mut book, &chosen, Some("One"), 0, STAMP);
+        let id = highlight(&mut book, &chosen, Some("One"), Some(0), STAMP);
         // A note as KOReader would have written it
         book.edit_annotation(&id, STAMP.now, |a| a.set_note(Some("a note")));
         // Again over the same words: nothing is lost
-        highlight(&mut book, &chosen, Some("One"), 0, STAMP);
+        highlight(&mut book, &chosen, Some("One"), Some(0), STAMP);
         book.save().expect("saved");
 
         let text = std::fs::read_to_string(&file).expect("the sidecar");
@@ -259,12 +259,36 @@ mod tests {
     }
 
     #[test]
+    fn each_style_of_highlight_looks_its_own_way() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let pages = Made { urdu: false };
+        let styles = [
+            HighlightStyle::Underline,
+            HighlightStyle::Lighten,
+            HighlightStyle::Strikeout,
+            HighlightStyle::Invert,
+        ];
+        let mut seen: Vec<Vec<u8>> = Vec::new();
+        for style in styles {
+            let folder = dir.path().join(format!("{style:?}"));
+            std::fs::create_dir(&folder).expect("a folder");
+            let (mut book, _) = book(&folder);
+            let chosen = selection(place(0, 1, 1), place(0, 2, 0));
+            highlight(&mut book, &chosen, None, Some(0), Stamp { style, ..STAMP });
+            let mut canvas = Canvas::new(500, 240);
+            Marks::read(&book).draw(&mut canvas, &pages, 0, 4);
+            assert!(!seen.contains(&canvas.pixels), "{style:?}");
+            seen.push(canvas.pixels);
+        }
+    }
+
+    #[test]
     fn a_highlight_is_drawn_on_every_page_it_reaches() {
         let dir = tempfile::tempdir().expect("a folder");
         let (mut book, _) = book(dir.path());
         // From the last line of one page to the first of the third
         let long = selection(place(0, 3, 2), place(2, 0, 1));
-        highlight(&mut book, &long, None, 0, STAMP);
+        highlight(&mut book, &long, None, Some(0), STAMP);
         for urdu in [false, true] {
             let pages = Made { urdu };
             let mut marks = Marks::read(&book);

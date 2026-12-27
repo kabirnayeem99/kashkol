@@ -1,7 +1,7 @@
 # Kashkol for Kindle
 
 An e-reader for a jailbroken Kindle Paperwhite 4, started from its own
-entry in the library or from KUAL. It shows
+entries in the library or from KUAL. It shows
 the books in `/mnt/us/books` with their covers, and opens them: tap the right of
 a page for the next one, the left to go back, the top for the way out, and hold a
 book in the list for its details. Books are never changed. The first
@@ -39,7 +39,8 @@ works only if the Kindle appears as a USB drive. Connect the Kindle. Then run:
 - With `--yes`, it copies Kashkol's files and reading data to
   `~/kashkol-backups`. Then it copies each file, reads it back and compares it.
 - Add `--untested-model` for a Kindle that is not the main device.
-- It writes only `kashkol/`, `extensions/kashkol/` and `documents/kashkol.sh`.
+- It writes only `kashkol/`, `extensions/kashkol/`, `documents/kashkol.sh` and
+  `documents/kashkol-no-framework.sh`.
 - It does not eject the Kindle and starts nothing.
 
 To put a backup back, run `restore BACKUP_FOLDER`. To remove Kashkol, run
@@ -67,22 +68,29 @@ gives the steps. For a package that you built:
 3. If the Kindle has a folder `kashkol`, stop. Use the script.
 4. Copy the folder `dist/kashkol` to the root of the Kindle.
 5. Copy the folder `dist/extensions/kashkol` into the Kindle's `extensions`.
-6. Copy the file `dist/documents/kashkol.sh` into the Kindle's `documents`.
+6. Copy the two files in `dist/documents` into the Kindle's `documents`.
 7. Eject the Kindle.
 
-To remove Kashkol, delete those two folders and `documents/kashkol.sh`. This
-also deletes your reading data in `kashkol/data`. Copy that folder first if you
+To remove Kashkol, delete those two folders and the two files in `documents`.
+This also deletes your reading data in `kashkol/data`. Copy that folder first if you
 want to keep it.
 
 ## Start and exit
 
 1. Close KOReader. Turn off the device passcode.
-2. Open `Kashkol` in the Kindle's library. This is the normal mode. The entry
-   needs the jailbreak's scriptlet support. KUAL also has it.
+2. Open an entry. The table shows the mode of each entry.
 3. To leave, open the library. Tap the three dots at the top right.
 4. Tap `Exit Kashkol`. Then tap `Exit to Kindle`.
 
-Starting without the Kindle interface is in KUAL only.
+| Where | Entry | Mode |
+|---|---|---|
+| Library | `Kashkol` | Normal. The Kindle interface waits. Use this one. |
+| Library | `Kashkol (no framework)` | The Kindle interface stops until you exit. |
+| KUAL | `Start Kashkol` | Normal. |
+| KUAL | `Start Kashkol (no framework)` | The Kindle interface stops until you exit. |
+
+The mode without the framework gives Kashkol more memory. It takes longer to
+start and to exit. The library entries need the jailbreak's scriptlet support.
 
 If the screen hangs, wait 3 minutes. Kashkol's guard then stops the program. If
 nothing happens, hold the power button for about 40 seconds. The Kindle
@@ -100,7 +108,7 @@ In this folder, with `shellcheck` installed:
 
     cargo test --workspace
     python3 -m unittest discover -s tests
-    shellcheck launcher/kashkol.sh scriptlet/kashkol.sh package.sh release.sh
+    shellcheck launcher/kashkol.sh scriptlet/*.sh package.sh release.sh
 
 Some tests compare whole screens with `crates/kashkol/tests/golden`. After a
 change that is meant, `KASHKOL_BLESS=1` rewrites those pictures.

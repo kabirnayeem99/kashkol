@@ -104,6 +104,8 @@ pub struct BookPart {
     pub title: String,
     pub language: String,
     pub totals: Totals,
+    /// KOReader's fingerprint of the file.
+    pub md5: String,
 }
 
 /// A book whose end was reached.
@@ -264,7 +266,7 @@ impl Statistics {
     /// read first. A page read twice in a day is one page.
     pub fn parts(&self, from: i64, to: i64) -> Result<Vec<BookPart>, Error> {
         let mut query = self.db()?.prepare_cached(&format!(
-            "{RANGE} SELECT id_book, title, language, count(*), sum(d) AS seconds FROM (
+            "{RANGE} SELECT id_book, title, language, count(*), sum(d) AS seconds, md5 FROM (
                  SELECT id_book, sum(duration) AS d,
                      date(start_time - ?3, 'unixepoch', 'localtime') AS day
                  FROM visits GROUP BY id_book, page, day)
@@ -280,6 +282,7 @@ impl Statistics {
                     pages: unsigned(row, 3)?,
                     seconds: unsigned(row, 4)?,
                 },
+                md5: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -300,6 +303,21 @@ impl Statistics {
                 seconds: unsigned(row, 2)?,
             };
             Ok((Date::from_row(row, 0)?, totals))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// For each day on which pages of the book were read for the first time,
+    /// how many. They add up to [`BookSummary::pages_read`].
+    pub fn book_new_pages(&self, id: i64) -> Result<Vec<(Date, u64)>, Error> {
+        let mut query = self.db()?.prepare_cached(
+            "SELECT day, count(*) FROM (
+                 SELECT min(date(start_time - ?2, 'unixepoch', 'localtime')) AS day
+                 FROM page_stat WHERE id_book = ?1 GROUP BY page)
+             GROUP BY day ORDER BY day",
+        )?;
+        let rows = query.query_map(params![id, self.shift()], |row| {
+            Ok((Date::from_row(row, 0)?, unsigned(row, 1)?))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

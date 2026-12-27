@@ -12,7 +12,8 @@ use crate::layout::Layout;
 use crate::screens::bookmarks::{self, Mark};
 use crate::screens::inbook::{self, List, UNDER_TABS};
 use crate::screens::nodes::{self, Build};
-use crate::screens::{Context, Outcome, Refresh, Screen, highlights};
+use crate::screens::preparing;
+use crate::screens::{Context, Outcome, Place, Refresh, STATUS, Screen, highlights};
 
 /// How far a chapter inside another is set in, and how deep that goes.
 const INSET: i32 = 50;
@@ -194,6 +195,9 @@ impl Screen for Contents {
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+        if self.asking.is_none() && y < context.layout.scale(STATUS) {
+            return Outcome::Open(Place::QuickPanel);
+        }
         let tap = self.taps.iter().rev().find(|(area, _)| area.contains(x, y));
         let Some(&(_, tap)) = tap else {
             return Outcome::Nothing;
@@ -261,6 +265,9 @@ impl Screen for Contents {
 pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
     let layout = context.layout;
     let book = context.book.as_deref_mut()?;
+    if let Some(screen) = preparing::instead(book) {
+        return Some(screen);
+    }
     let chapters = book
         .document()
         .and_then(|d| d.contents().ok())

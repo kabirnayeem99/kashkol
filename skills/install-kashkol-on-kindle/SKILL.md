@@ -41,6 +41,7 @@ Use `--pre` only if the person asks for a pre-release.
 1. Eject the Kindle in Finder or in your file manager. Then remove the cable.
 2. Close KOReader. Turn off the device passcode.
 3. Open `Kashkol` in the Kindle's library. This is the normal mode. Use it first.
+   The entry `Kashkol (no framework)` stops the Kindle interface until the person exits Kashkol.
 4. To leave Kashkol, open the library. Tap the three dots at the top right.
 5. Tap `Exit Kashkol`. Then tap `Exit to Kindle`.
 6. If the screen hangs, wait 3 minutes. Kashkol's guard then stops the program.

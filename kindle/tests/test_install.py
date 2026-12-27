@@ -28,6 +28,7 @@ PROGRAM = {
     "kashkol/fonts/A.ttf": b"font",
     "extensions/kashkol/menu.json": b"{}",
     "documents/kashkol.sh": b"entry",
+    "documents/kashkol-no-framework.sh": b"second entry",
 }
 OTHERS = {
     "documents/A Book.epub": b"a book",
@@ -192,7 +193,7 @@ class Install(Case):
             real(read, write, *rest)
 
         with mock.patch.object(install.shutil, "copyfileobj", fail):
-            with self.assertRaisesRegex(install.Problem, "after 2 of 5"):
+            with self.assertRaisesRegex(install.Problem, "after 2 of 6"):
                 self.install(yes=True)
         now = tree(self.root)
         # Every file is whole, the old one or the new one.

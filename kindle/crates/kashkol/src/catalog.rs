@@ -493,7 +493,13 @@ pub fn scan(
         book.read = name
             .and_then(|n| read_at.get(Path::new(&*reading_data::canonical(n))))
             .copied()
-            .unwrap_or(changed_at);
+            // One read elsewhere without a record counts from its file's date;
+            // one never opened comes after all that were.
+            .unwrap_or(if book.progress == Progress::Unread {
+                0
+            } else {
+                changed_at
+            });
         books.push(book);
     }
     books.sort_by(|a, b| a.path.cmp(&b.path));

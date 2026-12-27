@@ -4,6 +4,7 @@
 pub mod app;
 pub mod canvas;
 pub mod catalog;
+pub mod chapter_log;
 pub mod decorations;
 pub mod description;
 pub mod desktop;

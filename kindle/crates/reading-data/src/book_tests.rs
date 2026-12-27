@@ -68,7 +68,7 @@ fn highlight(n: u32, text: &str) -> Annotation {
         end: &format!("/body/DocFragment[{n}]/body/p[1]/text().9"),
         text,
         chapter: Some("پہلا باب"),
-        page_number: n,
+        page_number: Some(n),
         drawer: "lighten",
         color: "gray",
         datetime: "2026-12-27 10:00:00",
@@ -389,7 +389,7 @@ fn look_and_counts() {
     noted.set_note(Some("n"));
     book.put_annotation(noted);
     book.put_annotation(highlight(2, "b"));
-    book.put_annotation(Annotation::bookmark("/x.0", "in one", 3, "d"));
+    book.put_annotation(Annotation::bookmark("/x.0", "in one", Some(3), "d"));
     book.save().unwrap();
     let now = f.open();
     assert_eq!(now.look(), look);
@@ -474,4 +474,54 @@ fn being_told_about_a_books_fonts_is_remembered() {
     book.tell_own_fonts();
     book.save().unwrap();
     assert!(f.open().told_own_fonts());
+}
+
+#[test]
+fn the_chapter_is_kept_with_the_place() {
+    let f = fixture();
+    let mut book = f.open();
+    book.set_position(&place(2), 0.25);
+    book.set_chapter_title("দ্বিতীয় অধ্যায়");
+    book.save().unwrap();
+    let mut again = f.open();
+    assert_eq!(again.table().str("chapter_title").unwrap(), "দ্বিতীয় অধ্যায়");
+    // The same title again is nothing to write.
+    again.set_chapter_title("দ্বিতীয় অধ্যায়");
+    assert_eq!(again.save().unwrap(), Saved::No);
+    again.set_chapter_title("");
+    again.save().unwrap();
+    assert_eq!(f.open().table().str("chapter_title"), None);
+}
+
+#[test]
+fn marks_without_a_page_number() {
+    let f = fixture();
+    let mut book = f.open();
+    let marked = |n: u32| {
+        Annotation::highlight(&NewHighlight {
+            start: &format!("/body/DocFragment[{n}]/body/p[1]/text().0"),
+            end: &format!("/body/DocFragment[{n}]/body/p[1]/text().9"),
+            text: &n.to_string(),
+            chapter: None,
+            page_number: None,
+            drawer: "lighten",
+            color: "gray",
+            datetime: "2026-12-27 10:00:00",
+        })
+    };
+    book.put_annotation(marked(2));
+    book.put_annotation(marked(1));
+    let place = "/body/DocFragment[3]/body/p[1]/text().0";
+    book.put_annotation(Annotation::bookmark(place, "in three", None, "d"));
+    book.save().unwrap();
+
+    let book = f.open();
+    let all = book.annotations();
+    assert_eq!(all.len(), 3);
+    assert!(all.iter().all(|a| a.0.get("pageno").is_none()));
+    let highlights = book.highlights();
+    assert_eq!(texts(&book), ["1", "2"], "in the order of their places");
+    assert!(highlights
+        .iter()
+        .all(|h| h.page.is_none() && h.start.is_some()));
 }

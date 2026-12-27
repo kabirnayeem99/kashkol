@@ -7,11 +7,10 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 use crate::canvas::{Canvas, Rect};
-use crate::decorations;
 use crate::layout::Layout;
 use crate::library::Library;
 use crate::loading::Loading;
-use crate::log::Log;
+use crate::log::{Log, clock};
 use crate::reading_time;
 use crate::screens::busy::Busy;
 use crate::screens::library::LibraryScreen;
@@ -49,6 +48,11 @@ pub trait Device {
     fn grab(&mut self, on: bool) -> io::Result<()>;
     /// Called when going to sleep and, before anything is drawn, after waking.
     fn sleeping(&mut self, _on: bool) {}
+    /// Whether the Kindle shows its own sleep screen, as those with ads do.
+    /// The app then draws none and gives the touchscreen back while asleep.
+    fn system_sleeps(&self) -> bool {
+        false
+    }
     /// Called when the screen is complete and there is nothing to do but wait.
     fn idle(&mut self) {}
     /// The reader touched the screen, which the Kindle does not see by itself.
@@ -56,6 +60,8 @@ pub trait Device {
     fn user_active(&mut self) {}
     /// Whether everything is shown inverted from now on.
     fn set_night(&mut self, _on: bool) {}
+    /// Whether the settings ask for "Faster" page turns, not "Clean" ones.
+    fn set_faster(&mut self, _on: bool) {}
     /// Returns once the panel has taken the last change, so that the next one
     /// can be written.
     fn wait(&mut self) -> io::Result<()> {
@@ -139,10 +145,17 @@ struct Press {
     at: (i32, i32),
 }
 
+/// After waking on a Kindle with ads, when its screen may still be drawn over
+/// the app's: the page is drawn once more, as KOReader does.
+const DRAWN_AGAIN: Duration = Duration::from_secs(3);
+
 /// How long a finger stays still to be a hold.
 const HOLD: Duration = Duration::from_millis(600);
 
 /// The smallest rectangle holding both.
+/// The most parts of an update that are shown one by one.
+const MOST_PARTS: usize = 3;
+
 fn union(a: Option<Rect>, b: Rect) -> Rect {
     let Some(a) = a else {
         return b;
@@ -301,6 +314,7 @@ impl App {
         self.compose();
         self.fonts.end_screen();
         device.set_night(self.shared.settings.night_mode);
+        device.set_faster(self.shared.settings.faster_refresh);
         device.show(&self.canvas, refresh)?;
         Ok(started.elapsed().as_millis() as u64)
     }
@@ -313,6 +327,7 @@ impl App {
         refresh: Refresh,
     ) -> io::Result<()> {
         device.set_night(self.shared.settings.night_mode);
+        device.set_faster(self.shared.settings.faster_refresh);
         if area == Rect::new(0, 0, self.canvas.width, self.canvas.height) {
             device.show(&self.canvas, refresh)
         } else {
@@ -410,6 +425,15 @@ impl App {
                         top.covered = union(Some(top.covered).filter(|c| c.w > 0), area);
                     }
                 }
+                // Each part is a refresh of its own, which waits for the
+                // one before: many parts, as when the keys change their
+                // letters, go as one.
+                let areas = if areas.len() > MOST_PARTS {
+                    let whole = areas.into_iter().fold(None, |a, b| Some(union(a, b)));
+                    whole.into_iter().collect()
+                } else {
+                    areas
+                };
                 for area in areas {
                     self.show_part(device, area, refresh)?;
                 }
@@ -424,7 +448,18 @@ impl App {
                 self.push(screen, device, Refresh::Partial)?;
             }
             Outcome::Open(place) => return self.open_place(place, device),
-            Outcome::Read(path) => self.read(&path, device)?,
+            Outcome::Read(path) => self.read(&path, false, device)?,
+            Outcome::ReadAt(path, at) => {
+                self.shared.sources.at = Some(at);
+                let read = self.read(&path, false, device);
+                self.shared.sources.at = None;
+                read?;
+            }
+            Outcome::ReadWhole(path) => {
+                self.pause_screen();
+                self.stack.clear();
+                self.read(&path, true, device)?;
+            }
             Outcome::Back => self.pop(device)?,
             Outcome::Home => {
                 self.pause_screen();
@@ -663,7 +698,7 @@ impl App {
 
     /// Opens a book. The tap is answered at once, and an opening screen is
     /// shown only if it takes long.
-    fn read(&mut self, path: &Path, device: &mut dyn Device) -> io::Result<()> {
+    fn read(&mut self, path: &Path, whole: bool, device: &mut dyn Device) -> io::Result<()> {
         // Said at once, without trying.
         if !openable(path) {
             self.log.line("not opened: kind");
@@ -671,13 +706,8 @@ impl App {
             return self.push(screen, device, Refresh::Partial);
         }
         let index = self.library.books.iter().position(|b| b == path);
-        // Only what the library has saved: nothing is unpacked here.
-        let size = (self.layout.cover_width, self.layout.cover_height);
-        let card = index.and_then(|i| self.library.cached(i, (size.0 as usize, size.1 as usize)));
-        let (saved, info) = match card {
-            Some(card) => (card.cover, Some(card.info)),
-            None => (None, index.map(|i| self.library.name_only(i))),
-        };
+        // Only what the library has: nothing is unpacked here.
+        let info = index.map(|i| self.library.name_only(i));
         let authors = info
             .as_ref()
             .map_or_else(String::new, |i| i.authors.clone());
@@ -689,10 +719,14 @@ impl App {
                 .unwrap_or_default(),
         };
         let started = Instant::now();
+        let mut sources = self.shared.sources.clone();
+        if whole {
+            sources.preparer = None;
+        }
         let mut opening = opening::start(
             path.to_owned(),
             title.clone(),
-            self.shared.sources.clone(),
+            sources,
             self.shared.settings.clone(),
             self.layout,
             self.shared.post.clone(),
@@ -722,24 +756,16 @@ impl App {
                 self.push(Box::new(Busy::failure(why)), device, Refresh::Partial)?;
             }
             None => {
-                // Only now is a cover worth drawing.
-                let titled = saved.is_none();
-                let pixels = saved.unwrap_or_else(|| {
-                    decorations::title_cover(
-                        self.shared.sources.cache.as_deref(),
-                        &mut self.fonts,
-                        &title,
-                        &authors,
-                        (size.0 as usize, size.1 as usize),
-                    )
-                });
-                let cover = opening::Cover {
-                    width: size.0,
-                    height: size.1,
-                    pixels,
-                    titled,
+                // Only now is a cover worth looking for.
+                let mut context = Context {
+                    fonts: &mut self.fonts,
+                    library: &mut self.library,
+                    stats: &self.stats,
+                    layout: self.layout,
+                    shared: &mut self.shared,
+                    book: None,
                 };
-                opening.show_cover(cover, self.shared.settings.night_mode);
+                opening.find_cover(path, authors, &mut context);
                 opening.count(self.shared.post.clone());
                 self.push(Box::new(opening), device, Refresh::Partial)?;
             }
@@ -817,6 +843,7 @@ impl App {
         launch_ms: Option<u64>,
     ) -> io::Result<Ended> {
         device.grab(true)?;
+        self.shared.system_sleeps = device.system_sleeps();
         // While the list is being read, the launcher's words stay up for a moment.
         if self.loading.is_none() {
             self.first_screen(device, started, launch_ms)?;
@@ -824,6 +851,8 @@ impl App {
 
         let mut touched = Instant::now();
         let mut asleep = false;
+        // When to draw once more after waking.
+        let mut again: Option<Instant> = None;
         // Results that came while asleep, for after waking.
         let mut kept = Vec::new();
         // An event met while throwing touches away.
@@ -851,6 +880,10 @@ impl App {
                     self.flush(device)?;
                     continue;
                 }
+            }
+            if again.is_some_and(|due| Instant::now() >= due) {
+                again = None;
+                self.redraw(device, Refresh::Full)?;
             }
             self.watch_reading(asleep);
             let busy = !asleep && self.with_screen(|s, _, _| s.busy());
@@ -882,6 +915,9 @@ impl App {
                 }
                 if let Some(press) = self.press.as_ref().filter(|p| !p.held && !asleep) {
                     wait = wait.min(press.due.saturating_duration_since(Instant::now()));
+                }
+                if let Some(due) = again {
+                    wait = wait.min(due.saturating_duration_since(Instant::now()));
                 }
                 match events.recv_timeout(wait) {
                     Ok(event) => Some(event),
@@ -937,18 +973,22 @@ impl App {
                     }
                 }
                 Event::Sleep if !asleep => {
+                    let began = Instant::now();
+                    self.log.line(&format!("sleep at {}", clock()));
                     asleep = true;
+                    again = None;
                     self.press = None;
                     self.pause_screen();
-                    self.log.line("sleep");
                     // Before the sleep picture, which may show the figures.
                     self.watch_reading(true);
                     if let Some(services) = self.shared.services.as_ref().filter(|_| self.timing) {
                         drop(reading_time::sleep(&services.statistics, now()));
                     }
-                    let drawn = self.above(crate::screens::sleep::picture);
+                    let system = device.system_sleeps();
+                    let drawn = !system && self.above(crate::screens::sleep::picture);
                     if drawn {
                         device.set_night(self.shared.settings.night_mode);
+                        device.set_faster(self.shared.settings.faster_refresh);
                         device.show(&self.canvas, Refresh::Full)?;
                         device.wait()?;
                     }
@@ -956,12 +996,22 @@ impl App {
                         layer.screen.release();
                     }
                     self.shared.release();
-                    device.grab(false)?;
+                    // With the app's own picture up, the touchscreen stays the
+                    // app's: touches must not reach what is paused behind it.
+                    if system {
+                        device.grab(false)?;
+                    }
                     device.sleeping(true);
+                    let whose = if system { "the Kindle's" } else { "own" };
+                    self.log.line(&format!(
+                        "asleep after {} ms, {whose} screen",
+                        began.elapsed().as_millis()
+                    ));
                 }
                 Event::Wake if asleep => {
+                    let began = Instant::now();
+                    self.log.line(&format!("wake at {}", clock()));
                     asleep = false;
-                    self.log.line("wake");
                     device.sleeping(false);
                     // Touches made on the sleep screen are not for the app.
                     let mut next = events.try_recv();
@@ -982,6 +1032,11 @@ impl App {
                     device.grab(true)?;
                     touched = Instant::now();
                     self.redraw(device, Refresh::Full)?;
+                    again = device.system_sleeps().then(|| Instant::now() + DRAWN_AGAIN);
+                    self.log.line(&format!(
+                        "page back after {} ms",
+                        began.elapsed().as_millis()
+                    ));
                     for message in kept.drain(..) {
                         if self.message(&message, device)? {
                             return Ok(Ended::Exit);

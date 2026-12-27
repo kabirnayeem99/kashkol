@@ -3,6 +3,7 @@
 // is freed with kk_free. Lists are text too: 0x1E ends an entry, 0x1F stands
 // between its fields.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 extern "C" {
@@ -66,8 +67,13 @@ struct KkWatch {
 };
 
 KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const char *language, const KkLook *look,
-               int32_t *error, KkWatch *watch);
+               int32_t *error, KkWatch *watch, const uint8_t *data, size_t size);
 void kk_close(KkDoc *doc);
+/// Saves the layout now, 1 if it is saved
+int32_t kk_save(KkDoc *doc);
+/// Takes a saved layout made by another process, into the cache of this one.
+/// The book is the file it was made from. 1 if it was taken
+int32_t kk_adopt(const char *saved, const char *book);
 /// Whether the book's text can only be read with its own fonts: Bangla typed in
 /// a legacy encoding, which is Latin letters to all other fonts
 int32_t kk_needs_book_fonts(KkDoc *doc);

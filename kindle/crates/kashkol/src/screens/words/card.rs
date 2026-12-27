@@ -8,11 +8,14 @@ use cards::{Card, Meanings, Pending, Source};
 use kashkol_services::Services;
 use kashkol_services::lookup::Language;
 use kashkol_services::wiki::{Article, Error, Search, Summary};
+use ui::canvas::Rect as Area;
+use ui::widgets::{Kind, Node};
 
 use super::overlay::{look, ours, render};
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
-use crate::screens::{Context, Outcome, Refresh, Screen, ServicesChanged};
+use crate::screens::inbook::status_bar;
+use crate::screens::{Context, Outcome, Place, Refresh, Screen, ServicesChanged};
 
 /// The services, which reach the network only while Wi-Fi is on.
 struct Gated<'a> {
@@ -105,8 +108,9 @@ impl WordCard {
                 Outcome::Redraw(Refresh::Partial)
             }
             cards::Outcome::Redraw => Outcome::Update(Refresh::Partial),
-            // The frame cannot be asked to turn Wi-Fi on yet.
-            cards::Outcome::Nothing | cards::Outcome::TurnOnWifi => Outcome::Nothing,
+            // The quick panel has the switch.
+            cards::Outcome::TurnOnWifi => Outcome::Open(Place::QuickPanel),
+            cards::Outcome::Nothing => Outcome::Nothing,
         }
     }
 
@@ -138,8 +142,22 @@ impl WordCard {
 
 impl Screen for WordCard {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
+        // Turned on in the panel over the card.
+        if context.shared.wifi {
+            self.card.wifi_on();
+        }
+        // An article covers the screen, with the status line over it.
+        let status = self.card.reading().then(|| {
+            let key = context.layout.key;
+            let line = Area::new(0, 0, key.width, look(&context.layout).s(80));
+            Node::new(line, Kind::Status(status_bar(context)))
+        });
         let card = &mut self.card;
-        render(canvas, context, |fonts| card.nodes(fonts));
+        render(canvas, context, |fonts| {
+            let mut nodes = card.nodes(fonts);
+            nodes.extend(status);
+            nodes
+        });
     }
 
     fn area(&self, _: &Layout) -> Option<Rect> {

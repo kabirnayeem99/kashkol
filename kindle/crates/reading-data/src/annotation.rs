@@ -17,7 +17,8 @@ pub struct NewHighlight<'a> {
     pub end: &'a str,
     pub text: &'a str,
     pub chapter: Option<&'a str>,
-    pub page_number: u32,
+    /// Left out while it is not known: only a part of the book is laid out
+    pub page_number: Option<u32>,
     /// `lighten`, `underscore`, `strikeout` or `invert`
     pub drawer: &'a str,
     pub color: &'a str,
@@ -37,7 +38,7 @@ impl Annotation {
         t.set("pos1", text(new.end));
         t.set("text", text(new.text));
         t.set("chapter", new.chapter.map(Value::from));
-        t.set("pageno", Some(f64::from(new.page_number).into()));
+        t.set("pageno", new.page_number.map(|n| f64::from(n).into()));
         t.set("drawer", text(new.drawer));
         t.set("color", text(new.color));
         t.set("datetime", text(new.datetime));
@@ -45,11 +46,11 @@ impl Annotation {
     }
 
     /// A page bookmark
-    pub fn bookmark(xpointer: &str, label: &str, page_number: u32, datetime: &str) -> Self {
+    pub fn bookmark(xpointer: &str, label: &str, page_number: Option<u32>, datetime: &str) -> Self {
         let mut t = Table::default();
         t.set("page", text(xpointer));
         t.set("text", text(label));
-        t.set("pageno", Some(f64::from(page_number).into()));
+        t.set("pageno", page_number.map(|n| f64::from(n).into()));
         t.set("datetime", text(datetime));
         Self(t)
     }

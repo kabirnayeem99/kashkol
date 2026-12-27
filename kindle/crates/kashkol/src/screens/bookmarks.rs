@@ -45,10 +45,22 @@ pub(super) fn all(record: &reading_data::Book) -> Vec<Mark> {
         .collect()
 }
 
+/// The number of the file of the book that a place is in.
+fn chapter_of(place: &str) -> Option<&str> {
+    place.split_once("DocFragment[")?.1.split(']').next()
+}
+
 fn on_page(record: &reading_data::Book, document: &Document, page: u32) -> Vec<AnnotationId> {
+    let at = (!document.is_whole())
+        .then(|| document.place(page).ok())
+        .flatten();
+    let here = at.as_deref().and_then(chapter_of);
     all(record)
         .into_iter()
         .filter(|m| document.page_of_place(&m.place) == Some(page))
+        // With one chapter laid out, places in earlier ones fall on its first
+        // page too.
+        .filter(|m| here.is_none_or(|n| chapter_of(&m.place) == Some(n)))
         .map(|m| m.id)
         .collect()
 }
@@ -92,7 +104,9 @@ pub(super) fn toggle(
         }
         let unix = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64);
         let now = reading_data::format_datetime(unix, utc_offset_minutes);
-        let mut mark = Annotation::bookmark(&place, &start_of(document, page), page + 1, &now);
+        // A page number of a part of the book would be taken for the book's.
+        let number = document.is_whole().then_some(page + 1);
+        let mut mark = Annotation::bookmark(&place, &start_of(document, page), number, &now);
         if !chapter.is_empty() {
             mark.0.set("chapter", Some(chapter.into()));
         }

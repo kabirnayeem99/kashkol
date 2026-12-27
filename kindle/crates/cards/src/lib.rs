@@ -33,7 +33,9 @@ const BORDER: i32 = 4;
 const TABS: i32 = 112;
 const FOOT: i32 = 120;
 /// Where an article's text begins under its title.
-const ARTICLE_TOP: i32 = 262;
+const ARTICLE_TOP: i32 = 292;
+/// The height left for the status bar above an article.
+const STATUS: i32 = 80;
 
 /// What was selected.
 pub struct Context {
@@ -192,7 +194,8 @@ impl Card {
         Rect::new(0, look.height - high, look.width, high)
     }
 
-    fn reading(&self) -> bool {
+    /// Whether an article covers the screen.
+    pub fn reading(&self) -> bool {
         self.tab == Tab::Wikipedia && matches!(self.wikipedia, Wikipedia::Article(..))
     }
 
@@ -440,11 +443,17 @@ impl Card {
     }
 
     fn scrolled(&mut self, fonts: &mut Fonts, body: Rect, nodes: &mut Vec<Node>) {
+        // An article is a page of text; the rest is read at a glance.
+        let window = if self.reading() {
+            rich::window
+        } else {
+            rich::window_large
+        };
         let look = self.look;
         let text = &mut self.text;
         // Room at the right for the scroll bar
         let (x, width) = (look.s(60), look.width - look.s(160));
-        let (blocks, _) = rich::window(
+        let (blocks, _) = window(
             look,
             fonts,
             &text.paragraphs,
@@ -463,7 +472,8 @@ impl Card {
             return;
         };
         let side = look.s(106);
-        let back = Rect::new(look.s(18), look.s(40), side, side);
+        // Below the status bar, which the app draws.
+        let back = Rect::new(look.s(18), look.s(STATUS + 16), side, side);
         nodes.push(icon(back, &icons::PREVP, look.s(64)).act(Act::Back));
         let x = back.right() + look.s(10);
         let title = Kind::Text {
@@ -481,11 +491,18 @@ impl Card {
         );
         let line = Rect::new(
             look.s(60),
-            look.s(180),
+            look.s(STATUS + 130),
             look.width - look.s(120),
             look.s(60),
         );
-        nodes.push(words(line, &source, 32, false));
+        let kind = Kind::Text {
+            text: source,
+            px: 32,
+            bold: false,
+            centred: false,
+            lines: 1,
+        };
+        nodes.push(Node::new(line, kind));
         let top = look.s(ARTICLE_TOP);
         let body = Rect::new(0, top, look.width, look.height - top - look.s(40));
         self.scrolled(fonts, body, nodes);
@@ -688,7 +705,14 @@ impl Card {
                 let language = language_name(&summary.language).to_owned();
                 let foot = self.above_foot(fonts, rest, nodes);
                 let label = Rect::new(look.s(60), foot.y, look.s(300), foot.h);
-                nodes.push(words(label, &language, 36, false));
+                let kind = Kind::Text {
+                    text: language,
+                    px: 36,
+                    bold: false,
+                    centred: false,
+                    lines: 1,
+                };
+                nodes.push(Node::new(label, kind));
                 let width = look.s(320);
                 let place = Rect::new(
                     foot.w - width - look.s(36),

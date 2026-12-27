@@ -165,6 +165,9 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
         Outcome::Update(Refresh::Partial)
     );
     assert!(kept().contains("underscore"), "{language}: {}", kept());
+    let marked_at = kept();
+    let marked_at = marked_at.split(r#"["pos0"] = ""#).nth(1).unwrap();
+    let marked_at = marked_at.split('"').next().unwrap().to_owned();
     let marked = desk.draw(&mut screen);
     assert_eq!(screen.pages(), pages, "laid out again");
     // Only thin lines under the words are new.
@@ -185,7 +188,7 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     let mut list = desk
         .with(|_, context| highlights::open(context))
         .expect("the list");
-    let row = (500, desk.layout.header() + 100);
+    let row = (500, desk.layout.scale(300));
     let mut over = |screen: &mut Reading, desk: &mut Desk, at: (i32, i32), held: bool| {
         desk.with(|canvas, context| {
             let mut context = Context {
@@ -236,4 +239,40 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     assert!(!kept().contains("underscore"), "{language}: {}", kept());
     // KOReader's place for it stays empty.
     assert!(!root.join(format!("{language}.sdr")).exists());
+    look_at_a_highlight(desk, sources, &path, marked_at);
+}
+
+/// Going to a highlight of a closed book moves the saved place only once a
+/// page is turned.
+fn look_at_a_highlight(desk: &mut Desk, sources: &Sources, path: &Path, marked_at: String) {
+    let open = |desk: &Desk, sources: &Sources| {
+        Reading::open(path, sources, &AppSettings::default(), &desk.layout)
+            .unwrap_or_else(|why| panic!("{why}"))
+    };
+    let next = (900, 700);
+    let mut screen = open(desk, sources);
+    let was = screen.page();
+    desk.draw(&mut screen);
+    desk.tap(&mut screen, next);
+    desk.tap(&mut screen, next);
+    let left = screen.page();
+    assert_eq!(left, was + 2);
+    screen.pause();
+    drop(screen);
+    let there = Sources {
+        at: Some(marked_at),
+        ..sources.clone()
+    };
+    let mut peek = open(desk, &there);
+    assert_eq!(peek.page(), 0);
+    desk.draw(&mut peek);
+    peek.pause();
+    drop(peek);
+    assert_eq!(open(desk, sources).page(), left);
+    let mut peek = open(desk, &there);
+    desk.draw(&mut peek);
+    desk.tap(&mut peek, next);
+    peek.pause();
+    drop(peek);
+    assert_eq!(open(desk, sources).page(), 1);
 }

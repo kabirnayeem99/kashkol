@@ -430,23 +430,49 @@ impl Library {
         (card.info, card.cover)
     }
 
-    /// The kept cover of `book` at the largest size there is: its width,
-    /// height and grey pixels. Nothing is unpacked or decoded, so a book whose
-    /// cover was never shown gives `None`.
-    pub fn saved_cover(&self, book: &Path, layout: &Layout) -> Option<(usize, usize, Vec<u8>)> {
+    /// The cover of `book` at `size` from what is kept, at whichever size it
+    /// was kept. Nothing is unpacked or decoded.
+    pub fn kept_cover(&self, book: &Path, layout: &Layout, size: (usize, usize)) -> Kept {
         let custom = self.custom(book);
-        [
-            (layout.cover_width, layout.cover_height),
-            // The book being read, above the grid.
-            (layout.scale(200), layout.scale(300)),
-        ]
-        .into_iter()
-        .find_map(|(width, height)| {
-            let size = (width as usize, height as usize);
-            let file = self.cache_file(book, &custom, size)?;
-            let cover = self.read_cached(&file, size)?.cover?;
-            Some((size.0, size.1, cover))
-        })
+        for kept in cover_sizes(layout) {
+            let Some(card) = self
+                .cache_file(book, &custom, kept)
+                .and_then(|file| self.read_cached(&file, kept))
+            else {
+                continue;
+            };
+            let Some(pixels) = card.cover else {
+                // calibre may have sent one for a book that has none.
+                let sent = self.cache.as_deref().map(|c| received_file(c, book));
+                return match sent {
+                    Some(file) if file.is_file() => Kept::Unknown,
+                    _ => Kept::NoCover,
+                };
+            };
+            if kept == size {
+                return Kept::Cover(pixels);
+            }
+            let grey = picture::Grey {
+                width: kept.0,
+                height: kept.1,
+                pixels,
+            };
+            return Kept::Cover(picture::cover(&grey, size.0, size.1));
+        }
+        Kept::Unknown
+    }
+
+    /// The reading and keeping of the cover of `book` at `size`, to be done
+    /// where there is time for it.
+    pub fn cover_job(&self, book: &Path, size: (usize, usize)) -> CoverJob {
+        let custom = self.custom(book);
+        CoverJob {
+            file: self.cache_file(book, &custom, size),
+            cache: self.cache.clone(),
+            book: book.to_owned(),
+            custom,
+            size,
+        }
     }
 
     /// Forgets every kept cover, after the layout has changed.
@@ -496,33 +522,20 @@ impl Library {
             card.info = info;
             return Some(card);
         }
-        let (mut card, keep) = load(book, &custom, size);
-        let saved = encode(&card, size);
-        if let Some(file) = file.filter(|_| keep && saved.len() <= picture::MAX_SAVED_BYTES) {
-            // A failure only means the work is done again.
-            let _ = replace(&file, &saved);
+        let job = CoverJob {
+            book: book.clone(),
+            custom,
+            file,
+            cache: self.cache.clone(),
+            size,
+        };
+        let (mut card, kept) = job.make();
+        if kept {
             self.written += 1;
             if self.written.is_multiple_of(100)
                 && let Some(cache) = &self.cache
             {
                 prune(cache, CACHE_BYTES);
-            }
-        }
-        // From calibre, where the book itself has none.
-        if card.cover.is_none() {
-            let received = self
-                .cache
-                .as_deref()
-                .and_then(|c| File::open(received_file(c, book)).ok());
-            let mut data = Vec::new();
-            if received.is_some_and(|f| {
-                f.take(picture::MAX_FILE_BYTES)
-                    .read_to_end(&mut data)
-                    .is_ok()
-            }) {
-                card.cover = picture::decode_for(&data, size.0, size.1)
-                    .ok()
-                    .map(|g| picture::cover(&g, size.0, size.1));
             }
         }
         card.info = info;
@@ -579,6 +592,71 @@ impl Library {
             .and_then(|m| custom_props(&m)[2].take());
         let text = custom.or_else(|| read_meta(book).ok()?.description)?;
         Some(clip(text, MAX_DESCRIPTION * 4))
+    }
+}
+
+/// The sizes covers are kept at, largest first.
+fn cover_sizes(layout: &Layout) -> [(usize, usize); 4] {
+    let mut sizes = crate::screens::library::cover_sizes(layout);
+    sizes.sort_by_key(|&(width, height)| std::cmp::Reverse(width * height));
+    sizes
+}
+
+/// What is kept of a book's cover.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Kept {
+    Cover(Vec<u8>),
+    /// The book has none, or a damaged one.
+    NoCover,
+    /// The book has not been looked into.
+    Unknown,
+}
+
+/// See [`Library::cover_job`].
+pub struct CoverJob {
+    book: PathBuf,
+    custom: Custom,
+    file: Option<PathBuf>,
+    cache: Option<PathBuf>,
+    size: (usize, usize),
+}
+
+impl CoverJob {
+    /// The cover, if the book has one.
+    pub fn run(self) -> Option<Vec<u8>> {
+        self.make().0.cover
+    }
+
+    /// Reads the book and keeps what was found; true if it was written.
+    fn make(self) -> (Card, bool) {
+        let (mut card, keep) = load(&self.book, &self.custom, self.size);
+        let saved = encode(&card, self.size);
+        let mut written = false;
+        if let Some(file) = self
+            .file
+            .filter(|_| keep && saved.len() <= picture::MAX_SAVED_BYTES)
+        {
+            // A failure only means the work is done again.
+            written = replace(&file, &saved).is_ok();
+        }
+        // From calibre, where the book itself has none.
+        if card.cover.is_none() {
+            let received = self
+                .cache
+                .as_deref()
+                .and_then(|c| File::open(received_file(c, &self.book)).ok());
+            let mut data = Vec::new();
+            if received.is_some_and(|f| {
+                f.take(picture::MAX_FILE_BYTES)
+                    .read_to_end(&mut data)
+                    .is_ok()
+            }) {
+                card.cover = picture::decode_for(&data, self.size.0, self.size.1)
+                    .ok()
+                    .map(|g| picture::cover(&g, self.size.0, self.size.1));
+            }
+        }
+        (card, written)
     }
 }
 
@@ -758,5 +836,40 @@ mod tests {
         let html = "<div><p>One &amp; two&#x2014;</p><P class=x>three &bogus; <b>four</b>";
         assert_eq!(plain_text(html), "One & two—\nthree &bogus; four");
         assert_eq!(plain_text("a < b"), "a");
+    }
+}
+
+#[cfg(test)]
+mod kept_cover_tests {
+    use super::*;
+
+    #[test]
+    fn a_cover_kept_at_any_size_is_had_at_any_other() {
+        let root = std::env::temp_dir().join(format!("kashkol-covers-{}", std::process::id()));
+        let layout = Layout::compute(crate::layout::Key::PW4);
+        let grid = (layout.cover_width as usize, layout.cover_height as usize);
+        for (i, size) in cover_sizes(&layout).into_iter().enumerate() {
+            let folder = root.join(i.to_string());
+            fs::create_dir_all(folder.join("books")).unwrap();
+            let book = folder.join("books/a.epub");
+            fs::write(&book, "not a book").unwrap();
+            let library = Library::open(&folder.join("books"), Some(folder.join("cache")));
+            assert_eq!(library.kept_cover(&book, &layout, grid), Kept::Unknown);
+            // As a screen keeps it.
+            let card = Card {
+                info: from_file_name(&book),
+                cover: Some(vec![17; size.0 * size.1]),
+            };
+            let file = library
+                .cache_file(&book, &library.custom(&book), size)
+                .unwrap();
+            fs::write(file, encode(&card, size)).unwrap();
+            let kept = library.kept_cover(&book, &layout, grid);
+            assert!(
+                matches!(&kept, Kept::Cover(p) if p.len() == grid.0 * grid.1),
+                "{size:?}: {kept:?}"
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 }

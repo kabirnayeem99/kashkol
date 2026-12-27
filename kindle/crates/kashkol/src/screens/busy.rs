@@ -3,7 +3,7 @@
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
-use crate::screens::{Context, Outcome, Screen, button, exit_area, header};
+use crate::screens::{Context, Outcome, Screen, button_node, components, exit_area, top_bar};
 
 pub struct Busy {
     pub message: String,
@@ -57,9 +57,10 @@ impl Busy {
 impl Screen for Busy {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let layout = context.layout;
-        header(canvas, context, "Kashkol", layout.scale(36));
+        top_bar(canvas, context, "Kashkol", layout.scale(36), false);
         if self.close {
-            button(canvas, context, close_area(&layout), "Close");
+            let close = button_node(close_area(&layout), "Close", false);
+            components(canvas, context, vec![close]);
         }
         let style = context.style(44);
         // Lines ending where the detail begins.

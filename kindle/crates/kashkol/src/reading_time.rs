@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use kashkol_services::stats::{Book, partial_md5};
+use kashkol_services::stats::{Book, Seen, partial_md5};
 use kashkol_services::{Lane, Recording, Task};
 
 /// The database's name in Kashkol's data folder.
@@ -86,6 +86,52 @@ pub fn open(
     })
 }
 
+/// Tells of a book what was seen of it while its pages could not be counted.
+/// The page still in view at the end of `log` is taken up as the one that is
+/// open, from the time it came into view. `file`, where the log is kept, goes
+/// once the rest is written.
+pub fn replay(
+    lane: &Lane<Recording>,
+    path: PathBuf,
+    details: Details,
+    pages: u32,
+    log: Vec<(i64, Seen)>,
+    file: Option<PathBuf>,
+    now: i64,
+) -> Done {
+    run(lane, move |r| {
+        if now < CLOCK_SET {
+            return Ok(());
+        }
+        let before = details.before.clone();
+        let book = stats_book(&path, details).map_err(|e| e.to_string())?;
+        let left = r.leave(now);
+        let moved = r.statistics.adopt(&before, &book, pages);
+        let (visits, unended) = r.statistics.visits(&log);
+        let recorded = r.statistics.record(&book, pages, &visits, now);
+        if recorded.is_ok()
+            && let Some(file) = file
+        {
+            // Left behind, it is told again, and adds nothing.
+            let _ = std::fs::remove_file(file);
+        }
+        let mut taken_up = Ok(());
+        if let Some(open) = unended {
+            taken_up = r
+                .enter(book, pages, open.start)
+                .and(r.turn(open.page, open.start));
+            if let (Some(since), Some((_, session))) = (open.paused, r.session()) {
+                session.pause(since);
+            }
+        }
+        recorded
+            .and(left)
+            .and(moved.map(drop))
+            .and(taken_up)
+            .map_err(|e| e.to_string())
+    })
+}
+
 /// The reader shows `page` (from 0).
 pub fn turn(lane: &Lane<Recording>, page: u32, now: i64) -> Done {
     run(lane, move |r| {
@@ -94,6 +140,17 @@ pub fn turn(lane: &Lane<Recording>, page: u32, now: i64) -> Done {
         }
         r.turn(page.saturating_add(1), now)
             .map_err(|e| e.to_string())
+    })
+}
+
+/// Seconds left for so many pages of the chapter and of the book, at the pace
+/// this book is read; nothing while there is too little to tell it by.
+pub fn time_left(lane: &Lane<Recording>, chapter: u32, book: u32) -> Task<Option<(u64, u64)>, ()> {
+    lane.run(move |r, _| {
+        let (statistics, session) = r.session()?;
+        let pace = statistics.pace(session).ok().flatten()?;
+        let seconds = |pages: u32| (f64::from(pages) * pace).round() as u64;
+        Some((seconds(chapter), seconds(book)))
     })
 }
 

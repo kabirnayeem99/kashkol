@@ -3,17 +3,20 @@
 
 use std::any::Any;
 use std::cell::Cell;
+use std::path::PathBuf;
 
 use kashkol_services::stats::{Date, Totals};
 use ui::canvas::{BLACK, DARK, PALE, WHITE};
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
-use ui::widgets::{Kind, Look, Node, Row, StatusBar};
+use ui::widgets::{Kind, Look, Node, Row};
 
 use crate::canvas::{Canvas, Rect};
+use crate::decorations;
 use crate::layout::Layout;
+use crate::library::Kept;
 use crate::screens::nodes::{self, Build, Flat};
-use crate::screens::settings::{battery, clock_and_date, now};
+use crate::screens::settings::now;
 use crate::screens::{Context, Outcome, Refresh, Screen, Shared};
 use crate::statistics::{
     self, BookPage, BookRow, Books, Calendar, Day, Overview, Times, after, weekday,
@@ -34,7 +37,7 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 /// From Saturday, as [`weekday`] counts.
-const WEEKDAYS: [&str; 7] = [
+pub(super) const WEEKDAYS: [&str; 7] = [
     "Saturday",
     "Sunday",
     "Monday",
@@ -121,6 +124,10 @@ struct Page {
     minutes: bool,
     screen: Retained,
     taps: Vec<(ui::canvas::Rect, Tap)>,
+    /// The covers beside the book rows that are on the screen, in their order.
+    covers: Vec<Vec<u8>>,
+    /// The books among them that have to be looked into, by their row.
+    unread: Vec<(usize, PathBuf)>,
 }
 
 /// Has the figures for `view` worked out and posted.
@@ -149,6 +156,89 @@ fn ask(view: View, shared: &Shared) {
 }
 
 type Sheet = Build<Tap>;
+
+/// The rectangle round the pixels of `canvas` that differ from `old`.
+fn changed(old: &[u8], canvas: &Canvas) -> Option<Rect> {
+    let width = canvas.width as usize;
+    let (mut left, mut right) = (width, 0);
+    let (mut top, mut bottom) = (usize::MAX, 0);
+    let rows = old.chunks(width).zip(canvas.pixels.chunks(width));
+    for (y, (was, is)) in rows.enumerate() {
+        let differs = |(a, b): (&u8, &u8)| a != b;
+        let Some(first) = was.iter().zip(is).position(differs) else {
+            continue;
+        };
+        let last = was.iter().zip(is).rposition(differs).unwrap_or(first);
+        (left, right) = (left.min(first), right.max(last + 1));
+        (top, bottom) = (top.min(y), y + 1);
+    }
+    (top < bottom).then(|| {
+        let (w, h) = (right - left, bottom - top);
+        Rect::new(left as i32, top as i32, w as i32, h as i32)
+    })
+}
+
+/// The corner of the calendar's square in place `at`.
+fn square_at(at: usize) -> (i32, i32) {
+    (50 + 139 * (at % 7) as i32, 462 + 124 * (at / 7) as i32)
+}
+
+fn in_month(month: Date) -> &'static str {
+    const IN: [&str; 12] = [
+        "in January",
+        "in February",
+        "in March",
+        "in April",
+        "in May",
+        "in June",
+        "in July",
+        "in August",
+        "in September",
+        "in October",
+        "in November",
+        "in December",
+    ];
+    IN[usize::from(month.month.clamp(1, 12) - 1)]
+}
+
+/// How many book rows the Books tab and a day's page show.
+const BOOKS_SHOWN: usize = 5;
+const DAY_SHOWN: usize = 9;
+/// Where a row's cover is, and its size at 300 ppi.
+const COVER_X: i32 = 60;
+const HEADROOM: i32 = 70;
+
+/// Where the book rows of a view are: the top of the first, the height of
+/// each, and the size of their covers.
+#[derive(Clone, Copy)]
+struct Rows {
+    top: i32,
+    pitch: i32,
+    cover: (i32, i32),
+}
+
+fn rows_of(view: View, books: usize) -> Rows {
+    let small = |top| Rows {
+        top,
+        pitch: 110,
+        cover: (66, 99),
+    };
+    match view {
+        // A day with few books has room for large ones.
+        View::Day(_) if books <= 5 => Rows {
+            top: 420,
+            pitch: 190,
+            cover: (104, 156),
+        },
+        View::Day(_) => small(420),
+        _ => small(390),
+    }
+}
+
+fn cover_size(layout: &Layout, rows: Rows) -> (usize, usize) {
+    let side = |v| layout.scale(v).max(1) as usize;
+    (side(rows.cover.0), side(rows.cover.1))
+}
 
 /// The corner radius of bars, and of the small squares.
 const ROUND: i32 = 10;
@@ -204,9 +294,13 @@ fn bars(
         let room = step.max(100);
         let middle = x + wide / 2 - room / 2;
         if !shown.is_empty() && *value > 0 {
+            // White behind the number, where a line crosses the chart.
+            let long = 18 * shown.chars().count() as i32 + 8;
+            let left = x + wide / 2 - long / 2;
+            b.fill(left.max(0), y + height - tall - 42, long, 36, WHITE);
             b.text(
                 shown,
-                (x + wide / 2 - 100, y + height - tall - 46, 200, 44),
+                ((x + wide / 2 - 100).max(8), y + height - tall - 46, 200, 44),
                 32,
                 strong == Some(i),
                 true,
@@ -221,6 +315,28 @@ fn bars(
                 true,
             );
         }
+    }
+    b.fill(60, y + height, 952, 3, BLACK);
+}
+
+/// Totals that only grow, as a line of steps from one day to the next.
+fn steps(b: &mut Sheet, y: i32, height: i32, days: &[(u64, String, String)]) {
+    let most = days.iter().map(|d| d.0).max().unwrap_or(0).max(1);
+    let step = 952 / days.len().max(1) as i32;
+    let mut last = None;
+    for (i, (value, shown, label)) in days.iter().enumerate() {
+        let x = 60 + step * i as i32;
+        let at = y + height - ((height - 50) as u64 * value / most) as i32;
+        b.fill(x, at, step, 6, BLACK);
+        if let Some(before) = last {
+            let (high, low) = (at.min(before), at.max(before));
+            b.fill(x, high, 6, low - high + 6, BLACK);
+        }
+        last = Some(at);
+        if !shown.is_empty() {
+            b.text(shown, (x, at - 46, step, 44), 32, true, true);
+        }
+        b.text(label, (x, y + height + 8, step, 46), 32, false, true);
     }
     b.fill(60, y + height, 952, 3, BLACK);
 }
@@ -241,29 +357,12 @@ impl Page {
             minutes: false,
             screen: Retained::default(),
             taps: Vec::new(),
+            covers: Vec::new(),
+            unread: Vec::new(),
         }
     }
 
-    fn head(&self, b: &mut Sheet, shared: &Shared) {
-        let (time, _) = clock_and_date(now(), &shared.settings);
-        if let Some((percent, charging)) = battery() {
-            let status = StatusBar {
-                time,
-                date: None,
-                wifi: Icon(if shared.wifi {
-                    &icons::WIFI
-                } else {
-                    &icons::WIFIOFF
-                }),
-                battery: format!("{percent}%"),
-                battery_icon: icons::battery(percent.into(), charging),
-            };
-            let area = b.area(0, 0, 1072, 80);
-            b.nodes.push(Node::new(area, Kind::Status(status)));
-        } else {
-            // A charge that is not known is left out, not shown as nothing.
-            b.text(&time, (40, 16, 300, 50), 36, false, false);
-        }
+    fn head(&self, b: &mut Sheet) {
         let back = b.area(12, 80, 120, 110);
         let arrow = Kind::Icon(Icon(&icons::PREVP), b.look.s(64));
         b.nodes.push(Node::new(back, arrow));
@@ -348,8 +447,13 @@ impl Page {
                 (value(t), value(t).to_string(), name)
             })
             .collect();
-        bars(b, 590, 380, &week, Some(6));
         let average = week.iter().map(|d| d.0).sum::<u64>() / 7;
+        let most = week.iter().map(|d| d.0).max().unwrap_or(0).max(1);
+        if average > 0 {
+            let up = (330 * average / most) as i32;
+            b.fill(60, 970 - up, 952, 3, BLACK);
+        }
+        bars(b, 590, 380, &week, Some(6));
         let what = if self.minutes {
             counted(average, "minute", "minutes")
         } else {
@@ -357,7 +461,7 @@ impl Page {
         };
         words(
             b,
-            &format!("Daily average: {average} {what}"),
+            &format!("Line: daily average, {average} {what}"),
             1035,
             32,
             false,
@@ -382,8 +486,6 @@ impl Page {
 
     fn time(&self, b: &mut Sheet, t: &Times) {
         b.text("When you read", (60, 320, 500, 60), 36, true, false);
-        let what = format!("Minutes by hour, {}", month_name(t.month));
-        b.text(&what, (560, 325, 452, 50), 32, false, false);
         let hours: Vec<_> = t
             .hours
             .iter()
@@ -414,7 +516,6 @@ impl Page {
             );
         }
         b.text("Last 12 months", (60, 870, 500, 60), 36, true, false);
-        b.text("Pages", (880, 875, 132, 50), 32, false, false);
         let months: Vec<_> = t
             .months
             .iter()
@@ -443,27 +544,118 @@ impl Page {
     }
 
     /// Rows that open their book's page.
-    fn book_rows(b: &mut Sheet, y: i32, books: &[BookRow], count: usize) {
-        for (i, book) in books.iter().take(count).enumerate() {
-            let mut row = Row::new(&book.title);
-            row.value = duration(book.totals.seconds);
-            row.one_line = true;
-            row.chevron = true;
-            b.row(row, y + 110 * i as i32, 60, 952, Tap::Book(book.id));
+    /// The books whose rows are on the screen.
+    fn listed(&self) -> &[BookRow] {
+        let (books, most) = match &self.figures {
+            Some(Figures::Books(books)) => (&books.books, BOOKS_SHOWN),
+            Some(Figures::Day(day)) => (&day.books, DAY_SHOWN),
+            _ => return &[],
+        };
+        &books[..books.len().min(most)]
+    }
+
+    /// Finds the covers of the rows shown among those kept. A book not yet
+    /// looked into waits for idle time; one without a cover has a pattern.
+    fn load_covers(&mut self, context: &Context) {
+        let layout = context.layout;
+        let size = cover_size(&layout, rows_of(self.view, self.listed().len()));
+        if self.covers.len() == self.listed().len() {
+            return;
+        }
+        let data = context.shared.sources.data.as_deref();
+        let cache = context.shared.sources.cache.as_deref();
+        let mut unread = Vec::new();
+        self.covers = (self.listed().iter().enumerate())
+            .map(|(row, book)| {
+                let path = data.and_then(|data| reading_data::book_of_fingerprint(data, &book.md5));
+                let kept = path.as_ref().map_or(Kept::NoCover, |path| {
+                    context.library.kept_cover(path, &layout, size)
+                });
+                match kept {
+                    Kept::Cover(pixels) => pixels,
+                    Kept::NoCover => decorations::title_cover_art(cache, &book.title, size),
+                    Kept::Unknown => {
+                        unread.extend(path.map(|path| (row, path)));
+                        Vec::new()
+                    }
+                }
+            })
+            .collect();
+        self.unread = unread;
+    }
+
+    /// Reads the cover of one more row.
+    fn read_cover(&mut self, context: &Context) {
+        let Some((row, path)) = self.unread.pop() else {
+            return;
+        };
+        let size = cover_size(&context.layout, rows_of(self.view, self.listed().len()));
+        let read = context.library.cover_job(&path, size).run();
+        let cache = context.shared.sources.cache.as_deref();
+        let cover = read.or_else(|| {
+            let book = self.listed().get(row)?;
+            Some(decorations::title_cover_art(cache, &book.title, size))
+        });
+        if let (Some(cover), Some(place)) = (cover, self.covers.get_mut(row)) {
+            *place = cover;
+        }
+    }
+
+    /// The month's books, each with a bar as long as its share of the most.
+    fn book_bars(b: &mut Sheet, rows: Rows, books: &[BookRow]) {
+        let books = &books[..books.len().min(BOOKS_SHOWN)];
+        let most = books.iter().map(|b| b.totals.seconds).max().unwrap_or(0);
+        let x = COVER_X + rows.cover.0 + 26;
+        for (i, book) in books.iter().enumerate() {
+            let y = rows.top + rows.pitch * i as i32;
+            let (w, h) = rows.cover;
+            // Under the cover, drawn over it; with another page it goes.
+            b.fill(COVER_X, y + 5, w, h, PALE);
+            b.text(&book.title, (x, y + 8, 1012 - x, 48), 32, false, false);
+            let long = (640 * book.totals.seconds / most.max(1)) as i32;
+            let long = long.max(12);
+            b.rounded((x, y + 68, long, 22), ROUND, BLACK, Flat::Nothing);
+            let time = duration(book.totals.seconds);
+            b.text(&time, (x + long + 18, y + 56, 200, 46), 32, false, false);
+            let area = b.area(COVER_X, y, 952, rows.pitch);
+            b.taps.push((area, Tap::Book(book.id)));
+        }
+    }
+
+    /// A day's books, each with what was read of it.
+    fn day_rows(b: &mut Sheet, rows: Rows, books: &[BookRow]) {
+        let x = COVER_X + rows.cover.0 + 30;
+        let (w, h) = rows.cover;
+        let large = rows.pitch > 150;
+        for (i, book) in books.iter().take(DAY_SHOWN).enumerate() {
+            let y = rows.top + rows.pitch * i as i32;
+            b.fill(COVER_X, y + 5, w, h, PALE);
+            let (title, sub) = if large { (40, 32) } else { (36, 28) };
+            let (first, second) = if large { (34, 98) } else { (6, 58) };
+            let room = 1012 - x;
+            b.text(&book.title, (x, y + first, room, 60), title, true, false);
+            let read = format!(
+                "{} {} · {}",
+                book.totals.pages,
+                counted(book.totals.pages, "page", "pages"),
+                duration(book.totals.seconds)
+            );
+            b.text(&read, (x, y + second, room, 46), sub, false, false);
+            b.fill(60, y + rows.pitch - 6, 952, 3, PALE);
+            let area = b.area(COVER_X, y, 952, rows.pitch);
+            b.taps.push((area, Tap::Book(book.id)));
         }
     }
 
     fn books(&self, b: &mut Sheet, books: &Books) {
-        let month = month_name(books.month);
         b.text("Time per book", (60, 320, 600, 60), 36, true, false);
-        b.text(month, (780, 325, 232, 50), 32, false, false);
         if books.books.is_empty() {
             words(b, "Nothing read this month.", 460, 36, false, false);
             return;
         }
-        Page::book_rows(b, 390, &books.books, 5);
+        let rows = rows_of(View::Books, books.books.len());
+        Page::book_bars(b, rows, &books.books);
         b.text("Speed", (60, 960, 400, 60), 36, true, false);
-        b.text("Pages an hour", (760, 965, 252, 50), 32, false, false);
         let speeds: Vec<_> = books
             .books
             .iter()
@@ -533,21 +725,12 @@ impl Page {
         }
         for (i, day) in c.days.iter().enumerate() {
             let at = c.blanks + i;
-            let (x, y) = (50 + 139 * (at % 7) as i32, 462 + 124 * (at / 7) as i32);
+            let (x, y) = square_at(at);
             let number = i as u8 + 1;
             let thick = if c.today == Some(number) { 8 } else { 2 };
             let edge = if c.today == Some(number) { BLACK } else { PALE };
             let inside = [WHITE, PALE, DARK, BLACK][usize::from(day.shade.min(3))];
             square(b, (x, y, 133, 118), thick, edge, inside);
-            // The number on white, so that it reads on every shade.
-            b.rounded((x + 10, y + 10, 56, 44), SOFT, WHITE, Flat::Nothing);
-            b.text(
-                &number.to_string(),
-                (x + 10, y + 10, 56, 44),
-                32,
-                false,
-                true,
-            );
             if day.finished {
                 b.rounded((x + 77, y + 62, 46, 46), SOFT, WHITE, Flat::Nothing);
                 let area = b.area(x + 80, y + 65, 40, 40);
@@ -564,10 +747,22 @@ impl Page {
             (DARK, "40–64m"),
             (BLACK, "65m +"),
         ];
-        for (i, (grey, name)) in legend.into_iter().enumerate() {
-            let x = 60 + 240 * i as i32;
+        let finished = c.days.iter().any(|d| d.finished);
+        // Closer together when the finished mark has to fit too.
+        let places = if finished {
+            [60, 240, 478, 668]
+        } else {
+            [60, 300, 540, 780]
+        };
+        for (x, (grey, name)) in places.into_iter().zip(legend) {
             square(b, (x, 1228, 34, 34), 2, BLACK, grey);
             b.text(name, (x + 46, 1222, 190, 46), 32, false, false);
+        }
+        if finished {
+            let area = b.area(848, 1225, 40, 40);
+            let star = Kind::Icon(Icon(&icons::STAR8), b.look.s(40));
+            b.nodes.push(Node::new(area, star));
+            b.text("finished", (894, 1222, 150, 46), 32, false, false);
         }
         figures(
             b,
@@ -575,7 +770,7 @@ impl Page {
             &[
                 (c.streak.to_string(), "day streak"),
                 (c.longest_streak.to_string(), "longest streak"),
-                (duration(c.seconds), "in the month"),
+                (duration(c.seconds), in_month(c.month)),
             ],
         );
     }
@@ -596,7 +791,11 @@ impl Page {
                 ),
             ],
         );
-        Page::book_rows(b, 420, &day.books, 9);
+        Page::day_rows(
+            b,
+            rows_of(View::Day(day.date), day.books.len().min(DAY_SHOWN)),
+            &day.books,
+        );
     }
 
     fn book(&self, b: &mut Sheet, page: &BookPage) {
@@ -631,7 +830,7 @@ impl Page {
                 )
             })
             .collect();
-        bars(b, 540, 360, &days, None);
+        steps(b, 540, 360, &days);
         value_row(b, "Time read", duration(summary.seconds), 1010);
         if page.seconds_left > 0 {
             let left = format!("about {}", duration(page.seconds_left));
@@ -643,12 +842,14 @@ impl Page {
         }
     }
 
-    fn build(&self, layout: Layout, shared: &Shared) -> Sheet {
+    fn build(&self, layout: Layout) -> Sheet {
         let key = layout.key;
         let mut b = Build::new(Look::new(key.width, key.height, key.dpi), 0);
         let white = ui::canvas::Rect::new(0, 0, key.width, key.height);
         b.nodes.push(Node::new(white, Kind::Fill(WHITE)));
-        self.head(&mut b, shared);
+        // Everything is laid out below a status bar these pages do not have.
+        b.top = -b.look.s(HEADROOM);
+        self.head(&mut b);
         match &self.figures {
             None => {}
             Some(Figures::Overview(o)) => self.overview(&mut b, o),
@@ -672,9 +873,72 @@ impl Page {
     }
 
     fn render(&mut self, canvas: &mut Canvas, layout: Layout, shared: &mut Shared) -> Vec<Rect> {
-        let built = self.build(layout, shared);
+        let built = self.build(layout);
         self.taps = built.taps;
-        nodes::render(&mut self.screen, canvas, shared, built.look, built.nodes)
+        let look = built.look;
+        // Covers, day numbers and labels are drawn over the nodes, which know
+        // nothing of them: all is painted again, and what differs is shown.
+        let old = canvas.pixels.clone();
+        self.screen.forget();
+        nodes::render(&mut self.screen, canvas, shared, look, built.nodes);
+        let rows = rows_of(self.view, self.covers.len());
+        let (width, height) = cover_size(&layout, rows);
+        for (i, cover) in self.covers.iter().enumerate() {
+            let y = rows.top + rows.pitch * i as i32 + 5 - HEADROOM;
+            // Only the size the cover was made at.
+            if cover.len() == width * height {
+                canvas.image(look.s(COVER_X), look.s(y), width as u32, cover);
+            }
+        }
+        self.draw_day_numbers(canvas, look, shared);
+        self.draw_margin_labels(canvas, look, shared);
+        changed(&old, canvas).into_iter().collect()
+    }
+
+    /// The days of the month over their squares: white where the square is
+    /// dark.
+    fn draw_day_numbers(&self, canvas: &mut Canvas, look: Look, shared: &mut Shared) {
+        let Some(Figures::Calendar(month)) = &self.figures else {
+            return;
+        };
+        shared.with_ui(canvas, |canvas, fonts| {
+            for (i, day) in month.days.iter().enumerate() {
+                let (x, y) = square_at(month.blanks + i);
+                let ink = if day.shade >= 2 { WHITE } else { BLACK };
+                let style = look.text(32).ink(ink);
+                let line = fonts.single(&(i + 1).to_string(), style);
+                let baseline = look.s(y + 46 - HEADROOM) as f32;
+                fonts.draw(canvas, &line, look.s(x + 14) as f32, baseline, style);
+            }
+        });
+    }
+
+    /// What stands at the right of a heading ends at the margin.
+    fn draw_margin_labels(&self, canvas: &mut Canvas, look: Look, shared: &mut Shared) {
+        let labels = match &self.figures {
+            Some(Figures::Time(t)) => vec![
+                (format!("Minutes by hour, {}", month_name(t.month)), 325),
+                ("Pages".to_owned(), 875),
+            ],
+            Some(Figures::Books(books)) => {
+                let mut labels = vec![(month_name(books.month).to_owned(), 325)];
+                if !books.books.is_empty() {
+                    labels.push(("Pages an hour".to_owned(), 965));
+                }
+                labels
+            }
+            _ => return,
+        };
+        shared.with_ui(canvas, |canvas, fonts| {
+            let style = look.text(32);
+            for (text, top) in labels {
+                let line = fonts.single(&text, style);
+                let x = look.s(1012) as f32 - line.width;
+                let middle = look.s(top + 25 - HEADROOM) as f32;
+                let baseline = ui::text::Fonts::middle(&line, middle, style);
+                fonts.draw(canvas, &line, x, baseline, style);
+            }
+        });
     }
 
     /// Shows another tab or month, its figures to come.
@@ -686,6 +950,8 @@ impl Page {
         if !matches!((self.view, view), (View::Calendar(_), View::Calendar(_))) {
             self.figures = None;
         }
+        self.covers = Vec::new();
+        self.unread = Vec::new();
         self.view = view;
         ask(view, context.shared);
         Outcome::Update(Refresh::Partial)
@@ -703,11 +969,21 @@ fn duration_short(seconds: u64) -> String {
 
 impl Screen for Page {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
-        self.screen.forget();
+        self.load_covers(context);
         self.render(canvas, context.layout, context.shared);
     }
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        self.load_covers(context);
+        self.render(canvas, context.layout, context.shared)
+    }
+
+    fn busy(&self) -> bool {
+        !self.unread.is_empty()
+    }
+
+    fn work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        self.read_cover(context);
         self.render(canvas, context.layout, context.shared)
     }
 
@@ -750,6 +1026,8 @@ impl Screen for Page {
             Some(Found(view, figures)) if *view == self.view => match figures.take() {
                 Some(figures) => {
                     self.figures = Some(figures);
+                    self.covers = Vec::new();
+                    self.unread = Vec::new();
                     Outcome::Update(Refresh::Partial)
                 }
                 None => Outcome::Nothing,
@@ -760,6 +1038,8 @@ impl Screen for Page {
 
     fn release(&mut self) {
         self.screen.forget();
+        self.covers = Vec::new();
+        self.unread = Vec::new();
     }
 }
 

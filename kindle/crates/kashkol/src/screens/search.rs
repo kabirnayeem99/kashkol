@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use reading_data::{Searches, forget_searches, keep_search, searches};
 use ui::data::{Action, Data, Key, Purpose, Value};
 use ui::screens::Page;
 use ui::ui::{Reply, Ui};
@@ -34,6 +35,7 @@ struct Found {
     version: u64,
     clock: String,
     battery: Option<(u32, bool)>,
+    past: Vec<String>,
 }
 
 impl Found {
@@ -76,6 +78,7 @@ impl Data for Found {
     fn get(&self, key: Key) -> Value<'_> {
         match key {
             Key::Entry => Value::Text(&self.typed),
+            Key::PastSearch(i) => self.past.get(i).map_or(Value::None, |s| Value::Text(s)),
             Key::KeyboardLanguage => Value::Int(self.language),
             Key::Clock => Value::Text(&self.clock),
             Key::Battery => self.battery.map_or(Value::None, |b| Value::Int(b.0.into())),
@@ -104,6 +107,26 @@ struct Search {
     found: Found,
     /// The line that says nothing was found is on the canvas.
     said_none: bool,
+    /// Where the searches are kept.
+    data: Option<PathBuf>,
+}
+
+impl Search {
+    fn keep(&self, search: &str) {
+        if let Some(data) = &self.data {
+            // Lost searches are no harm, and nothing of them goes to the log.
+            let _ = keep_search(data, Searches::Library, search);
+        }
+    }
+
+    /// The keyboard's own key puts it away, for more of the list.
+    fn put_away_keyboard(&mut self) {
+        let tab = self.ui.nodes().iter().find(|n| n.kind == Kind::Tab);
+        if let Some(area) = tab.map(|n| n.area) {
+            let (x, y) = (area.x + area.w / 2, area.y + area.h / 2);
+            self.ui.tap(x, y, &mut self.found);
+        }
+    }
 }
 
 fn ours(area: ui::canvas::Rect) -> Rect {
@@ -154,17 +177,31 @@ impl Search {
         match reply {
             Reply::Nothing => Outcome::Nothing,
             Reply::Closed(_) => Outcome::Back,
-            Reply::Do(Action::OpenFound(row)) => self
-                .found
-                .found(row)
-                .map_or(Outcome::Nothing, |b| Outcome::Read(b.path.clone())),
-            // The keyboard's own key puts it away, for more of the list.
-            Reply::Do(Action::Entered(_)) => {
-                let tab = self.ui.nodes().iter().find(|n| n.kind == Kind::Tab);
-                if let Some(area) = tab.map(|n| n.area) {
-                    let (x, y) = (area.x + area.w / 2, area.y + area.h / 2);
-                    self.ui.tap(x, y, &mut self.found);
+            Reply::Do(Action::OpenFound(row)) => {
+                let path = self.found.found(row).map(|b| b.path.clone());
+                path.map_or(Outcome::Nothing, |path| {
+                    self.keep(&self.found.typed);
+                    Outcome::Read(path)
+                })
+            }
+            Reply::Do(Action::SearchPast(i)) => {
+                if let Some(search) = self.found.past.get(i).cloned() {
+                    self.keep(&search);
+                    self.found.set(Key::Entry, Value::Text(&search));
+                    self.put_away_keyboard();
                 }
+                Outcome::Update(Refresh::Partial)
+            }
+            Reply::Do(Action::ForgetSearches) => {
+                if let Some(data) = &self.data {
+                    let _ = forget_searches(data, Searches::Library);
+                }
+                self.found.past.clear();
+                Outcome::Update(Refresh::Partial)
+            }
+            Reply::Do(Action::Entered(_)) => {
+                self.keep(&self.found.typed);
+                self.put_away_keyboard();
                 Outcome::Update(Refresh::Partial)
             }
             _ => Outcome::Update(Refresh::Partial),
@@ -213,10 +250,14 @@ pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
     let key = context.layout.key;
     let mut ui = Ui::new(Look::new(key.width, key.height, key.dpi));
     ui.open(Page::TextEntry(Purpose::Search));
+    let data = context.shared.sources.data.clone();
     let mut found = Found {
         // Not the version, so that the first look takes the books.
         version: context.library.shelf.version.wrapping_sub(1),
         battery: battery(),
+        past: data
+            .as_deref()
+            .map_or_else(Vec::new, |d| searches(d, Searches::Library)),
         ..Found::default()
     };
     found.load(context);
@@ -224,6 +265,7 @@ pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
         ui,
         found,
         said_none: false,
+        data,
     }))
 }
 

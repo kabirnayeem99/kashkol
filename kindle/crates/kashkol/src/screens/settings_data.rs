@@ -24,21 +24,17 @@ const NOT_YET: &[Shows] = &[
     Shows::Group(Page::Unreadable),
     Shows::Group(Page::Dictionaries),
     Shows::Group(Page::Keyboard),
-    // Sleep and battery; only the sleep screen is chosen and drawn yet.
+    // Not yet: the Kindle keeps its own sleep timer.
     Shows::Setting(Key::SleepAfter),
-    Shows::Setting(Key::BatteryShownBelow),
-    Shows::Setting(Key::WarnAtLow),
+    Shows::Setting(Key::EdgeSwipeLight),
+    Shows::Setting(Key::CloseButton),
+    // Never: the Kindle always sleeps with its cover and sets its own clock,
+    // "Use fonts from books" does what "my look" did, and no page needs its
+    // own rule for pictures.
     Shows::Setting(Key::SleepOnCover),
     Shows::Group(Page::TimeSync),
-    Shows::Group(Page::StatusLine),
-    // Display.
-    Shows::Setting(Key::ScreenRefresh),
-    Shows::Setting(Key::RefreshPictures),
-    Shows::Setting(Key::EdgeSwipeLight),
-    // Reading defaults. "Use fonts from books" takes this one's place.
     Shows::Setting(Key::OwnLook),
-    Shows::Setting(Key::CloseButton),
-    Shows::Action(Action::ChangeHighlightStyle),
+    Shows::Setting(Key::RefreshPictures),
     // Gestures; the first has no switch and 1, swiping, works.
     Shows::Gesture(2),
     Shows::Gesture(3),
@@ -71,6 +67,8 @@ pub struct Facts {
     pub books: usize,
     /// Only a device with a warm light has one.
     pub warm_light: bool,
+    /// See `Device::system_sleeps`.
+    pub system_sleeps: bool,
 }
 
 /// Free space where `folder` is, as "5.2 GB". It runs `df`, so call it off the
@@ -280,6 +278,7 @@ impl SettingsData {
             Key::PictureMode => int(s.change_picture_each_time.into()),
             Key::Version => Value::Text(env!("CARGO_PKG_VERSION")),
             Key::StartedWith => Value::Text(&self.facts.started_with),
+            Key::HasTestPage => Value::Bool(true),
             Key::Device => Value::Text(&self.facts.device),
             Key::Screen => Value::Text(&self.facts.screen),
             Key::StorageFree => Value::Text(&self.facts.storage_free),

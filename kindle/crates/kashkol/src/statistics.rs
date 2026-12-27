@@ -146,6 +146,7 @@ pub struct BookRow {
     pub totals: Totals,
     /// Pages an hour, over that month.
     pub speed: u64,
+    pub md5: String,
 }
 
 #[derive(Clone, Debug)]
@@ -169,6 +170,7 @@ fn book_rows(statistics: &Statistics, from: Date, to: Date) -> Answer<Vec<BookRo
                 .checked_div(part.totals.seconds)
                 .unwrap_or(0),
             totals: part.totals,
+            md5: part.md5,
         })
         .collect())
 }
@@ -287,19 +289,25 @@ pub fn book(statistics: &Statistics, id: i64, now: i64) -> Answer<Option<BookPag
     let Some(summary) = statistics.book(id)? else {
         return Ok(None);
     };
+    // The different pages read by the end of each day it was read on: a page
+    // read again does not count again.
+    let new = statistics.book_new_pages(id)?;
     let mut read = 0;
     let days = statistics
         .book_days(id)?
         .into_iter()
-        .map(|(day, totals)| {
-            read += totals.pages;
+        .map(|(day, _)| {
+            read += new.iter().find(|n| n.0 == day).map_or(0, |n| n.1);
             (day, read)
         })
         .collect();
     let pages = u64::from(summary.pages);
     let left = pages.saturating_sub(summary.pages_read);
     let seconds_a_page = summary.seconds.checked_div(summary.pages_read).unwrap_or(0);
-    let seconds_left = left * seconds_a_page;
+    // Nothing to tell it by gives no time left, and no day to finish.
+    let seconds_left = statistics
+        .pace_of(id)?
+        .map_or(0, |pace| (left as f64 * pace).round() as u64);
     let a_day = summary
         .seconds
         .checked_div(u64::from(summary.days))

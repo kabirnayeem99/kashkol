@@ -58,13 +58,15 @@ Do not choose "Replace" at any step. Replace deletes what is in the folder.
 3. Open "1-copy-to-Kindle-root". Copy the folder "kashkol" to the Kindle.
 4. Open "2-copy-into-extensions". Copy the folder "kashkol" into the
    Kindle's "extensions" folder.
-5. Open "3-copy-into-documents". Copy the file "kashkol.sh" into the Kindle's
+5. Open "3-copy-into-documents". Copy the two files into the Kindle's
    "documents" folder.
 6. Eject the Kindle.
 
 START AND EXIT
 
 Close KOReader. Turn off the device passcode. Open "Kashkol" in the library.
+"Kashkol (no framework)" stops the Kindle interface until you exit. It uses
+less memory and takes longer to start and to exit.
 To leave Kashkol, open the library. Tap the three dots at the top right.
 Tap "Exit Kashkol". Then tap "Exit to Kindle".
 If the screen hangs, wait 3 minutes. If nothing happens, hold the power button

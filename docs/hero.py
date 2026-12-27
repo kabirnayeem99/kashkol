@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws hero.png (1660 x 992) from hero.svg with Google Chrome, headless.
+"""Draws hero-devices.png (1660 x 992) from hero.svg with Google Chrome, headless.
 
     python3 docs/hero.py
 
@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as profile:
         [CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars",
          "--user-data-dir=" + profile, "--force-device-scale-factor=2",
          "--default-background-color=00000000", "--window-size=830,496",
-         "--screenshot=" + str(HERE / "hero.png"), (HERE / "hero.svg").as_uri()],
+         "--screenshot=" + str(HERE / "hero-devices.png"), (HERE / "hero.svg").as_uri()],
         check=True, capture_output=True,
     )
 
@@ -54,4 +54,4 @@ def smaller(path):
     out.save(path, optimize=True, transparency=bytes([255] * 208 + strengths))
 
 
-smaller(HERE / "hero.png")
+smaller(HERE / "hero-devices.png")

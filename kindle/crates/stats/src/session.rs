@@ -1,7 +1,7 @@
 //! Time per page while one book is open, by KOReader's rules. Turning a page
 //! touches memory only.
 
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::{Book, Error, Settings, Statistics};
 
@@ -37,6 +37,11 @@ pub struct Session {
     /// What the database does not have yet.
     new_pages: i64,
     new_seconds: i64,
+    /// Different pages that are timed, up to [`PAGES_FOR_PACE`] of them.
+    timed: Vec<u32>,
+    /// Seconds for the whole book by its other records, while its own say
+    /// too little.
+    borrowed: Option<f64>,
     paused: Option<i64>,
     paused_page: Option<u32>,
     frozen: bool,
@@ -58,6 +63,78 @@ fn capped_totals(
     })
 }
 
+/// The book's row after visits have been added to it.
+pub(crate) fn write_totals(
+    tx: &rusqlite::Connection,
+    id: i64,
+    pages: u32,
+    now: i64,
+    (highlights, notes): (Option<u32>, Option<u32>),
+) -> rusqlite::Result<()> {
+    // First, as the view rescales by it.
+    tx.prepare_cached("UPDATE book SET pages = ?1 WHERE id = ?2")?
+        .execute(params![pages, id])?;
+    tx.prepare_cached(
+        "UPDATE book SET last_open = ?1,
+             highlights = ifnull(?2, highlights), notes = ifnull(?3, notes),
+             (total_read_pages, total_read_time) =
+                 (SELECT count(DISTINCT page), sum(duration) FROM page_stat
+                  WHERE id_book = ?4)
+         WHERE id = ?4",
+    )?
+    .execute(params![now, highlights, notes, id])?;
+    Ok(())
+}
+
+/// Fewer pages than this say too little about how fast a book is read.
+const PAGES_FOR_PACE: usize = 20;
+
+/// The first [`PAGES_FOR_PACE`] different pages of a record that are timed.
+fn timed_pages(db: &Connection, id: i64) -> rusqlite::Result<Vec<u32>> {
+    db.prepare_cached("SELECT DISTINCT page FROM page_stat WHERE id_book = ?1 LIMIT ?2")?
+        .query_map(params![id, PAGES_FOR_PACE as i64], |row| row.get(0))?
+        .collect()
+}
+
+/// Seconds for the whole book as told by its other records: those with its
+/// title and authors and another fingerprint, which KOReader made when the file
+/// changed. Nothing if they too say too little. Only reads.
+fn seconds_elsewhere(
+    db: &Connection,
+    title: &str,
+    authors: &str,
+    md5: &str,
+    max_seconds: u32,
+) -> rusqlite::Result<Option<f64>> {
+    // Older KOReader versions stored some with a trailing zero.
+    let (title, authors) = (title.trim_end_matches('\0'), authors.trim_end_matches('\0'));
+    let records = db
+        .prepare_cached(
+            "SELECT id, pages FROM book
+             WHERE title IN (?1, ?2) AND authors IN (?3, ?4) AND md5 <> ?5 AND pages > 0",
+        )?
+        .query_map(
+            params![
+                title,
+                format!("{title}\0"),
+                authors,
+                format!("{authors}\0"),
+                md5
+            ],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // Each record counts its pages in its own layout: add up parts of the book.
+    let (mut pages, mut seconds, mut part) = (0, 0, 0.0);
+    for (id, layout) in records {
+        let (read, spent) = capped_totals(db, id, max_seconds)?;
+        pages += read;
+        seconds += spent;
+        part += read as f64 / layout as f64;
+    }
+    Ok((pages >= PAGES_FOR_PACE as i64).then_some(seconds as f64 / part))
+}
+
 impl Statistics {
     /// Starts recording a book with `pages` pages in its present layout.
     /// Touches no file.
@@ -76,6 +153,8 @@ impl Statistics {
             read_seconds: 0,
             new_pages: 0,
             new_seconds: 0,
+            timed: Vec::new(),
+            borrowed: None,
             paused: None,
             paused_page: None,
             frozen: false,
@@ -99,9 +178,76 @@ impl Statistics {
         if let Some(id) = session.id {
             (session.read_pages, session.read_seconds) =
                 capped_totals(db, id, session.settings.max_seconds)?;
+            for page in timed_pages(db, id)? {
+                session.time(page);
+            }
         }
+        session.borrow(db)?;
         session.loaded = true;
         Ok(())
+    }
+
+    /// Seconds per page to tell the time left by. Measured, once 20 different
+    /// pages of the book are timed; until then as its other records have it
+    /// (the same book before its file changed), if those have as many; else
+    /// nothing. The first call reads what it needs.
+    pub fn pace(&mut self, session: &mut Session) -> Result<Option<f64>, Error> {
+        let seconds = self.seconds_per_page(session)?;
+        if session.timed.len() >= PAGES_FOR_PACE {
+            return Ok(Some(seconds));
+        }
+        let pages = f64::from(session.pages);
+        Ok(session
+            .borrowed
+            .filter(|_| session.pages > 0)
+            .map(|book| book / pages))
+    }
+
+    /// [`Statistics::pace`] of a record that is not open, in its own layout.
+    pub fn pace_of(&self, id: i64) -> Result<Option<f64>, Error> {
+        let db = self.db()?;
+        let max_seconds = self.settings.max_seconds;
+        let (read, seconds) = capped_totals(db, id, max_seconds)?;
+        if read >= PAGES_FOR_PACE as i64 {
+            return Ok(Some(seconds as f64 / read as f64));
+        }
+        let record = db
+            .prepare_cached(
+                "SELECT ifnull(title, ''), ifnull(authors, ''), ifnull(md5, ''), ifnull(pages, 0)
+                 FROM book WHERE id = ?1",
+            )?
+            .query_row([id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, u32>(3)?,
+                ))
+            })
+            .optional()?;
+        let Some((title, authors, md5, pages)) = record.filter(|r| r.3 > 0) else {
+            return Ok(None);
+        };
+        let book = seconds_elsewhere(db, &title, &authors, &md5, max_seconds)?;
+        Ok(book.map(|book| book / f64::from(pages)))
+    }
+
+    /// Time left in the book whose file has the checksum `md5`, `permille`
+    /// of it read, by the record it was last read under.
+    pub fn left_of(&self, md5: &str, permille: u16) -> Result<Option<u64>, Error> {
+        let record = self
+            .db()?
+            .prepare_cached(
+                "SELECT id, ifnull(pages, 0) FROM book WHERE md5 = ?1
+                 ORDER BY last_open DESC, id DESC LIMIT 1",
+            )?
+            .query_row([md5], |row| Ok((row.get(0)?, row.get::<_, u32>(1)?)))
+            .optional()?;
+        let Some((id, pages)) = record else {
+            return Ok(None);
+        };
+        let left = f64::from(pages) * f64::from(1000 - permille.min(1000)) / 1000.0;
+        Ok(self.pace_of(id)?.map(|pace| (left * pace).round() as u64))
     }
 
     /// Time left for `pages` pages: those left in the chapter or in the book.
@@ -151,26 +297,20 @@ impl Statistics {
                 ])?;
             }
         }
-        // First, as the view rescales by it.
-        tx.prepare_cached("UPDATE book SET pages = ?1 WHERE id = ?2")?
-            .execute(params![session.pages, id])?;
+        write_totals(&tx, id, session.pages, now, session.annotations.unzip())?;
         let (read_pages, read_seconds) = capped_totals(&tx, id, session.settings.max_seconds)?;
-        let (highlights, notes) = session.annotations.unzip();
-        tx.prepare_cached(
-            "UPDATE book SET last_open = ?1,
-                 highlights = ifnull(?2, highlights), notes = ifnull(?3, notes),
-                 (total_read_pages, total_read_time) =
-                     (SELECT count(DISTINCT page), sum(duration) FROM page_stat
-                      WHERE id_book = ?4)
-             WHERE id = ?4",
-        )?
-        .execute(params![now, highlights, notes, id])?;
+        let timed = timed_pages(&tx, id)?;
+        // Read here if nothing has asked before, as `load` will not run after.
+        if !session.loaded && timed.len() < PAGES_FOR_PACE {
+            session.borrow(&tx)?;
+        }
         tx.commit()?;
 
         session.id = Some(id);
         session.loaded = true;
         session.read_pages = read_pages;
         session.read_seconds = read_seconds;
+        session.timed = timed;
         session.new_pages = 0;
         session.new_seconds = 0;
         session.turns = 0;
@@ -187,6 +327,21 @@ impl Session {
     /// The row in `book`, once it has been looked for and there is one.
     pub fn book_id(&self) -> Option<i64> {
         self.id
+    }
+
+    fn time(&mut self, page: u32) {
+        if self.timed.len() < PAGES_FOR_PACE && !self.timed.contains(&page) {
+            self.timed.push(page);
+        }
+    }
+
+    fn borrow(&mut self, db: &Connection) -> rusqlite::Result<()> {
+        if self.timed.len() < PAGES_FOR_PACE {
+            let max_seconds = self.settings.max_seconds;
+            let (title, authors) = (&self.book.title, self.book.authors_stored());
+            self.borrowed = seconds_elsewhere(db, title, authors, &self.book.md5, max_seconds)?;
+        }
+        Ok(())
     }
 
     pub fn set_annotations(&mut self, highlights: u32, notes: u32) {
@@ -219,6 +374,8 @@ impl Session {
         if !earlier.iter().any(|v| v.page == current.page) {
             self.new_pages += 1;
         }
+        let page = current.page;
+        self.time(page);
     }
 
     fn show(&mut self, page: u32, now: i64) {

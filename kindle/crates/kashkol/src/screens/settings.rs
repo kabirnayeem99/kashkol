@@ -19,6 +19,7 @@ use crate::picture;
 use crate::screens::library_update::{LibraryUpdate, Tick};
 use crate::screens::settings_data::language_of;
 use crate::screens::settings_data::{Facts, SettingsData, shows, storage_free};
+use crate::screens::test_page::TestPage;
 use crate::screens::{Context, Outcome, Place, Refresh, Screen, Shared, appearance, sleep};
 use crate::shelf::Checked;
 use crate::statistics::after;
@@ -165,11 +166,16 @@ impl Data for Shown {
     fn get(&self, key: Key) -> Value<'_> {
         match key {
             Key::Clock => Value::Text(&self.clock),
+            // An example, in the preview of the line under the page.
+            Key::ReadPercent => Value::Int(50),
+            Key::ChapterLeft => Value::Text("6m"),
+            Key::BookLeft => Value::Text("2h 30m"),
             Key::Date => Value::Text(&self.date),
             Key::TimeZone => Value::Text(&self.zone),
             Key::ClockStyle => Value::Text(self.style),
             Key::Battery => self.battery.map_or(Value::None, |p| Value::Int(p.into())),
             Key::Charging => Value::Bool(self.charging),
+            Key::SystemSleepScreen => Value::Bool(self.settings.facts.system_sleeps),
             Key::BooksFolder => Value::Text(&self.folder),
             Key::Scanning | Key::ScanDone | Key::ScanTotal | Key::LibraryNote => {
                 self.update.get(key)
@@ -325,6 +331,7 @@ impl Settings {
                 let settings = &mut self.shown.settings.settings;
                 match action {
                     Action::Exit => return Outcome::Exit,
+                    Action::TestPage => return Outcome::Push(Box::new(TestPage)),
                     Action::UpdateLibrary | Action::RebuildLibrary => {
                         let rebuild = action == Action::RebuildLibrary;
                         self.shown.update.start(rebuild, context);
@@ -437,6 +444,7 @@ pub(crate) fn open_at(context: &mut Context, page: Page) -> Box<dyn Screen> {
         storage_free: String::new(),
         books,
         warm_light: false,
+        system_sleeps: context.shared.system_sleeps,
     };
     let post = context.shared.post.clone();
     let data = context.shared.sources.data.clone();
@@ -476,12 +484,19 @@ mod tests {
     const READER: &str = include_str!("reading.rs");
     const SLEEP: &str = include_str!("sleep.rs");
     const LOOK: &str = include_str!("../reading_look.rs");
+    const WORDS: &str = include_str!("words.rs");
 
     /// Who makes a setting do something: its name in the settings file and the
     /// source that reads it. A new row needs a line here.
     fn served(key: Key) -> Option<(&'static str, &'static str)> {
         Some(match key {
             Key::NightMode => ("night_mode", APP),
+            Key::ShowClock => ("status_clock", READER),
+            Key::ShowRead => ("status_read_percent", READER),
+            Key::ShowChapterLeft => ("status_chapter_left", READER),
+            Key::ShowBookLeft => ("status_book_left", READER),
+            Key::ShowProgressBar => ("status_progress_bar", READER),
+            Key::ShowLowBattery => ("status_low_battery", READER),
             Key::RefreshEvery => ("full_refresh", READER),
             Key::RefreshAtChapter => ("refresh_at_chapter", READER),
             Key::Gesture(1) => ("swipe_pages", READER),
@@ -489,7 +504,10 @@ mod tests {
             Key::BookFonts => ("book_fonts", LOOK),
             Key::FontChosen(_) => ("set_face", LOOK),
             Key::Hyphenation => ("hyphenation", LOOK),
+            Key::ScreenRefresh => ("faster_refresh", APP),
             Key::Boldness => ("boldness", LOOK),
+            Key::BatteryShownBelow => ("battery_shown_at", READER),
+            Key::WarnAtLow => ("low_battery_warning", READER),
             Key::Alignment => ("alignment", LOOK),
             Key::PictureMode => ("change_picture_each_time", SLEEP),
             Key::PictureChosen => ("sleep_picture", SLEEP),
@@ -536,7 +554,12 @@ mod tests {
                     Act::Do(action) => assert!(
                         matches!(
                             action,
-                            Action::ReadingFont(_) | Action::Exit | Action::UpdateLibrary
+                            Action::ReadingFont(_)
+                                | Action::Exit
+                                | Action::TestPage
+                                | Action::UpdateLibrary
+                                // Kept in `highlight_style`: see `served`.
+                                | Action::ChangeHighlightStyle
                         ),
                         "{page:?} asks for {action:?}, which nothing does"
                     ),
@@ -547,6 +570,7 @@ mod tests {
             }
         }
         assert!(checked >= 6);
+        assert!(WORDS.contains("style: settings.highlight_style"));
         for page in [
             "Library",
             "Display",

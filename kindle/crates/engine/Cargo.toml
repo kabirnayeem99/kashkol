@@ -12,6 +12,7 @@ unused = "warn"
 unsafe_op_in_unsafe_fn = "deny"
 
 [dependencies]
+flate2 = "1"
 kashkol-mupdf = { path = "../mupdf" }
 libz-sys = { version = "1", default-features = false, features = ["static"] }
 thiserror = "2"

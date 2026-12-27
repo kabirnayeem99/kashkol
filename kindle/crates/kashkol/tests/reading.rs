@@ -26,7 +26,7 @@ use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
 use kashkol_services::{Config, Services};
 use kashkol_stats::Statistics;
-use reading_data::{AppSettings, Spacing};
+use reading_data::{AppSettings, SleepScreen, Spacing};
 
 fn book(sentence: &str, language: &str) -> Vec<u8> {
     let chapter = |n: u32| {
@@ -272,6 +272,118 @@ fn aa_opens(sources: &Sources, layout: &Layout, english: &Path) {
     assert!(toolbar[lower.clone()] != sheet[lower], "Aa does nothing");
 }
 
+/// Sleeps once the screen rests, then wakes.
+struct Night {
+    sender: mpsc::Sender<Event>,
+    toolbar: bool,
+    step: u32,
+    shown: Vec<u8>,
+    /// Before sleeping, the sleep picture, and after waking.
+    pictures: Vec<Vec<u8>>,
+    asleep: bool,
+}
+
+impl Device for Night {
+    fn show(&mut self, canvas: &Canvas, _: Refresh) -> io::Result<()> {
+        self.shown.clone_from(&canvas.pixels);
+        Ok(())
+    }
+
+    fn grab(&mut self, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn sleeping(&mut self, on: bool) {
+        if on && !self.asleep {
+            self.pictures.push(self.shown.clone());
+        }
+        self.asleep = on;
+    }
+
+    fn idle(&mut self) {
+        let tap = Event::Touch(Gesture::Tap { x: 536, y: 724 });
+        let events = match (self.step, self.toolbar) {
+            (0, true) => {
+                self.pictures.push(self.shown.clone());
+                vec![tap]
+            }
+            (0, false) | (1, true) => {
+                self.pictures.push(self.shown.clone());
+                vec![Event::Sleep, Event::Wake]
+            }
+            _ => {
+                self.pictures.push(self.shown.clone());
+                vec![Event::Quit]
+            }
+        };
+        self.step += 1;
+        for event in events {
+            let _ = self.sender.send(event);
+        }
+    }
+}
+
+/// The sleep figures lie over the open book's page, never over what was on
+/// it, and waking leaves nothing of them.
+fn sleeps_over_the_page(sources: &Sources, layout: &Layout, english: &Path, root: &Path) {
+    for toolbar in [false, true] {
+        let root = root.join(format!("night-{toolbar}"));
+        fs::create_dir_all(&root).unwrap();
+        let mut app = App::new(
+            Fonts::open(&fonts_folder()).unwrap(),
+            Library::empty(),
+            Stats::default(),
+            Log::default(),
+            *layout,
+        );
+        app.shared.sources.fonts = sources.fonts.clone();
+        app.shared.sources.cache = Some(root.join("cache"));
+        app.shared.settings.sleep_screen = SleepScreen::Statistics;
+        app.shared.services = Some(Services::new(Config {
+            dictionaries: root.join("dict"),
+            statistics: root.join("statistics.sqlite3"),
+            statistics_settings: Default::default(),
+            data: root.join("data"),
+            app_version: "0".into(),
+            category_overrides: Vec::new(),
+            covers: Arc::new(|_, _, _, _| {}),
+            wake: Arc::new(|| {}),
+        }));
+        let screen = open(english, sources, &app.shared.settings, layout);
+        app.start_with(Box::new(screen));
+        let (sender, events) = mpsc::channel();
+        let mut night = Night {
+            sender,
+            toolbar,
+            step: 0,
+            shown: Vec::new(),
+            pictures: Vec::new(),
+            asleep: false,
+        };
+        app.run(&mut night, &events, Limits::default(), Instant::now(), None)
+            .unwrap();
+        let (page, before, asleep, after) = match &night.pictures[..] {
+            [page, asleep, after] if !toolbar => (page, page, asleep, after),
+            [page, bars, asleep, after] if toolbar => (page, bars, asleep, after),
+            other => panic!("{} pictures", other.len()),
+        };
+        // Above and below the box, clear of the clock and the toolbar.
+        let rows = |p: &[u8], from: usize, to: usize| p[from * 1072..to * 1072].to_vec();
+        for (from, to) in [(0, 360), (984, 1300)] {
+            assert!(rows(page, from, to).iter().any(|&p| p < 128), "no text");
+            assert!(
+                rows(asleep, from, to) == rows(page, from, to),
+                "not the page behind the box, toolbar {toolbar}"
+            );
+        }
+        assert!(rows(asleep, 360, 984) != rows(page, 360, 984), "no box");
+        assert!(
+            rows(after, 200, 1300) == rows(before, 200, 1300),
+            "left over after waking, toolbar {toolbar}"
+        );
+    }
+}
+
 /// Shown pages are counted, and the book appears in the statistics.
 fn reading_time(sources: &Sources, layout: &Layout, english: &Path, root: &Path) {
     let database = root.join("statistics.sqlite3");
@@ -326,10 +438,12 @@ fn reading() {
     let english = root.join("english.epub");
     fs::write(&english, book("The keeper counted the ships again. ", "en")).unwrap();
     let sources = Sources {
+        at: None,
         fonts: fonts_folder(),
         cache: Some(root.join("cache")),
         data: Some(root.join("data")),
         settings: Some(root.join("settings.lua")),
+        preparer: None,
     };
     // Places are kept once KOReader's data has been looked for.
     reading_data::import::Import {
@@ -402,6 +516,10 @@ fn reading() {
     )
     .unwrap();
     assert!(kept.contains("last_xpointer"), "{kept}");
+    assert!(
+        kept.contains("Part 2"),
+        "the chapter for the library: {kept}"
+    );
     let screen = open(&english, &sources, &desk.shared.settings, &layout);
     assert_eq!((screen.page(), screen.pages()), (last, pages));
     drop(screen);
@@ -452,6 +570,7 @@ fn reading() {
     drop(screen);
 
     toolbar(&mut desk, &sources, &layout, &root);
+    sleeps_over_the_page(&sources, &layout, &english, &root);
     aa_opens(&sources, &layout, &english);
     reading_time(&sources, &layout, &english, &root);
 

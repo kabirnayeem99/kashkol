@@ -5,13 +5,14 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 const SCRIPT: &str = include_str!("../../../launcher/kashkol.sh");
 const SHORTCUT: &str = include_str!("../../../scriptlet/kashkol.sh");
+const SHORTCUT_STOPPED: &str = include_str!("../../../scriptlet/kashkol-no-framework.sh");
 const MODES: [&str; 2] = ["", "--no-framework"];
 /// Running before the start; the other services are already stopped.
 const RUNNING: [&str; 4] = ["stored", "tmd", "scanner", "lab126_gui"];
@@ -28,6 +29,12 @@ case "$1 $2 $3" in
 "com.lab126.blanket unload screensaver") rm -f "$SYS/screensaver" ;;
 "com.lab126.blanket load screensaver") : >"$SYS/screensaver" ;;
 esac
+"#,
+    ),
+    (
+        "lipc-get-prop",
+        r#"
+if [ -e "$SYS/blanket" ]; then cat "$SYS/blanket"; else echo "screensaver splash"; fi
 "#,
     ),
     (
@@ -57,6 +64,10 @@ if [ "$1" = lab126_gui ]; then kill -TERM "$PPID"; fi
     (
         "start",
         r#"
+# The framework takes the name the helper holds: it has to be free.
+if [ "$1" = lab126_gui ] && [ -s "$SYS/kaf" ] && kill -0 "$(cat "$SYS/kaf")" 2>/dev/null; then
+    echo "name taken" >>"$SYS/calls"
+fi
 # Fails as many times as the file says.
 if [ "$1" = lab126_gui ] && [ -s "$SYS/start-fails" ]; then
     read -r left <"$SYS/start-fails"
@@ -70,6 +81,11 @@ fi
     ),
     ("pidof", r#"[ -e "$SYS/process-$1" ]"#),
     ("usleep", "sleep 0.01"),
+    // Not on every machine that runs these tests.
+    (
+        "setsid",
+        r#"exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die' -- "$@""#,
+    ),
     ("eips", ":"),
     ("nice", "echo 0"),
     ("lipc-wait-event", "while :; do sleep 0.2; done"),
@@ -86,9 +102,20 @@ esac
 if [ "$1" = -e ]; then echo "screenWidth=1072;screenHeight=1448;"; fi
 "#;
 
+/// KOReader's luajit, running the script that holds the framework's name.
+const LUAJIT: &str = r#"#!/bin/sh
+echo "luajit $*" >>"$SYS/calls"
+cp "$1" "$SYS/kaf.lua"
+echo $$ >"$SYS/kaf"
+[ -e "$SYS/kaf-fails" ] && exit 1
+: >"$3"
+while kill -0 "$2" 2>/dev/null; do sleep 0.2; done
+"#;
+
 const APP: &str = r#"#!/bin/sh
 if [ "$1" = --version ]; then [ "${FAKE:-}" != unrunnable ]; exit; fi
 if [ "$1" = --check-screen ]; then [ "${FAKE:-}" != strange-screen ] || exit 3; exit 0; fi
+echo app-started >>"$SYS/calls"
 echo "$*" >"$SYS/app-arguments"
 while [ $# -gt 0 ]; do
     [ "$1" = --power-pid ] && power=$2
@@ -139,6 +166,7 @@ impl Kindle {
         }
         kindle.program("home/bin/kashkol", APP);
         kindle.program("koreader/fbink", FBINK);
+        kindle.program("koreader/luajit", LUAJIT);
         kindle.program("home/kashkol.sh", SCRIPT);
         fs::write(kindle.path("upstart/volumd.conf"), "").unwrap();
         fs::write(kindle.path("fb"), "home screen").unwrap();
@@ -230,7 +258,11 @@ impl Kindle {
         for folder in ["run/state", "run/lock", "run/app.pid", "run/kashkol"] {
             assert!(!self.path(folder).exists(), "{what}: {folder} left\n{log}");
         }
-        for process in ["app", "listener"] {
+        assert!(
+            !self.calls().contains(&"name taken".into()),
+            "{what}\n{log}"
+        );
+        for process in ["app", "listener", "kaf"] {
             if let Some(pid) = self.pid(process) {
                 wait_for(&format!("{what}: {process} still runs"), || !alive(&pid));
             }
@@ -366,7 +398,6 @@ fn a_run_without_the_framework_stops_and_starts_it() {
         &calls,
         &[
             "stop lab126_gui",
-            "lipc-set-prop com.lab126.kaf frameworkStarted 1",
             "lipc-set-prop com.lab126.blanket unload splash",
             "lipc-set-prop com.lab126.blanket unload screensaver",
             "killall -STOP volumd",
@@ -382,6 +413,56 @@ fn a_run_without_the_framework_stops_and_starts_it() {
     );
     let arguments = fs::read_to_string(kindle.path("sys/app-arguments")).unwrap();
     assert!(!arguments.contains("--awesome-stopped"), "{arguments}");
+}
+
+#[test]
+fn without_the_framework_its_name_is_held_until_it_is_started_again() {
+    let kindle = Kindle::new("kaf");
+    assert!(run(&kindle, "--no-framework", "").success());
+    kindle.assert_as_before("kaf");
+    let calls = kindle.calls();
+    let held = calls.iter().position(|c| c.starts_with("luajit ")).unwrap();
+    assert!(held > position(&calls, "stop lab126_gui"), "{calls:?}");
+    // Held before the app, which listens for the power events.
+    assert!(held < position(&calls, "app-started"), "{calls:?}");
+    let script = fs::read_to_string(kindle.path("sys/kaf.lua")).unwrap();
+    for wanted in ["com.lab126.kaf", "frameworkStarted", "liblipclua"] {
+        assert!(script.contains(wanted), "{script}");
+    }
+    assert!(kindle.log().contains("holding com.lab126.kaf"));
+}
+
+#[test]
+fn a_name_that_cannot_be_held_is_said_and_the_app_still_runs() {
+    let kindle = Kindle::new("kaf-fails");
+    fs::write(kindle.path("sys/kaf-fails"), "").unwrap();
+    assert!(run(&kindle, "--no-framework", "").success());
+    kindle.assert_as_before("kaf fails");
+    assert!(kindle.log().contains("could not be held"));
+    assert!(
+        kindle
+            .calls()
+            .iter()
+            .any(|c| c.contains("Sleep does not work in this mode."))
+    );
+    assert!(kindle.path("sys/app-arguments").exists());
+}
+
+#[test]
+fn a_kindle_with_ads_is_told_apart_and_the_app_is_told() {
+    for (name, modules, ads) in [
+        ("plain", "screensaver splash", false),
+        ("ads", "splash ad_screensaver", true),
+    ] {
+        for (m, mode) in MODES.iter().enumerate() {
+            let kindle = Kindle::new(&format!("{name}{m}"));
+            fs::write(kindle.path("sys/blanket"), modules).unwrap();
+            assert!(run(&kindle, mode, "").success(), "{}", kindle.log());
+            let arguments = fs::read_to_string(kindle.path("sys/app-arguments")).unwrap();
+            assert_eq!(arguments.contains("--ads"), ads, "{arguments}");
+            assert!(kindle.log().contains(modules), "{}", kindle.log());
+        }
+    }
 }
 
 #[test]
@@ -828,4 +909,109 @@ fn the_library_entry_without_the_program_says_so() {
             .iter()
             .any(|c| c.starts_with("killall") || c.starts_with("lipc"))
     );
+}
+
+/// The second library entry, started as the library starts it: in a process
+/// group that is ended as soon as the script returns.
+fn from_library(kindle: &Kindle, fake: &str) {
+    kindle.program("shortcut.sh", SHORTCUT_STOPPED);
+    let mut command = kindle.command("", fake);
+    command.env("KASHKOL_DIR", kindle.path("home"));
+    let mut shortcut = Command::new("sh");
+    shortcut.arg(kindle.path("shortcut.sh"));
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => shortcut.env(name, value),
+            None => shortcut.env_remove(name),
+        };
+    }
+    shortcut.process_group(0);
+    // Pipes, as the starter may give: nothing may keep them open.
+    shortcut
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = shortcut.spawn().unwrap();
+    let group = format!("-{}", child.id());
+    let started = Instant::now();
+    let done = child.wait_with_output().unwrap();
+    assert!(done.status.success(), "{done:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the pipes stayed open"
+    );
+    // What the framework does to the group of what it started.
+    for signal in ["-HUP", "-TERM", "-KILL"] {
+        let _ = Command::new("kill")
+            .args([signal, "--", &group])
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+fn ended(kindle: &Kindle) {
+    wait_for("the launcher did not end", || {
+        kindle.log().contains("done, status") && !kindle.path("run/lock").exists()
+    });
+}
+
+#[test]
+fn from_the_library_it_outlives_its_starter_and_brings_the_framework_back() {
+    for fake in ["", "crash", "killed", "fail"] {
+        let kindle = Kindle::new(&format!("library{fake}"));
+        from_library(&kindle, fake);
+        ended(&kindle);
+        kindle.assert_as_before(fake);
+        let calls = kindle.calls();
+        in_order(&calls, &["stop lab126_gui", "start lab126_gui"]);
+        assert!(kindle.log().contains("starting, no framework mode"));
+    }
+}
+
+#[test]
+fn from_the_library_a_hung_app_and_a_failed_start_are_undone() {
+    let kindle = Kindle::new("library-hang");
+    kindle.program(
+        "home/kashkol.sh",
+        &SCRIPT.replace("KASHKOL_WATCHDOG:-180", "KASHKOL_WATCHDOG:-2"),
+    );
+    from_library(&kindle, "idle");
+    ended(&kindle);
+    kindle.assert_as_before("idle");
+
+    let kindle = Kindle::new("library-unrunnable");
+    from_library(&kindle, "unrunnable");
+    wait_for("refusal", || {
+        !kindle.path("run/lock").exists() && !kindle.log().is_empty()
+    });
+    assert!(!kindle.calls().iter().any(|c| c.starts_with("stop ")));
+    kindle.assert_as_before("unrunnable");
+
+    let kindle = Kindle::new("library-start");
+    fs::write(kindle.path("sys/start-fails"), "1").unwrap();
+    from_library(&kindle, "");
+    ended(&kindle);
+    kindle.assert_as_before("start failed once");
+}
+
+#[test]
+fn both_entries_at_once_leave_the_framework_running() {
+    let kindle = Kindle::new("library-twice");
+    let other = kindle.command("", "working").spawn().unwrap();
+    from_library(&kindle, "working");
+    from_library(&kindle, "working");
+    end(other);
+    wait_for("both ends", || {
+        !kindle.path("run/lock").exists() && kindle.log().matches("starting, ").count() >= 1
+    });
+    // The later ones have had their wait and been refused.
+    std::thread::sleep(Duration::from_secs(1));
+    wait_for("the lock", || !kindle.path("run/lock").exists());
+    kindle.assert_as_before("twice");
+}
+
+#[test]
+fn without_the_app_the_second_entry_says_so_as_the_first_does() {
+    let message = |text: &str| text[text.find("# The library redraws").unwrap()..].to_owned();
+    assert_eq!(message(SHORTCUT), message(SHORTCUT_STOPPED));
 }
