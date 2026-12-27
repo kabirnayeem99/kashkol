@@ -1,0 +1,189 @@
+//! The `ornament` crate's drawings as the app uses them: a cover for a book
+//! without one, the star at the end of a chapter, and pictures drawn once and
+//! kept.
+
+use std::fs;
+use std::path::Path;
+
+use crate::canvas::{Canvas, Rect, WHITE};
+use crate::library;
+use crate::text::{Fonts, Style};
+
+/// The picture kept in `folder` under `name`, or drawn now and kept there. A
+/// folder that cannot be written only means drawing it again.
+pub fn kept(
+    folder: Option<&Path>,
+    name: &str,
+    length: usize,
+    draw: impl FnOnce() -> Vec<u8>,
+) -> Vec<u8> {
+    let file = folder.map(|f| f.join(name));
+    if let Some(pixels) = file.as_deref().and_then(|f| read(f, length)) {
+        return pixels;
+    }
+    let pixels = draw();
+    if let Some(file) = file {
+        store(&file, &pixels);
+    }
+    pixels
+}
+
+/// A kept picture of exactly `length` pixels.
+pub fn read(file: &Path, length: usize) -> Option<Vec<u8>> {
+    if fs::metadata(file).ok()?.len() != length as u64 {
+        return None;
+    }
+    fs::read(file).ok().filter(|p| p.len() == length)
+}
+
+/// Writes beside and renames, so that a half-written picture is never read.
+pub fn store(file: &Path, pixels: &[u8]) {
+    let part = file.with_extension("part");
+    if let Some(folder) = file.parent() {
+        let _ = fs::create_dir_all(folder);
+    }
+    if fs::write(&part, pixels).is_err() || fs::rename(&part, file).is_err() {
+        let _ = fs::remove_file(part);
+    }
+}
+
+/// A cover for a book without a picture: an ornament with its title and
+/// author, `width` x `height` grey pixels.
+pub fn cover(
+    fonts: &mut Fonts,
+    title: &str,
+    author: &str,
+    (width, height): (usize, usize),
+) -> Vec<u8> {
+    let mut canvas = Canvas::new(width as i32, height as i32);
+    let variation = ornament::cover_variation(title);
+    ornament::draw_cover(&mut canvas.pixels, width, height, variation);
+    let area = ornament::text_rect(width, height);
+    let area = Rect::new(
+        area.x as i32,
+        area.y as i32,
+        area.width as i32,
+        area.height as i32,
+    );
+    if area.w <= 0 || area.h <= 0 {
+        return canvas.pixels;
+    }
+    let grey = variation.text_grey();
+    let large = Style::new(width as f32 / 9.0).bold().ink(grey);
+    let small = Style::new(width as f32 / 13.0).ink(grey);
+    let step = |style: Style| (1.35 * style.px) as i32;
+    let writers = if author.is_empty() {
+        Vec::new()
+    } else {
+        fonts.wrap(author, small, area.w as f32, 2)
+    };
+    // With a gap above them.
+    let gap = step(small) / 2;
+    let author_height = if writers.is_empty() {
+        0
+    } else {
+        gap + writers.len() as i32 * step(small)
+    };
+    let room = ((area.h - author_height) / step(large)).clamp(1, 4);
+    let lines = fonts.wrap(title, large, area.w as f32, room as usize);
+    let tall = lines.len() as i32 * step(large) + author_height;
+    let mut y = area.y + (area.h - tall).max(0) / 2;
+    let middle = area.x as f32 + area.w as f32 / 2.0;
+    for line in &lines {
+        let base = y as f32 + step(large) as f32 / 2.0 + 0.35 * large.px;
+        fonts.draw(&mut canvas, line, middle - line.width / 2.0, base, large);
+        y += step(large);
+    }
+    y += gap;
+    for line in &writers {
+        let base = y as f32 + step(small) as f32 / 2.0 + 0.35 * small.px;
+        fonts.draw(&mut canvas, line, middle - line.width / 2.0, base, small);
+        y += step(small);
+    }
+    canvas.pixels
+}
+
+/// [`cover`], kept in `folder` for the next time.
+pub fn title_cover(
+    folder: Option<&Path>,
+    fonts: &mut Fonts,
+    title: &str,
+    author: &str,
+    size: (usize, usize),
+) -> Vec<u8> {
+    let hash = library::hash(&[title.as_bytes(), author.as_bytes()]);
+    let name = format!("cover-{hash:016x}-{}x{}.grey", size.0, size.1);
+    kept(folder, &name, size.0 * size.1, || {
+        cover(fonts, title, author, size)
+    })
+}
+
+/// Draws the chapter star in the empty foot of a chapter's last page, if at
+/// least a sixth of the page is empty there. True if it was drawn.
+pub fn chapter_star(page: &mut [u8], width: usize, height: usize) -> bool {
+    if width == 0 || page.len() < width * height {
+        return false;
+    }
+    let paper = page[width * height - 1];
+    let used = page[..width * height]
+        .chunks_exact(width)
+        .rposition(|row| row.iter().any(|&p| p != paper))
+        .map_or(0, |row| row + 1);
+    let free = height - used;
+    if used == 0 || free < height / 6 {
+        return false;
+    }
+    let wide = width / 3;
+    let high = ornament::chapter_end_height(wide).min(free);
+    let mut star = vec![WHITE; wide * high];
+    ornament::draw_chapter_end(&mut star, wide, high);
+    let (left, top) = ((width - wide) / 2, used + (free - high) / 2);
+    let night = paper < 128;
+    for (y, row) in star.chunks_exact(wide).enumerate() {
+        let from = (top + y) * width + left;
+        for (pixel, &ink) in page[from..from + wide].iter_mut().zip(row) {
+            if ink != WHITE {
+                *pixel = if night { !ink } else { ink };
+            }
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas::BLACK;
+
+    #[test]
+    fn the_star_is_drawn_only_where_a_sixth_of_the_page_is_empty() {
+        let (width, height) = (600, 600);
+        for (paper, ink) in [(WHITE, BLACK), (BLACK, WHITE)] {
+            let mut page = vec![paper; width * height];
+            page[..width * 501].fill(ink);
+            assert!(!chapter_star(&mut page, width, height));
+            let mut page = vec![paper; width * height];
+            page[..width * 300].fill(ink);
+            assert!(chapter_star(&mut page, width, height));
+            assert!(page[width * 300..].contains(&ink));
+        }
+        assert!(!chapter_star(
+            &mut vec![WHITE; width * height],
+            width,
+            height
+        ));
+    }
+
+    #[test]
+    fn a_picture_is_drawn_once_and_a_broken_one_again() {
+        let folder = std::env::temp_dir().join(format!("kashkol-kept-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let first = kept(Some(&folder), "a.grey", 4, || vec![1; 4]);
+        let second = kept(Some(&folder), "a.grey", 4, || vec![2; 4]);
+        assert_eq!((first, second), (vec![1; 4], vec![1; 4]));
+        fs::write(folder.join("a.grey"), [0]).unwrap();
+        assert_eq!(kept(Some(&folder), "a.grey", 4, || vec![3; 4]), [3; 4]);
+        assert_eq!(kept(None, "a.grey", 4, || vec![4; 4]), [4; 4]);
+        let _ = fs::remove_dir_all(folder);
+    }
+}

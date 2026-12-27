@@ -2,10 +2,11 @@
 //! place, a look and perhaps something to do when tapped. Nodes are compared
 //! between two pictures of a screen, and only those that changed are drawn.
 
-use crate::canvas::{BLACK, Canvas, MID, PALE, Rect, WHITE};
-use crate::data::{Data, Key, Picture};
+use crate::canvas::{BLACK, Canvas, DARK, MID, PALE, Rect, WHITE};
+use crate::data::{Data, Key, Language, Picture};
 use crate::icons::{self, Icon, Painter};
 use crate::keyboard::Press;
+use crate::reading::{Figure, places};
 use crate::screens::Page;
 use crate::text::{Fonts, Line, Style};
 
@@ -62,6 +63,10 @@ pub enum Act {
     /// Put the cursor where the tap is.
     Cursor,
     Language(crate::keyboard::Layout),
+    /// On the reading toolbar, which the app handles.
+    Reading(crate::reading::Tap),
+    /// On the quick panel.
+    Quick(crate::quick::Tap),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +87,8 @@ pub struct Row {
     pub bold: bool,
     /// The pale line under it.
     pub rule: bool,
+    /// The line under the title and the value are dark grey.
+    pub quiet: bool,
     /// Greyed: it cannot be tapped now.
     pub off: bool,
     /// Design pixels kept free at the right for a control of its own.
@@ -102,6 +109,7 @@ impl Row {
             bold: false,
             rule: true,
             off: false,
+            quiet: false,
             reserve: 0,
             one_line: false,
         }
@@ -161,22 +169,31 @@ pub enum Kind {
         filled: bool,
         icon: Option<Icon>,
     },
+    /// A round button of the quick panel with its name under it.
+    Quick {
+        icon: Icon,
+        label: &'static str,
+        /// Filled black, its name bold.
+        on: bool,
+        /// Its state is not known.
+        faint: bool,
+    },
+    /// Small underlined words that open a page, in the middle of an area a
+    /// finger can hit.
+    Link(String),
+    /// A small button in a row of a list. The node's area is what a finger can
+    /// hit, the whole height of the row; the button, `width` pixels wide and
+    /// low, is in its middle. Made by [`row_button`].
+    RowButton {
+        label: String,
+        icon: Option<Icon>,
+        width: i32,
+    },
     /// A choice in a dialog or an entry of a menu.
     Plain {
         label: String,
         bold: bool,
         centred: bool,
-    },
-    Tile {
-        icon: Icon,
-        label: String,
-        on: bool,
-    },
-    /// The round - and + of a slider.
-    Round(Icon),
-    Bars {
-        value: i64,
-        max: i64,
     },
     Handle {
         up: bool,
@@ -218,6 +235,15 @@ pub enum Kind {
     Hit,
     /// The tab above the keyboard that puts it away.
     Tab,
+    /// An icon in one grey.
+    Tinted(Icon, i32, u8),
+    /// The reading position: a bar with a gap at each chapter's start and an
+    /// upright block at the place, 0 to 1000.
+    Position {
+        at: Option<u16>,
+        chapters: std::rc::Rc<[u16]>,
+        rtl: bool,
+    },
     /// One line of a formatted text; right-to-left lines hug the right edge.
     Rich {
         flat: std::rc::Rc<crate::rich::Flat>,
@@ -228,6 +254,19 @@ pub enum Kind {
     },
     /// A pill with a word in it.
     Chip(String),
+    /// The category that is chosen: a filled chip.
+    Chosen(String),
+    /// How far a book is, over its cover.
+    Mark(crate::marks::Mark),
+    /// The sheets of a folder; its name or covers are nodes of their own.
+    Stack,
+    /// Small dark grey words that explain the rows by them.
+    Note {
+        text: String,
+        centred: bool,
+    },
+    /// A font's sample line.
+    Sample(Language, usize),
     /// Five stars, filled by halves.
     Stars(u8),
 }
@@ -310,7 +349,8 @@ pub fn row_text(look: Look, fonts: &mut Fonts, row: &Row, width: i32) -> RowText
     let value = if row.value.is_empty() {
         None
     } else {
-        let mut lines = fonts.wrap(&row.value, look.text(38), free as f32 * 0.6, 1);
+        let px = if row.quiet { 32 } else { 38 };
+        let mut lines = fonts.wrap(&row.value, look.text(px), free as f32 * 0.6, 1);
         lines.pop()
     };
     if let Some(line) = &value {
@@ -466,6 +506,32 @@ impl Painting<'_> {
                 }
                 self.line(canvas, label, style, x + side + gap, cy, width + 1);
             }
+            Kind::Link(label) => {
+                let style = self.look.text(32);
+                let width = self.width_of(label, style).min(a.w);
+                let x = cx - width / 2;
+                let line = self.fonts.single(label, style);
+                let base = Fonts::middle(&line, cy as f32, style);
+                self.fonts.draw(canvas, &line, x as f32, base, style);
+                // Solid and on whole pixels, just under the words.
+                let under = base.round() as i32 + self.s(7);
+                canvas.fill(Rect::new(x, under, width, self.s(2).max(1)), BLACK);
+            }
+            Kind::RowButton { label, icon, width } => {
+                let shape = row_button_box(self.look, a, *width);
+                let radius = self.s(12);
+                canvas.round(shape, radius, WHITE);
+                canvas.round_frame(shape, radius, self.s(2).max(1), BLACK);
+                let style = self.look.text(32);
+                let side = if icon.is_some() { self.s(40) } else { 0 };
+                let gap = if icon.is_some() { self.s(10) } else { 0 };
+                let words = self.width_of(label, style).min(a.w - side - gap);
+                let x = cx - (words + side + gap) / 2;
+                if let Some(icon) = icon {
+                    self.icon(canvas, *icon, side, x, cy);
+                }
+                self.line(canvas, label, style, x + side + gap, cy, words + 1);
+            }
             Kind::Plain {
                 label,
                 bold,
@@ -480,45 +546,33 @@ impl Painting<'_> {
                 let x = if *centred { cx - width / 2 } else { a.x + pad };
                 self.line(canvas, label, style, x, cy, width + 1);
             }
-            Kind::Tile { icon, label, on } => {
-                let radius = self.s(28);
-                canvas.round(a, radius, WHITE);
-                canvas.round_frame(a, radius, if *on { self.s(12) } else { border }, BLACK);
+            Kind::Quick {
+                icon,
+                label,
+                on,
+                faint,
+            } => {
+                let radius = self.s(54);
+                let middle = a.y + radius;
+                canvas.disc(cx, middle, radius, BLACK);
+                if !on {
+                    canvas.disc(cx, middle, radius - self.s(3).max(1), WHITE);
+                }
+                let side = self.s(56);
+                let ink = match (on, faint) {
+                    (true, _) => WHITE,
+                    (_, true) => MID,
+                    _ => BLACK,
+                };
+                self.icons
+                    .draw_in(canvas, *icon, cx - side / 2, middle - side / 2, side, ink);
                 let mut style = self.look.text(32);
                 if *on {
                     style = style.bold();
                 }
-                let lines = self
-                    .fonts
-                    .wrap(label, style, (a.w - 2 * self.s(16)) as f32, 2);
-                let each = 1.15 * style.px;
-                let (side, gap) = (self.s(52), self.s(8));
-                let height = side + gap + height_of(&lines, each).ceil() as i32;
-                let top = cy - height / 2;
-                self.icon(canvas, *icon, side, cx - side / 2, top + side / 2);
-                let under = Rect::new(a.x, top + side + gap, a.w, height - side - gap);
-                self.block(canvas, &lines, style, under, each, true);
-            }
-            Kind::Round(icon) => {
-                canvas.round_frame(a, a.w / 2, border, BLACK);
-                let side = self.s(52);
-                self.icon(canvas, *icon, side, cx - side / 2, cy);
-            }
-            Kind::Bars { value, max } => {
-                let count = (*max).clamp(1, 64) as i32;
-                let gap = self.s(8).min(a.w / (count * 3)).max(1);
-                let height = self.s(22);
-                let step = a.w + gap;
-                for i in 0..count {
-                    let x = a.x + step * i / count;
-                    let next = a.x + step * (i + 1) / count - gap;
-                    let bar = Rect::new(x, cy - height / 2, next - x, height);
-                    if i64::from(i) < *value {
-                        canvas.fill(bar, BLACK);
-                    } else {
-                        canvas.frame(bar, border, BLACK);
-                    }
-                }
+                let width = self.width_of(label, style).min(a.w);
+                let y = a.y + self.s(134);
+                self.line(canvas, label, style, cx - width / 2, y, width + 1);
             }
             Kind::Handle { up } => self.handle(canvas, cx, cy, self.s(110), *up),
             Kind::ScrollBar { thumb } => {
@@ -584,6 +638,41 @@ impl Painting<'_> {
                 let base = Fonts::middle(&line, cy as f32, style);
                 self.fonts.draw(canvas, &line, x, base, style);
             }
+            Kind::Tinted(icon, side, ink) => {
+                let (x, y) = (cx - side / 2, cy - side / 2);
+                self.icons.draw_in(canvas, *icon, x, y, *side, *ink);
+            }
+            Kind::Position { at, chapters, rtl } => {
+                // Measured from the end where the book begins.
+                let from = |offset: i32, wide: i32| {
+                    if *rtl {
+                        a.right() - offset - wide
+                    } else {
+                        a.x + offset
+                    }
+                };
+                let high = self.s(12);
+                let top = cy - high / 2;
+                canvas.fill(Rect::new(a.x, top, a.w, high), PALE);
+                let along = |p: u16, over: i32| (i32::from(p) * over + 500) / 1000;
+                if let Some(at) = at {
+                    let done = along(*at, a.w);
+                    canvas.fill(Rect::new(from(0, done), top, done, high), BLACK);
+                }
+                if chapters.len() <= 40 {
+                    let gap = self.s(4).max(1);
+                    for &start in chapters.iter().filter(|&&c| c > 0 && c < 1000) {
+                        let x = from(along(start, a.w) - gap / 2, gap);
+                        canvas.fill(Rect::new(x, top, gap, high), WHITE);
+                    }
+                }
+                if let Some(at) = at {
+                    let (wide, tall) = (self.s(18), self.s(52));
+                    let x = from(along(*at, a.w - wide), wide);
+                    let block = Rect::new(x, cy - tall / 2, wide, tall);
+                    canvas.round(block, self.s(5), BLACK);
+                }
+            }
             Kind::Tab => {
                 canvas.set_hard(true);
                 let radius = self.s(24);
@@ -607,6 +696,15 @@ impl Painting<'_> {
                 let width = self.width_of(label, style).min(a.w - 2 * border);
                 self.line(canvas, label, style, cx - width / 2, cy, width + 1);
             }
+            Kind::Chosen(label) => {
+                let pill = Rect::new(a.x, a.y + self.s(12), a.w, a.h - self.s(24));
+                canvas.round(pill, pill.h / 2, BLACK);
+                let style = self.look.text(34).bold().ink(WHITE);
+                let width = self.width_of(label, style).min(a.w - 2 * border);
+                self.line(canvas, label, style, cx - width / 2, cy, width + 1);
+            }
+            Kind::Mark(mark) => crate::marks::draw(canvas, self.look, a, *mark),
+            Kind::Stack => crate::marks::folder(canvas, self.look, a),
             Kind::Stars(halves) => {
                 let side = a.h.min(a.w / 5);
                 for i in 0..5 {
@@ -684,6 +782,17 @@ impl Painting<'_> {
                 }
                 canvas.round_frame(a, self.s(8), border, BLACK);
             }
+            Kind::Note { text, centred } => {
+                let style = self.look.text(32).ink(DARK);
+                let shaped = self.fonts.wrap(text, style, a.w as f32, 3);
+                self.block(canvas, &shaped, style, a, 1.35 * style.px, *centred);
+            }
+            Kind::Sample(language, i) => {
+                let which = Picture::FontSample(*language, *i);
+                if let Some(grey) = data.picture(which, a.w as usize, a.h as usize) {
+                    canvas.image(a.x, a.y, a.w as u32, grey);
+                }
+            }
             Kind::Art => art(canvas, a, border),
             Kind::ReadingLine(line) => self.reading_line(canvas, a, line),
         }
@@ -720,6 +829,11 @@ impl Painting<'_> {
         }
         let (side, gap) = (self.s(48), self.s(14));
         let mut x = a.right() - pad - side;
+        // Where the battery is not known, Wi-Fi takes its place.
+        if status.battery.is_empty() {
+            self.icon(canvas, status.wifi, side, x, cy);
+            return;
+        }
         self.icon(canvas, status.battery_icon, side, x, cy);
         let width = self.width_of(&status.battery, style);
         x -= gap + width;
@@ -756,7 +870,10 @@ impl Painting<'_> {
             }
         }
         if let Some(line) = &text.value {
-            let style = self.look.text(38);
+            let mut style = self.look.text(38);
+            if row.quiet {
+                style = self.look.text(32).ink(DARK);
+            }
             let x = right as f32 - line.width;
             let base = Fonts::middle(line, cy as f32, style);
             self.fonts.draw(canvas, line, x, base, style);
@@ -769,6 +886,9 @@ impl Painting<'_> {
             title_style = title_style.bold();
         }
         let mut sub_style = self.look.text(32);
+        if row.quiet {
+            sub_style = sub_style.ink(DARK);
+        }
         if row.off {
             title_style = title_style.ink(MID);
             sub_style = sub_style.ink(MID);
@@ -809,42 +929,32 @@ impl Painting<'_> {
     /// Icons and values only, together in the middle, over a full-width bar.
     fn reading_line(&mut self, canvas: &mut Canvas, a: Rect, line: &ReadingLine) {
         let plain = self.look.text(22);
-        let mut parts: Vec<(Option<Icon>, String, Style)> = Vec::new();
+        let mut parts: Vec<Figure> = Vec::new();
+        let mut put = |icon, text, style| parts.push(Figure { icon, text, style });
         if let Some(clock) = &line.clock {
-            parts.push((Some(Icon(&icons::TINY_CLOCK)), clock.clone(), plain));
+            put(Some(Icon(&icons::TINY_CLOCK)), clock.clone(), plain);
         }
         if let Some(percent) = line.percent {
-            parts.push((None, format!("{percent}%"), plain.bold()));
+            put(None, format!("{percent}%"), plain.bold());
         }
         if let Some(chapter) = &line.chapter {
-            parts.push((Some(Icon(&icons::TINY_PAGE)), chapter.clone(), plain));
+            put(Some(Icon(&icons::TINY_PAGE)), chapter.clone(), plain);
         }
         if let Some(book) = &line.book {
-            parts.push((Some(Icon(&icons::TINY_BOOK)), book.clone(), plain));
+            put(Some(Icon(&icons::TINY_BOOK)), book.clone(), plain);
         }
         if let Some(battery) = line.battery {
             let icon = icons::small_battery(battery);
-            parts.push((Some(icon), format!("{battery}%"), plain));
+            put(Some(icon), format!("{battery}%"), plain);
         }
-        let (side, between, gap) = (self.s(24), self.s(36), self.s(8));
-        let widths: Vec<i32> = parts
-            .iter()
-            .map(|(icon, text, style)| {
-                let icon = icon.map_or(0, |_| side + gap);
-                icon + self.width_of(text, *style)
-            })
-            .collect();
-        let total: i32 = widths.iter().sum::<i32>() + between * (parts.len() as i32 - 1).max(0);
+        let (side, gap, between) = (self.s(24), self.s(8), self.s(36));
         let cy = a.bottom() - self.s(17) - side / 2;
-        let mut x = a.x + (a.w - total) / 2;
-        for ((icon, text, style), width) in parts.iter().zip(&widths) {
-            let mut at = x;
-            if let Some(icon) = icon {
-                self.icon(canvas, *icon, side, at, cy);
-                at += side + gap;
+        let places = places(self.fonts, &parts, a.x + a.w / 2, (side, gap, between));
+        for (figure, (icon_x, text_x, width)) in parts.iter().zip(places) {
+            if let Some(icon) = figure.icon {
+                self.icon(canvas, icon, side, icon_x, cy);
             }
-            self.line(canvas, text, *style, at, cy, *width + 1);
-            x += width + between;
+            self.line(canvas, &figure.text, figure.style, text_x, cy, width);
         }
         if let Some(percent) = line.bar {
             let height = self.s(5).max(2);
@@ -857,10 +967,18 @@ impl Painting<'_> {
     }
 }
 
-/// The drawing, shrunk to the area by averaging.
+/// The drawing, shrunk to the area by averaging, in a frame with slightly
+/// rounded corners.
 fn art(canvas: &mut Canvas, a: Rect, border: i32) {
     let side = drawing::DRAWING_SIDE;
     let (w, h) = (a.w.max(1) as usize, a.h.max(1) as usize);
+    let radius = a.w.min(a.h) * 11 / 100;
+    // Nothing of the picture shows outside the corners.
+    let inside = |x: i32, y: i32| {
+        let dx = (radius - x).max(x - (a.w - 1 - radius)).max(0);
+        let dy = (radius - y).max(y - (a.h - 1 - radius)).max(0);
+        dx * dx + dy * dy <= radius * radius
+    };
     for y in 0..h {
         let (y0, y1) = (y * side / h, ((y + 1) * side / h).max(y * side / h + 1));
         for x in 0..w {
@@ -871,8 +989,43 @@ fn art(canvas: &mut Canvas, a: Rect, border: i32) {
                 sum += line.iter().map(|&p| usize::from(p)).sum::<usize>();
             }
             let grey = (sum / ((x1 - x0) * (y1 - y0))) as u8;
-            canvas.blend(a.x + x as i32, a.y + y as i32, grey, 255);
+            if inside(x as i32, y as i32) {
+                canvas.blend(a.x + x as i32, a.y + y as i32, grey, 255);
+            }
         }
     }
-    canvas.frame(a, border, BLACK);
+    canvas.round_frame(a, radius, border, BLACK);
+}
+
+/// The part of a [`Kind::RowButton`]'s area that shows.
+pub fn row_button_box(look: Look, area: Rect, width: i32) -> Rect {
+    let tall = look.s(60).min(area.h);
+    let width = width.min(area.w);
+    Rect::new(
+        area.x + (area.w - width) / 2,
+        area.y + (area.h - tall) / 2,
+        width,
+        tall,
+    )
+}
+
+/// A row button whose visible right edge is at `right`, in a row from `top`
+/// that is `height` high. Give it its act.
+pub fn row_button(
+    look: Look,
+    fonts: &mut Fonts,
+    label: &str,
+    icon: Option<Icon>,
+    (right, top, height): (i32, i32, i32),
+) -> Node {
+    let words = fonts.single(label, look.text(32)).width.ceil() as i32;
+    let picture = icon.map_or(0, |_| look.s(40 + 10));
+    let width = (words + picture + 2 * look.s(22)).max(look.s(90));
+    let area = Rect::new(right - width, top, width, height);
+    let kind = Kind::RowButton {
+        label: label.into(),
+        icon,
+        width,
+    };
+    Node::new(area, kind)
 }

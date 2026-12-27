@@ -25,6 +25,9 @@ pub struct Locations {
     pub dir: Option<PathBuf>,
     /// `koreader/hashdocsettings`
     pub hash: Option<PathBuf>,
+    /// Kashkol's own store, see [`Locations::own`]. Then nothing is read or
+    /// written beside a book.
+    pub store: Option<PathBuf>,
 }
 
 impl Locations {
@@ -45,6 +48,7 @@ impl Locations {
             preferred,
             dir: Some(koreader.join("docsettings")),
             hash: Some(koreader.join("hashdocsettings")),
+            store: None,
         }
     }
 }
@@ -60,12 +64,13 @@ pub(crate) fn file_name(book: &str) -> String {
 }
 
 /// The path without its last suffix, anywhere in it as Lua's `(.*)%.`
-fn stem(book: &str) -> &str {
+pub(crate) fn stem(book: &str) -> &str {
     book.rfind('.').map_or(book, |dot| &book[..dot])
 }
 
 pub(crate) struct Folders {
-    pub doc: PathBuf,
+    /// Beside the book; never in Kashkol's own store
+    pub doc: Option<PathBuf>,
     pub dir: Option<PathBuf>,
     pub hash: Option<PathBuf>,
 }
@@ -75,7 +80,10 @@ impl Folders {
         let hash_enabled = locations.preferred == MetadataFolder::Hash
             || locations.hash.as_deref().is_some_and(Path::is_dir);
         Self {
-            doc: format!("{}.sdr", stem(book)).into(),
+            doc: locations
+                .store
+                .is_none()
+                .then(|| format!("{}.sdr", stem(book)).into()),
             dir: locations.dir.as_ref().map(|root| {
                 let mut path = root.as_os_str().to_owned();
                 path.push(format!("{}.sdr", stem(book)));
@@ -95,18 +103,28 @@ impl Folders {
     /// Where to write, the first one that works
     pub fn for_writing(&self, preferred: MetadataFolder) -> Vec<&Path> {
         match preferred {
-            MetadataFolder::Doc => [Some(&self.doc), self.dir.as_ref()]
+            MetadataFolder::Doc => [self.doc.as_ref(), self.dir.as_ref()]
                 .into_iter()
                 .flatten()
                 .map(PathBuf::as_path)
                 .collect(),
-            MetadataFolder::Dir => vec![self.dir.as_deref().unwrap_or(&self.doc)],
-            MetadataFolder::Hash => vec![self.hash.as_deref().unwrap_or(&self.doc)],
+            MetadataFolder::Dir => self
+                .dir
+                .as_deref()
+                .or(self.doc.as_deref())
+                .into_iter()
+                .collect(),
+            MetadataFolder::Hash => self
+                .hash
+                .as_deref()
+                .or(self.doc.as_deref())
+                .into_iter()
+                .collect(),
         }
     }
 
     /// The metadata files there are, the one KOReader would read first
-    fn candidates(&self, book: &str) -> Vec<(PathBuf, SystemTime)> {
+    pub(crate) fn candidates(&self, book: &str) -> Vec<(PathBuf, SystemTime)> {
         let name = file_name(book);
         let mut list = Vec::new();
         let mut pair = |folder: &Path| {
@@ -115,10 +133,12 @@ impl Folders {
             list.push(Some(file));
             list.push(Some(old));
         };
-        pair(&self.doc);
-        // KOReader's older file name, between the first pair and the next
-        let base = book.rsplit('/').next().unwrap_or(book);
-        list.push(Some(self.doc.join(format!("{base}.lua"))));
+        if let Some(doc) = &self.doc {
+            pair(doc);
+            // KOReader's older file name, between the first pair and the next
+            let base = book.rsplit('/').next().unwrap_or(book);
+            list.push(Some(doc.join(format!("{base}.lua"))));
+        }
         for folder in [&self.dir, &self.hash].into_iter().flatten() {
             let file = folder.join(&name);
             let old = safe::with_suffix(&file, ".old");
@@ -160,7 +180,12 @@ pub(crate) struct Loaded {
 
 /// The newest metadata that can be read. Damaged files are left where they are.
 pub(crate) fn load(folders: &Folders, book: &str) -> Result<Option<Loaded>> {
-    for (path, modified) in folders.candidates(book) {
+    read_first(folders.candidates(book))
+}
+
+/// The first of `candidates` that can be read
+pub(crate) fn read_first(candidates: Vec<(PathBuf, SystemTime)>) -> Result<Option<Loaded>> {
+    for (path, modified) in candidates {
         let Some(bytes) = safe::read(&path, lua::MAX_BYTES)? else {
             continue;
         };

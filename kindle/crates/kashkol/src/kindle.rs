@@ -13,6 +13,7 @@ use crate::app::{Device, Event};
 use crate::canvas::{Canvas, Rect};
 use crate::log::Log;
 use crate::model;
+use crate::refresh;
 use crate::screen_info::{Geometry, parse};
 use crate::screens::Refresh;
 use crate::touch::{Axis, Panel, RECORD, Recogniser};
@@ -61,6 +62,14 @@ fn capture(program: &Path, arguments: &[&str]) -> io::Result<String> {
 pub struct Kindle {
     framebuffer: File,
     fbink: PathBuf,
+    /// When the sleep timer was last reset.
+    woken: Option<Instant>,
+    /// The command resetting it, while it runs.
+    waking: Option<Child>,
+    /// Everything is written inverted.
+    night: bool,
+    /// The refresh in progress: `fbink` ends when the panel is done.
+    refreshing: Option<Child>,
     pub geometry: Geometry,
     touch: evdev::Device,
     /// Set when the launcher paused the window manager, which the app lets run
@@ -95,6 +104,10 @@ impl Kindle {
         Ok(Kindle {
             framebuffer,
             fbink,
+            woken: None,
+            waking: None,
+            refreshing: None,
+            night: false,
             geometry,
             touch,
             awesome,
@@ -198,42 +211,106 @@ impl Kindle {
     fn write_rows(&self, canvas: &Canvas, rows: std::ops::Range<i32>) -> io::Result<()> {
         let stride = self.geometry.stride as u64;
         let width = canvas.width as usize;
+        let mut inverted = Vec::new();
         for y in rows.start.max(0)..rows.end.min(canvas.height) {
-            let row = &canvas.pixels[y as usize * width..][..width];
+            let mut row = &canvas.pixels[y as usize * width..][..width];
+            if self.night {
+                inverted.clear();
+                inverted.extend(row.iter().map(|&v| !v));
+                row = &inverted;
+            }
             self.framebuffer.write_all_at(row, y as u64 * stride)?;
         }
         Ok(())
     }
 
-    fn refresh(&self, arguments: &[&str]) -> io::Result<()> {
-        let child = Command::new(&self.fbink)
-            .args(arguments)
-            .stdin(Stdio::null())
-            .spawn()?;
-        // A failed refresh leaves the app usable: the next one may work.
-        if let Err(error) = finish(child, REFRESH_TIMEOUT) {
-            eprintln!("refresh: {error}");
+    /// Collects the command that reset the sleep timer, if it has ended or
+    /// taken too long.
+    fn collect_waking(&mut self) {
+        let Some(child) = &mut self.waking else {
+            return;
+        };
+        let late = self.woken.is_none_or(|at| at.elapsed() > REFRESH_TIMEOUT);
+        match child.try_wait() {
+            Ok(None) if !late => return,
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                eprintln!("sleep timer: command hung");
+            }
+            _ => {}
         }
+        self.waking = None;
+    }
+
+    /// Starts a refresh and does not wait for it. The one before must be over.
+    fn refresh(&mut self, kind: Refresh, region: Option<&str>) -> io::Result<()> {
+        // The tried Kindle is the one with REAGL.
+        let (waveform, full) = refresh::mode(kind, self.geometry.tested, self.night);
+        let mut arguments = vec!["-q", "-W", waveform, "-w", "-s"];
+        arguments.extend(region);
+        if full {
+            arguments.push("-f");
+        }
+        self.refreshing = Some(
+            Command::new(&self.fbink)
+                .args(&arguments)
+                .stdin(Stdio::null())
+                .spawn()?,
+        );
         Ok(())
     }
 }
 
 impl Device for Kindle {
-    fn show(&mut self, canvas: &Canvas, refresh: Refresh) -> io::Result<()> {
-        self.write_rows(canvas, 0..canvas.height)?;
-        match refresh {
-            Refresh::Partial => self.refresh(&["-q", "-W", "GL16", "-w", "-s"]),
-            Refresh::Full => self.refresh(&["-q", "-f", "-W", "GC16", "-w", "-s"]),
-        }
+    fn set_night(&mut self, on: bool) {
+        self.night = on;
     }
 
-    fn show_area(&mut self, canvas: &Canvas, area: Rect) -> io::Result<()> {
+    fn wait(&mut self) -> io::Result<()> {
+        // A failed refresh leaves the app usable: the next one may work.
+        if let Some(child) = self.refreshing.take()
+            && let Err(error) = finish(child, REFRESH_TIMEOUT)
+        {
+            eprintln!("refresh: {error}");
+        }
+        Ok(())
+    }
+
+    fn show(&mut self, canvas: &Canvas, refresh: Refresh) -> io::Result<()> {
+        self.wait()?;
+        self.write_rows(canvas, 0..canvas.height)?;
+        self.refresh(refresh, None)
+    }
+
+    fn show_area(&mut self, canvas: &Canvas, area: Rect, refresh: Refresh) -> io::Result<()> {
+        self.wait()?;
         self.write_rows(canvas, area.y..area.y + area.h)?;
         let region = format!(
             "top={},left={},width={},height={}",
             area.y, area.x, area.w, area.h
         );
-        self.refresh(&["-q", "-W", "GL16", "-w", "-s", &region])
+        self.refresh(refresh, Some(&region))
+    }
+
+    /// Resets the Kindle's sleep timer, which does not see touches on a
+    /// screen the app has taken. Once a minute at most.
+    fn user_active(&mut self) {
+        self.collect_waking();
+        let recent = |at: Instant| at.elapsed() < Duration::from_secs(60);
+        if self.waking.is_some() || self.woken.is_some_and(recent) {
+            return;
+        }
+        self.woken = Some(Instant::now());
+        self.waking = Command::new("lipc-set-prop")
+            .args(["-i", "com.lab126.powerd", "touchScreenSaverTimeout", "1"])
+            .stdin(Stdio::null())
+            .spawn()
+            .ok();
+    }
+
+    fn idle(&mut self) {
+        self.collect_waking();
     }
 
     fn grab(&mut self, on: bool) -> io::Result<()> {
@@ -245,6 +322,7 @@ impl Device for Kindle {
     }
 
     fn sleeping(&mut self, on: bool) {
+        let _ = self.wait();
         if on {
             self.signal_awesome("-CONT");
         } else {
@@ -256,6 +334,11 @@ impl Device for Kindle {
 
 impl Drop for Kindle {
     fn drop(&mut self) {
+        let _ = self.wait();
+        if let Some(mut child) = self.waking.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         // The kernel does the same when the process dies.
         let _ = self.touch.ungrab();
     }

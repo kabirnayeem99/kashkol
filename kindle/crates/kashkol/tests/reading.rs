@@ -1,0 +1,583 @@
+//! The reading screen with made-up books. The engine is one for the process, so
+//! everything is in one test.
+
+mod common;
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+use common::{fonts_folder, zip};
+use kashkol::app::{App, Device, Event, Limits};
+use kashkol::canvas::Canvas;
+use kashkol::layout::{Key, Layout};
+use kashkol::library::Library;
+use kashkol::log::Log;
+use kashkol::reading_look::{Language, page_look};
+use kashkol::screens::library::cover_area;
+use kashkol::screens::opening;
+use kashkol::screens::reading::{Reading, openable};
+use kashkol::screens::{Book, Context, Outcome, Post, Refresh, Screen, Shared, Sources, Stats};
+use kashkol::text::Fonts;
+use kashkol::touch::Gesture;
+use kashkol_services::{Config, Services};
+use kashkol_stats::Statistics;
+use reading_data::{AppSettings, Spacing};
+
+fn book(sentence: &str, language: &str) -> Vec<u8> {
+    let chapter = |n: u32| {
+        let text = format!("<p>{}</p>", sentence.repeat(2)).repeat(150);
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>{n}</title></head><body><h1>Part {n}</h1>{text}</body></html>"#
+        )
+    };
+    let opf = format!(
+        r#"<?xml version="1.0"?><package version="2.0" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Made up</dc:title><dc:language>{language}</dc:language></metadata><manifest><item id="ncx" href="t.ncx" media-type="application/x-dtbncx+xml"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine toc="ncx"><itemref idref="a"/><itemref idref="b"/></spine></package>"#
+    );
+    let points: String = [(1, "a"), (2, "b")]
+        .iter()
+        .map(|(n, file)| {
+            format!(
+                r#"<navPoint id="p{n}" playOrder="{n}"><navLabel><text>Part {n}</text></navLabel><content src="{file}.xhtml"/></navPoint>"#
+            )
+        })
+        .collect();
+    let ncx = format!(
+        r#"<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>{points}</navMap></ncx>"#
+    );
+    let container = r#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+    zip(&[
+        ("mimetype", b"application/epub+zip"),
+        ("META-INF/container.xml", container.as_bytes()),
+        ("c.opf", opf.as_bytes()),
+        ("t.ncx", ncx.as_bytes()),
+        ("a.xhtml", chapter(1).as_bytes()),
+        ("b.xhtml", chapter(2).as_bytes()),
+    ])
+}
+
+struct Desk {
+    fonts: Fonts,
+    library: Library,
+    stats: Stats,
+    layout: Layout,
+    canvas: Canvas,
+    shared: Shared,
+}
+
+impl Desk {
+    fn with<T>(&mut self, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
+        let mut context = Context {
+            fonts: &mut self.fonts,
+            library: &mut self.library,
+            stats: &self.stats,
+            layout: self.layout,
+            shared: &mut self.shared,
+            book: None,
+        };
+        f(&mut self.canvas, &mut context)
+    }
+
+    fn draw(&mut self, screen: &mut Reading) -> Vec<u8> {
+        self.with(|canvas, context| {
+            canvas.clear();
+            screen.draw(canvas, context);
+        });
+        self.canvas.pixels.clone()
+    }
+
+    /// The idle work, to its end.
+    fn work(&mut self, screen: &mut Reading) {
+        for _ in 0..10 {
+            if !screen.busy() {
+                return;
+            }
+            assert!(
+                self.with(|canvas, context| screen.work(canvas, context))
+                    .is_empty()
+            );
+        }
+        panic!("the reading screen never rests");
+    }
+
+    fn tap(&mut self, screen: &mut Reading, x: i32) -> Outcome {
+        self.with(|_, context| screen.tap(x, 700, context))
+    }
+}
+
+/// Taps each time the app has nothing left to do.
+struct Player {
+    sender: mpsc::Sender<Event>,
+    step: u32,
+    cover: (i32, i32),
+    shown: Vec<Refresh>,
+}
+
+impl Device for Player {
+    fn show(&mut self, _: &Canvas, refresh: Refresh) -> io::Result<()> {
+        self.shown.push(refresh);
+        Ok(())
+    }
+
+    fn grab(&mut self, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn idle(&mut self) {
+        let tap = |(x, y)| Event::Touch(Gesture::Tap { x, y });
+        let events = match self.step {
+            0 => vec![tap(self.cover)],
+            1 => (0..3).map(|_| tap((900, 700))).collect(),
+            _ => vec![Event::Quit],
+        };
+        self.step += 1;
+        for event in events {
+            let _ = self.sender.send(event);
+        }
+    }
+}
+
+fn open(path: &Path, sources: &Sources, settings: &AppSettings, layout: &Layout) -> Reading {
+    Reading::open(path, sources, settings, layout).unwrap_or_else(|why| panic!("{why}"))
+}
+
+fn refused(
+    path: &Path,
+    sources: &Sources,
+    settings: &AppSettings,
+    layout: &Layout,
+) -> &'static str {
+    match Reading::open(path, sources, settings, layout) {
+        Ok(_) => panic!("{} was opened", path.display()),
+        Err(why) => why,
+    }
+}
+
+/// The toolbar over an English book and over one read from the right.
+fn toolbar(desk: &mut Desk, sources: &Sources, layout: &Layout, root: &Path) {
+    // The buttons beside the chapter, and the position bar under them.
+    let row = 1448 - 310 + 16 + 53;
+    let (left, right, bar) = (86, 986, row + 106);
+    for (name, language) in [("bar-en", "en"), ("bar-ur", "ur")] {
+        let path = root.join(format!("{name}.epub"));
+        fs::write(&path, book("Boats came in before the rain. ", language)).unwrap();
+        let mut screen = open(&path, sources, &desk.shared.settings, layout);
+        let rtl = language == "ur";
+        let page = desk.draw(&mut screen);
+        let at = |desk: &mut Desk, screen: &mut Reading, x, y| {
+            desk.with(|_, context| screen.tap(x, y, context))
+        };
+
+        // The middle opens it, and the page stays between the two bars.
+        let opened = at(desk, &mut screen, 536, 724);
+        assert_eq!(opened, Outcome::Update(Refresh::Partial));
+        let damage = desk.with(|canvas, context| screen.update(canvas, context));
+        assert_eq!(damage.len(), 2);
+        assert_eq!(
+            desk.canvas.pixels[200 * 1072..1100 * 1072],
+            page[200 * 1072..1100 * 1072]
+        );
+
+        // No button that does nothing: beside Aa, the top row is empty.
+        let tools = &desk.canvas.pixels[80 * 1072..170 * 1072];
+        assert!(
+            tools
+                .chunks(1072)
+                .all(|row| row[1072 - 33 - 4 * 106..].iter().all(|&p| p == 255))
+        );
+
+        // The chapter buttons follow the direction of the bar.
+        let (before, after) = if rtl { (right, left) } else { (left, right) };
+        assert_eq!(at(desk, &mut screen, before, row), Outcome::Nothing);
+        let next = at(desk, &mut screen, after, row);
+        assert_eq!(next, Outcome::Redraw(Refresh::Partial), "{language}");
+        let second = screen.page();
+        assert!(second > 0 && screen.toolbar_open());
+        desk.draw(&mut screen);
+        at(desk, &mut screen, before, row);
+        assert_eq!(screen.page(), 0);
+        desk.draw(&mut screen);
+
+        // The finger dragged along the bar turns once, where it is let go.
+        let end = if rtl { 60 } else { 1012 };
+        let dragged = desk.with(|_, context| screen.slide((536, bar), (end, bar - 40), context));
+        assert_eq!(dragged, Some(Outcome::Redraw(Refresh::Partial)));
+        assert_eq!(screen.page(), screen.pages() - 1, "{language}");
+        desk.draw(&mut screen);
+
+        // A tap on the page between closes it, without turning.
+        let last = screen.page();
+        let closed = at(desk, &mut screen, 900, 700);
+        assert_eq!(closed, Outcome::Update(Refresh::Partial));
+        assert!(!screen.toolbar_open());
+        assert_eq!(screen.page(), last);
+    }
+}
+
+/// Taps one place after the other, and keeps what the screen then showed.
+struct Taps {
+    sender: mpsc::Sender<Event>,
+    places: Vec<(i32, i32)>,
+    screen: Vec<u8>,
+    after: Vec<Vec<u8>>,
+}
+
+impl Device for Taps {
+    fn show(&mut self, canvas: &Canvas, _: Refresh) -> io::Result<()> {
+        self.screen.clone_from(&canvas.pixels);
+        Ok(())
+    }
+
+    fn grab(&mut self, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn idle(&mut self) {
+        let event = self.places.get(self.after.len());
+        self.after.push(self.screen.clone());
+        let _ = self.sender.send(match event {
+            Some(&(x, y)) => Event::Touch(Gesture::Tap { x, y }),
+            None => Event::Quit,
+        });
+    }
+}
+
+/// In the whole app, the Aa button opens its sheet over the book.
+fn aa_opens(sources: &Sources, layout: &Layout, english: &Path) {
+    let mut app = App::new(
+        Fonts::open(&fonts_folder()).unwrap(),
+        Library::empty(),
+        Stats::default(),
+        Log::default(),
+        *layout,
+    );
+    app.shared.sources.fonts = sources.fonts.clone();
+    let screen = open(english, sources, &app.shared.settings, layout);
+    app.start_with(Box::new(screen));
+    let (sender, events) = mpsc::channel();
+    let mut taps = Taps {
+        sender,
+        places: vec![(536, 724), (563, 125)],
+        screen: Vec::new(),
+        after: Vec::new(),
+    };
+    app.run(&mut taps, &events, Limits::default(), Instant::now(), None)
+        .unwrap();
+    let [page, toolbar, sheet] = &taps.after[..] else {
+        panic!("{} pictures", taps.after.len());
+    };
+    // The lower half, where no clock is.
+    let lower = 724 * 1072..;
+    assert!(page[lower.clone()] != toolbar[lower.clone()], "no toolbar");
+    assert!(toolbar[lower.clone()] != sheet[lower], "Aa does nothing");
+}
+
+/// Shown pages are counted, and the book appears in the statistics.
+fn reading_time(sources: &Sources, layout: &Layout, english: &Path, root: &Path) {
+    let database = root.join("statistics.sqlite3");
+    let services = Services::new(Config {
+        dictionaries: root.join("dict"),
+        statistics: database.clone(),
+        statistics_settings: Default::default(),
+        data: root.join("data"),
+        app_version: "0".into(),
+        category_overrides: Vec::new(),
+        covers: Arc::new(|_, _, _, _| {}),
+        wake: Arc::new(|| {}),
+    });
+    let mut app = App::new(
+        Fonts::open(&fonts_folder()).unwrap(),
+        Library::empty(),
+        Stats::default(),
+        Log::default(),
+        *layout,
+    );
+    app.shared.sources.fonts = sources.fonts.clone();
+    app.shared.services = Some(services);
+    let screen = open(english, sources, &app.shared.settings, layout);
+    app.start_with(Box::new(screen));
+    let (sender, events) = mpsc::channel();
+    let mut player = Player {
+        sender,
+        step: 1,
+        cover: (0, 0),
+        shown: Vec::new(),
+    };
+    app.run(
+        &mut player,
+        &events,
+        Limits::default(),
+        Instant::now(),
+        None,
+    )
+    .unwrap();
+    // Closing the services writes what is left.
+    drop(app);
+    let statistics = Statistics::new(&database, Default::default());
+    let books = statistics.books().unwrap();
+    assert_eq!(books.len(), 1, "{books:?}");
+    assert_eq!(books[0].title, "Made up");
+}
+
+#[test]
+fn reading() {
+    let root = std::env::temp_dir().join(format!("kashkol-reading-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let english = root.join("english.epub");
+    fs::write(&english, book("The keeper counted the ships again. ", "en")).unwrap();
+    let sources = Sources {
+        fonts: fonts_folder(),
+        cache: Some(root.join("cache")),
+        data: Some(root.join("data")),
+        settings: Some(root.join("settings.lua")),
+    };
+    // Places are kept once KOReader's data has been looked for.
+    reading_data::import::Import {
+        koreader: root.join("koreader"),
+        books: root.clone(),
+        data: root.join("data"),
+        settings: None,
+    }
+    .run(&mut |_, _| {})
+    .unwrap();
+    let key = Key {
+        width: 1072,
+        height: 1448,
+        dpi: 300,
+        rotation: 0,
+    };
+    let layout = Layout::load(None, key).0;
+    let mut desk = Desk {
+        fonts: Fonts::open(&fonts_folder()).unwrap(),
+        library: Library::empty(),
+        stats: Stats::default(),
+        layout,
+        canvas: Canvas::new(1072, 1448),
+        shared: Shared::new(sources.clone()),
+    };
+
+    let mut screen = open(&english, &sources, &desk.shared.settings, &layout);
+    assert_eq!(screen.page(), 0);
+    assert!(screen.pages() > 14, "{} pages", screen.pages());
+    let first = desk.draw(&mut screen);
+    // Nothing to go back to.
+    assert_eq!(desk.tap(&mut screen, 100), Outcome::Nothing);
+
+    // The next page, prepared in advance, is the same as one drawn on demand.
+    desk.work(&mut screen);
+    assert_eq!(desk.tap(&mut screen, 900), Outcome::Redraw(Refresh::Page));
+    let prepared = desk.draw(&mut screen);
+    assert_ne!(prepared, first);
+    assert_eq!(desk.tap(&mut screen, 100), Outcome::Redraw(Refresh::Page));
+    assert_eq!(desk.draw(&mut screen), first);
+    assert_eq!(desk.tap(&mut screen, 900), Outcome::Redraw(Refresh::Page));
+    assert_eq!(desk.draw(&mut screen), prepared);
+
+    // A sideways swipe does nothing until it is switched on.
+    let side = desk.with(|_, context| screen.side(-500, context));
+    assert_eq!((side, screen.page()), (Outcome::Nothing, 1));
+
+    // Flashes: every twelfth page and at a new chapter.
+    let mut flashes = Vec::new();
+    while screen.page() + 1 < screen.pages() {
+        let outcome = desk.tap(&mut screen, 900);
+        if outcome == Outcome::Redraw(Refresh::Full) {
+            flashes.push(screen.page());
+        }
+        desk.work(&mut screen);
+    }
+    assert!(flashes.len() >= 2, "{flashes:?}");
+    assert!(flashes.windows(2).all(|w| w[1] - w[0] <= 12), "{flashes:?}");
+    assert!(flashes.iter().any(|p| p % 12 != 0), "{flashes:?}");
+    assert_eq!(desk.tap(&mut screen, 900), Outcome::Nothing);
+    let (last, pages) = (screen.page(), screen.pages());
+    drop(screen);
+
+    // The place is kept in the data folder, and the book opens there again.
+    let kept = fs::read_to_string(
+        reading_data::Locations::own(&root.join("data"))
+            .own_folder(english.to_str().unwrap())
+            .unwrap()
+            .join("metadata.epub.lua"),
+    )
+    .unwrap();
+    assert!(kept.contains("last_xpointer"), "{kept}");
+    let screen = open(&english, &sources, &desk.shared.settings, &layout);
+    assert_eq!((screen.page(), screen.pages()), (last, pages));
+    drop(screen);
+
+    // With swipes on, leftwards is the next page.
+    let settings = root.join("settings.lua");
+    let text = fs::read_to_string(&settings).unwrap();
+    let on = text.replace("gesture.swipe_pages = false", "gesture.swipe_pages = true");
+    assert_ne!(on, text, "{text}");
+    fs::write(&settings, on).unwrap();
+    desk.shared = Shared::new(sources.clone());
+    let mut screen = open(&english, &sources, &desk.shared.settings, &layout);
+    let back = desk.with(|_, context| screen.side(500, context));
+    assert_eq!(
+        (back, screen.page()),
+        (Outcome::Redraw(Refresh::Page), last - 1)
+    );
+    drop(screen);
+
+    // A size and spacing chosen as the Aa sheet does stay after reopening,
+    // and the book is at the same text.
+    let mut screen = open(&english, &sources, &desk.shared.settings, &layout);
+    screen.go_to(3);
+    let settings = &mut desk.shared.settings;
+    settings.english_size = 36;
+    settings.english_spacing = Spacing::Loose;
+    settings.night_mode = true;
+    let chosen = page_look(
+        settings,
+        Language::of("en"),
+        &Default::default(),
+        screen.look(),
+        300,
+    );
+    assert!(screen.set_look(chosen.clone()));
+    // Night inverts the screen, not the page.
+    assert_eq!((screen.look().paper, screen.look().ink), (255, 0));
+    let (look, at, pages) = (screen.look().clone(), screen.page(), screen.pages());
+    let before = desk.draw(&mut screen);
+    drop(screen);
+    desk.shared.save_settings();
+    desk.shared.release();
+    desk.shared = Shared::new(sources.clone());
+    let mut screen = open(&english, &sources, &desk.shared.settings, &layout);
+    assert_eq!(screen.look(), &look);
+    assert_eq!((screen.page(), screen.pages()), (at, pages));
+    assert_eq!(desk.draw(&mut screen), before);
+    drop(screen);
+
+    toolbar(&mut desk, &sources, &layout, &root);
+    aa_opens(&sources, &layout, &english);
+    reading_time(&sources, &layout, &english, &root);
+
+    let damaged = root.join("damaged.epub");
+    fs::write(&damaged, b"PK\x03\x04 and then nothing").unwrap();
+    assert!(refused(&damaged, &sources, &desk.shared.settings, &layout).contains("damaged"));
+    let gone: PathBuf = root.join("gone.epub");
+    assert!(refused(&gone, &sources, &desk.shared.settings, &layout).contains("no longer there"));
+    let kind = root.join("scan.pdf");
+    fs::write(&kind, b"%PDF").unwrap();
+    assert!(refused(&kind, &sources, &desk.shared.settings, &layout).contains("KOReader"));
+    for name in ["a.EPUB", "a.fb2.zip", "a.odt"] {
+        assert!(openable(Path::new(name)), "{name}");
+    }
+    for name in [
+        "a.pdf", "a.cbz", "a.cbr", "a.djvu", "a.chm", "a.doc", "a.zip", "epub",
+    ] {
+        assert!(!openable(Path::new(name)), "{name}");
+    }
+    // Opening and closing without a turn writes nothing over the saved place,
+    // which is what an opening given up with Back does.
+    let sidecar = reading_data::Locations::own(&root.join("data"))
+        .own_folder(english.to_str().unwrap())
+        .unwrap()
+        .join("metadata.epub.lua");
+    let before = fs::read(&sidecar).unwrap();
+    let opening = opening::start(
+        english.clone(),
+        "Made up".into(),
+        sources.clone(),
+        desk.shared.settings.clone(),
+        layout,
+        Post::default(),
+    );
+    drop(opening.wait(Duration::from_secs(60)));
+    drop(opening);
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+
+    // Given up in the middle of laying a book out: the engine is free again at
+    // once, and no half saved layout is left.
+    let long = root.join("long.epub");
+    fs::write(
+        &long,
+        book("Slowly the fog came over the harbour wall. ", "en"),
+    )
+    .unwrap();
+    let cached = || fs::read_dir(root.join("cache")).map_or(0, Iterator::count);
+    let before = cached();
+    let mut opening = opening::start(
+        long,
+        "Made up".into(),
+        sources.clone(),
+        desk.shared.settings.clone(),
+        layout,
+        Post::default(),
+    );
+    opening.show_cover(
+        opening::Cover {
+            width: 4,
+            height: 4,
+            pixels: vec![200; 16],
+        },
+        true,
+    );
+    desk.with(|canvas, context| {
+        canvas.clear();
+        opening.draw(canvas, context);
+    });
+    // Ready to be inverted by the panel.
+    // Inside its frame.
+    let at = ((1448 - 4) * 2 / 5 + 1) * 1072 + (1072 - 4) / 2 + 1;
+    assert_eq!(desk.canvas.pixels[at], !200);
+    let started = Instant::now();
+    drop(opening);
+    drop(open(&english, &sources, &desk.shared.settings, &layout));
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(cached() <= before + 1);
+
+    // Three quick taps end three pages on, and only that page is drawn.
+    let shelf = root.join("shelf");
+    fs::create_dir_all(&shelf).unwrap();
+    fs::copy(&english, shelf.join("quick.epub")).unwrap();
+    let mut app = App::new(
+        Fonts::open(&fonts_folder()).unwrap(),
+        Library::open(&shelf, None),
+        Stats::default(),
+        Log::default(),
+        layout,
+    );
+    app.shared.sources.cache = sources.cache.clone();
+    app.shared.sources.data = sources.data.clone();
+    let cover = cover_area(&layout, 0);
+    let (sender, events) = mpsc::channel();
+    app.shared.post = Post::new(sender.clone());
+    let mut player = Player {
+        sender,
+        step: 0,
+        cover: (cover.x + cover.w / 2, cover.y + cover.h / 2),
+        shown: Vec::new(),
+    };
+    app.run(
+        &mut player,
+        &events,
+        Limits::default(),
+        Instant::now(),
+        None,
+    )
+    .unwrap();
+    assert!(
+        player.shown.ends_with(&[Refresh::Full, Refresh::Page]),
+        "{:?}",
+        player.shown
+    );
+    assert_eq!(
+        player.shown.iter().filter(|&&r| r == Refresh::Page).count(),
+        1
+    );
+    let screen = open(
+        &shelf.join("quick.epub"),
+        &sources,
+        &app.shared.settings,
+        &layout,
+    );
+    assert_eq!(screen.page(), 3);
+    drop(screen);
+    fs::remove_dir_all(&root).unwrap();
+}

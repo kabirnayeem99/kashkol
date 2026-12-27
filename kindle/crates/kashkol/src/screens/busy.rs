@@ -3,15 +3,37 @@
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
-use crate::screens::{Context, Outcome, Screen, exit_area, header};
+use crate::screens::{Context, Outcome, Screen, button, exit_area, header};
 
 pub struct Busy {
     pub message: String,
     /// The line below, such as a count.
     pub detail: String,
+    /// Whether it can be closed, as after a failure.
+    pub close: bool,
+}
+
+/// The button of a message that can be closed.
+pub fn close_area(layout: &Layout) -> Rect {
+    let (width, height) = (layout.scale(360), layout.scale(100));
+    Rect::new(
+        (layout.key.width - width) / 2,
+        layout.key.height * 3 / 5,
+        width,
+        height,
+    )
 }
 
 impl Busy {
+    /// A message that can be closed.
+    pub fn failure(message: &str) -> Busy {
+        Busy {
+            message: message.into(),
+            detail: String::new(),
+            close: true,
+        }
+    }
+
     /// The only part that changes.
     pub fn detail_area(layout: &Layout) -> Rect {
         Rect::new(0, layout.key.height / 2, layout.key.width, layout.scale(80))
@@ -36,14 +58,17 @@ impl Screen for Busy {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let layout = context.layout;
         header(canvas, context, "Kashkol", layout.scale(36));
+        if self.close {
+            button(canvas, context, close_area(&layout), "Close");
+        }
         let style = context.style(44);
-        // At most two lines, ending where the detail begins.
+        // Lines ending where the detail begins.
         let bottom = Self::detail_area(&layout).y;
         context.fonts.paragraph(
             canvas,
             &self.message,
             style,
-            (layout.margin(), bottom - layout.scale(140)),
+            (layout.margin(), bottom - layout.scale(200)),
             layout.key.width - 2 * layout.margin(),
             bottom,
             true,
@@ -54,6 +79,8 @@ impl Screen for Busy {
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         if exit_area(&context.layout).contains(x, y) {
             Outcome::Exit
+        } else if self.close && close_area(&context.layout).contains(x, y) {
+            Outcome::Back
         } else {
             Outcome::Nothing
         }

@@ -124,7 +124,7 @@ impl Screen for Details {
         self.pending
     }
 
-    fn work(&mut self, canvas: &mut Canvas, context: &mut Context) {
+    fn work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         self.pending = false;
         let area = Self::cover_area(context);
         let size = (area.w as usize, area.h as usize);
@@ -132,6 +132,7 @@ impl Screen for Details {
             Self::draw_cover(canvas, context, &card);
             self.draw_text(canvas, context, &card.info);
         }
+        vec![context.whole()]
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {

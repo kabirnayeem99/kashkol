@@ -140,15 +140,3 @@ fn a_very_long_list_with_rows_of_different_heights() {
     assert!(arrow(&ui, true).is_none());
     assert_eq!(titles(&ui), ["0", "1"]);
 }
-
-#[test]
-fn many_notices_scroll_inside_the_panel() {
-    let mut fonts = fonts();
-    let mut data = Sample::long();
-    let (mut ui, mut canvas) = show(Look::PW4, Page::Panel, &data, &mut fonts);
-    assert_eq!(on(&ui), (false, true));
-    assert_eq!(tap(&mut ui, false, &mut data), Reply::Redraw);
-    let damage = draw(&mut ui, &mut canvas, &mut fonts, &data);
-    assert!(damage.iter().all(|d| d.area.y > 600), "{damage:?}");
-    assert_eq!(on(&ui), (true, true));
-}

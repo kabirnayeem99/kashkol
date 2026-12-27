@@ -1,12 +1,41 @@
-//! A screen draws itself onto the canvas and reacts to taps and swipes. A reading
-//! screen is another implementation: it copies its page's 8-bit grey picture
-//! with `Canvas::image` and needs nothing from the library screen.
+//! The frame's interface to a screen. The library is the first screen; others
+//! are pushed onto it and popped again, and what a popped one holds is freed by
+//! dropping it.
+//!
+//! A screen that names an [`Screen::area`] is drawn over what is below it, which
+//! is kept and put back when it closes, without being drawn again. It gets every
+//! touch, also those outside its area; a tap there that it answers with
+//! `Nothing` closes it.
 
+pub mod appearance;
 pub mod busy;
+pub mod calibre;
+pub mod collections;
+pub mod contents;
 pub mod details;
+pub mod highlights;
 pub mod library;
+mod nodes;
+pub mod opening;
+pub mod panel;
+pub mod reading;
+pub mod registry;
+pub mod search;
+pub mod settings;
+pub mod settings_data;
+mod shared;
+pub mod sleep;
+pub mod statistics;
 pub mod test_page;
+pub mod toolbar;
 pub mod untested;
+pub mod words;
+
+use std::any::Any;
+use std::path::PathBuf;
+
+pub use registry::Place;
+pub use shared::{Book, Message, Post, ServicesChanged, Shared, Sources};
 
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
 use crate::layout::Layout;
@@ -16,22 +45,71 @@ use crate::text::{Fonts, Style};
 /// How the panel should show a new picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refresh {
-    /// Quick, for scrolling and filling in covers.
+    /// Quick, for the interface.
     Partial,
+    /// A turned page.
+    Page,
     /// Flashing, clears ghosts.
     Full,
+    /// Black and white only, for a pressed button or a progress bar.
+    Fast,
 }
 
-/// What a touch asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a touch or an event asks for.
 pub enum Outcome {
     Nothing,
+    /// Everything visible is drawn again.
     Redraw(Refresh),
-    /// Show the details of this book.
-    Open(usize),
-    Test,
+    /// Only this screen changed: [`Screen::update`] draws it.
+    Update(Refresh),
+    /// Another screen over this one.
+    Push(Box<dyn Screen>),
+    /// Another screen instead of this one.
+    Replace(Box<dyn Screen>),
+    /// A screen by name.
+    Open(Place),
+    /// Read this book.
+    Read(PathBuf),
+    /// Close this screen.
     Back,
+    /// Close all of them, back to the library.
+    Home,
+    /// End the app.
     Exit,
+}
+
+impl std::fmt::Debug for Outcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Outcome::Nothing => f.write_str("Nothing"),
+            Outcome::Redraw(r) => write!(f, "Redraw({r:?})"),
+            Outcome::Update(r) => write!(f, "Update({r:?})"),
+            Outcome::Push(_) => f.write_str("Push"),
+            Outcome::Replace(_) => f.write_str("Replace"),
+            Outcome::Open(p) => write!(f, "Open({p:?})"),
+            Outcome::Read(p) => write!(f, "Read({})", p.display()),
+            Outcome::Back => f.write_str("Back"),
+            Outcome::Home => f.write_str("Home"),
+            Outcome::Exit => f.write_str("Exit"),
+        }
+    }
+}
+
+/// A screen to be shown is equal to none.
+impl PartialEq for Outcome {
+    fn eq(&self, other: &Outcome) -> bool {
+        match (self, other) {
+            (Outcome::Nothing, Outcome::Nothing)
+            | (Outcome::Back, Outcome::Back)
+            | (Outcome::Home, Outcome::Home)
+            | (Outcome::Exit, Outcome::Exit) => true,
+            (Outcome::Redraw(a), Outcome::Redraw(b)) => a == b,
+            (Outcome::Update(a), Outcome::Update(b)) => a == b,
+            (Outcome::Open(a), Outcome::Open(b)) => a == b,
+            (Outcome::Read(a), Outcome::Read(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 /// Facts shown on the test page.
@@ -52,6 +130,9 @@ pub struct Context<'a> {
     pub library: &'a mut Library,
     pub stats: &'a Stats,
     pub layout: Layout,
+    pub shared: &'a mut Shared,
+    /// The open book, for a screen over its pages.
+    pub book: Option<&'a mut dyn Book>,
 }
 
 impl Context<'_> {
@@ -59,23 +140,105 @@ impl Context<'_> {
     pub fn style(&self, px: i32) -> Style {
         Style::new(self.layout.scale(px) as f32)
     }
+
+    pub fn whole(&self) -> Rect {
+        Rect::new(0, 0, self.layout.key.width, self.layout.key.height)
+    }
 }
 
 pub trait Screen {
+    /// Draws the screen. The canvas is white, or, for a screen with an area,
+    /// holds what is below.
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context);
+
+    /// The part of the screen it covers, if not all of it.
+    fn area(&self, _layout: &Layout) -> Option<Rect> {
+        None
+    }
+
+    /// Draws what changed since it was last drawn, and says where.
+    fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        self.draw(canvas, context);
+        vec![
+            self.area(&context.layout)
+                .unwrap_or_else(|| context.whole()),
+        ]
+    }
+
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome;
 
+    /// A finger held still, and still down.
+    fn hold(&mut self, _x: i32, _y: i32, _context: &mut Context) -> Outcome {
+        Outcome::Nothing
+    }
+
+    /// It moves, after a hold.
+    fn drag(&mut self, _x: i32, _y: i32, _context: &mut Context) -> Outcome {
+        Outcome::Nothing
+    }
+
+    /// It is lifted, after a hold.
+    fn lift(&mut self, _x: i32, _y: i32, _context: &mut Context) -> Outcome {
+        Outcome::Nothing
+    }
+
+    /// A finger that moved and was let go, from one point to another. `None`
+    /// leaves it to [`Screen::swipe`] or [`Screen::side`].
+    fn slide(
+        &mut self,
+        _from: (i32, i32),
+        _to: (i32, i32),
+        _context: &mut Context,
+    ) -> Option<Outcome> {
+        None
+    }
+
+    /// Told after every event whether the screen is in front, so that a book
+    /// can count the time its pages are read.
+    fn seen(&mut self, _visible: bool, _context: &mut Context) {}
+
+    fn is_quick_panel(&self) -> bool {
+        false
+    }
+
+    /// A swipe up or down; negative is upwards.
     fn swipe(&mut self, _dy: i32, _context: &mut Context) -> Outcome {
         Outcome::Nothing
     }
+
+    /// A sideways swipe; negative is leftwards.
+    fn side(&mut self, _dx: i32, _context: &mut Context) -> Outcome {
+        Outcome::Nothing
+    }
+
+    /// A result from another thread: see [`Post`] and [`ServicesChanged`].
+    /// Screens below the top one get it too, but what they ask for is ignored.
+    fn event(&mut self, _event: &dyn Any, _context: &mut Context) -> Outcome {
+        Outcome::Nothing
+    }
+
+    /// Writes what must not be lost: before sleep, before the end and when
+    /// it closes.
+    fn pause(&mut self) {}
+
+    /// Frees what can be had again, before sleep.
+    fn release(&mut self) {}
 
     /// Whether there is deferred work.
     fn busy(&self) -> bool {
         false
     }
 
-    /// Does one small piece of deferred work and draws its result.
-    fn work(&mut self, _canvas: &mut Canvas, _context: &mut Context) {}
+    /// Does one small piece of deferred work and says what it drew. It is shown
+    /// when the screen is no longer busy.
+    fn work(&mut self, _canvas: &mut Canvas, _context: &mut Context) -> Vec<Rect> {
+        Vec::new()
+    }
+
+    /// The book, if this is the screen reading it.
+    fn book(&mut self) -> Option<&mut dyn Book> {
+        None
+    }
 }
 
 /// The Exit button, at the top right of every screen.

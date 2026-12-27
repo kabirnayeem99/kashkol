@@ -3,13 +3,16 @@
 use std::ops::Range;
 
 use crate::canvas::{BLACK, PALE, Rect, WHITE};
-use crate::data::{Action, Data, Key, Language, List, Purpose, Value};
+use crate::credits;
+use crate::data::{Action, Data, Key, Language, List, Purpose, Shows, UpdateState, Value};
 use crate::icons::{self, Icon, Shape};
 use crate::keyboard::{self, Board, Layout as Script, Press, Shift};
+use crate::quick;
+use crate::rich;
 use crate::scroll;
 use crate::text::Fonts;
 use crate::widgets::{
-    Act, Kind, Look, Node, ReadingLine, Row, StatusBar, Tail, height_of, row_text,
+    Act, Kind, Look, Node, ReadingLine, Row, StatusBar, Tail, height_of, row_button, row_text,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +32,11 @@ pub enum Page {
     TimeSync,
     Usb,
     About,
+    Credits,
+    /// The licence text of one of [`credits::get`]'s entries.
+    Licence(usize),
+    /// The fonts to choose from for one language.
+    FontList(Language),
     TextEntry(Purpose),
     /// The library's own settings.
     Library,
@@ -73,12 +81,21 @@ pub const GESTURES: [(&str, &str); 10] = [
     ("Short slanted swipe", "Full refresh"),
 ];
 
-pub const SLEEP_SCREENS: [&str; 6] = [
+/// The rows of the reading defaults that lead to a font list, each the list's
+/// heading too.
+const FONT_ROWS: [(&str, Language); 3] = [
+    ("English font", Language::English),
+    ("Bangla font", Language::Bengali),
+    ("Urdu font", Language::Urdu),
+];
+
+pub const SLEEP_SCREENS: [&str; 7] = [
     "Reading statistics",
     "Book cover",
     "My pictures",
     "Current page",
     "Kashkol drawing",
+    "Patterns",
     "Blank",
 ];
 
@@ -98,6 +115,8 @@ pub struct Layout {
     /// The rows of a long list that were built, and their heights.
     pub wanted: Option<(List, Range<usize>)>,
     pub measured: Vec<(usize, u16)>,
+    /// The lines of each paragraph of a long text seen so far.
+    pub counts: Vec<u16>,
 }
 
 pub struct State {
@@ -117,6 +136,7 @@ pub struct State {
     pub reveal: bool,
     /// The heights of the list's rows seen so far; 0 is not seen.
     pub heights: Vec<u16>,
+    pub counts: Vec<u16>,
 }
 
 impl State {
@@ -131,6 +151,7 @@ impl State {
             hidden: false,
             reveal: false,
             heights: Vec::new(),
+            counts: Vec::new(),
         }
     }
 }
@@ -153,7 +174,10 @@ fn status_bar(data: &dyn Data, date: bool) -> StatusBar {
         time: data.get(Key::Clock).text().into(),
         date: date.then(|| data.get(Key::Date).text().into()),
         wifi: wifi_icon(data),
-        battery: format!("{battery}%"),
+        battery: match data.get(Key::Battery) {
+            Value::None => String::new(),
+            _ => format!("{battery}%"),
+        },
         battery_icon: icons::battery(battery, charging),
     }
 }
@@ -208,7 +232,10 @@ pub fn reading_line(data: &dyn Data) -> ReadingLine {
         percent: shown(Key::ShowRead).then_some(percent),
         chapter: shown(Key::ShowChapterLeft).then(|| data.get(Key::ChapterLeft).text().into()),
         book: shown(Key::ShowBookLeft).then(|| data.get(Key::BookLeft).text().into()),
-        battery: (shown(Key::ShowLowBattery) && battery <= limit).then_some(battery),
+        battery: (shown(Key::ShowLowBattery)
+            && data.get(Key::Battery) != Value::None
+            && battery <= limit)
+            .then_some(battery),
         bar: shown(Key::ShowProgressBar).then_some(percent),
     }
 }
@@ -331,13 +358,26 @@ impl Build<'_> {
     }
 
     fn open(&mut self, title: &str, value: &str, act: Act) {
+        self.open_at(title, value, act, 110);
+    }
+
+    /// The same, in a list of rows of another height.
+    fn open_at(&mut self, title: &str, value: &str, act: Act, min: i32) {
         let mut row = Row::new(title);
         row.value = value.into();
         row.chevron = true;
-        self.row(row, Some(act), 110);
+        self.row(row, Some(act), min);
+    }
+
+    /// Whether the app has a use for the row of `key`.
+    fn has(&self, key: Key) -> bool {
+        self.data.shows(Shows::Setting(key))
     }
 
     fn switch(&mut self, title: &str, sub: &str, key: Key, min: i32) {
+        if !self.has(key) {
+            return;
+        }
         let mut row = Row::new(title);
         row.sub = sub.into();
         row.tail = Tail::Switch(self.data.get(key).on());
@@ -429,6 +469,17 @@ impl Build<'_> {
         self.push(area.bottom(), vec![Node::new(area, kind).act(act)]);
     }
 
+    /// A [`Kind::Link`] in the middle, its area wider than its words.
+    fn link(&mut self, label: &str, act: Act, above: i32) {
+        let words = self.fonts.single(label, self.look.text(32)).width;
+        let width = (words.ceil() as i32 + 2 * self.s(20))
+            .max(self.s(90))
+            .min(self.wide);
+        let area = Rect::new((self.wide - width) / 2, self.s(above), width, self.s(100));
+        let node = Node::new(area, Kind::Link(label.into())).act(act);
+        self.push(area.bottom(), vec![node]);
+    }
+
     fn art(&mut self, side: i32, above: i32, below: i32) {
         let side = self.s(side);
         let area = Rect::new((self.wide - side) / 2, self.s(above), side, side);
@@ -482,6 +533,9 @@ impl Build<'_> {
             ("About", Icon(&icons::INFO), "", Page::About),
         ];
         for (title, icon, value, page) in groups {
+            if !d.shows(Shows::Group(page)) {
+                continue;
+            }
             let mut row = Row::new(title);
             row.icon = Some(icon);
             row.value = value.into();
@@ -616,11 +670,6 @@ impl Build<'_> {
             y += high;
         }
         let place = Rect::new(right - wide, (height - side) / 2, wide, side);
-        let button = |label: &str, icon: Option<&'static Shape>| Kind::Button {
-            label: label.into(),
-            filled: false,
-            icon: icon.map(Icon),
-        };
         let fetch = Act::Do(Action::Download(i));
         match state {
             1..=3 => {
@@ -639,29 +688,37 @@ impl Build<'_> {
                 let text = Rect::new(at.right() + self.s(10), place.y, free, side);
                 nodes.push(Node::new(text, label_text(&label, 40, 1)));
             }
-            4 => {
-                let kind = button("Retry", Some(&icons::DLFAIL));
-                nodes.push(Node::new(place, kind).act(fetch));
+            _ => {
+                let (label, icon) = if state == 4 {
+                    ("Retry", Some(Icon(&icons::DLFAIL)))
+                } else {
+                    ("Get", None)
+                };
+                let at = (right, 0, height - self.s(4));
+                nodes.push(row_button(self.look, self.fonts, label, icon, at).act(fetch));
             }
-            _ => nodes.push(Node::new(place, button("Get", None)).act(fetch)),
         }
         self.push(height, nodes);
     }
 
     fn display(&mut self) {
         self.head("Display", true);
-        let mut row = Row::new("Screen refresh");
-        row.sub = "Faster may leave faint marks".into();
-        row.rule = false;
-        self.row(row, None, 140);
-        let labels = ["Clean", "Faster"];
-        self.segments(&labels, Key::ScreenRefresh, Some(50), 16, 30);
-        let mut row = Row::new("Full page refresh");
-        row.sub = "Clears faint marks on the screen".into();
-        row.rule = false;
-        self.row(row, None, 110);
-        let labels = ["Every page", "Every 12", "Chapter only"];
-        self.segments(&labels, Key::RefreshEvery, Some(50), 16, 30);
+        if self.has(Key::ScreenRefresh) {
+            let mut row = Row::new("Screen refresh");
+            row.sub = "Faster may leave faint marks".into();
+            row.rule = false;
+            self.row(row, None, 140);
+            let labels = ["Clean", "Faster"];
+            self.segments(&labels, Key::ScreenRefresh, Some(50), 16, 30);
+        }
+        if self.has(Key::RefreshEvery) {
+            let mut row = Row::new("Full page refresh");
+            row.sub = "Clears faint marks on the screen".into();
+            row.rule = false;
+            self.row(row, None, 110);
+            let labels = ["Every page", "Every 12", "Chapter only"];
+            self.segments(&labels, Key::RefreshEvery, Some(50), 16, 30);
+        }
         self.switch(
             "Also refresh at a new chapter",
             "",
@@ -690,20 +747,81 @@ impl Build<'_> {
             ("বাংলা books", Key::BengaliLook, Language::Bengali),
             ("\u{200e}اردو books", Key::UrduLook, Language::Urdu),
         ] {
+            if !self.has(key) {
+                continue;
+            }
             let act = Act::Do(Action::ReadingFont(language));
-            self.open(title, d.get(key).text(), act);
+            self.open_at(title, d.get(key).text(), act, 100);
         }
-        let sub = "Ignore the publisher’s fonts and spacing";
-        self.switch("Use my look for every book", sub, Key::OwnLook, 110);
-        self.switch("Show close button", "", Key::CloseButton, 110);
-        self.open("Status line", "", Act::Open(Page::StatusLine));
-        let act = Act::Do(Action::ChangeHighlightStyle);
-        self.simple(
-            "Highlight style",
-            d.get(Key::HighlightStyle).text(),
-            Some(act),
-        );
-        self.switch("Hyphenation", "", Key::Hyphenation, 110);
+        let sub = "Fonts the publisher put in the book";
+        self.switch("Use fonts from books", sub, Key::BookFonts, 100);
+        if self.has(Key::BookFonts) && d.get(Key::BookFonts).on() {
+            self.note("The fonts below are used for books that bring none.", 8, 0);
+        }
+        for (title, language) in FONT_ROWS {
+            if self.has(Key::Font(language)) {
+                let value = d.get(Key::Font(language)).text();
+                let open = Act::Open(Page::FontList(language));
+                self.open_at(title, value, open, 100);
+            }
+        }
+        self.switch("Show close button", "", Key::CloseButton, 100);
+        if d.shows(Shows::Group(Page::StatusLine)) {
+            let open = Act::Open(Page::StatusLine);
+            self.open_at("Status line", "", open, 100);
+        }
+        if d.shows(Shows::Action(Action::ChangeHighlightStyle)) {
+            let act = Act::Do(Action::ChangeHighlightStyle);
+            let mut row = Row::new("Highlight style");
+            row.value = d.get(Key::HighlightStyle).text().into();
+            self.row(row, Some(act), 100);
+        }
+        self.switch("Hyphenation", "", Key::Hyphenation, 100);
+    }
+
+    /// Dark grey words across the page, with room above and below.
+    fn note(&mut self, text: &str, above: i32, below: i32) {
+        let margin = self.s(50);
+        let width = self.wide - 2 * margin;
+        let style = self.look.text(32);
+        let lines = self.fonts.wrap(text, style, width as f32, 3);
+        let height = height_of(&lines, 1.35 * style.px).ceil() as i32;
+        let area = Rect::new(margin, self.s(above), width, height);
+        let kind = Kind::Note {
+            text: text.into(),
+            centred: false,
+        };
+        let node = Node::new(area, kind);
+        self.push(area.bottom() + self.s(below), vec![node]);
+    }
+
+    fn font_list(&mut self, language: Language) {
+        let title = FONT_ROWS.iter().find(|row| row.1 == language);
+        self.head(title.map_or("Font", |row| row.0), true);
+        let d = self.data;
+        let chosen = d.get(Key::FontChosen(language)).int();
+        for i in 0..d.get(Key::FontCount(language)).count() {
+            let (margin, height) = (self.s(50), self.s(190));
+            let width = self.wide - 2 * margin;
+            let mut row = Row::new("");
+            row.tail = Tail::Radio(chosen == i as i64);
+            let area = Rect::new(margin, 0, width, height);
+            let act = Act::Choose(Key::FontChosen(language), i);
+            // The radio button keeps to the right of the words.
+            let free = width - self.s(100);
+            let name = d.get(Key::FontName(language, i)).text();
+            let name_at = Rect::new(margin, self.s(10), free, self.s(90));
+            let sample = Rect::new(margin, self.s(104), free, self.s(76));
+            let nodes = vec![
+                Node::new(area, Kind::Row(row)).act(act),
+                Node::new(name_at, label_text(name, 40, 1)),
+                Node::new(sample, Kind::Sample(language, i)),
+            ];
+            self.push(height, nodes);
+        }
+        let later =
+            "Your own fonts will go in the fonts folder, /mnt/us/fonts, in a later version.";
+        self.note(later, 24, 24);
     }
 
     fn status_line(&mut self) {
@@ -745,6 +863,9 @@ impl Build<'_> {
     fn gestures(&mut self) {
         self.head("Gestures", true);
         for (i, (title, what)) in GESTURES.iter().enumerate() {
+            if !self.data.shows(Shows::Gesture(i)) {
+                continue;
+            }
             if i == 0 {
                 let mut row = Row::new(title);
                 row.sub = (*what).into();
@@ -758,15 +879,24 @@ impl Build<'_> {
     fn sleep(&mut self) {
         self.head("Sleep and battery", true);
         let d = self.data;
-        let chosen = d.get(Key::SleepScreen).int().clamp(0, 5) as usize;
-        let act = Act::Open(Page::SleepPicture);
-        self.open("Sleep screen", SLEEP_SCREENS[chosen], act);
-        self.heading("Sleep after");
-        let labels = ["5 min", "10 min", "30 min", "Never"];
-        self.segments(&labels, Key::SleepAfter, Some(50), 16, 24);
-        self.heading("Show battery when at or below");
-        let labels = ["20%", "30%", "40%", "Always"];
-        self.segments(&labels, Key::BatteryShownBelow, Some(50), 16, 24);
+        let chosen = d
+            .get(Key::SleepScreen)
+            .int()
+            .clamp(0, SLEEP_SCREENS.len() as i64 - 1) as usize;
+        if self.has(Key::SleepScreen) {
+            let act = Act::Open(Page::SleepPicture);
+            self.open("Sleep screen", SLEEP_SCREENS[chosen], act);
+        }
+        if self.has(Key::SleepAfter) {
+            self.heading("Sleep after");
+            let labels = ["5 min", "10 min", "30 min", "Never"];
+            self.segments(&labels, Key::SleepAfter, Some(50), 16, 24);
+        }
+        if self.has(Key::BatteryShownBelow) {
+            self.heading("Show battery when at or below");
+            let labels = ["20%", "30%", "40%", "Always"];
+            self.segments(&labels, Key::BatteryShownBelow, Some(50), 16, 24);
+        }
         self.switch("Warn me at 15%", "", Key::WarnAtLow, 110);
         self.switch("Sleep when the cover closes", "", Key::SleepOnCover, 110);
     }
@@ -887,7 +1017,7 @@ impl Build<'_> {
 
     fn about(&mut self) {
         self.head("About", true);
-        self.art(220, 12, 12);
+        self.art(160, 12, 12);
         let d = self.data;
         let version = format!("version {}", d.get(Key::Version).text());
         let row = |title: &str, value: String| {
@@ -895,23 +1025,295 @@ impl Build<'_> {
             row.value = value;
             row
         };
-        self.row(row("Kashkol", version), None, 96);
-        let mut started = row("Started with", d.get(Key::StartedWith).text().into());
-        started.sub = "Chosen in the KUAL menu".into();
-        self.row(started, None, 96);
-        for (title, value) in [
-            ("Device", d.get(Key::Device).text().to_owned()),
-            ("Screen", d.get(Key::Screen).text().to_owned()),
-            ("Storage free", d.get(Key::StorageFree).text().to_owned()),
-            ("Books", d.get(Key::Books).int().to_string()),
-            ("Battery", format!("{}%", d.get(Key::Battery).int())),
-        ] {
-            self.row(row(title, value), None, 96);
+        if self.has(Key::Version) {
+            match d.get(Key::UpdateState) {
+                Value::Int(state) => {
+                    let named = format!("Version {}", d.get(Key::Version).text());
+                    self.update_rows(&named, state);
+                }
+                _ => self.row(row("Kashkol", version), None, 96),
+            }
         }
-        let mut fonts = Row::new("Fonts and licences");
-        fonts.sub =
-            "Literata, Noto Serif Bengali, Noto Nastaliq Urdu (OFL). Phosphor Icons (MIT).".into();
-        self.row(fonts, Some(Act::Do(Action::Licences)), 108);
+        if self.has(Key::StartedWith) {
+            let mut started = row("Started with", d.get(Key::StartedWith).text().into());
+            started.sub = "Chosen in the KUAL menu".into();
+            self.row(started, None, 96);
+        }
+        for (title, key, value) in [
+            ("Device", Key::Device, d.get(Key::Device).text().to_owned()),
+            ("Screen", Key::Screen, d.get(Key::Screen).text().to_owned()),
+            (
+                "Storage free",
+                Key::StorageFree,
+                d.get(Key::StorageFree).text().to_owned(),
+            ),
+            ("Books", Key::Books, d.get(Key::Books).int().to_string()),
+            (
+                "Battery",
+                Key::Battery,
+                format!("{}%", d.get(Key::Battery).int()),
+            ),
+        ] {
+            let unknown = key == Key::Battery && d.get(key) == Value::None;
+            if self.has(key) && !unknown {
+                self.row(row(title, value), None, 96);
+            }
+        }
+        if d.shows(Shows::Group(Page::Credits)) {
+            let open = Act::Open(Page::Credits);
+            self.link("Credits and licences", open, 12);
+        }
+    }
+
+    /// The app's row on About and, once a check was asked for, the line under
+    /// it. Nothing is checked or fetched without a tap.
+    fn update_rows(&mut self, version: &str, state: i64) {
+        use UpdateState as State;
+        let states = [
+            State::Idle,
+            State::Checking,
+            State::Newest,
+            State::Available,
+            State::Downloading,
+            State::Ready,
+            State::Failed,
+            State::NoInternet,
+            State::LowBattery,
+            State::DidNotStart,
+        ];
+        let state = usize::try_from(state).ok().and_then(|i| states.get(i));
+        let state = state.copied().unwrap_or(State::Idle);
+        let d = self.data;
+        let text = |key| d.get(key).text();
+        let check = ("Check for update", Action::CheckUpdate);
+        let retry = |action| ("Retry", action);
+        let (line, buttons): (String, Vec<(&str, Action)>) = match state {
+            State::Idle => (String::new(), vec![]),
+            State::Checking => ("Checking for an update…".into(), vec![]),
+            State::Newest => ("This is the newest version.".into(), vec![check]),
+            State::Available => (
+                format!(
+                    "Version {} is available · {}",
+                    text(Key::UpdateVersion),
+                    text(Key::UpdateSize)
+                ),
+                vec![("Download", Action::DownloadUpdate)],
+            ),
+            State::Downloading => (
+                format!(
+                    "Downloading version {} · {}%",
+                    text(Key::UpdateVersion),
+                    d.get(Key::UpdateProgress).int()
+                ),
+                vec![("Cancel", Action::CancelUpdate)],
+            ),
+            State::Ready => (
+                "Ready. Installs when Kashkol restarts.".into(),
+                vec![
+                    ("Restart now", Action::RestartNow),
+                    ("Later", Action::UpdateLater),
+                ],
+            ),
+            State::Failed => (
+                format!("The download failed: {}.", text(Key::UpdateError)),
+                vec![retry(Action::DownloadUpdate)],
+            ),
+            State::NoInternet => (
+                "No internet. Connect to Wi-Fi, then try again.".into(),
+                vec![retry(Action::CheckUpdate)],
+            ),
+            State::LowBattery => (
+                format!(
+                    "Battery {}%. Charge your Kindle first.",
+                    d.get(Key::Battery).int()
+                ),
+                vec![retry(Action::CheckUpdate)],
+            ),
+            State::DidNotStart => (
+                "The update did not start. The earlier version is back.".into(),
+                vec![check],
+            ),
+        };
+        let mut first = Row::new("Kashkol");
+        first.sub = version.into();
+        first.rule = line.is_empty();
+        if state == State::Idle {
+            first.reserve = 340;
+        }
+        self.row(first, None, 96);
+        if state == State::Idle {
+            let block = self.layout.blocks.last_mut().expect("just pushed");
+            let (row, height) = (block.nodes[0].area, block.height);
+            let at = (row.right(), 0, height - self.look.s(4));
+            let button = row_button(self.look, self.fonts, check.0, None, at);
+            block.nodes.push(button.act(Act::Do(check.1)));
+            return;
+        }
+        let margin = self.s(50);
+        let width = self.wide - 2 * margin;
+        let height = self.s(96);
+        // The buttons from the right, the words in what they leave.
+        let mut nodes = Vec::new();
+        let mut right = margin + width;
+        for &(label, action) in buttons.iter().rev() {
+            let at = (right, 0, height - self.s(4));
+            let button = row_button(self.look, self.fonts, label, None, at);
+            right = button.area.x - self.s(20);
+            nodes.push(button.act(Act::Do(action)));
+        }
+        let words = Rect::new(margin, 0, right - margin, height - self.s(4));
+        nodes.push(Node::new(words, label_text(&line, 32, 2)));
+        let mut total = height;
+        if state == State::Available && !text(Key::UpdateNews).is_empty() {
+            let news = format!("What’s new: {}", text(Key::UpdateNews));
+            let style = self.look.text(32);
+            let lines = self.fonts.wrap(&news, style, width as f32, 3);
+            let high = height_of(&lines, 1.35 * style.px).ceil() as i32;
+            let kind = Kind::Note {
+                text: news,
+                centred: false,
+            };
+            nodes.push(Node::new(Rect::new(margin, height, width, high), kind));
+            total += high + self.s(12);
+        }
+        let rule = self.s(4).max(1);
+        let line = Rect::new(margin, total - rule, width, rule);
+        nodes.push(Node::new(line, Kind::Fill(PALE)));
+        self.push(total, nodes);
+    }
+
+    fn credits(&mut self) {
+        self.head("Credits and licences", true);
+        let top = self.layout.body.y;
+        self.layout.body = Rect::new(0, top, self.w(), self.look.height - top);
+        // Rows from 60 to 60 from the edges, narrower beside the scroll bar.
+        let x = self.s(60);
+        let width = self.wide - x - self.s(48);
+        self.koreader(x, width);
+        let mut number = 1;
+        for (heading, entries) in credits::GROUPS {
+            let (above, high) = (self.s(30), self.s(60));
+            let title = Kind::Text {
+                text: heading.into(),
+                px: 36,
+                bold: true,
+                centred: false,
+                lines: 1,
+            };
+            let rule = self.s(4).max(1);
+            let title = Node::new(Rect::new(x, above, width, high), title);
+            let line = Rect::new(x, above + high, width, rule);
+            let nodes = vec![title, Node::new(line, Kind::Fill(BLACK))];
+            self.push(above + high + rule, nodes);
+            for entry in entries {
+                let mut row = Row::new(entry.name);
+                row.sub = entry.line.into();
+                row.value = entry.licence.into();
+                row.quiet = true;
+                row.chevron = !entry.file.is_empty();
+                let act = row.chevron.then_some(Act::Open(Page::Licence(number)));
+                let text = row_text(self.look, self.fonts, &row, width);
+                let inner = (text.title_height + text.sub_height).ceil() as i32 + self.s(32);
+                let height = inner.max(self.s(128));
+                let mut node = Node::new(Rect::new(x, 0, width, height), Kind::Row(row));
+                node.act = act;
+                self.push(height, vec![node]);
+                number += 1;
+            }
+        }
+        let style = self.look.text(36);
+        let lines = self.fonts.wrap(credits::CLOSING, style, width as f32, 8);
+        let high = height_of(&lines, 1.35 * style.px).ceil() as i32 + self.s(8);
+        let words = Kind::Text {
+            text: credits::CLOSING.into(),
+            px: 36,
+            bold: false,
+            centred: true,
+            lines: 8,
+        };
+        let above = self.s(30);
+        let node = Node::new(Rect::new(x, above, width, high), words);
+        self.push(high + 2 * above, vec![node]);
+    }
+
+    /// The card that thanks KOReader.
+    fn koreader(&mut self, x: i32, width: i32) {
+        let entry = &credits::KOREADER;
+        let pad = self.s(40);
+        let inner = width - 2 * pad;
+        let style = self.look.text(40);
+        let lines = self.fonts.wrap(entry.line, style, inner as f32, 12);
+        let words = height_of(&lines, 1.35 * style.px).ceil() as i32 + self.s(8);
+        let (above, head) = (self.s(12), self.s(100));
+        let card = Rect::new(x, above, width, self.s(28) + head + words + self.s(36));
+        let frame = Kind::Panel {
+            radius: self.s(24),
+            border: self.s(4).max(1),
+            ink: BLACK,
+        };
+        let y = card.y + self.s(28);
+        let name = Kind::Text {
+            text: entry.name.into(),
+            px: 60,
+            bold: true,
+            centred: false,
+            lines: 1,
+        };
+        let side = self.s(40);
+        let right = card.right() - pad;
+        let chevron = Rect::new(right - side, y + (head - side) / 2, side, side);
+        let licence = self.fonts.single(entry.licence, self.look.text(32));
+        let wide = licence.width.ceil() as i32 + 1;
+        let licence = Rect::new(chevron.x - self.s(20) - wide, y, wide, head);
+        let nodes = vec![
+            Node::new(card, frame).act(Act::Open(Page::Licence(0))),
+            Node::new(
+                Rect::new(x + pad, y, licence.x - x - pad - self.s(20), head),
+                name,
+            ),
+            Node::new(licence, label_text(entry.licence, 32, 1)),
+            Node::new(chevron, Kind::Icon(Icon(&icons::NEXTP), side)),
+            Node::new(
+                Rect::new(x + pad, y + head, inner, words),
+                label_text(entry.line, 40, 12),
+            ),
+        ];
+        self.push(card.bottom(), nodes);
+    }
+
+    fn licence(&mut self, i: usize, state: &State) {
+        let Some(entry) = credits::get(i) else {
+            return;
+        };
+        self.head(entry.name, true);
+        let top = self.layout.body.y;
+        let view = self.look.height - top;
+        self.layout.body = Rect::new(0, top, self.w(), view);
+        let text = match self.data.get(Key::LicenceText(i)) {
+            Value::Text(text) => text,
+            _ => "…",
+        };
+        // The files are wrapped by hand: a blank line ends a paragraph.
+        let paragraphs: Vec<_> = text
+            .replace('\r', "")
+            .split("\n\n")
+            .flat_map(|p| rich::plain(&p.replace('\n', " ")))
+            .collect();
+        let x = self.s(60);
+        let width = self.wide - x - self.s(48);
+        let mut counts = state.counts.clone();
+        let (blocks, _) = rich::window(
+            self.look,
+            self.fonts,
+            &paragraphs,
+            x,
+            width,
+            &mut counts,
+            state.top,
+            view,
+        );
+        self.layout.blocks = blocks;
+        self.layout.counts = counts;
     }
 
     fn text_entry(&mut self, purpose: Purpose, state: &State) {
@@ -1183,7 +1585,9 @@ impl Build<'_> {
         self.head("Library", true);
         let d = self.data;
         let folder = d.get(Key::BooksFolder).text();
-        self.open("Books folder", folder, Act::Do(Action::ChooseFolder));
+        if d.shows(Shows::Action(Action::ChooseFolder)) {
+            self.open("Books folder", folder, Act::Do(Action::ChooseFolder));
+        }
         let scanning = d.get(Key::Scanning).int();
         let done = d.get(Key::ScanDone).int();
         let total = d.get(Key::ScanTotal).int();
@@ -1192,6 +1596,13 @@ impl Build<'_> {
             (1, "Update library", Act::Do(Action::UpdateLibrary)),
             (2, "Rebuild library", Act::Open(Page::Rebuild)),
         ] {
+            let what = match action {
+                Act::Open(page) => Shows::Group(page),
+                _ => Shows::Action(Action::UpdateLibrary),
+            };
+            if !d.shows(what) {
+                continue;
+            }
             let mut row = Row::new(title);
             if which == 1 {
                 row.sub = d.get(Key::LibraryNote).text().into();
@@ -1206,23 +1617,14 @@ impl Build<'_> {
             self.row(row, act, 110);
             if running {
                 let block = self.layout.blocks.last_mut().expect("just pushed");
-                let height = block.height;
-                let side = self.look.s(100);
-                let wide = self.look.s(230);
-                let right = block.nodes[0].area.right();
-                let area = Rect::new(right - wide, (height - side) / 2, wide, side);
-                let kind = Kind::Button {
-                    label: "Cancel".into(),
-                    filled: false,
-                    icon: None,
-                };
-                block
-                    .nodes
-                    .push(Node::new(area, kind).act(Act::Do(Action::CancelScan)));
+                let (row, height) = (block.nodes[0].area, block.height);
+                let at = (row.right(), 0, height - self.look.s(4));
+                let cancel = row_button(self.look, self.fonts, "Cancel", None, at);
+                block.nodes.push(cancel.act(Act::Do(Action::CancelScan)));
             }
         }
         let failed = d.get(Key::FailedCount).count();
-        if failed > 0 && scanning == 0 {
+        if failed > 0 && scanning == 0 && d.shows(Shows::Group(Page::Unreadable)) {
             let words = if failed == 1 { "book" } else { "books" };
             let title = format!("{failed} {words} could not be read");
             self.open(&title, "", Act::Open(Page::Unreadable));
@@ -1317,184 +1719,51 @@ impl Build<'_> {
         }
     }
 
+    /// The quick panel, its taps turned into what the pages' controls do.
     fn panel(&mut self) {
-        let d = self.data;
-        let w = self.w();
-        let height = self.s(1262).min(self.look.height);
-        let border = self.s(5).max(1);
-        self.layout
-            .fixed
-            .push(Node::new(Rect::new(0, 0, w, height), Kind::Fill(WHITE)));
-        let line = Rect::new(0, height - border, w, border);
-        self.layout.fixed.push(Node::new(line, Kind::Fill(BLACK)));
+        let mut panel = panel_of(self.data);
+        if !self.data.shows(Shows::Group(Page::Ssh)) {
+            panel.ssh = None;
+        }
+        if !self.data.shows(Shows::Group(Page::Usb)) {
+            panel.usb = None;
+        }
+        let (w, height) = (self.w(), quick::height(self.look, &panel));
+        let mut nodes = quick::panel(self.look, self.fonts, &panel);
+        for node in &mut nodes {
+            let Some(Act::Quick(tap)) = node.act else {
+                continue;
+            };
+            node.act = match tap {
+                quick::Tap::Close => Some(Act::Back),
+                quick::Tap::Wifi => Some(Act::Toggle(Key::WifiOn)),
+                quick::Tap::Night => Some(Act::Toggle(Key::NightMode)),
+                quick::Tap::Ssh => Some(Act::Toggle(Key::Ssh)),
+                quick::Tap::Usb => Some(Act::Open(Page::Usb)),
+                quick::Tap::Sleep => Some(Act::Do(Action::Sleep)),
+                quick::Tap::Settings => Some(Act::Open(Page::Settings)),
+                quick::Tap::LightStep(by) => Some(Act::Step(Key::Light, by.into())),
+                quick::Tap::WarmStep(by) => Some(Act::Step(Key::Warmth, by.into())),
+                quick::Tap::ClearNotice(i) => Some(Act::Do(Action::ClearNotice(i))),
+                quick::Tap::ClearAll => Some(Act::Do(Action::ClearNotices)),
+                // Where on a bar, the finger tells.
+                quick::Tap::Light(_) | quick::Tap::Warm(_) => Some(Act::Quick(tap)),
+                quick::Tap::Inside => None,
+            };
+        }
+        if self.data.get(Key::Battery) == Value::None {
+            for node in &mut nodes {
+                if let Kind::Status(status) = &mut node.kind {
+                    status.battery.clear();
+                }
+            }
+        }
         // A tap on the page below closes the panel.
         if height < self.look.height {
             let below = Rect::new(0, height, w, self.look.height - height);
-            self.layout
-                .fixed
-                .push(Node::new(below, Kind::Hit).act(Act::Back));
+            nodes.push(Node::new(below, Kind::Hit).act(Act::Back));
         }
-        let status = status_bar(d, true);
-        let area = Rect::new(0, 0, w, self.s(100));
-        self.layout
-            .fixed
-            .push(Node::new(area, Kind::Status(status)));
-
-        let (margin, gap, tall) = (self.s(50), self.s(24), self.s(156));
-        let wide = (w - 2 * margin - 2 * gap) / 3;
-        let wifi = d.get(Key::WifiOn).on();
-        let night = d.get(Key::NightMode).on();
-        let ssh = d.get(Key::Ssh).on();
-        let tiles: [(&str, Icon, bool, Act); 6] = [
-            ("Wi-Fi", wifi_icon(d), wifi, Act::Toggle(Key::WifiOn)),
-            (
-                "Night mode",
-                Icon(if night {
-                    &icons::NIGHTON
-                } else {
-                    &icons::NIGHTOFF
-                }),
-                night,
-                Act::Toggle(Key::NightMode),
-            ),
-            ("SSH", ssh_icon(ssh), ssh, Act::Toggle(Key::Ssh)),
-            (
-                "Connect to computer",
-                Icon(&icons::USB),
-                false,
-                Act::Open(Page::Usb),
-            ),
-            ("Sleep", Icon(&icons::POWER), false, Act::Do(Action::Sleep)),
-            (
-                "All settings",
-                Icon(&icons::SETTINGS),
-                false,
-                Act::Open(Page::Settings),
-            ),
-        ];
-        let top = area.bottom() + self.s(10);
-        for (i, (label, icon, on, act)) in tiles.into_iter().enumerate() {
-            let x = margin + (i % 3) as i32 * (wide + gap);
-            let y = top + (i / 3) as i32 * (tall + gap);
-            let kind = Kind::Tile {
-                icon,
-                label: label.into(),
-                on,
-            };
-            self.layout
-                .fixed
-                .push(Node::new(Rect::new(x, y, wide, tall), kind).act(act));
-        }
-
-        // The light, and its warmth where the device has a warm one.
-        let (level, most) = (d.get(Key::Light).int(), d.get(Key::LightMax).int());
-        let mut y = top + 2 * tall + 2 * gap;
-        let icon = icons::light(level, most);
-        y = self.scale(y, "Light", icon, Key::Light, level, most);
-        if let Value::Int(warmth) = d.get(Key::Warmth) {
-            let most = d.get(Key::WarmthMax).int();
-            let icon = icons::warmth(warmth, most);
-            y = self.scale(y, "Warmth", icon, Key::Warmth, warmth, most);
-        }
-
-        // Notices: a list of their own above the handle.
-        let side = self.s(106);
-        let head = Rect::new(margin, y, w - 2 * margin, self.s(66));
-        self.layout
-            .fixed
-            .push(Node::new(head, label_text("Notices", 34, 1)));
-        let handle = Rect::new(0, height - border - side, w, side);
-        let y = head.bottom();
-        self.layout.body = Rect::new(0, y, w, (handle.y - y).max(0));
-        let line = Rect::new(0, handle.y, w, self.s(4).max(1));
-        self.layout.fixed.push(Node::new(line, Kind::Fill(PALE)));
-        self.layout
-            .fixed
-            .push(Node::new(handle, Kind::Handle { up: true }).act(Act::Back));
-        self.notices();
-    }
-
-    /// A name and number over minus, the steps and plus. Returns where the next
-    /// thing goes.
-    fn scale(&mut self, y: i32, name: &str, icon: Icon, key: Key, level: i64, most: i64) -> i32 {
-        let (w, margin, glyph) = (self.w(), self.s(50), self.s(52));
-        let at = Rect::new(margin, y, glyph, self.s(54));
-        self.layout
-            .fixed
-            .push(Node::new(at, Kind::Icon(icon, glyph)));
-        let title = Rect::new(at.right() + self.s(14), y, self.s(300), at.h);
-        self.layout
-            .fixed
-            .push(Node::new(title, label_text(name, 40, 1)));
-        let digits = level.to_string();
-        let width = self.fonts.single(&digits, self.look.text(40)).width.ceil() as i32 + 1;
-        let value = Rect::new(w - margin - width, y, width, at.h);
-        self.layout
-            .fixed
-            .push(Node::new(value, label_text(&digits, 40, 1)));
-        let y = y + at.h;
-        let side = self.s(106);
-        let minus = Rect::new(margin, y, side, side);
-        let plus = Rect::new(w - margin - side, y, side, side);
-        for (area, icon, step) in [(minus, &icons::MINUS, -1), (plus, &icons::PLUS, 1)] {
-            let node = Node::new(area, Kind::Round(Icon(icon)));
-            self.layout.fixed.push(node.act(Act::Step(key, step)));
-        }
-        let x = minus.right() + self.s(10);
-        let bars = Rect::new(x, y, plus.x - self.s(10) - x, side);
-        let kind = Kind::Bars {
-            value: level,
-            max: most,
-        };
-        self.layout.fixed.push(Node::new(bars, kind));
-        y + side + self.s(18)
-    }
-
-    fn notices(&mut self) {
-        let d = self.data;
-        let (margin, row) = (self.s(50), self.s(110));
-        let width = self.wide - 2 * margin;
-        let rule = |height: i32| Node::new(Rect::new(margin, 0, width, height), Kind::Fill(PALE));
-        let thick = self.s(4).max(1);
-        let count = d.get(Key::NoticeCount).count();
-        if count == 0 {
-            let area = Rect::new(margin, thick, width, row - thick);
-            let none = Node::new(area, label_text("No notices", 40, 1));
-            self.push(row, vec![rule(thick), none]);
-        }
-        self.list(List::Notices, count, 110, Self::notice);
-    }
-
-    fn notice(&mut self, i: usize) {
-        let d = self.data;
-        let (margin, side, row) = (self.s(50), self.s(106), self.s(110));
-        let width = self.wide - 2 * margin;
-        let thick = self.s(4).max(1);
-        let rule = Node::new(Rect::new(margin, 0, width, thick), Kind::Fill(PALE));
-        let kind = match d.get(Key::NoticeKind(i)).int() {
-            1 => &icons::BATTERY_WARNING,
-            2 => &icons::BOOKS,
-            _ => &icons::INFO,
-        };
-        let glyph = self.s(48);
-        let x = margin + glyph + self.s(26);
-        let free = margin + width - side - x;
-        let words = ready(d.get(Key::NoticeText(i)));
-        let style = self.look.text(40);
-        let shaped = self.fonts.wrap(words, style, free as f32, 2);
-        let high = height_of(&shaped, 1.35 * style.px).ceil() as i32;
-        let height = row.max(high + self.s(12));
-        let icon = Rect::new(margin, 0, glyph, height);
-        let text = Rect::new(x, thick, free, height - thick);
-        let close = Rect::new(margin + width - side, (height - side) / 2, side, side);
-        let cross = Kind::Icon(Icon(&icons::CLOSE), glyph);
-        let nodes = vec![
-            rule,
-            Node::new(icon, Kind::Icon(Icon(kind), glyph)),
-            Node::new(text, label_text(words, 40, 2)),
-            Node::new(close, cross).act(Act::Do(Action::ClearNotice(i))),
-        ];
-        self.push(height, nodes);
+        self.layout.fixed.extend(nodes);
     }
 
     /// A box on top of the page: a title and the choices under each other. A
@@ -1628,6 +1897,69 @@ fn label_text(text: &str, px: i32, lines: usize) -> Kind {
     }
 }
 
+/// What the quick panel shows, from the app's data.
+fn panel_of(d: &dyn Data) -> quick::Panel {
+    let small = |key| u8::try_from(d.get(key).int().clamp(0, 255)).unwrap_or(0);
+    let wifi = if d.get(Key::WifiConnecting).on() {
+        quick::Wifi::Connecting
+    } else if d.get(Key::WifiFailed).on() {
+        quick::Wifi::Failed
+    } else if d.get(Key::WifiOn).on() {
+        quick::Wifi::Connected {
+            bars: small(Key::WifiBars),
+            no_internet: d.get(Key::WifiNoInternet).on(),
+        }
+    } else {
+        quick::Wifi::Off
+    };
+    let toggle = |on| {
+        if on {
+            quick::Toggle::On
+        } else {
+            quick::Toggle::Off
+        }
+    };
+    let ssh = if d.get(Key::SshBusy).on() {
+        quick::Toggle::Busy
+    } else if d.get(Key::SshFailed).on() {
+        quick::Toggle::Failed
+    } else {
+        toggle(d.get(Key::Ssh).on())
+    };
+    let warm = matches!(d.get(Key::Warmth), Value::Int(_)).then(|| quick::Light {
+        level: Some(small(Key::Warmth)),
+        max: small(Key::WarmthMax),
+    });
+    let count = d.get(Key::NoticeCount).count().min(quick::NOTICES);
+    let notices = (0..count)
+        .map(|i| quick::Notice {
+            icon: match d.get(Key::NoticeKind(i)).int() {
+                1 => quick::NoticeIcon::Battery,
+                2 => quick::NoticeIcon::Books,
+                3 => quick::NoticeIcon::Downloaded,
+                _ => quick::NoticeIcon::Info,
+            },
+            text: ready(d.get(Key::NoticeText(i))).into(),
+        })
+        .collect();
+    quick::Panel {
+        time: d.get(Key::Clock).text().into(),
+        date: d.get(Key::Date).text().into(),
+        battery: small(Key::Battery),
+        charging: d.get(Key::Charging).on(),
+        wifi,
+        night: toggle(d.get(Key::NightMode).on()),
+        light: quick::Light {
+            level: Some(small(Key::Light)),
+            max: small(Key::LightMax),
+        },
+        warm,
+        ssh: Some(ssh),
+        usb: Some(quick::Toggle::Off),
+        notices,
+    }
+}
+
 pub fn build(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State) -> Layout {
     let layout = build_at(look, fonts, data, state, look.width);
     let total: i32 = layout.blocks.iter().map(|b| b.height).sum();
@@ -1650,6 +1982,7 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
             over: Vec::new(),
             wanted: None,
             measured: Vec::new(),
+            counts: Vec::new(),
         },
         wide,
         top: state.top,
@@ -1667,6 +2000,7 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
         Page::Catalogue => b.catalogue(),
         Page::Display => b.display(),
         Page::ReadingDefaults => b.reading_defaults(),
+        Page::FontList(language) => b.font_list(language),
         Page::StatusLine => b.status_line(),
         Page::Dictionaries => b.dictionaries(),
         Page::Gestures => b.gestures(),
@@ -1675,6 +2009,8 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
         Page::TimeSync => b.time_sync(),
         Page::Usb => b.usb(),
         Page::About => b.about(),
+        Page::Credits => b.credits(),
+        Page::Licence(i) => b.licence(i, state),
         Page::TextEntry(purpose) => {
             b.text_entry(purpose, state);
             if purpose == Purpose::Search {

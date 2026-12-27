@@ -5,12 +5,12 @@ mod common;
 
 use common::{PAGES, Sample, centre, fonts, show};
 use ui::canvas::{Canvas, WHITE};
-use ui::data::{Action, Data, Key, Value};
+use ui::data::{Action, Data, Key, Shows, Value};
 use ui::keyboard::Press;
 use ui::screens::Page;
 use ui::text::Fonts;
 use ui::ui::{Damage, Refresh, Reply, Ui};
-use ui::widgets::{Act, Look};
+use ui::widgets::{Act, Kind, Look};
 
 /// Draws the changes, then checks them against a picture drawn from nothing.
 fn render(ui: &mut Ui, canvas: &mut Canvas, fonts: &mut Fonts, data: &Sample) -> Vec<Damage> {
@@ -75,6 +75,9 @@ fn tap_every_control(look: Look) {
                 Act::Finish(action) => assert_eq!(reply, Reply::Do(action), "{what}"),
                 Act::Set(key, on) => assert_eq!(data.get(key), Value::Bool(on), "{what}"),
                 Act::Cursor => assert_eq!(reply, Reply::Redraw, "{what}"),
+                Act::Reading(_) => panic!("{what}: only the reading screen has these"),
+                // The light bar: where the finger is decides.
+                Act::Quick(_) => assert!(matches!(reply, Reply::Changed(_)), "{what}"),
                 Act::Language(to) => {
                     assert_eq!(data.get(Key::KeyboardLanguage).int(), to.number() as i64);
                 }
@@ -153,7 +156,7 @@ fn the_panel_leads_on_and_closes() {
     ui.open(Page::Panel);
     ui.render(&mut canvas, &mut fonts, &data);
     assert_eq!(*canvas.pixels.last().expect("pixels"), 0x55);
-    assert_eq!(ui.tap(10, 700, &mut data), Reply::Nothing, "bare panel");
+    assert_eq!(ui.tap(20, 300, &mut data), Reply::Nothing, "bare panel");
     let (x, y) = centre(&ui, Act::Open(Page::Settings));
     ui.tap(x, y, &mut data);
     ui.render(&mut canvas, &mut fonts, &data);
@@ -256,7 +259,9 @@ fn damage_is_exact_after_every_control() {
             let before = copy_of(&canvas);
             let damage = ui.render(&mut canvas, &mut fonts, &data).to_vec();
             check_damage(&before, &canvas, &damage);
-            if let Act::Toggle(_) | Act::Choose(..) | Act::Step(..) = act {
+            // This switch adds a line, and the rows under it move.
+            let moves = act == Act::Toggle(Key::BookFonts);
+            if !moves && matches!(act, Act::Toggle(_) | Act::Choose(..) | Act::Step(..)) {
                 let changed: i32 = damage.iter().map(|d| d.area.w * d.area.h).sum();
                 assert!(
                     changed < 1072 * 1448 / 4,
@@ -556,5 +561,69 @@ fn the_warmth_row_is_only_there_with_a_warm_light() {
         assert_eq!(ui.tap(x, y, &mut data), Reply::Changed(Key::Warmth));
         render(&mut ui, &mut canvas, &mut fonts, &data);
         data.put(Key::Warmth, Value::Int(24));
+    }
+}
+
+/// The sample, with parts the app has no use for yet.
+struct Fewer(Sample);
+
+impl Data for Fewer {
+    fn get(&self, key: Key) -> Value<'_> {
+        self.0.get(key)
+    }
+
+    fn set(&mut self, key: Key, value: Value<'_>) {
+        self.0.set(key, value);
+    }
+
+    fn shows(&self, what: Shows) -> bool {
+        !matches!(
+            what,
+            Shows::Group(Page::Ssh | Page::Usb | Page::Gestures)
+                | Shows::Setting(Key::RefreshEvery)
+        )
+    }
+}
+
+#[test]
+fn what_the_app_leaves_out_leaves_no_gap() {
+    let mut fonts = fonts();
+    let data = Fewer(Sample::new());
+    let gone = [
+        Act::Open(Page::Ssh),
+        Act::Open(Page::Usb),
+        Act::Open(Page::Gestures),
+        Act::Toggle(Key::Ssh),
+        Act::Choose(Key::RefreshEvery, 0),
+    ];
+    for page in [Page::Settings, Page::Panel, Page::Display] {
+        let (ui, _) = show(Look::PW4, page, &data, &mut fonts);
+        assert!(
+            ui.nodes()
+                .iter()
+                .all(|n| !gone.iter().any(|&g| n.act == Some(g)))
+        );
+    }
+    // The row after a left-out one moves up into its place.
+    let (all, _) = show(Look::PW4, Page::Settings, &data.0, &mut fonts);
+    let (few, _) = show(Look::PW4, Page::Settings, &data, &mut fonts);
+    let was = centre(&all, Act::Open(Page::Ssh));
+    assert_eq!(centre(&few, Act::Open(Page::Library)), was);
+}
+
+#[test]
+fn an_unknown_battery_is_not_shown() {
+    let mut fonts = fonts();
+    let mut data = Sample::new();
+    data.put(Key::Battery, Value::None);
+    for page in [Page::Settings, Page::Panel, Page::About] {
+        let (ui, _) = show(Look::PW4, page, &data, &mut fonts);
+        for node in ui.nodes() {
+            match &node.kind {
+                Kind::Status(bar) => assert!(bar.battery.is_empty(), "{page:?}"),
+                Kind::Row(row) => assert_ne!(row.title, "Battery"),
+                _ => {}
+            }
+        }
     }
 }

@@ -20,7 +20,11 @@ use kashkol::touch::Gesture;
 
 const EXIT: Event = Event::Touch(Gesture::Tap { x: 994, y: 55 });
 const TEST: Event = Event::Touch(Gesture::Tap { x: 790, y: 55 });
-const UP: Event = Event::Touch(Gesture::Swipe { dy: -500 });
+const UP: Event = Event::Touch(Gesture::Swipe {
+    x: 0,
+    y: 700,
+    dy: -500,
+});
 
 fn fonts_folder() -> PathBuf {
     std::env::var_os("KASHKOL_FONTS").map_or_else(
@@ -151,10 +155,20 @@ fn scrolling_moves_whole_rows_and_stops_at_the_ends() {
     }
     let mut app = folder.app();
     // Five rows of four, three on screen.
-    let down = Event::Touch(Gesture::Swipe { dy: 500 });
+    let down = Event::Touch(Gesture::Swipe {
+        x: 0,
+        y: 700,
+        dy: 500,
+    });
     drive(&mut app, vec![down, UP, EXIT], Limits::default());
     assert_eq!(app.top_row(), 1);
-    let far = || Event::Touch(Gesture::Swipe { dy: -1400 });
+    let far = || {
+        Event::Touch(Gesture::Swipe {
+            x: 0,
+            y: 1400,
+            dy: -1400,
+        })
+    };
     drive(&mut app, vec![far(), far(), far(), EXIT], Limits::default());
     assert_eq!(app.top_row(), 2);
     assert!(folder.log().contains("scroll "), "{}", folder.log());
@@ -179,6 +193,8 @@ fn nothing_is_drawn_or_grabbed_while_asleep() {
         device.history,
         [
             "grab",
+            "Full",
+            // The sleep picture.
             "Full",
             "ungrab",
             "sleeping true",

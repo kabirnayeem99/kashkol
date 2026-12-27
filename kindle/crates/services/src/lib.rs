@@ -30,11 +30,11 @@ use std::path::PathBuf;
 pub struct Config {
     /// The folder of the StarDict dictionaries.
     pub dictionaries: PathBuf,
-    /// KOReader's `statistics.sqlite3`.
+    /// The statistics database, in KOReader's format.
     pub statistics: PathBuf,
     pub statistics_settings: kashkol_stats::Settings,
-    /// Where KOReader is installed, for its reading data.
-    pub koreader: PathBuf,
+    /// Kashkol's data folder, for its reading data.
+    pub data: PathBuf,
     pub app_version: String,
     /// What the user wants certain tags to be.
     pub category_overrides: Vec<(String, kashkol_categories::Override)>,
@@ -62,7 +62,7 @@ impl Services {
                 Recording::new(&config.statistics, config.statistics_settings),
                 lane(),
             ),
-            reading: Lane::new(states::Reading::new(config.koreader), lane()),
+            reading: Lane::new(states::Reading::new(config.data), lane()),
             wikipedia: Lane::new(Web::new(config.app_version), lane()),
             categories: Lane::new(ShelfState::new(config.category_overrides), lane()),
             calibre: Calibre::new(config.covers, lane()),

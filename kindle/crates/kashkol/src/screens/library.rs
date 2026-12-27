@@ -1,8 +1,11 @@
 //! The grid of covers, scrolled in whole rows.
 
 use crate::canvas::{BLACK, Canvas, DARK, LIGHT, Rect, WHITE};
+use crate::decorations;
 use crate::layout::Layout;
 use crate::library::{Card, Info};
+use crate::screens::details::Details;
+use crate::screens::test_page::TestPage;
 use crate::screens::{Context, Outcome, Refresh, Screen, button, exit_area, header};
 
 /// A full refresh after this many scrolls.
@@ -79,6 +82,21 @@ impl LibraryScreen {
         );
     }
 
+    /// The book whose cover or title is at a point.
+    fn book_at(&self, x: i32, y: i32, context: &Context) -> Option<usize> {
+        let layout = context.layout;
+        let first = self.top_row * layout.columns as usize;
+        let shown = (first..context.library.books.len()).take(layout.books_per_screen());
+        for (slot, index) in shown.enumerate() {
+            let mut cell = cover_area(&layout, slot);
+            cell.h = layout.row_height() - layout.scale(8);
+            if cell.contains(x, y) {
+                return Some(index);
+            }
+        }
+        None
+    }
+
     fn scroll_bar(&self, canvas: &mut Canvas, layout: &Layout, total: usize) {
         let rows = Self::rows(layout, total);
         let shown = layout.rows as usize;
@@ -99,38 +117,19 @@ impl LibraryScreen {
     }
 }
 
-/// The stand-in for a book without a cover.
+/// The stand-in for a book without a cover: an ornament with the title and
+/// author, drawn once and kept in the cache.
 pub fn title_cover(canvas: &mut Canvas, context: &mut Context, area: Rect, info: &Info) {
-    // Designed on a cover 214 wide.
-    let s = |v: i32| v * area.w / 214;
-    canvas.fill(area, WHITE);
-    let inner = Rect::new(
-        area.x + s(12),
-        area.y + s(12),
-        area.w - s(24),
-        area.h - s(24),
-    );
-    canvas.frame(inner, s(3).max(1), BLACK);
-    let title = crate::text::Style::new(s(28) as f32).bold();
-    context.fonts.paragraph(
-        canvas,
+    let size = (area.w.max(0) as usize, area.h.max(0) as usize);
+    let cache = context.shared.sources.cache.clone();
+    let pixels = decorations::title_cover(
+        cache.as_deref(),
+        context.fonts,
         &info.title,
-        title,
-        (inner.x + s(10), inner.y + s(36)),
-        inner.w - s(20),
-        inner.y + s(36) + (2.0 * 1.4 * title.px) as i32,
-        true,
-    );
-    let author = crate::text::Style::new(s(22) as f32);
-    context.fonts.paragraph_lines(
-        canvas,
         &info.authors,
-        author,
-        (inner.x + s(10), inner.y + inner.h - s(62)),
-        inner.w - s(20),
-        1,
-        true,
+        size,
     );
+    canvas.image(area.x, area.y, size.0 as u32, &pixels);
 }
 
 impl Screen for LibraryScreen {
@@ -142,7 +141,13 @@ impl Screen for LibraryScreen {
         button(canvas, context, test_area(&layout), "Test");
         // Left out where the screen is too narrow for it.
         let style = context.style(28).ink(DARK);
-        let count = context.fonts.single(&format!("{total} books"), style);
+        let count = context.fonts.single(
+            &match total {
+                1 => "1 book".into(),
+                _ => format!("{total} books"),
+            },
+            style,
+        );
         let x = layout.scale(260);
         if x + (count.width as i32) < test_area(&layout).x {
             context
@@ -182,7 +187,7 @@ impl Screen for LibraryScreen {
         !self.pending.is_empty()
     }
 
-    fn work(&mut self, canvas: &mut Canvas, context: &mut Context) {
+    fn work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         if !self.pending.is_empty() {
             let index = self.pending.remove(0);
             let layout = context.layout;
@@ -191,6 +196,7 @@ impl Screen for LibraryScreen {
                 Self::draw_book(canvas, context, slot, &card);
             }
         }
+        vec![context.whole()]
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
@@ -199,18 +205,19 @@ impl Screen for LibraryScreen {
             return Outcome::Exit;
         }
         if test_area(&layout).contains(x, y) {
-            return Outcome::Test;
+            return Outcome::Push(Box::new(TestPage));
         }
-        let first = self.top_row * layout.columns as usize;
-        let shown = (first..context.library.books.len()).take(layout.books_per_screen());
-        for (slot, index) in shown.enumerate() {
-            let mut cell = cover_area(&layout, slot);
-            cell.h = layout.row_height() - layout.scale(8);
-            if cell.contains(x, y) {
-                return Outcome::Open(index);
-            }
-        }
-        Outcome::Nothing
+        self.book_at(x, y, context)
+            .map_or(Outcome::Nothing, |index| {
+                Outcome::Read(context.library.books[index].clone())
+            })
+    }
+
+    fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+        self.book_at(x, y, context)
+            .map_or(Outcome::Nothing, |index| {
+                Outcome::Push(Box::new(Details::new(index)))
+            })
     }
 
     fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {

@@ -97,6 +97,15 @@ pub struct BookSummary {
     pub notes: Option<u32>,
 }
 
+/// One book's part of a span of time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BookPart {
+    pub id: i64,
+    pub title: String,
+    pub language: String,
+    pub totals: Totals,
+}
+
 /// A book whose end was reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finished {
@@ -249,6 +258,50 @@ impl Statistics {
             }
         }
         Ok(hours)
+    }
+
+    /// The books read from `from` up to but not including `to`, the longest
+    /// read first. A page read twice in a day is one page.
+    pub fn parts(&self, from: i64, to: i64) -> Result<Vec<BookPart>, Error> {
+        let mut query = self.db()?.prepare_cached(&format!(
+            "{RANGE} SELECT id_book, title, language, count(*), sum(d) AS seconds FROM (
+                 SELECT id_book, sum(duration) AS d,
+                     date(start_time - ?3, 'unixepoch', 'localtime') AS day
+                 FROM visits GROUP BY id_book, page, day)
+             JOIN book ON book.id = id_book
+             GROUP BY id_book ORDER BY seconds DESC, id_book"
+        ))?;
+        let rows = query.query_map(params![from, to, self.shift()], |row| {
+            Ok(BookPart {
+                id: row.get(0)?,
+                title: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                language: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                totals: Totals {
+                    pages: unsigned(row, 3)?,
+                    seconds: unsigned(row, 4)?,
+                },
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// One book per day, for the days on which it was read.
+    pub fn book_days(&self, id: i64) -> Result<Vec<(Date, Totals)>, Error> {
+        let mut query = self.db()?.prepare_cached(
+            "SELECT day, count(*), sum(d) FROM (
+                 SELECT date(start_time - ?2, 'unixepoch', 'localtime') AS day,
+                     sum(duration) AS d
+                 FROM page_stat WHERE id_book = ?1 GROUP BY page, day)
+             GROUP BY day ORDER BY day",
+        )?;
+        let rows = query.query_map(params![id, self.shift()], |row| {
+            let totals = Totals {
+                pages: unsigned(row, 1)?,
+                seconds: unsigned(row, 2)?,
+            };
+            Ok((Date::from_row(row, 0)?, totals))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Each day of a month with the books read on it, the longest read first.

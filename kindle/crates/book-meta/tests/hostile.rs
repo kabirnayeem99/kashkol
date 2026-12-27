@@ -68,7 +68,10 @@ fn zeroed_blocks_and_flipped_bytes_never_panic() {
             let end = (at + size).min(damaged.len());
             damaged[at..end].fill(0);
             // Damage must be noticed, unless it only touched fields that are not used.
-            if let Ok(book) = open(damaged) {
+            // A damaged size can read as a cover that is too large.
+            if let Ok(book) = open(damaged)
+                && !book.cover_refused
+            {
                 assert_eq!(book, good, "{size} zeros at {at}");
             }
         }
@@ -117,24 +120,32 @@ fn survives_malformed_markup() {
 
 #[test]
 fn stops_zip_bombs_and_wrong_sizes() {
-    let cover = |data: Vec<u8>, declared: Option<u32>| {
+    let book = |data: Vec<u8>, declared: Option<u32>| {
         let mut image = entry("OPS/cover.jpg", data);
         image.declared_size = declared;
-        why(&parts(&simple_opf(), vec![image]))
+        parts(&simple_opf(), vec![image])
     };
-    let huge = vec![0; MAX_COVER_BYTES as usize + 1];
-    assert_eq!(cover(huge, None), NotSure::TooLarge("cover"));
+    // Too large by its own word: no cover, and the rest of the book is read.
+    let over = vec![0; MAX_COVER_BYTES as usize + 1];
+    for (data, declared) in [(over.clone(), None), (jpeg(1), Some(u32::MAX - 1))] {
+        let found = open(zip(&book(data, declared))).expect("the book stands");
+        assert!(found.cover.is_none() && found.cover_refused);
+        assert!(found.title.is_some());
+    }
+    let mut exact = jpeg(1);
+    exact.resize(MAX_COVER_BYTES as usize, 0);
+    let found = open(zip(&book(exact, None))).expect("readable");
+    assert!(found.cover.is_some() && !found.cover_refused);
+    // A false size is noticed while unpacking, which stops there.
+    for data in [vec![0; MAX_COVER_BYTES as usize + 1], vec![0; 1 << 20]] {
+        assert_eq!(
+            why(&book(data, Some(1000))),
+            NotSure::Damaged("entry is larger than declared")
+        );
+    }
     assert_eq!(
-        cover(vec![0; 1 << 20], Some(1000)),
-        NotSure::Damaged("entry is larger than declared")
-    );
-    assert_eq!(
-        cover(vec![0; 10], Some(1000)),
+        why(&book(vec![0; 10], Some(1000))),
         NotSure::Damaged("entry has the wrong size")
-    );
-    assert_eq!(
-        cover(jpeg(1), Some(u32::MAX - 1)),
-        NotSure::TooLarge("cover")
     );
 
     let mut entries = parts(&simple_opf(), vec![]);

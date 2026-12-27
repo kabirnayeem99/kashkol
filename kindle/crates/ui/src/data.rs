@@ -40,6 +40,31 @@ impl<'a> Value<'a> {
 /// "Choice" keys hold the number of the chosen entry, from 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
+    /// How far the app's update is, [`UpdateState`]'s number; none where the
+    /// app cannot update itself, and About then shows the version alone.
+    UpdateState,
+    /// The version on offer, such as "0.2", and its size, such as "6.4 MB".
+    UpdateVersion,
+    UpdateSize,
+    /// What is new in it, in a line.
+    UpdateNews,
+    /// Percent of the download.
+    UpdateProgress,
+    /// Why the download failed, such as "the connection was lost".
+    UpdateError,
+    /// Use the fonts a publisher put in a book.
+    BookFonts,
+    /// The font for books that bring none, as the row shows it, such as
+    /// "Default · Kashkol Serif".
+    Font(Language),
+    /// How many choices the font list of a language has, the default first.
+    FontCount(Language),
+    FontName(Language, usize),
+    /// Choice.
+    FontChosen(Language),
+    /// The text of [`credits::get`](crate::credits::get)'s entry, asked for only
+    /// while its page is open.
+    LicenceText(usize),
     // The status line at the top, the panel and About.
     /// "10:42", already in the wanted clock style.
     Clock,
@@ -54,8 +79,13 @@ pub enum Key {
     WifiNoInternet,
     /// 1 to 3 when connected, 0 when not.
     WifiBars,
+    /// The last try to turn Wi-Fi on did not work.
+    WifiFailed,
     NightMode,
     Ssh,
+    /// SSH is starting or stopping.
+    SshBusy,
+    SshFailed,
     /// 0 to `LightMax`.
     Light,
     LightMax,
@@ -208,13 +238,16 @@ pub enum Key {
 /// A grey picture the app may have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picture {
+    /// A sample line in the font numbered `.1` of those that can write `.0`,
+    /// drawn by the app, which loads that font only for this.
+    FontSample(Language, usize),
     /// One of the sleep pictures.
     Sleep(usize),
     /// The cover of a catalogue result.
     Cover(usize),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Language {
     English,
     Bengali,
@@ -229,6 +262,21 @@ pub enum Purpose {
     Password,
     NetworkName,
     CatalogueAddress,
+}
+
+/// The values of [`Key::UpdateState`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateState {
+    Idle,
+    Checking,
+    Newest,
+    Available,
+    Downloading,
+    Ready,
+    Failed,
+    NoInternet,
+    LowBattery,
+    DidNotStart,
 }
 
 /// What the app has to do; the interface cannot do it itself.
@@ -250,8 +298,15 @@ pub enum Action {
     ReadingFont(Language),
     ChangeHighlightStyle,
     ClearNotice(usize),
+    ClearNotices,
+    CheckUpdate,
+    DownloadUpdate,
+    CancelUpdate,
+    /// Restart to install the update.
+    RestartNow,
+    /// Install it at some later start.
+    UpdateLater,
     Highlights,
-    Licences,
     /// A book the search found.
     OpenFound(usize),
     /// Fill the folder keys and open [`Page::FolderPicker`](crate::screens::Page).
@@ -279,7 +334,35 @@ pub enum List {
     Notices,
 }
 
+/// For drawing nodes that need nothing from the app.
+impl Data for () {
+    fn get(&self, _: Key) -> Value<'_> {
+        Value::None
+    }
+
+    fn set(&mut self, _: Key, _: Value<'_>) {}
+}
+
+/// A part of a page that the app may leave out while it does nothing yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shows {
+    /// A row of the Settings page, or anything else that leads to this page;
+    /// for SSH and USB also their buttons on the quick panel.
+    Group(crate::screens::Page),
+    /// A row or segments of a settings page that show or change this.
+    Setting(Key),
+    /// A row that asks the app for this.
+    Action(Action),
+    /// The row of this gesture, by its number in `GESTURES`.
+    Gesture(usize),
+}
+
 pub trait Data {
+    /// Whether to show a part of a page. What is left out leaves no gap.
+    fn shows(&self, _what: Shows) -> bool {
+        true
+    }
+
     fn get(&self, key: Key) -> Value<'_>;
     fn set(&mut self, key: Key, value: Value<'_>);
 

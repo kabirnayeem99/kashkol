@@ -9,17 +9,27 @@ publish.workspace = true
 [dependencies]
 book-library = { path = "../book-library" }
 book-meta = { path = "../book-meta" }
+cards = { package = "kashkol-cards", path = "../cards" }
+kashkol-engine = { path = "../engine" }
+kashkol-services = { path = "../services" }
+ui = { path = "../ui" }
+reading-data = { package = "kashkol-reading-data", path = "../reading-data" }
 luadata = { path = "../luadata" }
 ab_glyph_rasterizer = { version = "0.1", default-features = false, features = ["std"] }
+ornament = { path = "../ornament" }
 png = "0.18"
 rustybuzz = "0.20"
 ttf-parser = "0.25"
 unicode-bidi = "0.3"
 zune-core = "0.5"
-zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+zune-jpeg = { version = "0.5", default-features = false, features = ["std", "scaled"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+kashkol-stats = { path = "../stats" }
+tempfile = "3"

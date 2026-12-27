@@ -57,9 +57,13 @@ impl Locations {
     /// Reads the book's metadata. `book` is its full path on this device,
     /// which KOReader uses to name folders.
     pub fn open(&self, book: &str) -> Result<Book> {
+        // Kashkol's store knows a book by one spelling of its path.
+        let canonical = self.store.as_ref().map(|_| crate::canonical(book));
+        let book = canonical.as_deref().unwrap_or(book);
         if !Path::new(book).is_file() {
             return Err(Error::BookMissing(book.into()));
         }
+        self.follow(book);
         let found = location::load(&Folders::of(self, book), book)?;
         let (table, disk, last_read) = match found {
             Some(Loaded {
@@ -271,6 +275,46 @@ impl Book {
         }
     }
 
+    /// Whether this book's own fonts are used; `None` leaves it to the
+    /// settings, and takes the choice out of the file.
+    pub fn use_publisher_fonts(&mut self, choice: Option<bool>) {
+        let value = choice.map(|on| Value::Number(f64::from(u8::from(on))));
+        if self.table.get("copt_embedded_fonts") != value.as_ref() {
+            self.table.set("copt_embedded_fonts", value);
+            self.changed();
+        }
+    }
+
+    /// Takes this book's own choices of type, lines and margins out of the
+    /// file, so that the settings apply again.
+    pub fn reset_look(&mut self) {
+        let aligned = match self.table.get("kashkol") {
+            Some(Value::Table(own)) if own.get("alignment").is_some() => Some(own.clone()),
+            _ => None,
+        };
+        if let Some(mut own) = aligned {
+            own.set("alignment", None);
+            self.table.set("kashkol", Some(Value::Table(own)));
+            self.changed();
+        }
+        const OWN: [&str; 8] = [
+            "hyphenation",
+            "font_face",
+            "copt_font_size",
+            "copt_line_spacing",
+            "copt_h_page_margins",
+            "copt_font_base_weight",
+            "copt_embedded_css",
+            "copt_embedded_fonts",
+        ];
+        for name in OWN {
+            if self.table.get(name).is_some() {
+                self.table.set(name, None);
+                self.changed();
+            }
+        }
+    }
+
     fn changed(&mut self) {
         self.changed_at = Some(SystemTime::now());
         self.dirty = true;
@@ -328,6 +372,9 @@ impl Book {
         self.complete(&mut out)?;
 
         let bytes = self.write(&folders, &out)?;
+        if let Some(md5) = out.str("partial_md5_checksum") {
+            self.locations.remember(&md5, &self.path);
+        }
         self.base = out.clone();
         self.table = out;
         self.disk = Some(bytes);
@@ -345,7 +392,9 @@ impl Book {
     /// What KOReader expects every file to have
     fn complete(&self, out: &mut Table) -> Result<()> {
         out.set("doc_path", Some(self.path.as_str().into()));
-        if out.get("partial_md5_checksum").is_none() {
+        // In Kashkol's store the fingerprint follows a replaced file, so that
+        // the book is still known if it is moved after that
+        if self.locations.store.is_some() || out.get("partial_md5_checksum").is_none() {
             let md5 = location::partial_md5(Path::new(&self.path))?;
             out.set("partial_md5_checksum", Some(md5.into()));
         }

@@ -34,8 +34,11 @@ fn check(look: Look, name: &str, ui: &Ui, fonts: &mut Fonts) {
         );
         if node.act.is_some() && !backdrop(node, look) {
             let least = look.s(100);
+            // A button in a row is narrow, and as tall as its row.
+            let narrow = matches!(node.kind, Kind::RowButton { .. });
+            let wide = if narrow { look.s(90) } else { least };
             assert!(
-                a.w >= least && a.h >= least,
+                a.w >= wide && a.h >= least,
                 "{at}: too small to touch: {node:?}"
             );
         }

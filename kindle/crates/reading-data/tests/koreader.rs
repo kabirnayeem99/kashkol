@@ -23,6 +23,7 @@ fn koreader(preferred: MetadataFolder) -> Option<KoReader> {
     Some(KoReader {
         source,
         locations: Locations {
+            store: None,
             preferred,
             dir: Some(root.path().join("docsettings")),
             hash: Some(root.path().join("hashdocsettings")),

@@ -1,0 +1,504 @@
+//! The settings: the `ui` crate's pages over [`SettingsData`], with the clock,
+//! the battery and the light of the device.
+
+use std::any::Any;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kashkol_services::stats::Date;
+use reading_data::AppSettings;
+use ui::data::{Action, Data, Key, Picture, Shows, Value};
+use ui::screens::Page;
+use ui::ui::{Reply, Ui};
+use ui::widgets::{Act, Look};
+
+use crate::canvas::{Canvas, Rect};
+use crate::layout::Layout;
+use crate::picture;
+use crate::screens::settings_data::language_of;
+use crate::screens::settings_data::{Facts, SettingsData, shows, storage_free};
+use crate::screens::{Context, Outcome, Place, Refresh, Screen, Shared, appearance, sleep};
+use crate::statistics::after;
+
+/// The free space, found off the event loop.
+struct StorageFree(String);
+
+/// The sleep pictures, small, in the order of their names.
+struct Thumbnails(Vec<Option<Vec<u8>>>);
+
+/// More pictures than this have no small ones made.
+const THUMBNAILS: usize = 40;
+
+/// The light as the Kindle has it now.
+struct LightNow(u32);
+
+/// The time of day and the date as the status bar shows them, in the zone of
+/// the settings. A clock that was never set shows neither.
+pub(crate) fn clock_and_date(now: i64, settings: &AppSettings) -> (String, String) {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    if now < 1_700_000_000 {
+        return ("--:--".into(), String::new());
+    }
+    let local = now + i64::from(settings.utc_offset_minutes) * 60;
+    let (day, seconds) = (local.div_euclid(86_400), local.rem_euclid(86_400));
+    let (hour, minute) = (seconds / 3600, seconds / 60 % 60);
+    let time = if settings.clock_24_hours {
+        format!("{hour:02}:{minute:02}")
+    } else {
+        let half = if hour < 12 { "AM" } else { "PM" };
+        format!("{}:{minute:02} {half}", (hour + 11) % 12 + 1)
+    };
+    let epoch = Date {
+        year: 1970,
+        month: 1,
+        day: 1,
+    };
+    let date = after(epoch, day);
+    let weekday = DAYS[(day + 4).rem_euclid(7) as usize];
+    let month = MONTHS[usize::from(date.month.clamp(1, 12)) - 1];
+    (time, format!("{weekday} {} {month}", date.day))
+}
+
+pub(crate) fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
+/// The charge in percent, and whether it is charging.
+pub(crate) fn battery() -> Option<(u32, bool)> {
+    let supplies = std::fs::read_dir("/sys/class/power_supply").ok()?;
+    supplies.flatten().find_map(|supply| {
+        let read = |name| std::fs::read_to_string(supply.path().join(name)).ok();
+        let percent = read("capacity")?.trim().parse().ok()?;
+        let charging = read("status").is_some_and(|s| s.trim() == "Charging");
+        Some((percent, charging))
+    })
+}
+
+/// Sets the front light, without waiting for the answer.
+fn set_light(level: u32) {
+    if cfg!(target_os = "linux") {
+        thread::spawn(move || {
+            // Without lipc the light stays as it is.
+            let _ = std::process::Command::new("lipc-set-prop")
+                .args(["com.lab126.powerd", "flIntensity", &level.to_string()])
+                .status();
+        });
+    }
+}
+
+/// The light the Kindle has now. It runs a command, so call it off the event
+/// loop.
+fn light_now() -> Option<u32> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let out = std::process::Command::new("lipc-get-prop")
+        .args(["com.lab126.powerd", "flIntensity"])
+        .output()
+        .ok()?;
+    std::str::from_utf8(&out.stdout).ok()?.trim().parse().ok()
+}
+
+/// The next time zone in half hours, from 12 hours behind to 14 ahead.
+fn next_zone(minutes: i32) -> i32 {
+    if minutes >= 14 * 60 {
+        -12 * 60
+    } else {
+        minutes + 30
+    }
+}
+
+struct Shown {
+    settings: SettingsData,
+    clock: String,
+    date: String,
+    zone: String,
+    style: &'static str,
+    folder: String,
+    /// The files of the sleep pictures' folder, and each made small once that
+    /// is done.
+    pictures: Vec<PathBuf>,
+    thumbnails: Vec<Option<Vec<u8>>>,
+    /// None where it cannot be read.
+    battery: Option<u32>,
+    charging: bool,
+}
+
+impl Shown {
+    fn load(&mut self, shared: &AppSettings) {
+        self.settings.load(shared);
+        (self.clock, self.date) = clock_and_date(now(), shared);
+        let zone = shared.utc_offset_minutes;
+        let sign = if zone < 0 { '-' } else { '+' };
+        self.zone = format!("UTC{sign}{}:{:02}", zone.abs() / 60, zone.abs() % 60);
+        self.style = if shared.clock_24_hours {
+            "24 hours"
+        } else {
+            "12 hours"
+        };
+        let battery = battery();
+        self.battery = battery.map(|b| b.0);
+        self.charging = battery.is_some_and(|b| b.1);
+    }
+}
+
+impl Data for Shown {
+    fn shows(&self, what: Shows) -> bool {
+        shows(what)
+    }
+
+    fn get(&self, key: Key) -> Value<'_> {
+        match key {
+            Key::Clock => Value::Text(&self.clock),
+            Key::Date => Value::Text(&self.date),
+            Key::TimeZone => Value::Text(&self.zone),
+            Key::ClockStyle => Value::Text(self.style),
+            Key::Battery => self.battery.map_or(Value::None, |p| Value::Int(p.into())),
+            Key::Charging => Value::Bool(self.charging),
+            Key::BooksFolder => Value::Text(&self.folder),
+            Key::PictureCount => Value::Int(self.pictures.len() as i64),
+            Key::PictureChosen => {
+                let chosen = &self.settings.settings.sleep_picture;
+                let is = |p: &PathBuf| p.file_name().is_some_and(|n| *n == **chosen);
+                Value::Int(self.pictures.iter().position(is).unwrap_or(0) as i64)
+            }
+            key => self.settings.get(key).unwrap_or_default(),
+        }
+    }
+
+    fn picture(&self, which: Picture, width: usize, height: usize) -> Option<&[u8]> {
+        match which {
+            Picture::Sleep(index) => self.small_picture(index, width * height),
+            // The font rows are not shown yet.
+            Picture::FontSample(..) | Picture::Cover(_) => None,
+        }
+    }
+
+    fn set(&mut self, key: Key, value: Value<'_>) {
+        if key == Key::PictureChosen {
+            let chosen = usize::try_from(value.int()).ok();
+            let file = chosen.and_then(|i| self.pictures.get(i));
+            if let Some(name) = file.and_then(|f| f.file_name()?.to_str()) {
+                name.clone_into(&mut self.settings.settings.sleep_picture);
+            }
+            return;
+        }
+        // What is not a setting belongs to a row that is not there yet.
+        let _ = self.settings.set(key, value);
+    }
+}
+
+impl Shown {
+    fn small_picture(&self, index: usize, length: usize) -> Option<&[u8]> {
+        let pixels = self.thumbnails.get(index)?.as_deref()?;
+        (pixels.len() == length).then_some(pixels)
+    }
+}
+
+struct Settings {
+    ui: Ui,
+    shown: Shown,
+}
+
+fn area(rect: ui::canvas::Rect) -> Rect {
+    Rect::new(rect.x, rect.y, rect.w, rect.h)
+}
+
+impl Settings {
+    fn new(
+        layout: Layout,
+        page: Page,
+        facts: Facts,
+        folder: String,
+        settings: &AppSettings,
+    ) -> Settings {
+        let key = layout.key;
+        let mut ui = Ui::new(Look::new(key.width, key.height, key.dpi));
+        ui.open(page);
+        Settings {
+            ui,
+            shown: Shown {
+                settings: SettingsData::new(settings.clone(), facts),
+                clock: String::new(),
+                date: String::new(),
+                zone: String::new(),
+                style: "",
+                folder,
+                pictures: Vec::new(),
+                thumbnails: Vec::new(),
+                battery: None,
+                charging: false,
+            },
+        }
+    }
+
+    fn render(&mut self, canvas: &mut Canvas, shared: &mut Shared) -> Vec<Rect> {
+        let (ui, shown) = (&mut self.ui, &self.shown);
+        shared
+            .with_ui(canvas, |c, fonts| {
+                ui.render(c, fonts, shown)
+                    .iter()
+                    .map(|d| area(d.area))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Keeps what a tap changed.
+    fn keep(&mut self, context: &mut Context) {
+        context
+            .shared
+            .settings
+            .clone_from(&self.shown.settings.settings);
+        context.shared.save_settings();
+        self.shown.load(&context.shared.settings);
+    }
+
+    fn reply(&mut self, reply: Reply, context: &mut Context) -> Outcome {
+        match reply {
+            Reply::Nothing => Outcome::Nothing,
+            Reply::Redraw | Reply::Replaced(_) => Outcome::Update(Refresh::Partial),
+            Reply::Changed(key) => {
+                self.keep(context);
+                if key == Key::Light {
+                    set_light(context.shared.settings.light);
+                }
+                Outcome::Update(Refresh::Partial)
+            }
+            Reply::Closed(_) => Outcome::Back,
+            Reply::Do(action) => {
+                let settings = &mut self.shown.settings.settings;
+                match action {
+                    Action::Exit => return Outcome::Exit,
+                    Action::ChangeHighlightStyle => self.shown.settings.next_highlight_style(),
+                    Action::ChangeClockStyle => settings.clock_24_hours ^= true,
+                    Action::ChangeTimeZone => {
+                        settings.utc_offset_minutes = next_zone(settings.utc_offset_minutes);
+                    }
+                    Action::ReadingFont(language) => {
+                        return Outcome::Push(appearance::defaults(language_of(language)));
+                    }
+                    _ => return Outcome::Update(Refresh::Partial),
+                }
+                self.keep(context);
+                Outcome::Update(Refresh::Partial)
+            }
+        }
+    }
+}
+
+impl Screen for Settings {
+    fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
+        self.shown.load(&context.shared.settings);
+        self.ui.forget();
+        self.render(canvas, context.shared);
+    }
+
+    fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        self.render(canvas, context.shared)
+    }
+
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+        // The quick panel may have changed something since the last drawing.
+        self.shown.load(&context.shared.settings);
+        // The status bar's handle leads to the app's own quick panel.
+        let panel = Some(Act::Open(Page::Panel));
+        if (self.ui.nodes().iter()).any(|n| n.act == panel && n.area.contains(x, y)) {
+            return Outcome::Open(Place::QuickPanel);
+        }
+        let reply = self.ui.tap(x, y, &mut self.shown);
+        self.reply(reply, context)
+    }
+
+    fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
+        let reply = self.ui.swipe(context.layout.key.height / 2, dy);
+        self.reply(reply, context)
+    }
+
+    fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
+        if let Some(&LightNow(level)) = event.downcast_ref() {
+            // For the slider; the Kindle's level is left alone.
+            context.shared.settings.light = level;
+            self.shown.load(&context.shared.settings);
+            return match self.ui.page() {
+                Some(Page::Display) => Outcome::Update(Refresh::Partial),
+                _ => Outcome::Nothing,
+            };
+        }
+        if let Some(Thumbnails(made)) = event.downcast_ref() {
+            self.shown.thumbnails.clone_from(made);
+            // The nodes are the same, so all is drawn again.
+            return match self.ui.page() {
+                Some(Page::SleepPicture) => Outcome::Redraw(Refresh::Partial),
+                _ => Outcome::Nothing,
+            };
+        }
+        let Some(free) = event.downcast_ref::<StorageFree>() else {
+            return Outcome::Nothing;
+        };
+        self.shown.settings.facts.storage_free.clone_from(&free.0);
+        if self.ui.page() == Some(Page::About) {
+            Outcome::Update(Refresh::Partial)
+        } else {
+            Outcome::Nothing
+        }
+    }
+}
+
+pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
+    Some(open_at(context, Page::Settings))
+}
+
+/// The settings, from one of their pages.
+pub(crate) fn open_at(context: &mut Context, page: Page) -> Box<dyn Screen> {
+    let key = context.layout.key;
+    let books = context.library.books.len();
+    let folder = context.library.books.first().and_then(|b| b.parent());
+    let folder = folder.map(|f| f.display().to_string()).unwrap_or_default();
+    let facts = Facts {
+        started_with: context.stats.mode.clone(),
+        device: "Kindle PaperWhite 4".into(),
+        screen: format!("{} × {}, {} ppi", key.width, key.height, key.dpi),
+        storage_free: String::new(),
+        books,
+        warm_light: false,
+    };
+    let post = context.shared.post.clone();
+    let data = context.shared.sources.data.clone();
+    thread::spawn(move || {
+        if let Some(level) = light_now() {
+            post.send(LightNow(level));
+        }
+        let place = data.as_deref().unwrap_or(Path::new("."));
+        if let Some(free) = storage_free(place) {
+            post.send(StorageFree(free));
+        }
+    });
+    let settings = &context.shared.settings;
+    let mut screen = Settings::new(context.layout, page, facts, folder, settings);
+    let pictures = sleep::pictures(context.shared.sources.settings.as_deref());
+    screen.shown.pictures.clone_from(&pictures);
+    if !pictures.is_empty() {
+        let post = context.shared.post.clone();
+        let side = |v| context.layout.scale(v).max(1) as usize;
+        let (w, h) = (side(156), side(208));
+        thread::spawn(move || {
+            let small = |file: &PathBuf| Some(picture::cover(&sleep::load(file)?, w, h));
+            let made = pictures.iter().take(THUMBNAILS).map(small).collect();
+            post.send(Thumbnails(made));
+        });
+    }
+    Box::new(screen)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    const APP: &str = include_str!("../app.rs");
+    const READER: &str = include_str!("reading.rs");
+    const SLEEP: &str = include_str!("sleep.rs");
+    const LOOK: &str = include_str!("../reading_look.rs");
+
+    /// Who makes a setting do something: its name in the settings file and the
+    /// source that reads it. A new row needs a line here.
+    fn served(key: Key) -> Option<(&'static str, &'static str)> {
+        Some(match key {
+            Key::NightMode => ("night_mode", APP),
+            Key::RefreshEvery => ("full_refresh", READER),
+            Key::RefreshAtChapter => ("refresh_at_chapter", READER),
+            Key::Gesture(1) => ("swipe_pages", READER),
+            Key::SleepScreen => ("sleep_screen", SLEEP),
+            Key::BookFonts => ("book_fonts", LOOK),
+            Key::FontChosen(_) => ("set_face", LOOK),
+            Key::Hyphenation => ("hyphenation", LOOK),
+            Key::PictureMode => ("change_picture_each_time", SLEEP),
+            Key::PictureChosen => ("sleep_picture", SLEEP),
+            Key::StatsOnPicture => ("statistics_on_picture", SLEEP),
+            Key::WholePicture => ("show_whole_picture", SLEEP),
+            _ => return None,
+        })
+    }
+
+    #[test]
+    fn every_row_that_is_shown_does_something() {
+        let layout = Layout::compute(crate::layout::Key::PW4);
+        let settings = AppSettings::default();
+        let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
+        let mut shared = Shared::new(crate::screens::Sources {
+            fonts,
+            ..Default::default()
+        });
+        let mut pages = vec![Page::Settings];
+        let mut seen = BTreeSet::new();
+        let mut checked = 0;
+        while let Some(page) = pages.pop() {
+            if !seen.insert(format!("{page:?}")) {
+                continue;
+            }
+            let mut screen =
+                Settings::new(layout, page, Facts::default(), String::new(), &settings);
+            screen.shown.load(&settings);
+            let mut canvas = Canvas::new(layout.key.width, layout.key.height);
+            screen.render(&mut canvas, &mut shared);
+            assert!(!screen.ui.nodes().is_empty(), "{page:?} was not drawn");
+            for act in screen.ui.nodes().iter().filter_map(|n| n.act) {
+                match act {
+                    // The app's own screen, not one of these.
+                    Act::Open(Page::Panel) => {}
+                    Act::Open(next) => pages.push(next),
+                    Act::Toggle(key) | Act::Set(key, _) | Act::Choose(key, _) => {
+                        let (name, source) = served(key).unwrap_or_else(|| {
+                            panic!("{page:?} shows {key:?}, which nothing reads")
+                        });
+                        assert!(source.contains(name), "nothing reads {name}");
+                        checked += 1;
+                    }
+                    Act::Do(action) => assert!(
+                        matches!(action, Action::ReadingFont(_) | Action::Exit),
+                        "{page:?} asks for {action:?}, which nothing does"
+                    ),
+                    Act::Back | Act::Scroll { .. } => {}
+                    other => panic!("{page:?} has {other:?}"),
+                }
+            }
+        }
+        assert!(checked >= 6);
+        for page in [
+            "Display",
+            "ReadingDefaults",
+            "Gestures",
+            "SleepPicture",
+            "About",
+        ] {
+            assert!(seen.contains(page), "{page} cannot be reached");
+        }
+    }
+
+    #[test]
+    fn the_clock_is_shown_in_the_zone_of_the_settings() {
+        let mut settings = AppSettings::default();
+        // 2027-01-01 20:05 UTC is Saturday 02:05 six hours east.
+        let now = 1_798_833_900;
+        assert_eq!(
+            clock_and_date(now, &settings),
+            ("02:05".into(), "Sat 2 Jan".into())
+        );
+        settings.clock_24_hours = false;
+        settings.utc_offset_minutes = 0;
+        assert_eq!(
+            clock_and_date(now, &settings),
+            ("8:05 PM".into(), "Fri 1 Jan".into())
+        );
+        assert_eq!(clock_and_date(100, &settings).0, "--:--");
+        assert_eq!(next_zone(14 * 60), -12 * 60);
+    }
+}

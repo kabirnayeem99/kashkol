@@ -380,10 +380,18 @@ dependencies = [
  "book-library",
  "book-meta",
  "evdev",
+ "kashkol-cards",
+ "kashkol-engine",
+ "kashkol-reading-data",
+ "kashkol-services",
+ "kashkol-stats",
  "luadata",
+ "ornament",
  "png",
  "rustybuzz",
+ "tempfile",
  "ttf-parser",
+ "ui",
  "unicode-bidi",
  "zune-core",
  "zune-jpeg",
@@ -399,6 +407,15 @@ dependencies = [
  "sha1",
  "tempfile",
  "thiserror",
+]
+
+[[package]]
+name = "kashkol-cards"
+version = "0.1.0"
+dependencies = [
+ "kashkol-services",
+ "tempfile",
+ "ui",
 ]
 
 [[package]]
@@ -435,6 +452,7 @@ name = "kashkol-reading-data"
 version = "0.1.0"
 dependencies = [
  "md-5",
+ "rustix",
  "tempfile",
  "thiserror",
 ]

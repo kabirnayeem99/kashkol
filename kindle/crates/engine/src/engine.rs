@@ -1,5 +1,8 @@
 use libz_sys as _;
 use std::ffi::{c_char, CStr, CString};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::sync::atomic::AtomicU32;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[repr(C)]
@@ -23,6 +26,9 @@ pub struct KkLook {
     pub dpi: i32,
     pub book_styles: i32,
     pub book_fonts: i32,
+    pub font_weight: i32,
+    pub align: i32,
+    pub hyphenation: i32,
     pub paper: u32,
     pub ink: u32,
     pub invert: i32,
@@ -56,8 +62,10 @@ extern "C" {
         language: *const c_char,
         look: *const KkLook,
         error: *mut i32,
+        watch: *const KkWatch,
     ) -> *mut KkDoc;
     pub fn kk_close(doc: *mut KkDoc);
+    pub fn kk_needs_book_fonts(doc: *mut KkDoc) -> i32;
     pub fn kk_set_look(doc: *mut KkDoc, look: *const KkLook);
     pub fn kk_page_count(doc: *mut KkDoc) -> i32;
     pub fn kk_page(doc: *mut KkDoc) -> i32;
@@ -122,6 +130,19 @@ pub fn lock() -> MutexGuard<'static, Engine> {
 
 pub fn c(text: &str) -> CString {
     CString::new(text.replace('\0', "")).unwrap_or_default()
+}
+
+/// A path as its bytes, which need not be UTF-8
+pub fn c_path(path: &Path) -> CString {
+    CString::new(path.as_os_str().as_bytes()).unwrap_or_default()
+}
+
+/// The layout of the C struct, whose fields C++ uses atomically
+#[repr(C)]
+#[derive(Debug, Default)]
+pub struct KkWatch {
+    pub progress: AtomicU32,
+    pub cancel: AtomicU32,
 }
 
 pub fn take(text: *mut c_char) -> Option<String> {

@@ -1,0 +1,173 @@
+//! The frame with made-up screens: a hold while the finger is down, and a
+//! screen over another, which is put back as it was.
+
+mod common;
+
+use std::io;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use common::fonts_folder;
+use kashkol::app::{App, Device, Event, Limits};
+use kashkol::canvas::{BLACK, Canvas, Rect};
+use kashkol::layout::{Key, Layout};
+use kashkol::library::Library;
+use kashkol::log::Log;
+use kashkol::screens::{Context, Outcome, Refresh, Screen, Stats};
+use kashkol::text::Fonts;
+use kashkol::touch::Gesture;
+
+type Calls = Arc<Mutex<Vec<String>>>;
+
+const PANEL: Rect = Rect::new(0, 0, 1072, 300);
+
+struct Base(Calls);
+
+impl Screen for Base {
+    fn draw(&mut self, canvas: &mut Canvas, _: &mut Context) {
+        self.0.lock().unwrap().push("base drawn".into());
+        canvas.fill(Rect::new(100, 100, 50, 50), BLACK);
+    }
+
+    fn side(&mut self, _: i32, _: &mut Context) -> Outcome {
+        Outcome::Push(Box::new(Blank))
+    }
+
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
+        self.0.lock().unwrap().push("base tapped".into());
+        Outcome::Nothing
+    }
+
+    fn hold(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
+        self.0.lock().unwrap().push("held".into());
+        Outcome::Push(Box::new(Panel(self.0.clone())))
+    }
+}
+
+struct Panel(Calls);
+
+impl Screen for Panel {
+    fn draw(&mut self, canvas: &mut Canvas, _: &mut Context) {
+        canvas.fill(PANEL, BLACK);
+    }
+
+    fn area(&self, _: &Layout) -> Option<Rect> {
+        Some(PANEL)
+    }
+
+    fn lift(&mut self, x: i32, y: i32, _: &mut Context) -> Outcome {
+        self.0.lock().unwrap().push(format!("lifted at {x} {y}"));
+        Outcome::Nothing
+    }
+
+    // Closed by the frame for a tap outside.
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
+        Outcome::Nothing
+    }
+}
+
+/// A screen over the page that fails to draw.
+struct Blank;
+
+impl Screen for Blank {
+    fn draw(&mut self, _: &mut Canvas, _: &mut Context) {}
+
+    fn area(&self, _: &Layout) -> Option<Rect> {
+        Some(PANEL)
+    }
+
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
+        Outcome::Nothing
+    }
+}
+
+#[derive(Default)]
+struct Shown {
+    whole: Vec<Vec<u8>>,
+    parts: Vec<(Rect, Vec<u8>)>,
+}
+
+impl Device for Shown {
+    fn show(&mut self, canvas: &Canvas, _: Refresh) -> io::Result<()> {
+        self.whole.push(canvas.pixels.clone());
+        Ok(())
+    }
+
+    fn show_area(&mut self, canvas: &Canvas, area: Rect, _: Refresh) -> io::Result<()> {
+        self.parts.push((area, canvas.pixels.clone()));
+        Ok(())
+    }
+
+    fn grab(&mut self, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_hold_opens_a_panel_and_a_tap_outside_it_puts_the_page_back() {
+    let calls = Calls::default();
+    let mut app = App::new(
+        Fonts::open(&fonts_folder()).unwrap(),
+        Library::empty(),
+        Stats::default(),
+        Log::default(),
+        Layout::compute(Key::PW4),
+    );
+    app.start_with(Box::new(Base(calls.clone())));
+    let (sender, events) = mpsc::channel();
+    let player = std::thread::spawn(move || {
+        let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let send = |g| sender.send(Event::Touch(g)).unwrap();
+        pause(100);
+        send(Gesture::Press { x: 500, y: 700 });
+        // Long enough for the app to call it a hold.
+        pause(900);
+        send(Gesture::Lift { x: 510, y: 710 });
+        pause(100);
+        // Outside the panel: it closes, and the page does not get the tap.
+        send(Gesture::Tap { x: 500, y: 900 });
+        pause(100);
+        // A short press is no hold.
+        send(Gesture::Press { x: 500, y: 700 });
+        send(Gesture::Tap { x: 500, y: 700 });
+        pause(900);
+        // A screen that draws nothing does not stay to take the next tap.
+        send(Gesture::Side {
+            x: 500,
+            y: 700,
+            dx: -500,
+        });
+        pause(100);
+        send(Gesture::Tap { x: 100, y: 100 });
+        pause(100);
+        sender.send(Event::Quit).unwrap();
+    });
+    let mut device = Shown::default();
+    app.run(
+        &mut device,
+        &events,
+        Limits::default(),
+        Instant::now(),
+        None,
+    )
+    .unwrap();
+    player.join().unwrap();
+
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            "base drawn",
+            "held",
+            "lifted at 510 710",
+            "base tapped",
+            "base tapped"
+        ]
+    );
+    assert_eq!(device.whole.len(), 1, "the page was drawn once");
+    assert_eq!(
+        device.parts.iter().map(|p| p.0).collect::<Vec<_>>(),
+        [PANEL, PANEL]
+    );
+    assert_ne!(device.parts[0].1, device.whole[0]);
+    assert_eq!(device.parts[1].1, device.whole[0]);
+}

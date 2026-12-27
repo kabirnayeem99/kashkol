@@ -1,0 +1,171 @@
+//! The reading toolbar: the `ui` crate's bars at the top and bottom, over the
+//! page, which stays as it is between them.
+
+use ui::draw::{Refresh as Ink, Retained};
+use ui::icons;
+use ui::reading::{self, Tap, Toolbar};
+use ui::widgets::{Act, Kind, Look, Node, StatusBar};
+
+use crate::canvas::{Canvas, Rect};
+use crate::layout::Layout;
+use crate::screens::Context;
+use crate::screens::settings::{battery, clock_and_date, now};
+
+/// Languages written from the right.
+const RIGHT_TO_LEFT: [&str; 8] = ["ur", "urd", "ar", "ara", "fa", "fas", "he", "heb"];
+
+/// The buttons whose screens are not made yet: they are not shown.
+const HIDDEN: [Tap; 4] = [Tap::Contents, Tap::Search, Tap::Bookmark, Tap::Menu];
+
+/// Where the book is, as the toolbar shows it.
+pub struct At<'a> {
+    pub language: &'a str,
+    pub page: u32,
+    pub pages: u32,
+    /// Where each chapter starts, with its title, in order.
+    pub chapters: &'a [(u32, String)],
+}
+
+impl At<'_> {
+    fn chapter(&self) -> Option<usize> {
+        self.chapters.iter().rposition(|c| c.0 <= self.page)
+    }
+
+    /// The start of the chapter before this one.
+    pub fn previous(&self) -> Option<u32> {
+        let start = self.chapters[self.chapter()?].0;
+        self.chapters.iter().rev().map(|c| c.0).find(|&p| p < start)
+    }
+
+    /// The start of the chapter after this one.
+    pub fn next(&self) -> Option<u32> {
+        self.chapters.iter().map(|c| c.0).find(|&p| p > self.page)
+    }
+
+    /// The page at `permille` along the bar.
+    pub fn page_at(&self, permille: u16) -> u32 {
+        let last = u64::from(self.pages.saturating_sub(1));
+        ((last * u64::from(permille.min(1000)) + 500) / 1000) as u32
+    }
+
+    fn permille(&self, page: u32) -> u16 {
+        let last = u64::from(self.pages.saturating_sub(1).max(1));
+        (u64::from(page) * 1000 / last).min(1000) as u16
+    }
+
+    fn shown(&self) -> Toolbar {
+        let left = |end: u32| {
+            let pages = end.saturating_sub(self.page + 1);
+            let s = if pages == 1 { "" } else { "s" };
+            Some(format!("{pages} page{s}"))
+        };
+        let language = self.language.split(['-', '_']).next().unwrap_or_default();
+        Toolbar {
+            chapter: self
+                .chapter()
+                .map_or_else(String::new, |c| self.chapters[c].1.clone()),
+            rtl: RIGHT_TO_LEFT.contains(&language),
+            previous: self.previous().is_some(),
+            next: self.next().is_some(),
+            position: Some(self.permille(self.page)),
+            chapters: self.chapters.iter().map(|c| self.permille(c.0)).collect(),
+            page: Some((self.page + 1, self.pages)),
+            percent: Some(
+                (u64::from(self.page + 1) * 100 / u64::from(self.pages.max(1))).min(100) as u8,
+            ),
+            chapter_left: left(self.next().unwrap_or(self.pages)),
+            book_left: left(self.pages),
+        }
+    }
+}
+
+fn look(layout: &Layout) -> Look {
+    let key = layout.key;
+    Look::new(key.width, key.height, key.dpi)
+}
+
+/// The parts of the screen the two bars cover.
+pub fn areas(layout: &Layout) -> [Rect; 2] {
+    let look = look(layout);
+    let (top, bottom) = (look.s(180), look.s(310));
+    [
+        Rect::new(0, 0, look.width, top),
+        Rect::new(0, look.height - bottom, look.width, bottom),
+    ]
+}
+
+/// What can be tapped on the toolbar as it was last drawn. The `ui` crate's
+/// nodes cannot leave their thread, and a book is opened on another.
+#[derive(Default)]
+pub struct Targets {
+    areas: Vec<(ui::canvas::Rect, Tap)>,
+    rtl: bool,
+}
+
+impl Targets {
+    fn of(nodes: &[Node], rtl: bool) -> Targets {
+        let areas = nodes
+            .iter()
+            .filter_map(|node| match node.act {
+                Some(Act::Reading(tap)) => Some((node.area, tap)),
+                _ => None,
+            })
+            .collect();
+        Targets { areas, rtl }
+    }
+
+    /// For a finger that came down on the position bar and was let go at `x`,
+    /// perhaps beyond its end: the place to go to.
+    pub fn slid(&self, from: (i32, i32), x: i32) -> Option<Tap> {
+        let (area, _) = self
+            .areas
+            .iter()
+            .find(|(area, tap)| matches!(tap, Tap::Seek(_)) && area.contains(from.0, from.1))?;
+        self.hit(x.clamp(area.x, area.right() - 1), from.1)
+    }
+
+    pub fn hit(&self, x: i32, y: i32) -> Option<Tap> {
+        let nodes: Vec<Node> = self
+            .areas
+            .iter()
+            .map(|&(area, tap)| {
+                let kind = match tap {
+                    Tap::Seek(_) => Kind::Position {
+                        at: None,
+                        chapters: Vec::new().into(),
+                        rtl: self.rtl,
+                    },
+                    _ => Kind::Hit,
+                };
+                Node::new(area, kind).act(Act::Reading(tap))
+            })
+            .collect();
+        reading::hit(&nodes, x, y)
+    }
+}
+
+/// Draws the toolbar over the page.
+pub fn draw(canvas: &mut Canvas, context: &mut Context, at: &At) -> Targets {
+    let look = look(&context.layout);
+    let (time, date) = clock_and_date(now(), &context.shared.settings);
+    let charge = battery();
+    let (percent, charging) = charge.unwrap_or((0, false));
+    let wifi = context.shared.wifi;
+    let status = StatusBar {
+        time,
+        date: Some(date),
+        wifi: icons::wifi(wifi, false, false, 3),
+        battery: charge.map_or_else(String::new, |(p, _)| format!("{p}%")),
+        battery_icon: icons::battery(i64::from(percent), charging),
+    };
+    let shown = at.shown();
+    let targets = context.shared.with_ui(canvas, |canvas, fonts| {
+        let mut nodes = reading::top(look, status, false);
+        nodes.retain(|n| !matches!(n.act, Some(Act::Reading(tap)) if HIDDEN.contains(&tap)));
+        nodes.extend(reading::bottom(look, fonts, &shown));
+        let targets = Targets::of(&nodes, shown.rtl);
+        Retained::default().render(look, canvas, fonts, &(), nodes, Ink::Normal);
+        targets
+    });
+    targets.unwrap_or_default()
+}

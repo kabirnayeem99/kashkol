@@ -21,6 +21,11 @@ struct KkLook {
     int32_t columns;      // 1 or 2
     int32_t dpi;          // 96 for one pixel per CSS pixel
     int32_t book_styles, book_fonts;
+    /// CSS weight of normal text, 400
+    int32_t font_weight;
+    /// 0 as the book has it, 1 left (right in right to left text), 2 justified
+    int32_t align;
+    int32_t hyphenation;
     uint32_t paper, ink; // 0xRRGGBB
     int32_t invert;      // colours of the book are inverted, pictures stay
 };
@@ -52,9 +57,20 @@ void kk_free(char *text);
 /// Null if the file cannot be read as a book. The look must be right already,
 /// so that a book kept in the cache is recognized
 /// error: 1 not a book that can be read, 2 protected by DRM, 3 the engine failed
+/// Shared with another thread, which reads progress and sets cancel without the
+/// engine's lock. Progress is stage * 1000 + percent and only grows: 1 reading,
+/// 2 layout, 3 saving
+struct KkWatch {
+    uint32_t progress;
+    uint32_t cancel;
+};
+
 KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const char *language, const KkLook *look,
-               int32_t *error);
+               int32_t *error, KkWatch *watch);
 void kk_close(KkDoc *doc);
+/// Whether the book's text can only be read with its own fonts: Bangla typed in
+/// a legacy encoding, which is Latin letters to all other fonts
+int32_t kk_needs_book_fonts(KkDoc *doc);
 /// Lays the book out again if necessary
 void kk_set_look(KkDoc *doc, const KkLook *look);
 

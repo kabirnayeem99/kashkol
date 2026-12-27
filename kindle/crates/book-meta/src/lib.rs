@@ -28,8 +28,9 @@ use zip::Archive;
 
 /// The largest unpacked OPF, `container.xml` or `encryption.xml` that is read.
 pub const MAX_XML_BYTES: u64 = 2 << 20;
-/// The largest unpacked cover image that is read.
-pub const MAX_COVER_BYTES: u64 = 16 << 20;
+/// The largest unpacked cover image that is read: the size the ZIP directory
+/// gives must be within it, and no more than that size is ever unpacked.
+pub const MAX_COVER_BYTES: u64 = 5 << 20;
 /// The most entries a ZIP may have.
 pub const MAX_ENTRIES: usize = zip::MAX_ENTRIES;
 /// The deepest XML nesting that is accepted.
@@ -55,6 +56,8 @@ pub struct Book {
     pub identifiers: Option<String>,
     pub pages: Option<u32>,
     pub cover: Option<Cover>,
+    /// There is a cover, over [`MAX_COVER_BYTES`] by the size the ZIP directory gives.
+    pub cover_refused: bool,
 }
 
 /// The cover image as stored in the book, not decoded.
@@ -143,7 +146,8 @@ pub fn read(source: impl Read + Seek, file_name: &str) -> Result<Book, NotSure> 
     });
     drop(opf);
 
-    let cover = find_cover(&mut archive, path::directory(&opf_path, ""), &package)?;
+    let (cover, cover_refused) =
+        find_cover(&mut archive, path::directory(&opf_path, ""), &package)?;
     let (series, series_index) = series(&package.series_name, &package.series_number);
     let present = |text: String| (!text.is_empty()).then_some(text);
     Ok(Book {
@@ -157,6 +161,7 @@ pub fn read(source: impl Read + Seek, file_name: &str) -> Result<Book, NotSure> 
         identifiers: present(package.identifiers),
         pages,
         cover,
+        cover_refused,
     })
 }
 
@@ -275,13 +280,18 @@ enum Candidate {
     Rejected,
     /// crengine settles on it, whether or not it turns out to be a picture.
     Chosen(Option<Cover>),
+    /// Too large: no cover, and the rest of the book stands.
+    Refused,
 }
 
 fn try_cover<R: Read + Seek>(archive: &mut Archive<R>, path: &str) -> Result<Candidate, NotSure> {
     let Some(index) = find(archive, path)? else {
         return Ok(Candidate::Rejected);
     };
-    let data = archive.read(index, MAX_COVER_BYTES, "cover")?;
+    let data = match archive.read(index, MAX_COVER_BYTES, "cover") {
+        Err(NotSure::TooLarge(_)) => return Ok(Candidate::Refused),
+        data => data?,
+    };
     Ok(match image::inspect(&data) {
         Verdict::Image(kind) => Candidate::Chosen(Some(Cover { kind, data })),
         Verdict::Broken => Candidate::Rejected,
@@ -294,25 +304,27 @@ fn find_cover<R: Read + Seek>(
     archive: &mut Archive<R>,
     base: &str,
     package: &opf::Package,
-) -> Result<Option<Cover>, NotSure> {
+) -> Result<(Option<Cover>, bool), NotSure> {
     for href in &package.cover_images {
-        if let Candidate::Chosen(cover) = try_cover(archive, &path::combine(base, href))? {
-            return Ok(cover);
+        match try_cover(archive, &path::combine(base, href))? {
+            Candidate::Chosen(cover) => return Ok((cover, false)),
+            Candidate::Refused => return Ok((None, true)),
+            Candidate::Rejected => {}
         }
     }
     let Some(page) = &package.cover_page else {
-        return Ok(None);
+        return Ok((None, false));
     };
     let page = path::combine(base, page);
     let Some(index) = find(archive, &page)? else {
-        return Ok(None);
+        return Ok((None, false));
     };
     if archive.entries()[index].size > cover_page::MAX_COVER_PAGE {
-        return Ok(None);
+        return Ok((None, false));
     }
     let data = archive.read(index, cover_page::MAX_COVER_PAGE, "cover page")?;
     let Some(reference) = cover_page::image_reference(&data) else {
-        return Ok(None);
+        return Ok((None, false));
     };
     let base = path::directory(&page, "./");
     let mut image = path::combine(base, &reference);
@@ -320,8 +332,9 @@ fn find_cover<R: Read + Seek>(
         image = path::combine(base, &path::percent_decode(&reference));
     }
     Ok(match try_cover(archive, &image)? {
-        Candidate::Chosen(cover) => cover,
-        Candidate::Rejected => None,
+        Candidate::Chosen(cover) => (cover, false),
+        Candidate::Refused => (None, true),
+        Candidate::Rejected => (None, false),
     })
 }
 

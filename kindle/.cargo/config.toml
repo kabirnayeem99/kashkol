@@ -2,7 +2,9 @@
 # Rust ships the linker and musl, so no C toolchain is needed.
 [target.armv7-unknown-linux-musleabihf]
 linker = "rust-lld"
-rustflags = ["-C", "link-self-contained=yes"]
+# The Paperwhite 4's processor, which newer Kindles run too. No fast-math, so
+# that pages stay the same byte for byte.
+rustflags = ["-C", "link-self-contained=yes", "-C", "target-cpu=cortex-a9", "-C", "target-feature=+neon"]
 
 # The statistics use SQLite, built from source: cut down to what is used, and
 # for the Paperwhite 4's processor. The ARM build then needs a C compiler:

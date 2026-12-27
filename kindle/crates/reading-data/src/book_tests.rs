@@ -19,6 +19,7 @@ fn fixture() -> Fixture {
     fs::write(&book, vec![7; 5000]).unwrap();
     Fixture {
         locations: Locations {
+            store: None,
             preferred: MetadataFolder::Doc,
             dir: Some(root.path().join("docsettings")),
             hash: Some(root.path().join("hashdocsettings")),

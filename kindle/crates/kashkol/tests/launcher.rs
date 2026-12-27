@@ -54,7 +54,20 @@ rm -f "$SYS/job-$1"
 if [ "$1" = lab126_gui ]; then kill -TERM "$PPID"; fi
 "#,
     ),
-    ("start", r#": >"$SYS/job-$1""#),
+    (
+        "start",
+        r#"
+# Fails as many times as the file says.
+if [ "$1" = lab126_gui ] && [ -s "$SYS/start-fails" ]; then
+    read -r left <"$SYS/start-fails"
+    if [ "$left" -gt 0 ]; then
+        echo $((left - 1)) >"$SYS/start-fails"
+        exit 1
+    fi
+fi
+: >"$SYS/job-$1"
+"#,
+    ),
     ("pidof", r#"[ -e "$SYS/process-$1" ]"#),
     ("usleep", "sleep 0.01"),
     ("eips", ":"),
@@ -79,6 +92,7 @@ if [ "$1" = --check-screen ]; then [ "${FAKE:-}" != strange-screen ] || exit 3; 
 echo "$*" >"$SYS/app-arguments"
 while [ $# -gt 0 ]; do
     [ "$1" = --power-pid ] && power=$2
+    [ "$1" = --busy ] && busy=$2
     shift
 done
 lipc-wait-event >/dev/null 2>&1 &
@@ -92,6 +106,16 @@ fail) exit 1 ;;
 hang | deaf)
     [ "$FAKE" = deaf ] && trap '' TERM
     while :; do sleep 0.2; done ;;
+idle)
+    : >"$busy"
+    sleep 5 ;;
+working)
+    n=0
+    while [ "$n" -lt 10 ]; do
+        n=$((n + 1))
+        echo "$n" >"$busy"
+        sleep 0.5
+    done ;;
 esac
 exit 0
 "#;
@@ -164,8 +188,10 @@ impl Kindle {
             .env("KASHKOL_MEMINFO", self.path("meminfo"))
             .env("KASHKOL_UPTIME", self.path("uptime"))
             .env("KASHKOL_BOOKS", self.path("books"))
+            .env("KASHKOL_KOREADER", self.path("koreader"))
             .env_remove("KASHKOL_HOME")
             .env_remove("KASHKOL_WATCHDOG")
+            .env_remove("KASHKOL_LAUNCHER_WATCHDOG")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -452,7 +478,83 @@ fn the_watchdog_kills_a_hung_app() {
             .unwrap();
         assert_eq!(end(child).code(), Some(137), "{}", kindle.log());
         kindle.assert_as_before("watchdog");
-        assert!(kindle.log().contains("watchdog: killing the app"));
+        assert!(kindle.log().contains("watchdog: the app has hung"));
+    }
+}
+
+#[test]
+fn the_watchdog_leaves_a_reading_or_working_app_alone() {
+    for fake in ["idle", "working"] {
+        let kindle = Kindle::new(&format!("alone-{fake}"));
+        let child = kindle
+            .command("", fake)
+            .env("KASHKOL_WATCHDOG", "2")
+            .spawn()
+            .unwrap();
+        assert!(end(child).success(), "{fake}\n{}", kindle.log());
+        assert!(!kindle.log().contains("watchdog"), "{}", kindle.log());
+    }
+}
+
+#[test]
+fn a_stuck_launcher_is_killed_and_the_guard_restores() {
+    let kindle = Kindle::new("stuck");
+    // The first step of the normal mode never returns.
+    kindle.program(
+        "stubs/lipc-set-prop",
+        "#!/bin/sh\ncase \"$3\" in disable) exec sleep 20 ;; enable) : >\"$SYS/pillow\" ;; esac\n",
+    );
+    let child = kindle
+        .command("", "")
+        .env("KASHKOL_LAUNCHER_WATCHDOG", "2")
+        .spawn()
+        .unwrap();
+    assert_eq!(end(child).signal(), Some(9), "{}", kindle.log());
+    wait_for("guard restore", || !kindle.path("run/lock").exists());
+    kindle.assert_as_before("stuck");
+    assert!(kindle.log().contains("watchdog: the launcher is stuck"));
+}
+
+#[test]
+fn a_framework_that_does_not_start_is_tried_again_and_remembered() {
+    // Once: the second try does it.
+    let kindle = Kindle::new("start-once");
+    fs::write(kindle.path("sys/start-fails"), "1\n").unwrap();
+    assert!(run(&kindle, "--no-framework", "").success());
+    kindle.assert_as_before("one failure");
+
+    // Every time, also for the guard: the mark stays.
+    let kindle = Kindle::new("start-never");
+    fs::write(kindle.path("sys/start-fails"), "99\n").unwrap();
+    assert!(run(&kindle, "--no-framework", "").success());
+    wait_for("the guard", || {
+        kindle.log().matches("the framework did not start").count() >= 2
+    });
+    assert!(kindle.path("run/state/framework").exists());
+    assert!(!kindle.path("sys/job-lab126_gui").exists());
+
+    // The next run restores first.
+    fs::remove_file(kindle.path("sys/start-fails")).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(run(&kindle, "", "").success(), "{}", kindle.log());
+    assert!(kindle.log().contains("the last run did not finish"));
+    kindle.assert_as_before("a later run");
+}
+
+#[test]
+fn the_app_is_told_where_koreader_and_the_settings_are() {
+    let kindle = Kindle::new("places");
+    assert!(run(&kindle, "", "").success(), "{}", kindle.log());
+    let arguments = fs::read_to_string(kindle.path("sys/app-arguments")).unwrap();
+    let home = fs::canonicalize(kindle.path("home")).unwrap();
+    for wanted in [
+        format!("--koreader {}", kindle.path("koreader").display()),
+        format!("--settings {}/settings", home.display()),
+        format!("--data {}/data", home.display()),
+        format!("--pages {}/pages", home.display()),
+        format!("--busy {}/busy", kindle.path("run").display()),
+    ] {
+        assert!(arguments.contains(&wanted), "{wanted}: {arguments}");
     }
 }
 
@@ -545,6 +647,20 @@ fn steps(kindle: &Kindle) -> Vec<String> {
     let calls = kindle.calls();
     let small = calls.iter().filter_map(|c| c.split_once("top=724 "));
     small.map(|(_, line)| line.to_owned()).collect()
+}
+
+#[test]
+fn in_night_mode_the_messages_are_white_on_black() {
+    for on in [false, true] {
+        let kindle = Kindle::new(&format!("night{on}"));
+        let text = format!("display.night_mode = {on}\n");
+        fs::write(kindle.path("home/settings"), text).unwrap();
+        assert!(run(&kindle, "", "").success());
+        let calls = kindle.calls();
+        let drawn: Vec<_> = calls.iter().filter(|c| c.starts_with("fbink -q")).collect();
+        assert!(!drawn.is_empty());
+        assert!(drawn.iter().all(|c| c.contains(" -h ") == on), "{drawn:?}");
+    }
 }
 
 #[test]

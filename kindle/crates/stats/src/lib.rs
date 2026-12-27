@@ -22,7 +22,9 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 pub use book::{Book, partial_md5};
 pub use error::Error;
-pub use questions::{BookSummary, BookTime, Date, Finished, Streak, Totals, WeekComparison};
+pub use questions::{
+    BookPart, BookSummary, BookTime, Date, Finished, Streak, Totals, WeekComparison,
+};
 pub use session::Session;
 
 /// The one schema version that is written, KOReader's current one.

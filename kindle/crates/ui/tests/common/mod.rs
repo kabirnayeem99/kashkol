@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use ui::canvas::Canvas;
-use ui::data::{Data, Key, Picture, Purpose, Value};
+use ui::data::{Data, Key, Language, Picture, Purpose, Value};
 use ui::screens::Page;
 use ui::text::Fonts;
 use ui::ui::Ui;
@@ -94,9 +94,20 @@ impl Sample {
         ] {
             s.yes(key);
         }
-        s.text(Key::EnglishLook, "Literata 28 · 100%");
-        s.text(Key::BengaliLook, "Literata");
-        s.text(Key::UrduLook, "Noto Nastaliq · 140%");
+        s.text(Key::EnglishLook, "Size 28 · 100%");
+        s.text(Key::BengaliLook, "Size 28 · 100%");
+        s.text(Key::UrduLook, "Size 30 · 140%");
+        for (language, font) in [
+            (Language::English, "Kashkol Serif"),
+            (Language::Bengali, "Kashkol Serif"),
+            (Language::Urdu, "Noto Nastaliq Urdu"),
+        ] {
+            s.put(Key::BookFonts, Value::Bool(true));
+            s.text(Key::Font(language), &format!("Default · {font}"));
+            s.int(Key::FontCount(language), 2);
+            s.text(Key::FontName(language, 0), &format!("Default · {font}"));
+            s.text(Key::FontName(language, 1), font);
+        }
         s.text(Key::HighlightStyle, "Underline");
         s.int(Key::ReadPercent, 1);
         s.text(Key::ChapterLeft, "6m");
@@ -291,7 +302,7 @@ pub fn fonts() -> Fonts {
     Fonts::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts")).expect("the fonts")
 }
 
-pub const PAGES: [(&str, Page); 27] = [
+pub const PAGES: [(&str, Page); 30] = [
     ("settings", Page::Settings),
     ("wifi", Page::Wifi),
     ("ssh", Page::Ssh),
@@ -299,6 +310,7 @@ pub const PAGES: [(&str, Page); 27] = [
     ("catalogue", Page::Catalogue),
     ("display", Page::Display),
     ("reading-defaults", Page::ReadingDefaults),
+    ("font-list", Page::FontList(Language::Bengali)),
     ("status-line", Page::StatusLine),
     ("dictionaries", Page::Dictionaries),
     ("gestures", Page::Gestures),
@@ -322,6 +334,8 @@ pub const PAGES: [(&str, Page); 27] = [
     ("keyboard-languages", Page::Keyboard),
     ("rebuild", Page::Rebuild),
     ("languages", Page::Languages),
+    ("credits", Page::Credits),
+    ("licence", Page::Licence(1)),
 ];
 
 /// A new interface with `page` drawn on an empty canvas.

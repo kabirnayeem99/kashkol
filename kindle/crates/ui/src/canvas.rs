@@ -88,6 +88,24 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    /// Draws into a picture the caller has: `width * height` greys, row after
+    /// row. `pixels` gives them back.
+    pub fn over(pixels: Vec<u8>, width: u32, height: u32) -> Self {
+        assert_eq!(pixels.len(), (width * height) as usize, "a whole picture");
+        Canvas {
+            pixels,
+            ..Canvas::new(0, 0)
+        }
+        .sized(width, height)
+    }
+
+    fn sized(mut self, width: u32, height: u32) -> Self {
+        self.width = width as i32;
+        self.height = height as i32;
+        self.clip = Rect::new(0, 0, self.width, self.height);
+        self
+    }
+
     pub fn new(width: u32, height: u32) -> Self {
         Canvas {
             pixels: vec![WHITE; (width * height) as usize],

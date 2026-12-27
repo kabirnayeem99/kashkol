@@ -4,6 +4,7 @@
 
 use libz_sys as _;
 use std::ffi::{c_char, CString};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 /// The C functions, for the book engine to call
@@ -53,7 +54,7 @@ pub fn cover_grey(data: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
 
 /// A page of a PDF fitted into width x height, and the number of pages
 pub fn pdf_page_grey(path: &Path, page: u32, width: u32, height: u32) -> Option<(u32, Vec<u8>)> {
-    let path = CString::new(path.to_str()?).ok()?;
+    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut out = buffer(width, height)?;
     let page = i32::try_from(page).ok()?;
     // SAFETY: path is zero terminated, and out has width * height bytes

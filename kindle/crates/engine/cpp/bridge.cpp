@@ -10,8 +10,10 @@
 #include "lvtinydom.h"
 #include "textlang.h"
 
+#include <fcntl.h>
 #include <stdexcept>
 #include <strings.h>
+#include <unistd.h>
 #include <string>
 
 extern const int gDOMVersionCurrent;
@@ -88,6 +90,69 @@ bool named_epub(const char *path) {
     return n >= 5 && !strcasecmp(path + n - 5, ".epub");
 }
 
+// The engine keeps paths as Unicode, so a file whose name is not UTF-8 is opened
+// here and read through its descriptor. The name the engine keeps of it is only
+// for its cache
+bool load(LVDocView &view, const char *path) {
+    if (UnicodeToUtf8(wide(path)) == lString8(path)) return view.LoadDocument(path, false);
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+#ifdef __linux__
+    const std::string by_number = "/proc/self/fd/" + std::to_string(fd);
+#else
+    const std::string by_number = "/dev/fd/" + std::to_string(fd);
+#endif
+    LVStreamRef stream = LVOpenFileStream(by_number.c_str(), LVOM_READ);
+    close(fd);
+    if (stream.isNull()) return false;
+    const lString32 name = wide(path);
+    CRPropRef props = view.getDocProps();
+    props->setString(DOC_PROP_FILE_PATH, LVExtractPath(name));
+    props->setString(DOC_PROP_FILE_NAME, LVExtractFilename(name));
+    props->setString(DOC_PROP_FILE_SIZE, lString32::itoa(int(stream->GetSize())));
+    props->setHex(DOC_PROP_FILE_CRC32, stream->getcrc32());
+    return view.LoadDocument(stream, false);
+}
+
+// Thrown out of the engine's progress calls, which it makes while it reads the
+// files, lays out the text and saves the cache
+struct Cancelled {};
+
+class Watcher : public LVDocViewCallback {
+    KkWatch *watch;
+    bool stopped = false;
+
+    void at(uint32_t stage, int percent) {
+        // Only once: the engine may report again while it cleans up
+        if (!stopped && __atomic_load_n(&watch->cancel, __ATOMIC_RELAXED)) {
+            stopped = true;
+            throw Cancelled();
+        }
+        const uint32_t now = stage * 1000 + uint32_t(percent < 0 ? 0 : percent > 100 ? 100 : percent);
+        if (now > __atomic_load_n(&watch->progress, __ATOMIC_RELAXED))
+            __atomic_store_n(&watch->progress, now, __ATOMIC_RELAXED);
+    }
+
+    // The engine also moves text to the cache while it reads and lays out, which
+    // is not the saving at the end
+    void saving(int percent) {
+        const uint32_t stage = __atomic_load_n(&watch->progress, __ATOMIC_RELAXED) / 1000;
+        at(stage >= 2 ? 3 : stage, stage >= 2 ? percent : 0);
+    }
+
+public:
+    explicit Watcher(KkWatch *w) : watch(w) {}
+    void check() { at(0, 0); }
+    void OnLoadFileStart(lString32) override { at(1, 0); }
+    void OnLoadFileProgress(int percent) override { at(1, percent); }
+    void OnNodeStylesUpdateStart() override { at(2, 0); }
+    void OnNodeStylesUpdateProgress(int) override { at(2, 0); }
+    void OnFormatStart() override { at(2, 0); }
+    void OnFormatProgress(int percent) override { at(2, percent); }
+    void OnSaveCacheFileStart() override { saving(0); }
+    void OnSaveCacheFileProgress(int percent) override { saving(percent); }
+};
+
 } // namespace
 
 struct KkDoc {
@@ -95,6 +160,7 @@ struct KkDoc {
     KkLook look{};
     lString8 font, fallback_fonts;
     lString32 language;
+    std::string css, applied_css;
     unsigned fonts = fonts_added;
 
     static KkDoc *active;
@@ -137,7 +203,8 @@ struct KkDoc {
                look.font_size == l.font_size && look.line_spacing == l.line_spacing &&
                look.space_width == l.space_width && look.min_space == l.min_space &&
                look.columns == l.columns && look.dpi == l.dpi && look.book_styles == l.book_styles &&
-               look.book_fonts == l.book_fonts;
+               look.book_fonts == l.book_fonts && look.font_weight == l.font_weight && look.align == l.align &&
+               look.hyphenation == l.hyphenation;
     }
 
     void set_colors(const KkLook &l) {
@@ -151,7 +218,16 @@ struct KkDoc {
 
     void apply(const KkLook &l) {
         CRPropRef p = LVCreatePropsContainer();
-        p->setString(PROP_FONT_FACE, lString32(l.font));
+        // A family that is not there is replaced by the program's own
+        lString32Collection faces;
+        fontMan->getFaceList(faces);
+        lString8 face(l.font);
+        bool there = false;
+        for (int i = 0; i < faces.length(); i++) there = there || faces[i] == lString32(l.font);
+        if (!there) face = lString8("Kashkol Serif");
+        p->setString(PROP_FONT_FACE, lString32(face.c_str()));
+        p->setInt(PROP_FONT_BASE_WEIGHT, l.font_weight);
+        p->setInt(PROP_TEXTLANG_HYPHENATION_ENABLED, l.hyphenation);
         p->setString(PROP_FALLBACK_FONT_FACES, lString32(fallback_names(lString8(l.fallback_fonts)).c_str()));
         p->setInt(PROP_FONT_KERNING, 3);  // HarfBuzz, needed for all but the simplest scripts
         p->setInt(PROP_FONT_HINTING, 2);  // automatic, KOReader's default
@@ -173,6 +249,15 @@ struct KkDoc {
             p->setInt((name + ".scale").c_str(), 1);
         }
         view.propsApply(p);
+        // The book's own alignment is overridden as KOReader's style tweaks do it
+        std::string sheet = css;
+        if (l.align == 1) sheet += "\nbody, p, li { text-align: start !important; }\n";
+        if (l.align == 2)
+            sheet += "\nbody, p, li { text-align: justify !important; }\npre { text-align: start !important; }\n";
+        if (sheet != applied_css) {
+            view.setStyleSheet(lString8(sheet.c_str()), false);
+            applied_css = sheet;
+        }
         view.setMinFontSize(MIN_FONT);
         view.setMaxFontSize(MAX_FONT);
         view.setFontSize(l.font_size);
@@ -181,7 +266,7 @@ struct KkDoc {
         view.setVisiblePageCount(l.columns, false);
         set_colors(l);
         view.Resize(l.width, l.height);
-        fontMan->SetAsPreferredFontWithBias(lString8(l.font), 1 + 128 * 5 + 256 * 5, true);
+        fontMan->SetAsPreferredFontWithBias(face, 1 + 128 * 5 + 256 * 5, true);
         look = l;
         font = lString8(l.font);
         fallback_fonts = lString8(l.fallback_fonts);
@@ -301,8 +386,9 @@ int32_t kk_latest_dom_version() { return gDOMVersionCurrent; }
 void kk_free(char *text) { free(text); }
 
 KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const char *language, const KkLook *look,
-               int32_t *error) {
+               int32_t *error, KkWatch *watch) {
     KkDoc *doc = nullptr;
+    Watcher watcher(watch);
     *error = 1;
     try {
         doc = new KkDoc;
@@ -319,11 +405,14 @@ KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const cha
         p->setInt(PROP_RENDER_BLOCK_RENDERING_FLAGS, flags);
         p->setString(PROP_TEXTLANG_MAIN_LANG, doc->language);
         p->setInt(PROP_TEXTLANG_EMBEDDED_LANGS_ENABLED, 1);
-        p->setInt(PROP_TEXTLANG_HYPHENATION_ENABLED, 1);
         doc->view.propsApply(p);
-        doc->view.setStyleSheet(lString8(css), false);
+        doc->css = css;
         doc->apply(*look);
-        if (doc->view.LoadDocument(path, false) && doc->dom()) {
+        if (watch) {
+            watcher.check();
+            doc->view.setCallback(&watcher);
+        }
+        if (load(doc->view, path) && doc->dom()) {
             if (doc->view.getDocProps()->getStringDef("doc.kashkol.protected", "") == "1") {
                 *error = 2;
             } else if (!named_epub(path) || doc->view.getDocFormat() == doc_format_epub) {
@@ -333,15 +422,30 @@ KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const cha
                 CRPropRef lang = LVCreatePropsContainer();
                 lang->setString(PROP_TEXTLANG_MAIN_LANG, doc->language);
                 doc->view.propsApply(lang);
+                if (watch) watcher.check();
                 doc->view.Render();
+                if (watch) {
+                    watcher.check();
+                    doc->view.setCallback(nullptr);
+                }
                 *error = 0;
                 return doc;
             }
         }
+        doc->view.setCallback(nullptr);
         KkDoc::active = nullptr;
+        delete doc;
+    } catch (const Cancelled &) {
+        *error = 4;
+        KkDoc::active = nullptr;
+        doc->view.setCallback(nullptr);
+        // Nothing of it is saved by the destructor, and a saved layout that was
+        // being loaded stays as it is
+        if (doc->dom()) doc->dom()->setCacheFileStale(false);
         delete doc;
     } catch (...) {
         *error = 3;
+        if (doc) doc->view.setCallback(nullptr);
         KkDoc::active = nullptr;
         // Frees what was made of it. The engine does not throw from destructors
         // on the way here, as nothing was written to a cache yet
@@ -358,6 +462,30 @@ void kk_close(KkDoc *doc) {
         KkDoc::active = nullptr;
         delete doc;
         return 0;
+    });
+}
+
+int32_t kk_needs_book_fonts(KkDoc *doc) {
+    return guard<int32_t>(0, [&]() -> int32_t {
+        doc->activate();
+        if (!doc->dom()->hasEmbeddedFonts()) return 0;
+        // Pages from over the book: it often starts in English
+        const int pages = doc->view.getPageCount();
+        int letters = 0, e_kar = 0, v = 0;
+        for (int i = 1; i <= 7 && letters < 20000; i++) {
+            doc->view.goToPage(pages * i / 8, false, true, false);
+            const lString32 text = doc->view.getPageText(false);
+            for (int j = 0; j < text.length(); j++) {
+                const lChar32 ch = text[j];
+                if (ch <= ' ') continue;
+                letters++;
+                // In the Bijoy encoding these two are the commonest vowel sign
+                // but one, and v is the commonest
+                if (ch == 0x2020 || ch == 0x2021) e_kar++;
+                if (ch == 'v') v++;
+            }
+        }
+        return letters > 200 && e_kar * 1000 > letters * 15 && v * 100 > letters * 5;
     });
 }
 

@@ -157,18 +157,18 @@ impl State for Recording {
     }
 }
 
-/// KOReader's reading data: where it is, and the book at hand.
+/// The reading data in Kashkol's own store, and the book at hand.
 pub struct Reading {
-    koreader: PathBuf,
+    data: PathBuf,
     locations: Option<Locations>,
     book: Option<Book>,
     unsaved: Vec<Book>,
 }
 
 impl Reading {
-    pub(crate) fn new(koreader: PathBuf) -> Self {
+    pub(crate) fn new(data: PathBuf) -> Self {
         Self {
-            koreader,
+            data,
             locations: None,
             book: None,
             unsaved: Vec::new(),
@@ -177,7 +177,7 @@ impl Reading {
 
     pub fn locations(&mut self) -> &Locations {
         self.locations
-            .get_or_insert_with(|| Locations::of_koreader(&self.koreader))
+            .get_or_insert_with(|| Locations::own(&self.data))
     }
 
     /// The reading data of the book at `path`, read once and then kept. The
