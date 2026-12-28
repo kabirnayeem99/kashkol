@@ -393,7 +393,6 @@ dependencies = [
  "rustix",
  "rustybuzz",
  "tempfile",
- "ttf-parser",
  "ui",
  "unicode-bidi",
  "zeroize",
@@ -1068,7 +1067,6 @@ dependencies = [
  "ab_glyph_rasterizer",
  "png",
  "rustybuzz",
- "ttf-parser",
  "unicode-bidi",
 ]
 

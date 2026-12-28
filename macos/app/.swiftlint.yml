@@ -1,0 +1,30 @@
+# Run by check.sh. Few rules, all clean on the present code; the three size
+# limits sit just above today's largest
+only_rules:
+  - class_delegate_protocol
+  - contains_over_filter_count
+  - cyclomatic_complexity
+  - discarded_notification_center_observer
+  - duplicate_imports
+  - empty_count
+  - empty_string
+  - first_where
+  - force_try
+  - function_body_length
+  - function_parameter_count
+  - last_where
+  - redundant_nil_coalescing
+  - toggle_bool
+  - trailing_whitespace
+  - unowned_variable_capture
+  - unused_closure_parameter
+  - unused_optional_binding
+  - weak_delegate
+
+included:
+  - Sources
+  - Tests
+
+cyclomatic_complexity: 15
+function_body_length: 90
+function_parameter_count: 7

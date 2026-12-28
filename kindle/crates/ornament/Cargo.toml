@@ -11,5 +11,9 @@ publish = false
 [lints.rust]
 unsafe_code = "forbid"
 
+# As in the workspace: check.sh holds the offenders
+[lints.clippy]
+excessive_nesting = "allow"
+
 [dev-dependencies]
 png = "0.18"

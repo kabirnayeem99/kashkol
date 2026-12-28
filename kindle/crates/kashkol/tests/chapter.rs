@@ -246,7 +246,221 @@ fn a_first_opening() {
     let killed = script(&root, "killed", "kill -9 $$");
     is_given_up(&mut desk, &slow, &killed);
     sleeps_over_a_chapter(&mut desk, &slow);
+    shows_a_new_look_chapter_first(&mut desk, &real);
+    changes_the_look_again(&mut desk, &real, &slow);
+    undoes_a_new_look(&mut desk, &real, &slow);
+    fails_after_a_new_look(&mut desk, &real, &fails);
+    counts_across_a_new_look(&mut desk, &real);
+    hides_results_over_a_chapter(&mut desk, &real, &slow);
     fs::remove_dir_all(&root).unwrap();
+}
+
+/// A new look of a whole book is shown from its chapter alone, and the rest
+/// is laid out by the second process.
+fn shows_a_new_look_chapter_first(desk: &mut Desk, real: &Path) {
+    let (_, mut screen) = desk.open("looked", real);
+    desk.work(&mut screen);
+    desk.finish(&mut screen);
+    assert!(screen.document().unwrap().chapter().is_none());
+    desk.turn(&mut screen, 900);
+    let at = place(&screen);
+
+    // Contrast only draws anew
+    let mut look = screen.look().clone();
+    look.gamma = 36;
+    assert!(screen.set_look(look.clone()));
+    assert_eq!(screen.preparing(), None);
+
+    look.font_size += 4;
+    assert!(screen.set_look(look));
+    assert_eq!(screen.preparing(), Some(Preparation::Running));
+    let document = screen.document().unwrap();
+    assert!(document.chapter().is_some());
+    assert_eq!(document.page_of_place(&at), Some(screen.page()));
+    desk.draw(&mut screen);
+    desk.work(&mut screen);
+    desk.finish(&mut screen);
+    let document = screen.document().unwrap();
+    assert!(document.chapter().is_none());
+    assert_eq!(document.page_of_place(&at), Some(screen.page()));
+    assert_eq!(screen.preparing(), None);
+    assert_eq!(desk.left(), 0);
+}
+
+/// A book laid out whole before, read with `program` as its second process.
+fn whole(desk: &mut Desk, name: &str, real: &Path, program: &Path) -> (PathBuf, Reading) {
+    let (_, mut screen) = desk.open(name, real);
+    desk.work(&mut screen);
+    desk.finish(&mut screen);
+    drop(screen);
+    let (path, screen) = desk.open(name, program);
+    assert_eq!(screen.preparing(), None, "{name}");
+    (path, screen)
+}
+
+fn resize(screen: &mut Reading, by: i32) {
+    let mut look = screen.look().clone();
+    look.font_size = look.font_size.saturating_add_signed(by);
+    assert!(screen.set_look(look));
+}
+
+/// A second process for the new look, which is running.
+fn running(desk: &mut Desk, screen: &mut Reading) -> u32 {
+    desk.work(screen);
+    let process = screen.preparing_process().unwrap();
+    assert!(alive(process));
+    assert_eq!(desk.left(), 1);
+    process
+}
+
+/// Another look while the chapter is there, sleep and leaving the book: the
+/// process of the look before is gone, and the place stays.
+fn changes_the_look_again(desk: &mut Desk, real: &Path, slow: &Path) {
+    let (_, mut screen) = whole(desk, "again", real, slow);
+    desk.turn(&mut screen, 900);
+    let at = place(&screen);
+    let shows = |screen: &Reading| {
+        let document = screen.document().unwrap();
+        assert!(document.chapter().is_some());
+        assert_eq!(document.page_of_place(&at), Some(screen.page()));
+    };
+
+    resize(&mut screen, 4);
+    shows(&screen);
+    let first = running(desk, &mut screen);
+    resize(&mut screen, 4);
+    assert!(!alive(first));
+    assert_eq!(desk.left(), 0);
+    assert_eq!(screen.preparing(), Some(Preparation::Running));
+    shows(&screen);
+
+    let second = running(desk, &mut screen);
+    screen.release();
+    assert!(!alive(second));
+    assert_eq!(desk.left(), 0);
+
+    let third = running(desk, &mut screen);
+    drop(screen);
+    assert!(!alive(third));
+    assert_eq!(desk.left(), 0);
+}
+
+/// The old look again before the new one is laid out: it is still saved, so
+/// the whole book comes without a second process.
+fn undoes_a_new_look(desk: &mut Desk, real: &Path, slow: &Path) {
+    let (_, mut screen) = whole(desk, "undone", real, slow);
+    desk.turn(&mut screen, 900);
+    let pages = screen.pages();
+    resize(&mut screen, 4);
+    let process = running(desk, &mut screen);
+    // The top of the page in view, which the old look may show a page sooner.
+    let at = place(&screen);
+    resize(&mut screen, -4);
+    assert!(!alive(process));
+    desk.finish(&mut screen);
+    assert_eq!(screen.preparing(), None);
+    assert_eq!(screen.pages(), pages);
+    let document = screen.document().unwrap();
+    assert!(document.chapter().is_none());
+    assert_eq!(document.page_of_place(&at), Some(screen.page()));
+    assert_eq!(desk.left(), 0);
+}
+
+/// The second process fails: the chapter stays, and another look tries again.
+fn fails_after_a_new_look(desk: &mut Desk, real: &Path, fails: &Path) {
+    let (_, mut screen) = whole(desk, "new-fails", real, fails);
+    desk.turn(&mut screen, 900);
+    let at = place(&screen);
+    for by in [4, 2] {
+        resize(&mut screen, by);
+        assert_eq!(screen.preparing(), Some(Preparation::Running));
+        desk.work(&mut screen);
+        desk.finish(&mut screen);
+        assert_eq!(screen.preparing(), Some(Preparation::Failed));
+        let document = screen.document().unwrap();
+        assert!(document.chapter().is_some());
+        assert_eq!(document.page_of_place(&at), Some(screen.page()));
+        assert_eq!(desk.left(), 0);
+    }
+}
+
+/// What is read while a new look is laid out is kept on disk, also after a
+/// first opening has told its own.
+fn counts_across_a_new_look(desk: &mut Desk, real: &Path) {
+    counts(desk, "relaid");
+    let (path, mut screen) = desk.open("relaid", real);
+    let seen = |desk: &mut Desk, screen: &mut Reading, visible| {
+        desk.with(|_, context| screen.seen(visible, context));
+    };
+    let read = |desk: &mut Desk, screen: &mut Reading| {
+        desk.with(|_, context| screen.seen(true, context));
+        std::thread::sleep(Duration::from_secs(6));
+        desk.turn(screen, 900);
+        desk.with(|_, context| screen.seen(true, context));
+    };
+    read(desk, &mut screen);
+    desk.work(&mut screen);
+    desk.finish(&mut screen);
+    seen(desk, &mut screen, true);
+    // The look is chosen on a sheet over the page.
+    seen(desk, &mut screen, false);
+    resize(&mut screen, 4);
+    read(desk, &mut screen);
+    screen.pause();
+    let file = Locations::own(&desk.root.join("data"))
+        .own_folder(path.to_str().unwrap())
+        .unwrap()
+        .join("chapter-first.log");
+    assert!(file.exists());
+    desk.work(&mut screen);
+    desk.finish(&mut screen);
+    seen(desk, &mut screen, true);
+    drop(screen);
+    let today = today(desk);
+    assert!(!file.exists());
+    // Six seconds before the change and six after it.
+    assert!(today.1 >= 12, "{today:?}");
+}
+
+/// The bar of a search's results goes while only a chapter is there.
+fn hides_results_over_a_chapter(desk: &mut Desk, real: &Path, slow: &Path) {
+    let (_, mut screen) = whole(desk, "found", real, slow);
+    let mut search = desk.over(&mut screen, |_, context| {
+        registry::open(Place::BookSearch, context).unwrap()
+    });
+    desk.over(&mut screen, |canvas, context| {
+        search.draw(canvas, context);
+        // "keep", Enter, and the first result.
+        for (x, y) in [(850, 1147), (273, 1033), (273, 1033), (1008, 1033)] {
+            search.tap(x, y, context);
+        }
+        search.tap(954, 1375, context);
+        search.draw(canvas, context);
+        while search.busy() {
+            search.work(canvas, context);
+        }
+        assert_eq!(search.tap(500, 395, context), Outcome::Back);
+    });
+    drop(search);
+    // The rows of the page, where the bar may lie, are as the book has them.
+    let bare = |desk: &mut Desk, screen: &mut Reading| {
+        desk.draw(screen);
+        let mut page = vec![255; WIDTH * 1448];
+        let length = WIDTH * screen.page_area().h as usize;
+        let document = screen.document().unwrap();
+        document
+            .draw_into(screen.page(), &mut page[..length])
+            .unwrap();
+        desk.canvas.pixels[..1300 * WIDTH] == page[..1300 * WIDTH]
+    };
+    assert!(!bare(desk, &mut screen), "no bar");
+    resize(&mut screen, 4);
+    assert!(screen.document().unwrap().chapter().is_some());
+    assert!(bare(desk, &mut screen));
+    resize(&mut screen, -4);
+    desk.finish(&mut screen);
+    assert!(screen.document().unwrap().chapter().is_none());
+    assert!(!bare(desk, &mut screen), "the bar is back");
 }
 
 /// While only a chapter is there, the sleep figures lie over its page.

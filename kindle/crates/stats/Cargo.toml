@@ -12,5 +12,5 @@ md-5 = "0.10"
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "functions"] }
 kashkol-reading-data = { path = "../reading-data" }
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

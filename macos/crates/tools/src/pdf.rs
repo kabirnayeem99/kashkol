@@ -20,8 +20,13 @@ fn load(path: &Path) -> Result<Document> {
 }
 
 pub fn pdf_page_count(path: &Path) -> Result<u32> {
-    let count = Document::load(path)?.get_pages().len();
+    let doc = Document::load(path)?;
+    let count = doc.get_pages().len();
     if count == 0 {
+        // Nothing of a password-protected file is loaded
+        if doc.is_encrypted() {
+            return Err(Error::EncryptedPdf);
+        }
         return Err(Error::DamagedPdf("it has no pages".into()));
     }
     u32::try_from(count).map_err(|_| Error::DamagedPdf("too many pages".into()))
@@ -178,6 +183,7 @@ pub fn insert_pdf_cover(input: &Path, cover: &[u8], output: &Path) -> Result<()>
 mod tests {
     use super::*;
     use crate::cover::tests::png;
+    use lopdf::{EncryptionState, EncryptionVersion, Permissions, StringFormat};
     use std::path::PathBuf;
 
     fn sample(name: &str) -> PathBuf {
@@ -211,7 +217,7 @@ mod tests {
         let doc = Document::load(path).unwrap();
         doc.get_pages()
             .into_values()
-            .map(|p| String::from_utf8_lossy(&doc.get_page_content(p).unwrap()).into_owned())
+            .map(|p| String::from_utf8_lossy(&doc.get_page_content(p)).into_owned())
             .collect()
     }
 
@@ -223,14 +229,96 @@ mod tests {
         insert_pdf_cover(&input, &png(300, 200), &output).unwrap();
         let first = texts(&output);
         assert_eq!(first.len(), 4);
-        assert!(first[0].contains("600 0 0 400 0 0 cm"), "{}", first[0]);
+        assert!(
+            first[0].contains("600.0 0.0 0.0 400.0 0.0 0.0 cm"),
+            "{}",
+            first[0]
+        );
         assert_eq!(first[1..], texts(&input)[..]);
 
         insert_pdf_cover(&output, &png(200, 200), &output).unwrap();
         let second = texts(&output);
         assert_eq!(second.len(), 4);
-        assert!(second[0].contains("400 0 0 400 100 0 cm"), "{}", second[0]);
+        assert!(
+            second[0].contains("400.0 0.0 0.0 400.0 100.0 0.0 cm"),
+            "{}",
+            second[0]
+        );
         assert_eq!(second[1..], first[1..]);
+        for path in [input, output] {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    /// A one-page PDF whose catalog holds arrays inside arrays, written by
+    /// hand as a writer would recurse on them too
+    fn nested(depth: usize) -> Vec<u8> {
+        let deep = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        let objects = [
+            format!("<< /Type /Catalog /Pages 2 0 R /X {deep} >>"),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R >>".to_string(),
+        ];
+        let mut pdf = "%PDF-1.5\n".to_string();
+        let mut table = "xref\n0 4\n0000000000 65535 f \n".to_string();
+        for (i, object) in objects.iter().enumerate() {
+            table += &format!("{:010} 00000 n \n", pdf.len());
+            pdf += &format!("{} 0 obj\n{object}\nendobj\n", i + 1);
+        }
+        let start = pdf.len();
+        pdf += &format!("{table}trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n");
+        pdf.into_bytes()
+    }
+
+    #[test]
+    fn deep_nesting_does_not_abort() {
+        let path = std::env::temp_dir().join(format!("kashkol-{}-deep.pdf", std::process::id()));
+        fs::write(&path, nested(100_000)).unwrap();
+        // An error or a result are both fine: the process must live on
+        let _ = pdf_page_count(&path);
+        let _ = insert_pdf_cover(&path, &png(9, 9), &path.with_extension("out.pdf"));
+        let _ = fs::remove_file(path.with_extension("out.pdf"));
+        fs::remove_file(path).unwrap();
+    }
+
+    fn encrypted(name: &str, user_password: &str) -> PathBuf {
+        let path = sample(name);
+        let mut doc = Document::load(&path).unwrap();
+        let id = Object::String(vec![7; 16], StringFormat::Literal);
+        doc.trailer.set("ID", vec![id.clone(), id]);
+        let state = EncryptionState::try_from(EncryptionVersion::V1 {
+            document: &doc,
+            owner_password: "owner",
+            user_password,
+            permissions: Permissions::all(),
+        })
+        .unwrap();
+        doc.encrypt(&state).unwrap();
+        doc.save(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn password_protected() {
+        let input = encrypted("locked", "secret");
+        let output = input.with_extension("out.pdf");
+        let counted = pdf_page_count(&input);
+        assert!(matches!(counted, Err(Error::EncryptedPdf)), "{counted:?}");
+        let refused = insert_pdf_cover(&input, &png(9, 9), &output);
+        assert!(matches!(refused, Err(Error::EncryptedPdf)), "{refused:?}");
+        assert!(!output.exists());
+        fs::remove_file(input).unwrap();
+    }
+
+    #[test]
+    fn owner_password_only() {
+        let input = encrypted("owner", "");
+        let output = input.with_extension("out.pdf");
+        assert_eq!(pdf_page_count(&input).unwrap(), 3);
+        insert_pdf_cover(&input, &png(9, 9), &output).unwrap();
+        let written = texts(&output);
+        assert_eq!(written.len(), 4);
+        assert!(written[1].contains("(0) Tj"), "{}", written[1]);
         for path in [input, output] {
             fs::remove_file(path).unwrap();
         }

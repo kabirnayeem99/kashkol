@@ -9,7 +9,6 @@ publish.workspace = true
 [dependencies]
 ab_glyph_rasterizer = { version = "0.1", default-features = false, features = ["std"] }
 rustybuzz = "0.20"
-ttf-parser = "0.25"
 unicode-bidi = "0.3"
 
 [build-dependencies]

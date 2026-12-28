@@ -314,10 +314,12 @@ fn wifi_after(was: Option<Wifi>, off_after_use: bool, wanted: Option<u32>) -> St
     .unwrap();
     player.join().unwrap();
     let sets = || fs::read_to_string(folder.join("sets")).unwrap_or_default();
-    // It is switched off on a thread, by two commands: a busy computer may
-    // still be at the second.
+    // It is switched off on a thread, by two commands, and a program just
+    // written can be slow to start. The count of changes tells at once whether
+    // the app began, so that both are waited for, wanted or not.
+    let lines = if app.shared.changes > 0 { 2 } else { 0 };
     let late = Instant::now() + Duration::from_secs(10);
-    while sets().lines().count() == 1 && Instant::now() < late {
+    while sets().lines().count() < lines && Instant::now() < late {
         std::thread::sleep(Duration::from_millis(10));
     }
     let set = sets();

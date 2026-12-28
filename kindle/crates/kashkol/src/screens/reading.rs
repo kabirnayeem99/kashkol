@@ -228,11 +228,32 @@ struct Part {
 }
 
 impl Part {
+    fn new(chapter: kashkol_engine::OneChapter, with: &Preparer) -> Part {
+        let (program, cache, setup) = with.clone();
+        Part {
+            number: chapter.number,
+            count: chapter.count,
+            program,
+            cache,
+            setup,
+            job: None,
+            failed: false,
+            low: false,
+            ready: false,
+            seen: None,
+            started: Instant::now(),
+        }
+    }
+
     /// A second process is to be started.
     fn waiting(&self) -> bool {
         self.job.is_none() && !self.failed && !self.ready && !self.low
     }
 }
+
+/// What a second process is started with: the program it runs, where books are
+/// laid out and how the engine is set up.
+type Preparer = (PathBuf, PathBuf, Setup);
 
 /// How long a screenful is waited for in silence.
 const PATIENCE: Duration = Duration::from_millis(600);
@@ -253,6 +274,8 @@ pub struct Reading {
     /// How to show the screenful that is being drawn.
     awaited: Option<Refresh>,
     part: Option<Part>,
+    /// `None` where no second process can be had.
+    preparer: Option<Preparer>,
     /// Reading of this book that the statistics have not been told of.
     log: ChapterLog,
     /// The last touch, which opening the whole book keeps clear of.
@@ -358,6 +381,7 @@ impl Reading {
         let log = ChapterLog::load(data, path);
         let at = place.as_ref().map(reading_data::Book::position);
         let height = layout.key.height - status_height(layout);
+        let mut preparer = None;
         let (document, fixed, part, pages, page, chapters) = if fixed_pages(path) {
             if !path.is_file() {
                 return Err("This book is no longer there.");
@@ -385,7 +409,9 @@ impl Reading {
             let mut part = None;
             let mut document = None;
             let started = Instant::now();
-            if let Some((program, cache)) = sources.preparer.as_ref().zip(sources.cache.as_ref())
+            let at_hand = sources.preparer.clone().zip(sources.cache.clone());
+            preparer = at_hand.map(|(program, cache)| (program, cache, setup));
+            if let Some(with) = &preparer
                 && chapter_known
                 && !log.given_up()
                 && !kashkol_engine::has_layout(path, &look)
@@ -395,19 +421,7 @@ impl Reading {
                 if let Ok(Some(one)) = Document::open_chapter(path, &look, &language, dom, which)
                     && let Some(chapter) = one.chapter()
                 {
-                    part = Some(Part {
-                        number: chapter.number,
-                        count: chapter.count,
-                        program: program.clone(),
-                        cache: cache.clone(),
-                        setup,
-                        job: None,
-                        failed: false,
-                        low: false,
-                        ready: false,
-                        seen: None,
-                        started: Instant::now(),
-                    });
+                    part = Some(Part::new(chapter, with));
                     document = Some(one);
                     log::note(&format!(
                         "chapter shown {} ms",
@@ -446,6 +460,7 @@ impl Reading {
             fixed,
             awaited,
             part,
+            preparer,
             log,
             touched: None,
             fail_whole: false,
@@ -768,6 +783,46 @@ impl Reading {
         self.part.as_ref()?.job.as_ref().map(Job::id)
     }
 
+    /// Lays out only the chapter on the page with a new look, as at a first
+    /// opening, and leaves the rest to the second process, so that the page is
+    /// soon there. False where that cannot be or nothing is gained, and the
+    /// book is as it was.
+    fn chapter_first(&mut self, look: &Look, at: Option<&str>) -> bool {
+        // An empty place would be taken for the start of the book.
+        let at = at.filter(|p| !p.is_empty());
+        let (Some(with), Some(at), None) = (&self.preparer, at, &self.part) else {
+            return false;
+        };
+        // Contrast and hinting only draw anew.
+        let drawn_anew = Look {
+            gamma: look.gamma,
+            hinting: look.hinting,
+            ..self.look.clone()
+        };
+        if drawn_anew == *look
+            || self.log.given_up()
+            || kashkol_engine::has_layout(&self.path, look)
+        {
+            return false;
+        }
+        let started = Instant::now();
+        let which = Which::Place(at);
+        let one = Document::open_chapter(&self.path, look, &self.language, self.dom, which);
+        let Ok(Some(one)) = one else {
+            return false;
+        };
+        let Some(chapter) = one.chapter() else {
+            return false;
+        };
+        self.part = Some(Part::new(chapter, with));
+        self.document = Some(one);
+        log::note(&format!(
+            "chapter first {} ms",
+            started.elapsed().as_millis()
+        ));
+        true
+    }
+
     /// Puts the whole book in the chapter's place, at the same place in it.
     fn open_whole(&mut self) {
         let Some(number) = self.part.as_ref().map(|p| p.number) else {
@@ -835,7 +890,7 @@ impl Reading {
             return;
         };
         let mut unended = None;
-        let log = std::mem::take(&mut self.log);
+        let log = self.log.take();
         let told = log
             .entries()
             .iter()
@@ -991,6 +1046,10 @@ impl Reading {
 
     /// A tap on the bar of a search's results.
     fn found_tap(&mut self, x: i32, y: i32, context: &mut Context) -> Option<Outcome> {
+        // Its results are in chapters that may not be there.
+        if self.part.is_some() {
+            return None;
+        }
         let mut found = self.found.take()?;
         let bar = found.tap(self, x, y, context);
         if !matches!(bar, Some(Bar::Closed)) {
@@ -1442,9 +1501,17 @@ impl Book for Reading {
         };
         let look = black_on_white(look);
         let at = document.place(self.page).ok();
-        if document.set_look(&look).is_err() {
-            return false;
+        if !self.chapter_first(&look, at.as_deref()) {
+            let Some(document) = &self.document else {
+                return false;
+            };
+            if document.set_look(&look).is_err() {
+                return false;
+            }
         }
+        let Some(document) = &self.document else {
+            return false;
+        };
         let Ok(pages) = count(document) else {
             return false;
         };
@@ -1541,6 +1608,7 @@ impl Screen for Reading {
             draw_notice(canvas, context, words);
         }
         if !self.toolbar
+            && self.part.is_none()
             && let Some((found, document)) = self.found.as_mut().zip(self.document.as_ref())
         {
             found.draw(canvas, context, document, self.page);
