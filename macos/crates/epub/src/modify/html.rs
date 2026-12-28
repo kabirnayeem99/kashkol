@@ -1,3 +1,6 @@
+//! Follows `modify.py` and `container.py` of calibre's "Modify ePub" plugin by
+//! Grant Drake, GPL v3.
+
 use encoding_rs::UTF_8;
 
 use crate::book::Book;

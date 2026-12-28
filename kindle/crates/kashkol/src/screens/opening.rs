@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kashkol_engine::{Opening as Watch, Stage};
 use reading_data::AppSettings;
 
 use crate::canvas::{BLACK, Canvas, DARK, LIGHT, Rect, WHITE};
 use crate::decorations;
+use crate::idle;
 use crate::layout::Layout;
 use crate::library::Kept;
 use crate::screens::busy::Busy;
@@ -65,6 +66,8 @@ pub struct Opening {
     working: Option<Receiver<()>>,
     /// What the screen last said: stage and percent of the bar.
     shown: (Stage, u32),
+    /// Shared with the opening thread for as long as it runs.
+    running: Arc<()>,
 }
 
 /// Starts opening the book. What comes of it is taken with [`Opening::wait`] or
@@ -82,6 +85,8 @@ pub fn start(
     let (alive, working) = mpsc::channel::<()>();
     let watch = Watch::new();
     let followed = watch.clone();
+    let running = Arc::new(());
+    let held = running.clone();
     let spawned = std::thread::Builder::new()
         .name("open".into())
         .stack_size(STACK)
@@ -92,7 +97,7 @@ pub fn start(
             if sender.send(opened).is_ok() {
                 post.send(Done);
             }
-            drop(alive);
+            drop((alive, held));
         });
     // Without a thread the channel is closed, which `wait` reports.
     drop(spawned);
@@ -106,6 +111,7 @@ pub fn start(
         ticks: 0,
         working: Some(working),
         shown: (Stage::Waiting, 0),
+        running,
     }
 }
 
@@ -266,6 +272,11 @@ impl Drop for Opening {
 }
 
 impl Screen for Opening {
+    fn stays_awake(&self, touched: Instant, minute: Duration) -> Option<Instant> {
+        // Not once it has ended, however it did.
+        (Arc::strong_count(&self.running) > 1).then(|| touched + minute * idle::LIMIT)
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let layout = context.layout;
         top_bar(canvas, context, "", 0, true);
@@ -345,6 +356,27 @@ impl Screen for Opening {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_book_that_cannot_be_opened_does_not_keep_the_kindle_awake() {
+        let opening = start(
+            PathBuf::from("/nowhere/no book.epub"),
+            "No book".into(),
+            Sources::default(),
+            AppSettings::default(),
+            Layout::compute(crate::layout::Key::PW4),
+            Post::default(),
+        );
+        assert!(matches!(
+            opening.wait(Duration::from_secs(10)),
+            Some(Err(_))
+        ));
+        let (start, minute) = (Instant::now(), Duration::from_secs(60));
+        while opening.stays_awake(start, minute).is_some() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 
     #[test]
     fn the_bar_never_goes_back() {

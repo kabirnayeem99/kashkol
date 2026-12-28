@@ -16,6 +16,7 @@ use crate::model;
 use crate::refresh;
 use crate::screen_info::{Geometry, parse};
 use crate::screens::Refresh;
+use crate::screens::panel::Tools;
 use crate::touch::{Axis, Panel, RECORD, Recogniser};
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(8);
@@ -62,6 +63,7 @@ pub struct Kindle {
     fbink: PathBuf,
     /// When the sleep timer was last reset.
     woken: Option<Instant>,
+    log: Log,
     /// The command resetting it, while it runs.
     waking: Option<Child>,
     /// Everything is written inverted.
@@ -92,6 +94,7 @@ impl Kindle {
         awesome: bool,
         ads: bool,
         events: Sender<Event>,
+        log: &Log,
     ) -> io::Result<Kindle> {
         let geometry = screen(&fbink)?;
         let framebuffer = OpenOptions::new().write(true).open(framebuffer)?;
@@ -107,6 +110,7 @@ impl Kindle {
             framebuffer,
             fbink,
             woken: None,
+            log: log.clone(),
             waking: None,
             refreshing: None,
             night: false,
@@ -302,12 +306,10 @@ impl Device for Kindle {
         self.refresh(refresh, Some(&region))
     }
 
-    /// Resets the Kindle's sleep timer, which does not see touches on a
-    /// screen the app has taken. Once a minute at most.
+    /// Resets the Kindle's sleep timer. The app says when.
     fn user_active(&mut self) {
         self.collect_waking();
-        let recent = |at: Instant| at.elapsed() < Duration::from_secs(60);
-        if self.waking.is_some() || self.woken.is_some_and(recent) {
+        if self.waking.is_some() {
             return;
         }
         self.woken = Some(Instant::now());
@@ -320,6 +322,17 @@ impl Device for Kindle {
 
     fn idle(&mut self) {
         self.collect_waking();
+    }
+
+    fn go_to_sleep(&mut self) {
+        let log = self.log.clone();
+        // Without a thread the Kindle's own timer puts it to sleep.
+        let _ = std::thread::Builder::new()
+            .name("sleep".into())
+            .stack_size(128 << 10)
+            .spawn(move || {
+                log.line(&format!("sleep: {}", Tools::default().press_sleep()));
+            });
     }
 
     fn grab(&mut self, on: bool) -> io::Result<()> {
@@ -340,8 +353,6 @@ impl Device for Kindle {
             self.signal_awesome("-CONT");
         } else {
             self.signal_awesome("-STOP");
-            // powerd starts its timer anew on waking: so does the app.
-            self.woken = None;
         }
     }
 }

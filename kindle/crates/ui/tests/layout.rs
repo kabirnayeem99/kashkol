@@ -99,11 +99,7 @@ fn check(look: Look, name: &str, ui: &Ui, fonts: &mut Fonts) {
 /// Whether the page's triangle in one direction can be tapped, if it is there.
 fn arrow(ui: &Ui, down: bool) -> Option<bool> {
     ui.nodes().iter().find_map(|n| match n.kind {
-        Kind::Arrow {
-            up,
-            on,
-            strip: false,
-        } if up != down => Some(on),
+        Kind::Arrow { up, on } if up != down => Some(on),
         _ => None,
     })
 }

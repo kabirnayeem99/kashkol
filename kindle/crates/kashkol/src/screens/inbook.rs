@@ -177,7 +177,7 @@ impl List {
         }
         let wide = look.s(60);
         let column = Area::new(look.width - wide, look.s(self.from), wide, view);
-        for node in scroll::nodes(look, column, &heights, view, *top, false) {
+        for node in scroll::nodes(look, column, &heights, view, *top) {
             if let Some(Act::Scroll { to, .. }) = node.act {
                 // A finger is given more than the narrow margin.
                 let reach = Area::new(

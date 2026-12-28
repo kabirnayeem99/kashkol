@@ -171,9 +171,9 @@ pub enum Key {
     SleepOnCover,
     /// Choice: one picture, change each time.
     PictureMode,
-    PictureCount,
-    /// Choice.
-    PictureChosen,
+    /// The chosen picture's name, and that of its folder.
+    PictureName,
+    PictureFolder,
     StatsOnPicture,
     WholePicture,
 
@@ -253,8 +253,6 @@ pub enum Picture {
     /// A sample line in the font numbered `.1` of those that can write `.0`,
     /// drawn by the app, which loads that font only for this.
     FontSample(Language, usize),
-    /// One of the sleep pictures.
-    Sleep(usize),
     /// The cover of a catalogue result.
     Cover(usize),
 }
@@ -331,6 +329,8 @@ pub enum Action {
     ForgetSearches,
     /// Fill the folder keys and open [`Page::FolderPicker`](crate::screens::Page).
     ChooseFolder,
+    /// Open the chooser of sleep pictures.
+    ChoosePicture,
     OpenFolder(usize),
     FolderUp,
     UseFolder,

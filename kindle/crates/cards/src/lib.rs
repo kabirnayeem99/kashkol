@@ -104,6 +104,8 @@ mod tapped {
     pub const WIFI: usize = 5;
     pub const READ_MORE: usize = 6;
     pub const AGAIN: usize = 7;
+    /// The cross: the card and all under it are done with.
+    pub const CLOSE: usize = 8;
     /// The first of the matches.
     pub const MATCH: usize = 10;
 }
@@ -155,6 +157,12 @@ fn button(area: Rect, label: &str, filled: bool, tapped: usize) -> Node {
 
 fn icon(area: Rect, icon: &'static icons::Shape, side: i32) -> Node {
     Node::new(area, Kind::Icon(Icon(icon), side))
+}
+
+/// The cross at the top right, with `side` pixels to touch.
+fn cross(look: Look, right: i32, y: i32, side: i32) -> Node {
+    let area = Rect::new(right - side, y, side, side);
+    icon(area, &icons::CLOSE, look.s(56)).act(does(tapped::CLOSE))
 }
 
 fn language_name(code: &str) -> &str {
@@ -349,6 +357,7 @@ impl Card {
             .find_map(|node| node.act);
         match act {
             Some(Act::Back) => self.back(),
+            Some(Act::Do(Action::OpenFound(tapped::CLOSE))) => Outcome::Close,
             Some(Act::Scroll { to, .. }) => {
                 self.text.top = to;
                 Outcome::Redraw
@@ -483,8 +492,11 @@ impl Card {
             centred: false,
             lines: 1,
         };
-        let room = look.width - x - look.s(40);
+        // The title is cut short before the cross.
+        let right = look.width - look.s(18);
+        let room = right - side - look.s(10) - x;
         nodes.push(Node::new(Rect::new(x, back.y, room, side), title));
+        nodes.push(cross(look, right, back.y, side));
         let source = format!(
             "Wikipedia · {} · CC BY-SA",
             language_name(&article.language)
@@ -517,6 +529,7 @@ impl Card {
             Kind::Fill(BLACK),
         ));
         let head = Rect::new(0, area.y + border, area.w, tabs);
+        nodes.push(cross(look, area.w, head.y, tabs));
         for (i, (label, tab, what)) in [
             ("Dictionary", Tab::Dictionary, tapped::DICTIONARY),
             ("Wikipedia", Tab::Wikipedia, tapped::WIKIPEDIA),
@@ -524,7 +537,8 @@ impl Card {
         .into_iter()
         .enumerate()
         {
-            let half = Rect::new(i as i32 * area.w / 2, head.y, area.w / 2, head.h);
+            let wide = (area.w - tabs) / 2;
+            let half = Rect::new(i as i32 * wide, head.y, wide, head.h);
             let chosen = self.tab == tab;
             nodes.push(words(half, label, 40, chosen));
             if chosen {
@@ -600,7 +614,9 @@ impl Card {
         let look = self.look;
         match &self.dictionary {
             Dictionary::Looking(_) => {
-                self.state(rest, &icons::DLWAIT, "Looking up…", None, nodes);
+                // The word at once; its meaning takes this place.
+                let line = format!("Looking up {}…", self.word);
+                self.state(rest, &icons::DLWAIT, &line, None, nodes);
             }
             Dictionary::Nothing => self.state(
                 rest,

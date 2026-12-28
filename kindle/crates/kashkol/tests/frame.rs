@@ -130,13 +130,10 @@ fn many_changed_parts_are_shown_as_one() {
     )
     .unwrap();
 
+    // Both taps were waiting: one change of the panel holds all of both.
     assert_eq!(
         device.parts.iter().map(|p| p.0).collect::<Vec<_>>(),
-        [
-            Rect::new(0, 0, 50, 50),
-            Rect::new(100, 200, 50, 50),
-            Rect::new(0, 0, 550, 1050)
-        ]
+        [Rect::new(0, 0, 550, 1050)]
     );
 }
 

@@ -243,9 +243,7 @@ impl Screen for Highlights {
         );
         let steps = vec![1; self.marks.len()];
         let view = per as i32;
-        nodes.extend(ui::scroll::nodes(
-            look, column, &steps, view, self.top, false,
-        ));
+        nodes.extend(ui::scroll::nodes(look, column, &steps, view, self.top));
         components(canvas, context, nodes);
 
         if self.marks.is_empty() {

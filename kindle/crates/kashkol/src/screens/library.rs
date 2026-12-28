@@ -923,7 +923,7 @@ impl LibraryScreen {
             layout.key.height + s(22) - top,
         );
         let view = per as i32;
-        let nodes = ui::scroll::nodes(look(&layout), column, &steps, view, at, false);
+        let nodes = ui::scroll::nodes(look(&layout), column, &steps, view, at);
         components(canvas, context, nodes);
     }
 

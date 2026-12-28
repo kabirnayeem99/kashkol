@@ -12,6 +12,7 @@ pub mod book_search;
 mod bookmarks;
 pub mod busy;
 pub mod calibre;
+pub mod chooser;
 pub mod collections;
 pub mod contents;
 pub mod details;
@@ -40,6 +41,7 @@ pub mod words;
 
 use std::any::Any;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 pub use registry::Place;
 pub use shared::{Book, Fixed, Message, Post, Preparation, ServicesChanged, Shared, Sources};
@@ -185,6 +187,16 @@ pub trait Screen {
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome;
 
+    /// How long the finger must rest before [`Screen::rested`], if something
+    /// was left to draw, so that it does not hold up what is typed.
+    fn resting(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    fn rested(&mut self, _canvas: &mut Canvas, _context: &mut Context) -> Vec<Rect> {
+        Vec::new()
+    }
+
     /// A finger held still, and still down.
     fn hold(&mut self, _x: i32, _y: i32, _context: &mut Context) -> Outcome {
         Outcome::Nothing
@@ -215,6 +227,10 @@ pub trait Screen {
     /// can count the time its pages are read.
     fn seen(&mut self, _visible: bool, _context: &mut Context) {}
 
+    /// Whether something is under way that the Kindle's sleep would break.
+    fn stays_awake(&self, _touched: Instant, _minute: Duration) -> Option<Instant> {
+        None
+    }
     fn is_quick_panel(&self) -> bool {
         false
     }
@@ -244,6 +260,12 @@ pub trait Screen {
 
     /// Whether there is deferred work.
     fn busy(&self) -> bool {
+        false
+    }
+
+    /// Whether what the work has drawn so far is worth showing before all of
+    /// it is done.
+    fn ready(&mut self) -> bool {
         false
     }
 

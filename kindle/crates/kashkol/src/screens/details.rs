@@ -479,7 +479,6 @@ impl Screen for Details {
             &self.heights,
             area.h,
             self.top,
-            false,
         ));
         nodes::render(&mut Default::default(), canvas, context.shared, look, nodes);
     }

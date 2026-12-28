@@ -1,3 +1,5 @@
+//! The checks follow calibre's "Quality Check" plugin by Grant Drake, GPL v3.
+
 use std::path::PathBuf;
 
 use encoding_rs::UTF_8;

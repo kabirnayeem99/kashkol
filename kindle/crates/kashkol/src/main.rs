@@ -204,6 +204,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
             let covers = calibre_covers.clone();
             services(data, &dictionaries.join("data/dict"), covers, post.clone())
         });
+        app.shared.koreader = arguments.koreader.clone();
         app.beat = arguments.busy.clone();
     };
 
@@ -214,6 +215,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
             shown: 0,
             grabbed: false,
             night: false,
+            events: sender.clone(),
         };
         let script = arguments.script;
         let key = arguments.screen.unwrap_or(Key::PW4);
@@ -243,6 +245,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
             arguments.awesome,
             arguments.ads,
             sender.clone(),
+            &log,
         )?;
         let geometry = &device.geometry;
         let (key, tested) = (geometry.key, geometry.tested);

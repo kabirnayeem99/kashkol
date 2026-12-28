@@ -2,6 +2,7 @@
 //! books found as the words are typed.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use reading_data::{Searches, forget_searches, keep_search, searches};
 use ui::data::{Action, Data, Key, Purpose, Value};
@@ -31,6 +32,8 @@ struct Found {
     books: Vec<Entry>,
     index: Index,
     results: Vec<u32>,
+    /// More has been typed than the results are for.
+    stale: bool,
     /// The library's list these were taken from.
     version: u64,
     clock: String,
@@ -66,7 +69,16 @@ impl Found {
                 }
             })
             .collect();
-        self.results = self.index.find(&self.typed);
+        self.find();
+    }
+
+    /// Makes the results those of what is typed. True if they are others.
+    fn find(&mut self) -> bool {
+        self.stale = false;
+        let results = self.index.find(&self.typed);
+        let others = results != self.results;
+        self.results = results;
+        others
     }
 
     fn found(&self, row: usize) -> Option<&Entry> {
@@ -94,7 +106,11 @@ impl Data for Found {
         match key {
             Key::Entry => {
                 value.text().clone_into(&mut self.typed);
-                self.results = self.index.find(&self.typed);
+                // An emptied field takes its results with it at once.
+                self.stale = !self.typed.is_empty();
+                if !self.stale {
+                    self.results.clear();
+                }
             }
             Key::KeyboardLanguage => self.language = value.int(),
             _ => {}
@@ -102,9 +118,15 @@ impl Data for Found {
     }
 }
 
+/// How long typing pauses before the books are looked for.
+const REST: Duration = Duration::from_millis(250);
+
 struct Search {
     ui: Ui,
     found: Found,
+    /// The book of each result row as drawn, which a finger means even when
+    /// there are newer results.
+    shown: Vec<(usize, PathBuf)>,
     /// The line that says nothing was found is on the canvas.
     said_none: bool,
     /// Where the searches are kept.
@@ -136,7 +158,9 @@ fn ours(area: ui::canvas::Rect) -> Rect {
 impl Search {
     fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         // The retained picture does not know of the line drawn over it.
-        if self.said_none {
+        // What was said last stays until the results are looked for again.
+        let waiting = self.found.stale;
+        if self.said_none && !waiting {
             self.ui.forget();
             canvas.fill(context.whole(), crate::canvas::WHITE);
         }
@@ -150,7 +174,16 @@ impl Search {
                     .collect()
             })
             .unwrap_or_default();
+        self.shown = (self.ui.nodes().iter())
+            .filter_map(|node| match node.act {
+                Some(Act::Do(Action::OpenFound(i))) => Some((i, found.found(i)?.path.clone())),
+                _ => None,
+            })
+            .collect();
         let none = !found.typed.trim().is_empty() && found.results.is_empty();
+        if waiting {
+            return areas;
+        }
         if none {
             let style = context.style(36).ink(DARK);
             let (middle, y) = (context.layout.key.width / 2, context.layout.scale(320));
@@ -163,6 +196,11 @@ impl Search {
         }
         self.said_none = none;
         areas
+    }
+
+    /// The book a result row was drawn for.
+    fn shown_in(&self, row: usize) -> Option<&PathBuf> {
+        self.shown.iter().find(|r| r.0 == row).map(|r| &r.1)
     }
 
     /// The row of the results under a finger.
@@ -178,7 +216,7 @@ impl Search {
             Reply::Nothing => Outcome::Nothing,
             Reply::Closed(_) => Outcome::Back,
             Reply::Do(Action::OpenFound(row)) => {
-                let path = self.found.found(row).map(|b| b.path.clone());
+                let path = self.shown_in(row).cloned();
                 path.map_or(Outcome::Nothing, |path| {
                     self.keep(&self.found.typed);
                     Outcome::Read(path)
@@ -188,6 +226,7 @@ impl Search {
                 if let Some(search) = self.found.past.get(i).cloned() {
                     self.keep(&search);
                     self.found.set(Key::Entry, Value::Text(&search));
+                    self.found.find();
                     self.put_away_keyboard();
                 }
                 Outcome::Update(Refresh::Partial)
@@ -229,12 +268,38 @@ impl Screen for Search {
             return Outcome::Open(Place::QuickPanel);
         }
         let reply = self.ui.tap(x, y, &mut self.found);
+        // Anything but typing, as putting the keyboard away, shows the results
+        // in the same change.
+        // A result row is taken first, from what is on the screen.
+        let typing = matches!(
+            reply,
+            Reply::Changed(Key::Entry) | Reply::Do(Action::OpenFound(_)) | Reply::Nothing
+        );
+        if self.found.stale && !typing {
+            self.found.find();
+        }
         self.reply(reply)
     }
 
+    fn resting(&self) -> Option<Duration> {
+        self.found.stale.then_some(REST)
+    }
+
+    fn rested(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        // The same results are not drawn again, but that there are none has
+        // to be said.
+        let others = self.found.find();
+        let none = !self.found.typed.trim().is_empty() && self.found.results.is_empty();
+        if others || none != self.said_none {
+            self.render(canvas, context)
+        } else {
+            Vec::new()
+        }
+    }
+
     fn hold(&mut self, x: i32, y: i32, _context: &mut Context) -> Outcome {
-        if let Some(book) = self.row(x, y).and_then(|row| self.found.found(row)) {
-            return Outcome::Push(Box::new(Details::new(book.path.clone())));
+        if let Some(path) = self.row(x, y).and_then(|row| self.shown_in(row)) {
+            return Outcome::Push(Box::new(Details::new(path.clone())));
         }
         let reply = self.ui.long_press(x, y, &mut self.found);
         self.reply(reply)
@@ -264,6 +329,7 @@ pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
     Some(Box::new(Search {
         ui,
         found,
+        shown: Vec::new(),
         said_none: false,
         data,
     }))

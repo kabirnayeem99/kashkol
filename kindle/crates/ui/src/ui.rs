@@ -389,7 +389,7 @@ impl Ui {
                 self.speak(language, data);
                 Reply::Changed(Key::KeyboardLanguage)
             }
-            Act::Scroll { strip, to } => self.scroll(strip, to),
+            Act::Scroll { to } => self.scroll(to),
             // Only on the app's own reading screen.
             Act::Reading(_) => Reply::Nothing,
         }
@@ -519,38 +519,25 @@ impl Ui {
     /// A swipe does what the triangle in its direction does. `dy` is the
     /// finger's travel, negative upwards, and `y` where it began. The panel is
     /// closed by swiping it up.
-    pub fn swipe(&mut self, y: i32, dy: i32) -> Reply {
+    pub fn swipe(&mut self, _y: i32, dy: i32) -> Reply {
         if self.page() == Some(Page::Panel) {
             return if dy < 0 { self.back() } else { Reply::Nothing };
         }
-        let strip = self
-            .nodes()
-            .iter()
-            .find(|n| matches!(n.kind, Kind::Thumb { .. }))
-            .is_some_and(|n| y >= n.area.y && y < n.area.bottom());
         let to = self.nodes().iter().find_map(|n| match (&n.kind, n.act) {
-            (Kind::Arrow { up, strip: s, .. }, Some(Act::Scroll { to, .. }))
-                if *s == strip && *up == (dy > 0) =>
-            {
-                Some(to)
-            }
+            (Kind::Arrow { up, .. }, Some(Act::Scroll { to })) if *up == (dy > 0) => Some(to),
             _ => None,
         });
         match to {
-            Some(to) => self.scroll(strip, to),
+            Some(to) => self.scroll(to),
             None => Reply::Nothing,
         }
     }
 
-    fn scroll(&mut self, strip: bool, to: usize) -> Reply {
+    fn scroll(&mut self, to: usize) -> Reply {
         let Some(state) = self.pages.last_mut() else {
             return Reply::Nothing;
         };
-        if strip {
-            state.strip = to;
-        } else {
-            state.top = to;
-        }
+        state.top = to;
         self.refresh = Refresh::Normal;
         Reply::Redraw
     }

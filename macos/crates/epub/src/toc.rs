@@ -1,3 +1,5 @@
+//! Parts follow calibre's "Modify ePub" plugin by Grant Drake, GPL v3.
+
 use std::collections::{BTreeMap, HashMap};
 
 use crate::href;

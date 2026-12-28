@@ -4,7 +4,7 @@
 use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kashkol_services::stats::Date;
 use reading_data::AppSettings;
@@ -14,26 +14,21 @@ use ui::ui::{Reply, Ui};
 use ui::widgets::{Act, Look};
 
 use crate::canvas::{Canvas, Rect};
+use crate::idle;
 use crate::layout::Layout;
-use crate::picture;
 use crate::screens::hardware::{POWERD, Report};
 use crate::screens::library_update::{LibraryUpdate, Tick};
 use crate::screens::settings_data::language_of;
 use crate::screens::settings_data::{Facts, LIGHT_MAX, SettingsData, shows, storage_free};
 use crate::screens::test_page::TestPage;
-use crate::screens::{Context, Outcome, Place, Refresh, Screen, Shared, appearance, sleep};
+use crate::screens::{Context, Outcome, Place, Refresh, Screen, Shared, appearance, chooser};
 use crate::shelf::Checked;
+use crate::sleep_pictures;
 use crate::statistics::after;
 use crate::text;
 
 /// The free space, found off the event loop.
 pub(crate) struct StorageFree(pub String);
-
-/// The sleep pictures, small, in the order of their names.
-struct Thumbnails(Vec<Option<Vec<u8>>>);
-
-/// More pictures than this have no small ones made.
-const THUMBNAILS: usize = 40;
 
 /// The time of day and the date as the status bar shows them, in the zone of
 /// the settings. A clock that was never set shows neither.
@@ -104,6 +99,21 @@ fn next_zone(minutes: i32) -> i32 {
 /// The regular file of each of [`crate::reading_look::FONTS`], in its order.
 const FONT_FILES: [&str; 2] = ["KashkolSerif-Regular.ttf", "NotoNastaliqUrdu-Regular.ttf"];
 
+/// What the rows call the chosen picture and its folder.
+fn picture_words(setting: &str, own: Option<&Path>) -> (String, String) {
+    let (picture, folder) = sleep_pictures::chosen(setting, own);
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let picture = picture.as_deref().and_then(name);
+    let folder = match folder {
+        Some(folder) if Some(folder.as_path()) != own => name(&folder),
+        _ => None,
+    };
+    (
+        picture.unwrap_or_default(),
+        folder.unwrap_or_else(|| "Kashkol's pictures".to_owned()),
+    )
+}
+
 struct Shown {
     settings: SettingsData,
     clock: String,
@@ -112,10 +122,10 @@ struct Shown {
     style: &'static str,
     folder: String,
     update: LibraryUpdate,
-    /// The files of the sleep pictures' folder, and each made small once that
-    /// is done.
-    pictures: Vec<PathBuf>,
-    thumbnails: Vec<Option<Vec<u8>>>,
+    /// The sleep picture's name and its folder's, as rows say them.
+    picture: (String, String),
+    /// Kashkol's own folder of them.
+    own: Option<PathBuf>,
     /// The sample lines of the font list that is open.
     samples: Option<(ui::data::Language, Vec<Option<Vec<u8>>>)>,
     /// None where it cannot be read.
@@ -127,6 +137,7 @@ struct Shown {
 impl Shown {
     fn load(&mut self, shared: &AppSettings) {
         self.settings.load(shared);
+        self.picture = picture_words(&shared.sleep_picture, self.own.as_deref());
         (self.clock, self.date) = clock_and_date(now(), shared);
         let zone = shared.utc_offset_minutes;
         let sign = if zone < 0 { '-' } else { '+' };
@@ -166,12 +177,8 @@ impl Data for Shown {
             Key::Scanning | Key::ScanDone | Key::ScanTotal | Key::LibraryNote => {
                 self.update.get(key)
             }
-            Key::PictureCount => Value::Int(self.pictures.len() as i64),
-            Key::PictureChosen => {
-                let chosen = &self.settings.settings.sleep_picture;
-                let is = |p: &PathBuf| p.file_name().is_some_and(|n| *n == **chosen);
-                Value::Int(self.pictures.iter().position(is).unwrap_or(0) as i64)
-            }
+            Key::PictureName => Value::Text(&self.picture.0),
+            Key::PictureFolder => Value::Text(&self.picture.1),
             key => self.settings.get(key).unwrap_or_default(),
         }
     }
@@ -179,7 +186,6 @@ impl Data for Shown {
     fn picture(&self, which: Picture, width: usize, height: usize) -> Option<&[u8]> {
         let length = width * height;
         match which {
-            Picture::Sleep(index) => self.small_picture(index, length),
             Picture::FontSample(language, index) => {
                 let (of, made) = self.samples.as_ref()?;
                 let pixels = made.get(index).filter(|_| *of == language)?.as_deref()?;
@@ -190,23 +196,8 @@ impl Data for Shown {
     }
 
     fn set(&mut self, key: Key, value: Value<'_>) {
-        if key == Key::PictureChosen {
-            let chosen = usize::try_from(value.int()).ok();
-            let file = chosen.and_then(|i| self.pictures.get(i));
-            if let Some(name) = file.and_then(|f| f.file_name()?.to_str()) {
-                name.clone_into(&mut self.settings.settings.sleep_picture);
-            }
-            return;
-        }
         // What is not a setting belongs to a row that is not there yet.
         let _ = self.settings.set(key, value);
-    }
-}
-
-impl Shown {
-    fn small_picture(&self, index: usize, length: usize) -> Option<&[u8]> {
-        let pixels = self.thumbnails.get(index)?.as_deref()?;
-        (pixels.len() == length).then_some(pixels)
     }
 }
 
@@ -240,8 +231,8 @@ impl Settings {
                 style: "",
                 folder,
                 update: LibraryUpdate::default(),
-                pictures: Vec::new(),
-                thumbnails: Vec::new(),
+                picture: Default::default(),
+                own: None,
                 samples: None,
                 battery: None,
                 charging: false,
@@ -299,6 +290,8 @@ impl Settings {
             .settings
             .clone_from(&self.shown.settings.settings);
         context.shared.save_settings();
+        let key = context.layout.key;
+        context.shared.prepare_sleep(key.width, key.height);
         self.shown.load(&context.shared.settings);
     }
 
@@ -320,6 +313,7 @@ impl Settings {
                 match action {
                     Action::Exit => return Outcome::Exit,
                     Action::TestPage => return Outcome::Push(Box::new(TestPage)),
+                    Action::ChoosePicture => return Outcome::Push(chooser::open(context)),
                     Action::UpdateLibrary | Action::RebuildLibrary => {
                         let rebuild = action == Action::RebuildLibrary;
                         self.shown.update.start(rebuild, context);
@@ -347,6 +341,10 @@ impl Settings {
 }
 
 impl Screen for Settings {
+    fn stays_awake(&self, touched: Instant, minute: Duration) -> Option<Instant> {
+        (self.shown.update.running()).then(|| touched + minute * idle::LIMIT)
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         self.shown.wifi = context.shared.wifi;
         self.shown.load(&context.shared.settings);
@@ -397,14 +395,6 @@ impl Screen for Settings {
             self.shown.load(&context.shared.settings);
             return Outcome::Update(Refresh::Partial);
         }
-        if let Some(Thumbnails(made)) = event.downcast_ref() {
-            self.shown.thumbnails.clone_from(made);
-            // The nodes are the same, so all is drawn again.
-            return match self.ui.page() {
-                Some(Page::SleepPicture) => Outcome::Redraw(Refresh::Partial),
-                _ => Outcome::Nothing,
-            };
-        }
         let Some(free) = event.downcast_ref::<StorageFree>() else {
             return Outcome::Nothing;
         };
@@ -453,18 +443,7 @@ pub(crate) fn open_at(context: &mut Context, page: Page) -> Box<dyn Screen> {
     }
     let settings = &context.shared.settings;
     let mut screen = Settings::new(context.layout, page, facts, folder, settings);
-    let pictures = sleep::pictures(context.shared.sources.settings.as_deref());
-    screen.shown.pictures.clone_from(&pictures);
-    if !pictures.is_empty() {
-        let post = context.shared.post.clone();
-        let side = |v| context.layout.scale(v).max(1) as usize;
-        let (w, h) = (side(156), side(208));
-        thread::spawn(move || {
-            let small = |file: &PathBuf| Some(picture::cover(&sleep::load(file)?, w, h));
-            let made = pictures.iter().take(THUMBNAILS).map(small).collect();
-            post.send(Thumbnails(made));
-        });
-    }
+    screen.shown.own = sleep_pictures::own_folder(context.shared.sources.settings.as_deref());
     Box::new(screen)
 }
 
@@ -477,6 +456,7 @@ mod tests {
     const APP: &str = include_str!("../app.rs");
     const READER: &str = include_str!("reading.rs");
     const SLEEP: &str = include_str!("sleep.rs");
+    const PICTURES: &str = include_str!("../sleep_pictures.rs");
     const LOOK: &str = include_str!("../reading_look.rs");
     const WORDS: &str = include_str!("words.rs");
 
@@ -485,6 +465,7 @@ mod tests {
     fn served(key: Key) -> Option<(&'static str, &'static str)> {
         Some(match key {
             Key::NightMode => ("night_mode", APP),
+            Key::SleepAfter => ("sleep_after_minutes", APP),
             Key::ShowClock => ("status_clock", READER),
             Key::ShowRead => ("status_read_percent", READER),
             Key::ShowChapterLeft => ("status_chapter_left", READER),
@@ -503,10 +484,9 @@ mod tests {
             Key::BatteryShownBelow => ("battery_shown_at", READER),
             Key::WarnAtLow => ("low_battery_warning", READER),
             Key::Alignment => ("alignment", LOOK),
-            Key::PictureMode => ("change_picture_each_time", SLEEP),
-            Key::PictureChosen => ("sleep_picture", SLEEP),
+            Key::PictureMode => ("change_picture_each_time", PICTURES),
             Key::StatsOnPicture => ("statistics_on_picture", SLEEP),
-            Key::WholePicture => ("show_whole_picture", SLEEP),
+            Key::WholePicture => ("show_whole_picture", PICTURES),
             _ => return None,
         })
     }
@@ -552,6 +532,8 @@ mod tests {
                                 | Action::Exit
                                 | Action::TestPage
                                 | Action::UpdateLibrary
+                                // Opens the chooser: see tests/sleep_pictures.rs.
+                                | Action::ChoosePicture
                                 // Kept in `highlight_style`: see `served`.
                                 | Action::ChangeHighlightStyle
                         ),

@@ -9,7 +9,6 @@ use crate::icons::{self, Icon, Shape};
 use crate::keyboard::{self, Board, Layout as Script, Press, Shift};
 use crate::quick;
 use crate::rich;
-use crate::scroll;
 use crate::text::Fonts;
 use crate::widgets::{
     Act, Kind, Look, Node, ReadingLine, Row, StatusBar, Tail, height_of, row_button, row_text,
@@ -125,8 +124,6 @@ pub struct State {
     pub page: Page,
     /// The first visible row of a long page or list.
     pub top: usize,
-    /// The visible row of a strip of pictures.
-    pub strip: usize,
     pub board: Board,
     /// The board's language has been taken from the data.
     pub ready: bool,
@@ -146,7 +143,6 @@ impl State {
         State {
             page,
             top: 0,
-            strip: 0,
             board: Board::default(),
             ready: false,
             cursor: None,
@@ -903,7 +899,7 @@ impl Build<'_> {
         }
         if self.has(Key::SleepAfter) {
             self.heading("Sleep after");
-            let labels = ["5 min", "10 min", "30 min", "Never"];
+            let labels = ["5 min", "10 min", "15 min", "30 min"];
             self.segments(&labels, Key::SleepAfter, Some(50), 16, 24);
         }
         if self.has(Key::BatteryShownBelow) {
@@ -915,7 +911,7 @@ impl Build<'_> {
         self.switch("Sleep when the cover closes", "", Key::SleepOnCover, 110);
     }
 
-    fn sleep_picture(&mut self, strip: usize) {
+    fn sleep_picture(&mut self) {
         self.head("Sleep screen", false);
         let d = self.data;
         let chosen = d.get(Key::SleepScreen).int();
@@ -924,58 +920,17 @@ impl Build<'_> {
             row.tail = Tail::Radio(chosen == i as i64);
             self.row(row, Some(Act::Choose(Key::SleepScreen, i)), 106);
         }
-        let labels = ["One picture", "Change each time"];
-        self.segments(&labels, Key::PictureMode, None, 16, 16);
-        let count = d.get(Key::PictureCount).count();
-        if count == 0 {
-            let margin = self.s(60);
-            let area = Rect::new(margin, self.s(10), self.wide - 2 * margin, self.s(208));
-            let frame = Kind::Panel {
-                radius: self.s(24),
-                border: self.s(4).max(1),
-                ink: PALE,
-            };
-            let text =
-                "No pictures in the folder yet. Reading statistics is shown until you add one.";
-            let kind = Kind::Text {
-                text: text.into(),
-                px: 40,
-                bold: false,
-                centred: true,
-                lines: 4,
-            };
-            let inner = area.inset(self.s(30));
-            let nodes = vec![Node::new(area, frame), Node::new(inner, kind)];
-            self.push(area.bottom() + self.s(10), nodes);
-        } else {
-            let (w, h) = (self.s(156), self.s(208));
-            let rows = count.div_ceil(4);
-            // The strip has a scroll bar of its own.
-            let column = if rows > 1 { self.s(100) } else { 0 };
-            let free = self.wide - column;
-            let margin = self.s(90).min((free - 4 * w) / 2).max(0);
-            let step = (free - 2 * margin - w) / 3;
-            let row = strip.min(rows - 1);
-            let first = row * 4;
-            let selected = d.get(Key::PictureChosen).int();
-            let mut nodes: Vec<Node> = (first..count.min(first + 4))
-                .map(|i| {
-                    let x = margin + (i - first) as i32 * step;
-                    let kind = Kind::Thumb {
-                        index: i,
-                        selected: selected == i as i64,
-                    };
-                    let area = Rect::new(x, self.s(8), w, h);
-                    Node::new(area, kind).act(Act::Choose(Key::PictureChosen, i))
-                })
-                .collect();
-            let height = self.s(224);
-            let beside = Rect::new(self.wide - column, self.s(8), column, h);
-            // One row of pictures is a screenful.
-            let heights = vec![1; rows];
-            nodes.extend(scroll::nodes(self.look, beside, &heights, 1, row, true));
-            self.push(height, nodes);
-        }
+        let act = Act::Do(Action::ChoosePicture);
+        let name = d.get(Key::PictureName);
+        self.open("Choose a picture", name.text(), act);
+        let folder = d.get(Key::PictureFolder).text();
+        let from = format!("From {folder}");
+        self.switch(
+            "A different picture each time",
+            &from,
+            Key::PictureMode,
+            106,
+        );
         self.switch(
             "Show statistics on the picture",
             "",
@@ -983,13 +938,6 @@ impl Build<'_> {
             106,
         );
         self.switch("Show whole picture", "", Key::WholePicture, 106);
-        self.para(
-            "Put JPG or PNG files in the folder kashkol/sleep.",
-            32,
-            false,
-            14,
-            14,
-        );
     }
 
     fn time_sync(&mut self) {
@@ -2079,7 +2027,7 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
         Page::Dictionaries => b.dictionaries(),
         Page::Gestures => b.gestures(),
         Page::Sleep => b.sleep(),
-        Page::SleepPicture => b.sleep_picture(state.strip),
+        Page::SleepPicture => b.sleep_picture(),
         Page::TimeSync => b.time_sync(),
         Page::Usb => b.usb(),
         Page::About => b.about(),

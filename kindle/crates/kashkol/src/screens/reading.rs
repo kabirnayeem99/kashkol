@@ -1233,7 +1233,8 @@ impl Book for Reading {
     }
 
     fn take_changed(&mut self) -> bool {
-        std::mem::take(&mut self.changed)
+        let looked = self.words.end_lookup();
+        std::mem::take(&mut self.changed) || looked
     }
 }
 

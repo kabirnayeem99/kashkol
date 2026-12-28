@@ -117,6 +117,7 @@ int32_t kk_boxes(KkDoc *doc, const char *start, const char *end, KkRect *boxes, 
 char *kk_link_at(KkDoc *doc, int32_t x, int32_t y);
 /// The page a link in the book leads to, or -1
 int32_t kk_page_of_link(KkDoc *doc, const char *link);
-/// page, start, end, text before, match, text after
-char *kk_search(KkDoc *doc, const char *text, int32_t max);
+/// page, start, end, text before, match, text after, of the matches on the
+/// pages from `from` up to but without `to`
+char *kk_search(KkDoc *doc, const char *text, int32_t max, int32_t from, int32_t to);
 }

@@ -18,6 +18,8 @@ pub struct Pictures {
     pub shown: u32,
     pub grabbed: bool,
     pub night: bool,
+    /// Where the Kindle's going to sleep is told, standing for powerd.
+    pub events: Sender<Event>,
 }
 
 pub fn write_png(path: &std::path::Path, canvas: &Canvas) -> io::Result<()> {
@@ -31,6 +33,10 @@ pub fn write_png(path: &std::path::Path, canvas: &Canvas) -> io::Result<()> {
 }
 
 impl Device for Pictures {
+    fn go_to_sleep(&mut self) {
+        let _ = self.events.send(Event::Sleep);
+    }
+
     fn show(&mut self, canvas: &Canvas, refresh: Refresh) -> io::Result<()> {
         self.shown += 1;
         let kind = match refresh {

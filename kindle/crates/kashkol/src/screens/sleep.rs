@@ -1,8 +1,7 @@
 //! What the screen shows while the Kindle sleeps: drawn once, shown, and
 //! everything used for it freed again.
 
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,15 +15,12 @@ use ui::widgets::{Kind, Look, Node};
 
 use crate::canvas::{Canvas, WHITE};
 use crate::decorations;
-use crate::picture;
 use crate::screens::Context;
 use crate::screens::nodes::{self, Build, Flat};
 use crate::screens::settings::now;
 use crate::screens::statistics::WEEKDAYS;
 use crate::statistics::{Overview, overview, weekday};
 
-/// A picture file larger than this is left alone.
-const MAX_PICTURE: u64 = 20 * 1024 * 1024;
 /// How long sleep waits for the figures.
 const PATIENCE: Duration = Duration::from_millis(1500);
 const PATTERNS: [ornament::Pattern; 4] = [
@@ -58,7 +54,7 @@ pub fn picture(canvas: &mut Canvas, context: &mut Context) -> bool {
             None => drawing(canvas, context),
         },
         // Without a picture, as its page says, the statistics.
-        SleepScreen::Pictures => own_picture(canvas, context, turn) || statistics(canvas, context),
+        SleepScreen::Pictures => own_picture(canvas, context) || statistics(canvas, context),
         SleepScreen::Patterns => false,
         SleepScreen::Statistics => statistics(canvas, context),
     };
@@ -171,70 +167,15 @@ fn cover(canvas: &mut Canvas, context: &mut Context, book: &Path) -> bool {
     true
 }
 
-/// The pictures of the folder "sleep" beside the settings, by name.
-pub(super) fn pictures(settings: Option<&Path>) -> Vec<PathBuf> {
-    let Some(folder) = settings.and_then(Path::parent) else {
-        return Vec::new();
-    };
-    let Ok(entries) = fs::read_dir(folder.join("sleep")) else {
-        return Vec::new();
-    };
-    let mut list: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            let kind = p.extension().and_then(|e| e.to_str()).unwrap_or_default();
-            ["jpg", "jpeg", "png"]
-                .iter()
-                .any(|k| kind.eq_ignore_ascii_case(k))
-        })
-        // macOS leaves these beside the files it copies.
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| !n.to_string_lossy().starts_with("._"))
-        })
-        .collect();
-    list.sort();
-    list
-}
-
-pub(super) fn load(file: &Path) -> Option<picture::Grey> {
-    let mut data = Vec::new();
-    File::open(file)
-        .ok()?
-        .take(MAX_PICTURE)
-        .read_to_end(&mut data)
-        .ok()?;
-    picture::decode(&data)
-}
-
-fn own_picture(canvas: &mut Canvas, context: &mut Context, turn: u32) -> bool {
-    let settings = &context.shared.settings;
-    let list = pictures(context.shared.sources.settings.as_deref());
-    if list.is_empty() {
-        return false;
-    }
-    let first = if settings.change_picture_each_time {
-        turn as usize % list.len()
-    } else {
-        let chosen = |p: &PathBuf| p.file_name().is_some_and(|n| *n == *settings.sleep_picture);
-        list.iter().position(chosen).unwrap_or(0)
-    };
-    // A damaged file gives way to the next one.
-    let Some(source) = (0..list.len()).find_map(|i| load(&list[(first + i) % list.len()])) else {
+fn own_picture(canvas: &mut Canvas, context: &mut Context) -> bool {
+    let Some(pixels) = context
+        .shared
+        .sleep_wish(canvas.width, canvas.height)
+        .take()
+    else {
         return false;
     };
-    let (width, height) = (canvas.width as usize, canvas.height as usize);
-    if !settings.show_whole_picture {
-        canvas.pixels = picture::cover(&source, width, height);
-        return true;
-    }
-    let scale = (width as f64 / source.width as f64).min(height as f64 / source.height as f64);
-    let w = ((source.width as f64 * scale) as usize).clamp(1, width);
-    let h = ((source.height as f64 * scale) as usize).clamp(1, height);
-    canvas.clear();
-    let (x, y) = ((width - w) / 2, (height - h) / 2);
-    canvas.image(x as i32, y as i32, w as u32, &picture::cover(&source, w, h));
+    canvas.pixels = pixels;
     true
 }
 

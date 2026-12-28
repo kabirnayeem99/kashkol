@@ -1,3 +1,5 @@
+//! Follows calibre's `devices/smart_device_app/driver.py` by Kovid Goyal, GPL v3.
+
 use crate::{Error, Result};
 use serde_json::Value;
 use std::io::{ErrorKind, Read, Write};

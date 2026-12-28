@@ -14,11 +14,7 @@ use ui::widgets::{Kind, Look, Node};
 /// The triangle, and whether there is more in its direction.
 fn arrow(ui: &Ui, up: bool) -> Option<(Node, bool)> {
     ui.nodes().iter().find_map(|n| match n.kind {
-        Kind::Arrow {
-            up: u,
-            on,
-            strip: false,
-        } if u == up => Some((n.clone(), on)),
+        Kind::Arrow { up: u, on } if u == up => Some((n.clone(), on)),
         _ => None,
     })
 }

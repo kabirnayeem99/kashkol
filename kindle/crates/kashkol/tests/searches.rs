@@ -168,13 +168,50 @@ fn past_searches_are_shown_searched_and_forgotten() {
     let mut again = open(&mut desk, &mut reading);
     let outcome = desk.with(Some(&mut reading), |_, c| again.tap(chip.0, chip.1, c));
     assert!(matches!(outcome, Outcome::Redraw(_)), "{outcome:?}");
-    assert!(again.busy(), "searching");
     assert_eq!(in_books()[0], "Bennet");
-    desk.with(Some(&mut reading), |canvas, c| again.work(canvas, c));
-    assert!(!again.busy());
 
     desk.with(Some(&mut reading), |_, c| screen.tap(clear.0, clear.1, c));
     assert!(in_books().is_empty());
+
+    // Searched in parts, the matches are those of the whole.
+    {
+        use kashkol::screens::Book;
+        let document = reading.document().unwrap();
+        let places = |found: Vec<kashkol_engine::Match>| {
+            found.into_iter().map(|m| m.start).collect::<Vec<_>>()
+        };
+        let pages = document.page_count().unwrap();
+        assert!(pages > 1);
+        let parts = (0..pages)
+            .flat_map(|p| places(document.search_pages("Bennet", 1000, p..p + 1).unwrap()))
+            .collect::<Vec<_>>();
+        assert_eq!(parts, places(document.search("Bennet", 1000).unwrap()));
+        assert_eq!(parts.len(), 40);
+    }
+
+    // A long search: the screen says so, a part is searched between touches
+    // and the results are shown once. The field stops it.
+    keep_search(&data, Searches::Books, "Netherfield").unwrap();
+    desk.shared.search_wait = std::time::Duration::ZERO;
+    for stop in [false, true] {
+        let mut screen = open(&mut desk, &mut reading);
+        desk.with(Some(&mut reading), |_, c| screen.tap(chip.0, chip.1, c));
+        desk.draw(Some(&mut reading), screen.as_mut());
+        assert!(screen.busy());
+        if stop {
+            let field = desk.with(Some(&mut reading), |_, c| screen.tap(500, 270, c));
+            assert!(matches!(field, Outcome::Redraw(_)), "{field:?}");
+        } else {
+            let mut shown = 0;
+            while screen.busy() {
+                let areas = desk.with(Some(&mut reading), |canvas, c| screen.work(canvas, c));
+                let ready = screen.ready();
+                shown += u32::from(!areas.is_empty() && (ready || !screen.busy()));
+            }
+            assert!((1..=2).contains(&shown), "{shown}");
+        }
+        assert!(!screen.busy());
+    }
     assert_eq!(library(), ["harbour"]);
     drop(reading);
     fs::remove_dir_all(&root).unwrap();
