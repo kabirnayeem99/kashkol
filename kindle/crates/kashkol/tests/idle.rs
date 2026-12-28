@@ -17,9 +17,10 @@ use kashkol::layout::{Key, Layout};
 use kashkol::library::Library;
 use kashkol::log::Log;
 use kashkol::screens::panel::Tools;
-use kashkol::screens::{Context, Outcome, Refresh, Screen, Stats};
+use kashkol::screens::{Context, Outcome, Post, Refresh, Screen, Shared, Stats};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
+use ui::quick::Wifi;
 
 const MINUTE: Duration = Duration::from_millis(100);
 
@@ -232,5 +233,265 @@ fn the_power_button_is_pressed_once_and_only_when_the_kindle_is_awake() {
         assert_eq!(tools.press_sleep(), said, "{name}");
         assert_eq!(presses(&folder), pressed, "{name}");
         fs::remove_dir_all(folder).unwrap();
+    }
+}
+/// Runs for 14 minutes with the Kindle's Wi-Fi, switched on from a state of
+/// `was` if at all, and says what was set.
+fn wifi_after(was: Option<Wifi>, off_after_use: bool, wanted: Option<u32>) -> String {
+    let name = format!("wifi-{was:?}-{off_after_use}-{wanted:?}").replace(' ', "");
+    let (tools, folder) = lipc(&name, Some("0"), true);
+    let mut app = App::new(
+        Fonts::open(&fonts_folder()).unwrap(),
+        Library::empty(),
+        Stats::default(),
+        Log::default(),
+        Layout::compute(Key::PW4),
+    );
+    app.minute = MINUTE;
+    app.shared.settings.sleep_after_minutes = 30;
+    app.shared.settings.wifi_off_after_use = off_after_use;
+    app.shared.tools = Some(tools);
+    if let Some(was) = was {
+        app.shared.wifi_chosen(true, was);
+    }
+    app.start_with(Box::new(Page { wanted }));
+    let (sender, received) = mpsc::channel();
+    app.shared.post = Post::new(sender.clone());
+    let player = std::thread::spawn(move || {
+        std::thread::sleep(MINUTE * 14);
+        sender.send(Event::Quit).unwrap();
+    });
+    let mut device = Kindle::default();
+    app.run(
+        &mut device,
+        &received,
+        Limits::default(),
+        Instant::now(),
+        None,
+    )
+    .unwrap();
+    player.join().unwrap();
+    let set = fs::read_to_string(folder.join("sets")).unwrap_or_default();
+    fs::remove_dir_all(folder).unwrap();
+    set
+}
+
+#[test]
+fn unused_wifi_that_was_switched_on_here_is_switched_off() {
+    let set = wifi_after(Some(Wifi::Off), true, None);
+    assert_eq!(
+        set,
+        "-i com.lab126.wifid enable 0\n-i com.lab126.cmd wirelessEnable 0\n"
+    );
+}
+
+#[test]
+fn wifi_is_left_alone_if_it_was_on_before_is_to_stay_or_is_in_use() {
+    // On before, never touched here, kept by the setting, and in use.
+    assert_eq!(wifi_after(Some(Wifi::NoKnownNetwork), true, None), "");
+    assert_eq!(wifi_after(None, true, None), "");
+    assert_eq!(wifi_after(Some(Wifi::Off), false, None), "");
+    assert_eq!(wifi_after(Some(Wifi::Off), true, Some(30)), "");
+}
+
+#[test]
+fn use_of_the_network_starts_wifis_count_anew() {
+    let mut shared = Shared::default();
+    shared.settings.wifi_off_after_use = true;
+    shared.network_in_use();
+    assert_eq!(shared.wifi_off_at(MINUTE), None);
+    shared.wifi_chosen(true, Wifi::Off);
+    let first = shared.wifi_off_at(MINUTE).unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    shared.network_in_use();
+    assert!(shared.wifi_off_at(MINUTE).unwrap() > first);
+    shared.wifi_chosen(false, Wifi::TurningOn);
+    assert_eq!(shared.wifi_off_at(MINUTE), None);
+}
+
+/// A screen that needs Wi-Fi from one time to another, as while joining.
+struct Joining {
+    from: Instant,
+    until: Instant,
+}
+
+impl Screen for Joining {
+    fn draw(&mut self, _: &mut Canvas, _: &mut Context) {}
+
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
+        Outcome::Nothing
+    }
+
+    fn needs_wifi(&self) -> bool {
+        (self.from..self.until).contains(&Instant::now())
+    }
+}
+
+/// How the simulated Kindle's Wi-Fi goes, in minutes.
+#[derive(Default)]
+struct Searching {
+    name: &'static str,
+    /// How the setting stands at the start; none if it cannot be read.
+    enabled: Option<&'static str>,
+    /// Connected until then.
+    lost: u32,
+    /// A screen joins between these.
+    joins: (u32, u32),
+    events: Vec<(u32, Event)>,
+    keep: bool,
+    end: u32,
+}
+
+/// Longer than the other tests' minute: each look runs two programs.
+const SLOW: Duration = Duration::from_millis(400);
+
+/// When Wi-Fi was switched off, if it was, and whether a note to switch it on
+/// again was left.
+fn search(what: Searching) -> (Option<u128>, bool) {
+    let (mut tools, folder) = lipc(what.name, None, false);
+    let here = folder.display().to_string();
+    let script = |name: &str, text: String| {
+        fs::write(folder.join(name), format!("#!/bin/sh\n{text}\n")).unwrap();
+        fs::set_permissions(folder.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    script("get", format!("cat '{here}/'\"$2\" 2>/dev/null"));
+    script(
+        "set",
+        format!(
+            "echo \"$@\" >>'{here}/sets'\n[ \"$3\" != enable ] || echo \"$4\" >'{here}/enable'"
+        ),
+    );
+    // The first run of a new script takes long on some machines.
+    for tool in ["get", "set"] {
+        let _ = std::process::Command::new(folder.join(tool)).output();
+    }
+    let _ = fs::remove_file(folder.join("sets"));
+    let _ = fs::remove_file(folder.join("enable"));
+    if let Some(enabled) = what.enabled {
+        fs::write(folder.join("enable"), enabled).unwrap();
+        let state = if what.lost > 0 {
+            "CONNECTED"
+        } else {
+            "PENDING"
+        };
+        fs::write(folder.join("cmState"), state).unwrap();
+    }
+    if what.lost > 0 {
+        fs::write(folder.join("link"), "up\n").unwrap();
+    }
+    tools.link = folder.join("link");
+    let mut app = App::new(
+        Fonts::open(&fonts_folder()).unwrap(),
+        Library::empty(),
+        Stats::default(),
+        Log::default(),
+        Layout::compute(Key::PW4),
+    );
+    app.minute = SLOW;
+    app.shared.settings.sleep_after_minutes = 30;
+    app.shared.settings.wifi_stop_searching = !what.keep;
+    app.shared.tools = Some(tools);
+    app.shared.sources.data = Some(folder.join("data"));
+    let started = Instant::now();
+    app.start_with(Box::new(Joining {
+        from: started + SLOW * what.joins.0 - SLOW / 10,
+        until: started + SLOW * what.joins.1,
+    }));
+    let (sender, received) = mpsc::channel();
+    app.shared.post = Post::new(sender.clone());
+    let (events, end, lost) = (what.events, what.end, what.lost);
+    let watched = folder.clone();
+    let player = std::thread::spawn(move || {
+        let mut events = events.into_iter().peekable();
+        let mut off = None;
+        while started.elapsed() < SLOW * end {
+            let now = started.elapsed().as_millis() / SLOW.as_millis();
+            if lost > 0 && now >= u128::from(lost) && watched.join("link").exists() {
+                fs::remove_file(watched.join("link")).unwrap();
+                fs::write(watched.join("cmState"), "PENDING").unwrap();
+            }
+            if events.peek().is_some_and(|e| now >= u128::from(e.0)) {
+                sender.send(events.next().unwrap().1).unwrap();
+            }
+            let sets = fs::read_to_string(watched.join("sets")).unwrap_or_default();
+            if off.is_none() && sets.contains("wifid enable 0") {
+                off = Some(now);
+            }
+            std::thread::sleep(SLOW / 10);
+        }
+        sender.send(Event::Quit).unwrap();
+        off
+    });
+    let mut device = Kindle::default();
+    app.run(&mut device, &received, Limits::default(), started, None)
+        .unwrap();
+    let off = player.join().unwrap();
+    let noted = folder.join("data/wifi-off").exists();
+    fs::remove_dir_all(folder).unwrap();
+    (off, noted)
+}
+
+#[test]
+fn wifi_that_finds_no_network_is_switched_off_after_two_minutes() {
+    let (off, noted) = search(Searching {
+        name: "never",
+        enabled: Some("1"),
+        end: 6,
+        ..Searching::default()
+    });
+    // It was on at the start, so it is noted to be on again.
+    assert!(matches!(off, Some(2)), "{off:?}");
+    assert!(noted);
+}
+
+#[test]
+fn the_two_minutes_start_when_a_connection_is_lost() {
+    let (off, _) = search(Searching {
+        name: "lost",
+        enabled: Some("1"),
+        lost: 3,
+        end: 9,
+        ..Searching::default()
+    });
+    assert!(off.is_some_and(|m| (5..=6).contains(&m)), "{off:?}");
+}
+
+#[test]
+fn joining_and_sleep_start_the_two_minutes_anew() {
+    let (off, _) = search(Searching {
+        name: "joining",
+        enabled: Some("1"),
+        joins: (2, 4),
+        end: 9,
+        ..Searching::default()
+    });
+    assert!(off.is_some_and(|m| (5..=6).contains(&m)), "{off:?}");
+    let (off, _) = search(Searching {
+        name: "asleep",
+        enabled: Some("1"),
+        events: vec![(1, Event::Sleep), (5, Event::Wake)],
+        end: 10,
+        ..Searching::default()
+    });
+    assert!(off.is_some_and(|m| (7..=8).contains(&m)), "{off:?}");
+}
+
+#[test]
+fn wifi_that_is_off_unreadable_connected_or_to_stay_is_left_alone() {
+    for (name, enabled, lost, keep) in [
+        ("is-off", Some("0"), 0, false),
+        ("unreadable", None, 0, false),
+        ("connected", Some("1"), 100, false),
+        ("kept", Some("1"), 0, true),
+    ] {
+        let (off, noted) = search(Searching {
+            name,
+            enabled,
+            lost,
+            keep,
+            end: 5,
+            ..Searching::default()
+        });
+        assert_eq!((off, noted), (None, false), "{name}");
     }
 }

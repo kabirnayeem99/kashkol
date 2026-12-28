@@ -524,6 +524,7 @@ impl Reading {
         let chapter = self.chapter(self.page);
         if let Some(place) = &mut self.place {
             place.set_chapter_title(chapter.map_or("", |c| &self.chapters[c].1));
+            place.set_pages(self.pages);
         }
     }
 
@@ -884,7 +885,7 @@ impl Reading {
     fn toggle_bookmark(&mut self, settings: &AppSettings) -> Outcome {
         let chapter = self.chapter_title().to_owned();
         if let (Some(place), Some(document)) = (&mut self.place, &self.document) {
-            let offset = settings.utc_offset_minutes;
+            let offset = settings.offset_minutes(now());
             bookmarks::toggle(place, document, self.page, &chapter, offset);
         }
         self.show_toolbar(true)

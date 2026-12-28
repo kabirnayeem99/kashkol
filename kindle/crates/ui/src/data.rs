@@ -110,6 +110,7 @@ pub enum Key {
     NetworkState(usize),
     NetworkConnected(usize),
     WifiOffAfterUse,
+    WifiStopSearching,
     /// What happened last, in a line over the list, or none.
     NetworkNote,
     /// A network that asks for a password and is not saved.
@@ -235,6 +236,11 @@ pub enum Key {
     ScanTotal,
     /// "216 books · updated today".
     LibraryNote,
+    /// Choice: 0 a grid of covers, 1 a list.
+    LibraryView,
+    SeriesNumber,
+    CoverShadow,
+    ListDescription,
     /// The Kindle shows its own sleep screen, so none can be chosen.
     SystemSleepScreen,
     FailedCount,

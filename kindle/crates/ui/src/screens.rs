@@ -595,6 +595,12 @@ impl Build<'_> {
             self.row(again, Some(Act::Do(Action::ScanNetworks)), 110);
         }
         self.switch(
+            "Stop searching after 2 minutes",
+            "When no known network is near",
+            Key::WifiStopSearching,
+            110,
+        );
+        self.switch(
             "Turn Wi-Fi off after use",
             "Saves battery",
             Key::WifiOffAfterUse,
@@ -1690,11 +1696,39 @@ impl Build<'_> {
                 block.nodes.push(cancel.act(Act::Do(Action::CancelScan)));
             }
         }
+        if self.has(Key::LibraryView) {
+            self.view_row();
+            self.switch(
+                "Series number",
+                "On covers and in the list",
+                Key::SeriesNumber,
+                110,
+            );
+            self.switch("Shadow", "Behind covers of the grid", Key::CoverShadow, 110);
+            self.switch("Description in list", "", Key::ListDescription, 110);
+        }
         let failed = d.get(Key::FailedCount).count();
         if failed > 0 && scanning == 0 && d.shows(Shows::Group(Page::Unreadable)) {
             let words = if failed == 1 { "book" } else { "books" };
             let title = format!("{failed} {words} could not be read");
             self.open(&title, "", Act::Open(Page::Unreadable));
+        }
+    }
+
+    /// The library's view: its name at the left, the choice at the right.
+    fn view_row(&mut self) {
+        self.row(Row::new("View"), None, 140);
+        self.segments(&["Grid", "List"], Key::LibraryView, None, 0, 0);
+        let choice = self.layout.blocks.pop().expect("just pushed");
+        let block = self.layout.blocks.last_mut().expect("the row");
+        let (row, height) = (block.nodes[0].area, block.height);
+        let wide: i32 = choice.nodes.iter().map(|n| n.area.w).sum();
+        let mut left = row.right() - wide;
+        for mut node in choice.nodes {
+            node.area.x = left;
+            node.area.y = row.y + (height - node.area.h) / 2;
+            left += node.area.w;
+            block.nodes.push(node);
         }
     }
 

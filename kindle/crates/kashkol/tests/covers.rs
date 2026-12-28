@@ -60,7 +60,8 @@ fn the_opening_screen_has_the_books_own_cover_or_says_it_has_none() {
     let books = root.join("books");
     fs::create_dir_all(&books).unwrap();
     let layout = Layout::compute(Key::PW4);
-    let size = (layout.cover_width as usize, layout.cover_height as usize);
+    let (width, height) = layout.grid_cover();
+    let size = (width as usize, height as usize);
     let good = picture(&root);
     for (name, cover, has) in [
         ("own", Some(good.as_slice()), true),
@@ -159,5 +160,5 @@ fn the_opening_screen_has_the_books_own_cover_or_says_it_has_none() {
 
 /// The screen row `y` rows into the cover on the opening screen.
 fn canvas_row(layout: &Layout, y: usize) -> usize {
-    ((layout.key.height - layout.cover_height) * 2 / 5) as usize + y
+    ((layout.key.height - layout.grid_cover().1) * 2 / 5) as usize + y
 }

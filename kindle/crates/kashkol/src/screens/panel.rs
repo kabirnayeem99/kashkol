@@ -62,10 +62,8 @@ fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post, changes: u32) {
                     tools.set(WIFID, "enable", 1);
                     joining = Some(Instant::now());
                 } else {
-                    tools.set(WIFID, "enable", 0);
-                    tools.set("com.lab126.cmd", "wirelessEnable", 0);
                     joining = None;
-                    post.send(Report::done(tools.wifi().unwrap_or(Wifi::Failed)));
+                    tools.wifi_off(post);
                 }
             }
             Ok(Order::Sleep) => tools.set(POWERD, "powerButton", 1),
@@ -197,6 +195,7 @@ impl QuickPanel {
                     // Not known yet, or already stopping.
                     Wifi::Unknown | Wifi::TurningOff => return Outcome::Nothing,
                 };
+                context.shared.wifi_chosen(on, self.panel.wifi);
                 self.panel.wifi = if on {
                     Wifi::TurningOn
                 } else {

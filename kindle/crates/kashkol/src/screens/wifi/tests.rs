@@ -548,8 +548,20 @@ fn a_radio_that_is_off_is_switched_on_and_leaving_stops_it() {
     assert!(!kindle.read("log").contains("scan"));
     desk.picture("off");
     desk.tap(&mut screen, |a| a == Act::Toggle(Key::WifiOn));
+    // Switched on from off: to be switched off again when unused.
+    let minute = Duration::from_secs(60);
+    assert!(desk.shared.wifi_off_at(minute).is_some());
+    let start = Instant::now();
+    assert!(screen.stays_awake(start, minute).is_some());
     desk.settle(&mut screen, |s| still(s) && s.view.rows.len() == 1);
     assert_eq!(kindle.read("prop_enable").trim(), "1");
+    assert!(screen.stays_awake(start, minute).is_none());
+
+    // The report of switching it off shows on the page too.
+    let (_, mut context) = desk.context();
+    screen.event(&Report::done(Wifi::Off), &mut context);
+    assert!(!screen.view.seen.known.on && screen.view.rows.is_empty());
+    screen.view.seen.known.on = true;
 
     kindle.put("hang", "");
     desk.tap(&mut screen, |a| a == Act::Do(Action::ScanNetworks));
@@ -557,6 +569,27 @@ fn a_radio_that_is_off_is_switched_on_and_leaving_stops_it() {
     screen.pause();
     assert!(cancel.load(Ordering::Relaxed));
     assert!(!screen.view.scanning);
+}
+
+#[test]
+fn wifi_that_was_on_already_is_never_switched_off() {
+    let kindle = Kindle::new();
+    kindle.put("scanList", &heard("Cafe guest", 1, ""));
+    let mut desk = Desk::new(&kindle);
+    let minute = Duration::from_secs(60);
+    let mut screen = desk.page();
+    desk.settle(&mut screen, |s| still(s) && s.view.seen.found.is_some());
+    // Joining on it claims nothing.
+    desk.row(&mut screen, "Cafe guest");
+    assert!(screen.stays_awake(Instant::now(), minute).is_some());
+    desk.settle(&mut screen, |s| s.view.note == Joined::Connected.words());
+    assert!(desk.shared.wifi_off_at(minute).is_none());
+    // Nor does a switch tapped before the Kindle has said how it stands.
+    let mut unknown = Desk::new(&kindle);
+    unknown.shared.wifi = false;
+    let mut screen = unknown.page();
+    unknown.tap(&mut screen, |a| a == Act::Toggle(Key::WifiOn));
+    assert!(unknown.shared.wifi_off_at(minute).is_none());
 }
 
 #[test]

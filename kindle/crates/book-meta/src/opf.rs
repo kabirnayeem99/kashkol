@@ -115,10 +115,23 @@ pub(crate) fn read(tree: &Tree) -> Package {
 /// The EPUB 3 way of naming a series.
 fn read_collection<'a>(metas: impl Iterator<Item = Node<'a>>, package: &mut Package) {
     let mut series_id = None;
+    // A "set" is a list the book is on, such as of the best novels, not a
+    // series it is a part of.
+    let metas: Vec<_> = metas.collect();
+    let sets: Vec<_> = metas
+        .iter()
+        .filter(|m| m.attribute("property") == "collection-type" && xml::trim(&m.text()) == "set")
+        .map(|m| {
+            let refines = m.attribute("refines");
+            refines.strip_prefix('#').unwrap_or(refines).to_owned()
+        })
+        .collect();
     for meta in metas {
         let property = meta.attribute("property");
         match series_id {
-            None if property == "belongs-to-collection" => {
+            None if property == "belongs-to-collection"
+                && !sets.iter().any(|set| *set == meta.attribute("id")) =>
+            {
                 package.series_name = unescape_again(xml::trim(&meta.text()));
                 series_id = Some(meta.attribute("id"));
             }

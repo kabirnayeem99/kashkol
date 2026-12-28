@@ -31,6 +31,7 @@ mod settings;
 mod spelling;
 mod store;
 mod time;
+pub mod zone;
 
 pub use annotation::{Annotation, AnnotationId, NewHighlight};
 pub use book::{Book, Place, Position, Saved};

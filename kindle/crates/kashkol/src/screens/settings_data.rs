@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use reading_data::{AppSettings, HighlightStyle, SleepScreen, TextAlignment};
+use reading_data::{AppSettings, HighlightStyle, LibraryView, SleepScreen, TextAlignment};
 use ui::data::{Action, Key, Shows, Value};
 use ui::screens::{Page, SLEEP_SCREENS};
 
@@ -23,8 +23,6 @@ const NOT_YET: &[Shows] = &[
     Shows::Group(Page::Unreadable),
     Shows::Group(Page::Dictionaries),
     Shows::Group(Page::Keyboard),
-    // Nothing turns it off yet.
-    Shows::Setting(Key::WifiOffAfterUse),
     Shows::Setting(Key::EdgeSwipeLight),
     Shows::Setting(Key::CloseButton),
     // Never: the Kindle always sleeps with its cover and sets its own clock,
@@ -166,6 +164,9 @@ fn switch(settings: &mut AppSettings, key: Key) -> Option<&mut bool> {
         Key::SleepOnCover => &mut settings.sleep_on_cover,
         Key::StatsOnPicture => &mut settings.statistics_on_picture,
         Key::WholePicture => &mut settings.show_whole_picture,
+        Key::SeriesNumber => &mut settings.series_number,
+        Key::CoverShadow => &mut settings.cover_shadow,
+        Key::ListDescription => &mut settings.list_description,
         Key::Gesture(i) => return gesture(settings, i),
         _ => return None,
     })
@@ -249,6 +250,7 @@ impl SettingsData {
                 choice(FONTS.iter().position(|&name| name == font))
             }
             Key::Boldness => int(s.boldness.clamp(1, 5) - 1),
+            Key::LibraryView => int((s.library_view == LibraryView::List).into()),
             Key::Alignment => int((s.alignment == TextAlignment::Left).into()),
             Key::Light => int(s.light.min(LIGHT_MAX)),
             Key::LightMax => int(LIGHT_MAX),
@@ -305,6 +307,14 @@ impl SettingsData {
         match key {
             Key::Boldness => {
                 self.settings.boldness = (n.min(4) + 1) as u32;
+                return true;
+            }
+            Key::LibraryView => {
+                self.settings.library_view = if n == 1 {
+                    LibraryView::List
+                } else {
+                    LibraryView::Grid
+                };
                 return true;
             }
             Key::Alignment => {

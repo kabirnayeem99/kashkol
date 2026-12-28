@@ -2,6 +2,7 @@
 
 use crate::error::{IoContext, Result};
 use crate::safe::{self, Existing};
+use crate::zone;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -169,6 +170,7 @@ fn catalogues() -> Vec<Catalogue> {
 
 settings! {
     wifi_off_after_use: bool = "wifi.off_after_use", true;
+    wifi_stop_searching: bool = "wifi.stop_searching", true;
 
     ssh_enabled: bool = "ssh.enabled", false;
     ssh_port: u32 = "ssh.port", 2222;
@@ -257,9 +259,15 @@ settings! {
 
     set_clock_on_wifi: bool = "time.set_on_wifi", true;
     utc_offset_minutes: i32 = "time.utc_offset_minutes", 360;
+    /// The Kindle's own zone instead of the offset above
+    time_automatic: bool = "time.automatic", true;
     clock_24_hours: bool = "time.24_hours", true;
 
     library_view: LibraryView = "library.view", LibraryView::Grid;
+    /// The series number on a cover of the grid
+    series_number: bool = "library.series_number", true;
+    cover_shadow: bool = "library.shadow", true;
+    list_description: bool = "library.list_description", true;
     library_sort: LibrarySort = "library.sort", LibrarySort::Recent;
     library_show: LibraryShow = "library.show", LibraryShow::All;
     library_language: LibraryLanguage = "library.language", LibraryLanguage::All;
@@ -300,9 +308,40 @@ impl AppSettings {
                 (key, value) => settings.set(key, value),
             }
         }
+        // A file from before there was a choice: an offset chosen by hand
+        // stays, the one nobody touched gives way to the Kindle's zone.
+        let mut keys = text.lines().filter_map(|l| l.split_once('='));
+        if !keys.any(|(key, _)| key.trim() == "time.automatic") {
+            settings.time_automatic = settings.utc_offset_minutes == zone::FALLBACK_MINUTES;
+        }
         // A newer version's number stays, so that it does not convert again
         settings.version = version?.max(SETTINGS_VERSION);
         Some(settings)
+    }
+
+    /// Minutes east of UTC at that moment.
+    pub fn offset_minutes(&self, unix: i64) -> i32 {
+        if self.time_automatic {
+            zone::current().offset(unix) / 60
+        } else {
+            self.utc_offset_minutes
+        }
+    }
+
+    /// Puts the chosen zone in use, reading the Kindle's anew. Says where it
+    /// was found.
+    pub fn use_zone(&self) -> &'static str {
+        if !self.time_automatic {
+            zone::set(zone::Zone::fixed(self.utc_offset_minutes));
+            return "chosen by hand";
+        }
+        let found = zone::Places::default().find();
+        let (zone, place) = found.unwrap_or_else(|| {
+            let fallback = zone::Zone::fixed(zone::FALLBACK_MINUTES);
+            (fallback, "nothing found, the fallback")
+        });
+        zone::set(zone);
+        place
     }
 
     fn text(&self) -> String {
@@ -415,5 +454,27 @@ mod tests {
             };
             assert_eq!(fs::read(kept).unwrap(), damaged);
         }
+    }
+}
+
+#[cfg(test)]
+mod zone_tests {
+    use super::*;
+
+    #[test]
+    fn an_offset_chosen_by_hand_stays_and_the_untouched_one_is_automatic() {
+        let read = |line: &str| {
+            let text = format!("version = {SETTINGS_VERSION}\n{line}\n");
+            AppSettings::parse(text.as_bytes()).unwrap()
+        };
+        assert!(AppSettings::default().time_automatic);
+        assert!(read("").time_automatic);
+        assert!(read("time.utc_offset_minutes = 360").time_automatic);
+        let chosen = read("time.utc_offset_minutes = 330");
+        assert!(!chosen.time_automatic);
+        assert_eq!(chosen.offset_minutes(0), 330);
+        // Once written, +6 by hand stays by hand.
+        let by_hand = read("time.utc_offset_minutes = 360\ntime.automatic = false");
+        assert!(!by_hand.time_automatic);
     }
 }

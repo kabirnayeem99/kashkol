@@ -1113,7 +1113,7 @@ function slp(){
   row('Warn me at 15%',{go:'low',sw:true})+row('Sleep when the cover closes',{sw:true});
 }
 function time(){
-  return head('Time sync','set')+row('Time now',{val:'10:42'})+row('Date',{val:'Friday, 25 June'})+row('Set the clock when Wi-Fi connects',{sw:true})+row('Time zone',{val:'UTC +6'})+row('Clock style',{val:'24 hour'})+'<div style="padding:40px"><div class="btn" data-act="sync">Set the time now</div></div>';
+  return head('Time sync','set')+row('Time now',{val:'10:42'})+row('Date',{val:'Friday, 25 June'})+row('Set the clock when Wi-Fi connects',{sw:true})+row('Time zone',{val:'Automatic, UTC+6:00'})+row('Clock style',{val:'24 hour'})+'<div style="padding:40px"><div class="btn" data-act="sync">Set the time now</div></div>';
 }
 function usb(){
   return head('Connect to computer','set')+'<div style="padding:60px 70px;text-align:center"><div style="display:flex;justify-content:center;margin-bottom:40px">'+ic('usb',128)+'</div><p>USB is paused while Kashkol is open.</p><p style="margin-top:30px">Kashkol will first close your book and save your place. Then you can use the USB cable.</p>'+

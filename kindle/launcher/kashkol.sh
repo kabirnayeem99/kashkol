@@ -185,6 +185,17 @@ END
     done
 }
 
+# Wi-Fi that Kashkol switched off as it found no network, and that was on
+# when Kashkol started, is on again. The app leaves a note for this.
+wifi_back() {
+    note="${KASHKOL_HOME}/data/wifi-off"
+    [ -e "${note}" ] || return 0
+    log "switching Wi-Fi on again"
+    bounded lipc-set-prop com.lab126.cmd wirelessEnable 1 &&
+        bounded lipc-set-prop com.lab126.wifid enable 1 &&
+        rm -f "${note}"
+}
+
 # Undo, in reverse order, whatever is marked as done. Safe to run again.
 restore() {
     end_process "${RUN}/app.pid" kashkol
@@ -236,6 +247,7 @@ restore() {
         lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home
         rm -f "${STATE}/pillow"
     fi
+    wifi_back
 }
 
 clean_up() {
@@ -369,6 +381,8 @@ if ! "${RUN}/kashkol" --check-screen "${RUN}/fbink"; then
     exit 1
 fi
 mkdir -p "${STATE}" || refuse "Cannot write to /var/tmp."
+# Left by a run that a restart of the Kindle ended.
+wifi_back
 
 finish() {
     code="$1"
@@ -444,6 +458,8 @@ elif status lab126_gui 2>/dev/null | grep -q 'start/running'; then
     # Stopping it sends SIGTERM to what KUAL started, which includes this script.
     trap '' TERM
     stop lab126_gui
+    # The panel may have been blanked: the next message draws the whole screen.
+    DRAWN=""
     usleep 1250000
     trap 'log "terminated"; finish 143' TERM
     # As KOReader does, so that the splash is not drawn over the app.

@@ -1,0 +1,511 @@
+//! How a book looks in the library: a framed cover with its marks in the grid,
+//! and a row of the list.
+
+use ui::icons;
+use ui::text::{Line, Style};
+
+use crate::canvas::{BLACK, Canvas, LIGHT, Rect, WHITE};
+use crate::catalog::{Book, Progress};
+use crate::layout::Layout;
+use crate::library::Card;
+use crate::screens::Context;
+use crate::screens::library::{put_cover, rounded, theirs};
+use crate::view::counted;
+
+/// The flat shadow of a cover in the grid.
+const SHADOW: u8 = 0x99;
+const DARK: u8 = 0x33;
+/// The line between two books of the list.
+const RULE: u8 = 0xaa;
+
+/// The least height of a row of the grid: the cover and one line under it.
+pub(super) fn grid_row(layout: &Layout) -> i32 {
+    layout.grid_cover().1 + layout.scale(58)
+}
+
+/// The least height of a row of the list.
+pub(super) fn list_row(layout: &Layout) -> i32 {
+    layout.scale(180)
+}
+
+/// The size of a cover in the list.
+pub(super) fn list_cover_size(layout: &Layout) -> (usize, usize) {
+    (layout.scale(100) as usize, layout.scale(150) as usize)
+}
+
+/// Whether `(x, y)` is in the shape of `area` with corners of `radius`.
+fn within(area: Rect, radius: i32, x: i32, y: i32) -> bool {
+    if !area.contains(x, y) {
+        return false;
+    }
+    let dx = (area.x + radius - x)
+        .max(x - (area.x + area.w - 1 - radius))
+        .max(0);
+    let dy = (area.y + radius - y)
+        .max(y - (area.y + area.h - 1 - radius))
+        .max(0);
+    dx * dx + dy * dy <= radius * radius
+}
+
+/// A cover with round corners and a thin black edge, with a shadow to the
+/// right and below if asked. False if a stand-in is still to be drawn.
+fn framed(
+    canvas: &mut Canvas,
+    context: &mut Context,
+    area: Rect,
+    radius: i32,
+    shadow: bool,
+    card: &Card,
+    make: bool,
+) -> bool {
+    let layout = context.layout;
+    let drop = layout.scale(10);
+    let under = Rect::new(area.x + drop, area.y + drop, area.w, area.h);
+    if shadow {
+        rounded(canvas, context, under, radius, SHADOW);
+    }
+    let done = put_cover(canvas, context, area, card, make);
+    // What the picture has outside the corners.
+    for dy in 0..radius {
+        for dx in 0..radius {
+            for x in [area.x + dx, area.x + area.w - 1 - dx] {
+                for y in [area.y + dy, area.y + area.h - 1 - dy] {
+                    if within(area, radius, x, y) {
+                        continue;
+                    }
+                    let grey = if shadow && within(under, radius, x, y) {
+                        SHADOW
+                    } else {
+                        WHITE
+                    };
+                    canvas.fill(Rect::new(x, y, 1, 1), grey);
+                }
+            }
+        }
+    }
+    let edge = layout.scale(3).max(1);
+    context.shared.with_ui(canvas, |c, _| {
+        c.round_frame(theirs(area), radius, edge, BLACK);
+    });
+    done
+}
+
+/// A bookmark: a strip with a notch cut from its end.
+fn ribbon(canvas: &mut Canvas, area: Rect, notch: i32, grey: u8) {
+    let half = area.w / 2;
+    for dy in 0..area.h {
+        let cut = ((dy - (area.h - notch) + 1).max(0) * half) / notch.max(1);
+        let y = area.y + dy;
+        if cut == 0 {
+            canvas.fill(Rect::new(area.x, y, area.w, 1), grey);
+        } else {
+            canvas.fill(Rect::new(area.x, y, half - cut, 1), grey);
+            let right = area.x + half + cut;
+            canvas.fill(Rect::new(right, y, area.x + area.w - right, 1), grey);
+        }
+    }
+}
+
+/// The white ribbon with a tick of a finished book.
+fn finished(canvas: &mut Canvas, context: &mut Context, area: Rect) {
+    let edge = context.layout.scale(3).max(1);
+    let notch = area.h / 4;
+    ribbon(canvas, area, notch, BLACK);
+    let inside = Rect::new(
+        area.x + edge,
+        area.y + edge,
+        area.w - 2 * edge,
+        area.h - 2 * edge - edge / 2,
+    );
+    ribbon(canvas, inside, notch - edge / 2, WHITE);
+    let (w, x, y) = (area.w as f32, area.x as f32, area.y as f32);
+    let tick = [
+        (x + w * 0.25, y + w * 0.44),
+        (x + w * 0.43, y + w * 0.62),
+        (x + w * 0.76, y + w * 0.27),
+    ];
+    let wide = (w * 0.11).max(2.0);
+    context.shared.with_ui(canvas, |c, _| {
+        icons::Painter::default().line_in(c, &tick, wide, BLACK);
+    });
+}
+
+/// "#1", "#1.5", "#12": the book's number in its series.
+fn number(book: &Book) -> Option<String> {
+    let index = (book.series_index * 100.0).round() / 100.0;
+    (!book.series.is_empty() && index > 0.0).then(|| format!("#{index}"))
+}
+
+/// The number on a white tag over the top right corner.
+pub(super) fn tag(canvas: &mut Canvas, context: &mut Context, area: Rect, text: &str) {
+    let layout = context.layout;
+    let s = |v| layout.scale(v);
+    let style = Style::new(s(28) as f32).bold();
+    context.shared.with_ui(canvas, |c, fonts| {
+        let line = fonts.single(text, style);
+        let wide = (line.width.ceil() as i32 + s(22)).max(s(58));
+        let tall = s(48);
+        let box_ = ui::canvas::Rect::new(area.x + area.w - wide + s(8), area.y - s(8), wide, tall);
+        c.round(box_, s(10), WHITE);
+        c.round_frame(box_, s(10), s(3).max(1), BLACK);
+        let x = box_.x as f32 + (wide as f32 - line.width) / 2.0;
+        let y = ui::text::Fonts::middle(&line, box_.y as f32 + tall as f32 / 2.0, style);
+        fonts.draw(c, &line, x, y, style);
+    });
+}
+
+/// The frame, cover and marks of a book in the grid.
+pub(super) fn grid_cover(
+    canvas: &mut Canvas,
+    context: &mut Context,
+    area: Rect,
+    index: usize,
+    card: &Card,
+    make: bool,
+) -> bool {
+    let layout = context.layout;
+    let s = |v| layout.scale(v);
+    let shadow = context.shared.settings.cover_shadow;
+    let numbered = context.shared.settings.series_number;
+    let done = framed(canvas, context, area, s(14), shadow, card, make);
+    let Some(book) = context.library.shelf.catalog.books.get(index) else {
+        return done;
+    };
+    let (progress, permille) = (book.progress, book.permille);
+    let number = number(book).filter(|_| numbered);
+    let bottom = area.y + area.h;
+    match progress {
+        Progress::Unread => {}
+        Progress::Read => {
+            let flag = Rect::new(area.x + s(18), bottom - s(40), s(44), s(54));
+            finished(canvas, context, flag);
+        }
+        Progress::Reading | Progress::OnHold => {
+            let flag = Rect::new(area.x + s(24), bottom - s(8), s(30), s(22));
+            ribbon(canvas, flag, s(9), DARK);
+            let bar = Rect::new(area.x + s(12), bottom - s(31), area.w - s(24), s(20));
+            rounded(canvas, context, bar, bar.h / 2, BLACK);
+            let edge = s(3).max(1);
+            let inside = Rect::new(
+                bar.x + edge,
+                bar.y + edge,
+                bar.w - 2 * edge,
+                bar.h - 2 * edge,
+            );
+            rounded(canvas, context, inside, inside.h / 2, WHITE);
+            let done = inside.w * i32::from(permille.min(1000)) / 1000;
+            if done > 0 {
+                let done = Rect::new(inside.x, inside.y, done.max(inside.h), inside.h);
+                rounded(canvas, context, done, inside.h / 2, DARK);
+            }
+        }
+    }
+    if let Some(number) = number {
+        tag(canvas, context, area, &number);
+    }
+    done
+}
+
+/// Whether a text is set from the right, in the Nastaliq of Urdu.
+fn urdu(text: &str) -> bool {
+    let first = text.chars().find(|c| c.is_alphabetic());
+    matches!(first, Some('\u{600}'..='\u{6ff}'))
+}
+
+/// One line of `text`, cut short with "…" if it is wider than `width`.
+fn cut(fonts: &mut ui::text::Fonts, text: &str, style: Style, italic: bool, width: f32) -> Line {
+    let bits = if italic { ui::rich::ITALIC } else { 0 };
+    let set = |fonts: &mut ui::text::Fonts, text: &str| {
+        fonts.flat_line(text, &[(text.len(), bits)], 0..text.len(), style)
+    };
+    let ends: Vec<usize> = text
+        .char_indices()
+        .map(|(at, c)| at + c.len_utf8())
+        .collect();
+    let upto = |kept: usize| &text[..kept.checked_sub(1).map_or(0, |at| ends[at])];
+    // Nothing near this long fits, so no more is shaped.
+    let longest = ends.len().min(120);
+    let whole = set(fonts, upto(longest));
+    if whole.width <= width && longest == ends.len() {
+        return whole;
+    }
+    let short = |fonts: &mut ui::text::Fonts, kept: usize| {
+        set(fonts, &format!("{}…", upto(kept).trim_end()))
+    };
+    // As many as the width of the whole suggests, then a letter at a time.
+    let guess = (longest as f32 * width / whole.width.max(1.0)) as usize;
+    let mut kept = guess.saturating_sub(1).min(longest);
+    let mut line = short(fonts, kept);
+    if line.width <= width {
+        while kept < longest {
+            let more = short(fonts, kept + 1);
+            if more.width > width {
+                break;
+            }
+            (kept, line) = (kept + 1, more);
+        }
+    } else {
+        while kept > 0 && line.width > width {
+            kept -= 1;
+            line = short(fonts, kept);
+        }
+    }
+    line
+}
+
+/// One line, centred in `area`.
+pub(super) fn centred(canvas: &mut Canvas, context: &mut Context, area: Rect, text: &str, px: i32) {
+    let style = Style::new(context.layout.scale(px) as f32);
+    context.shared.with_ui(canvas, |c, fonts| {
+        let line = cut(fonts, text, style, false, area.w as f32);
+        let x = area.x as f32 + (area.w as f32 - line.width) / 2.0;
+        let y = ui::text::Fonts::middle(&line, area.y as f32 + area.h as f32 / 2.0, style);
+        fonts.draw(c, &line, x, y, style);
+    });
+}
+
+/// Where the cover of the row at `row` goes.
+pub(super) fn list_cover(context: &Context, row: Rect) -> Rect {
+    let (width, height) = list_cover_size(&context.layout);
+    Rect::new(
+        row.x,
+        row.y + (row.h - height as i32) / 2,
+        width as i32,
+        height as i32,
+    )
+}
+
+/// A line of a row's words: its size, its height and how it is set.
+struct Words<'a> {
+    text: &'a str,
+    px: i32,
+    tall: i32,
+    bold: bool,
+    italic: bool,
+}
+
+impl<'a> Words<'a> {
+    fn new(text: &'a str, latin: (i32, i32), nastaliq: (i32, i32)) -> Self {
+        let (px, tall) = if urdu(text) { nastaliq } else { latin };
+        Words {
+            text,
+            px,
+            tall,
+            bold: false,
+            italic: false,
+        }
+    }
+}
+
+/// What is under a book's words: how long it is and how far.
+struct Foot {
+    words: String,
+    /// The bar's length, from the shortest to the longest, and how much of it
+    /// is read, both in thousandths.
+    bar: Option<(i32, i32)>,
+}
+
+fn foot(book: &Book) -> Foot {
+    let pages = (book.pages > 0).then(|| counted(book.pages as usize, "page"));
+    let percent = format!("{}%", ((book.permille + 5) / 10).max(1));
+    match book.progress {
+        Progress::Unread => Foot {
+            words: pages.unwrap_or_default(),
+            bar: None,
+        },
+        Progress::Read => Foot {
+            words: "Finished".to_owned(),
+            bar: None,
+        },
+        Progress::Reading | Progress::OnHold => {
+            // Fifty pages give the shortest bar, a thousand the longest; a
+            // book of unknown length one in the middle.
+            let length = match book.pages {
+                0 => 500,
+                n => (n.clamp(50, 1000) - 50) as i32 * 1000 / 950,
+            };
+            Foot {
+                words: match pages {
+                    Some(pages) => format!("{percent} of {pages}"),
+                    None => percent,
+                },
+                bar: Some((length, i32::from(book.permille.min(1000)))),
+            }
+        }
+    }
+}
+
+/// The words of a row, beside its cover: what is not known is left out, and the
+/// rest is centred on the cover.
+fn row_words(
+    canvas: &mut Canvas,
+    context: &mut Context,
+    row: Rect,
+    lines: &[Words],
+    foot: Option<&Foot>,
+) {
+    let layout = context.layout;
+    let s = |v| layout.scale(v);
+    let cover = list_cover(context, row);
+    let x = cover.x + cover.w + s(32);
+    let width = row.x + row.w - x;
+    let foot = foot.filter(|f| !f.words.is_empty());
+    let height: i32 = lines.iter().map(|l| s(l.tall)).sum::<i32>() + foot.map_or(0, |_| s(36));
+    let mut top = row.y + (row.h - height).max(0) / 2;
+    context.shared.with_ui(canvas, |c, fonts| {
+        for words in lines {
+            let style = Style::new(s(words.px) as f32);
+            let style = if words.bold { style.bold() } else { style };
+            let line = cut(fonts, words.text, style, words.italic, width as f32);
+            let left = if urdu(words.text) {
+                (x + width) as f32 - line.width
+            } else {
+                x as f32
+            };
+            let y = ui::text::Fonts::middle(&line, top as f32 + s(words.tall) as f32 / 2.0, style);
+            fonts.draw(c, &line, left, y, style);
+            top += s(words.tall);
+        }
+        let Some(foot) = foot else {
+            return;
+        };
+        let style = Style::new(s(28) as f32);
+        let line = fonts.single(&foot.words, style);
+        let middle = top as f32 + s(36) as f32 / 2.0;
+        let y = ui::text::Fonts::middle(&line, middle, style);
+        fonts.draw(c, &line, (x + width) as f32 - line.width, y, style);
+        if let Some((length, read)) = foot.bar {
+            // The room left beside the longest words.
+            let longest = fonts.single("100% of 9999 pages", style).width.ceil() as i32;
+            let (least, most) = (s(140), width - longest - s(24));
+            let wide = least + (most - least) * length / 1000;
+            let bar = ui::canvas::Rect::new(x, middle as i32 - s(6), wide, s(12));
+            c.round(bar, bar.h / 2, LIGHT);
+            let done = (wide * read / 1000).clamp(bar.h, wide);
+            c.round(
+                ui::canvas::Rect::new(x, bar.y, done, bar.h),
+                bar.h / 2,
+                BLACK,
+            );
+        }
+    });
+}
+
+/// The line under a row.
+pub(super) fn rule(canvas: &mut Canvas, context: &Context, row: Rect) {
+    let thick = context.layout.scale(2).max(1);
+    canvas.fill(Rect::new(row.x, row.y + row.h - thick, row.w, thick), RULE);
+}
+
+/// The row of a book. False if its stand-in cover is still to be drawn.
+pub(super) fn book_row(
+    canvas: &mut Canvas,
+    context: &mut Context,
+    row: Rect,
+    index: usize,
+    card: &Card,
+    make: bool,
+) -> bool {
+    let layout = context.layout;
+    let s = |v| layout.scale(v);
+    canvas.fill(row, WHITE);
+    let area = list_cover(context, row);
+    let done = framed(canvas, context, area, s(8), false, card, make);
+    let described = context.shared.settings.list_description;
+    let Some(book) = context.library.shelf.catalog.books.get(index) else {
+        rule(canvas, context, row);
+        return done;
+    };
+    let (title, authors) = (book.title.to_string(), book.authors.to_string());
+    let description = book.description.to_string();
+    let (progress, foot) = (book.progress, foot(book));
+    // The series follows the authors, where numbers are asked for.
+    let mut byline = authors;
+    if context.shared.settings.series_number && !book.series.is_empty() {
+        let mut series = book.series.to_string();
+        if let Some(number) = number(book) {
+            series = format!("{series} {number}");
+        }
+        byline = if byline.is_empty() {
+            series
+        } else {
+            format!("{byline} · {series}")
+        };
+    }
+    let bottom = area.y + area.h;
+    match progress {
+        Progress::Unread => {}
+        Progress::Read => {
+            let flag = Rect::new(area.x + s(8), bottom - s(28), s(32), s(40));
+            finished(canvas, context, flag);
+        }
+        Progress::Reading | Progress::OnHold => {
+            let flag = Rect::new(area.x + s(14), bottom - s(6), s(22), s(17));
+            ribbon(canvas, flag, s(7), DARK);
+        }
+    }
+    let mut lines = vec![Words {
+        bold: true,
+        ..Words::new(&title, (34, 44), (30, 48))
+    }];
+    if !byline.is_empty() {
+        lines.push(Words {
+            italic: true,
+            ..Words::new(&byline, (28, 36), (24, 40))
+        });
+    }
+    if described && !description.is_empty() {
+        lines.push(Words::new(&description, (28, 36), (24, 40)));
+    }
+    row_words(canvas, context, row, &lines, Some(&foot));
+    rule(canvas, context, row);
+    done
+}
+
+/// The row of a series or genre; its stack is drawn over the cover's place.
+pub(super) fn group_row(
+    canvas: &mut Canvas,
+    context: &mut Context,
+    row: Rect,
+    name: &str,
+    books: usize,
+) {
+    canvas.fill(row, WHITE);
+    let count = crate::view::books_count(books);
+    let lines = [
+        Words {
+            bold: true,
+            ..Words::new(name, (34, 44), (30, 48))
+        },
+        Words::new(&count, (28, 36), (24, 40)),
+    ];
+    row_words(canvas, context, row, &lines, None);
+    rule(canvas, context, row);
+}
+
+/// The row of a folder: its sheet, name and how many books it has.
+pub(super) fn folder_row(
+    canvas: &mut Canvas,
+    context: &mut Context,
+    row: Rect,
+    name: &str,
+    books: usize,
+) {
+    canvas.fill(row, WHITE);
+    let layout = context.layout;
+    let area = list_cover(context, row);
+    let look = ui::widgets::Look::new(layout.key.width, layout.key.height, layout.key.dpi);
+    context
+        .shared
+        .with_ui(canvas, |c, _| ui::marks::folder(c, look, theirs(area)));
+    let count = crate::view::books_count(books);
+    let lines = [
+        Words {
+            bold: true,
+            ..Words::new(name, (34, 44), (30, 48))
+        },
+        Words::new(&count, (28, 36), (24, 40)),
+    ];
+    row_words(canvas, context, row, &lines, None);
+    rule(canvas, context, row);
+}

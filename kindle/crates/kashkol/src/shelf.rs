@@ -18,11 +18,13 @@ const INDEX: &str = "library.kki";
 const LEFT: &str = "library.left";
 /// The order chosen for the grid, beside it.
 const ORDER: &str = "library.order";
-const ORDERS: [(Sort, &str); 4] = [
+const ORDERS: [(Sort, &str); 6] = [
     (Sort::Recent, "recent"),
     (Sort::Title, "title"),
     (Sort::Author, "author"),
     (Sort::Added, "added"),
+    (Sort::Series, "series"),
+    (Sort::Genres, "genres"),
 ];
 
 /// Sent to the screens when a check for changes has its answer.

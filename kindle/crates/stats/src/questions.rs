@@ -6,6 +6,7 @@ use std::fmt;
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::{Error, Statistics};
+use kashkol_reading_data::zone;
 
 /// The visits from `?1` up to `?2`, found through the index on the start time
 /// and set aside before anything is grouped. Left to itself, SQLite reads the
@@ -131,7 +132,7 @@ impl Statistics {
     pub fn date_of(&self, time: i64) -> Result<Date, Error> {
         Ok(self
             .db()?
-            .prepare_cached("SELECT date(?1, 'unixepoch', 'localtime')")?
+            .prepare_cached("SELECT date(local_time(?1), 'unixepoch')")?
             .query_row([time - self.shift()], |row| Date::from_row(row, 0))?)
     }
 
@@ -149,9 +150,9 @@ impl Statistics {
     pub fn start_of(&self, date: Date) -> Result<i64, Error> {
         let midnight: i64 = self
             .db()?
-            .prepare_cached("SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER)")?
+            .prepare_cached("SELECT CAST(strftime('%s', ?1) AS INTEGER)")?
             .query_row([date.to_string()], |row| row.get(0))?;
-        Ok(midnight + self.shift())
+        Ok(zone::current().utc(midnight) + self.shift())
     }
 
     /// Reading from `from` up to but not including `to`.
@@ -161,7 +162,7 @@ impl Statistics {
             .prepare_cached(&format!(
                 "{RANGE} SELECT count(*), sum(d) FROM (
                      SELECT sum(duration) AS d,
-                         date(start_time - ?3, 'unixepoch', 'localtime') AS day
+                         date(local_time(start_time - ?3), 'unixepoch') AS day
                      FROM visits GROUP BY id_book, page, day)"
             ))?
             .query_row(params![from, to, self.shift()], |row| {
@@ -188,11 +189,8 @@ impl Statistics {
         let start = self.start_of(monday)?;
         let last = self.start_of(self.date_after(monday, "-7 days")?)?;
         // The same clock time a week ago, across a change of the clocks too.
-        let then: i64 = self.db()?.query_row(
-            "SELECT CAST(strftime('%s', ?1, 'unixepoch', 'localtime', '-7 days', 'utc') AS INTEGER)",
-            [now],
-            |row| row.get(0),
-        )?;
+        let zone = zone::current();
+        let then = zone.utc(zone.local(now) - 7 * 86_400);
         Ok(WeekComparison {
             this_week: self.between(start, i64::MAX)?,
             last_week_by_now: self.between(last, then)?,
@@ -204,7 +202,7 @@ impl Statistics {
     fn grouped(&self, format: &str, from: Date, to: Date) -> Result<Vec<(String, Totals)>, Error> {
         let mut query = self.db()?.prepare_cached(&format!(
             "{RANGE} SELECT period, count(*), sum(d) FROM (
-                 SELECT strftime(?4, start_time - ?3, 'unixepoch', 'localtime') AS period,
+                 SELECT strftime(?4, local_time(start_time - ?3), 'unixepoch') AS period,
                      sum(duration) AS d
                  FROM visits GROUP BY id_book, page, period)
              GROUP BY period ORDER BY period"
@@ -247,7 +245,7 @@ impl Statistics {
     pub fn hours(&self, from: Date, to: Date) -> Result<[u64; 24], Error> {
         let mut query = self.db()?.prepare_cached(&format!(
             "{RANGE} SELECT
-                 CAST(strftime('%H', start_time, 'unixepoch', 'localtime') AS INTEGER) AS hour,
+                 CAST(strftime('%H', local_time(start_time), 'unixepoch') AS INTEGER) AS hour,
                  sum(duration)
              FROM visits GROUP BY hour"
         ))?;
@@ -268,7 +266,7 @@ impl Statistics {
         let mut query = self.db()?.prepare_cached(&format!(
             "{RANGE} SELECT id_book, title, language, count(*), sum(d) AS seconds, md5 FROM (
                  SELECT id_book, sum(duration) AS d,
-                     date(start_time - ?3, 'unixepoch', 'localtime') AS day
+                     date(local_time(start_time - ?3), 'unixepoch') AS day
                  FROM visits GROUP BY id_book, page, day)
              JOIN book ON book.id = id_book
              GROUP BY id_book ORDER BY seconds DESC, id_book"
@@ -292,7 +290,7 @@ impl Statistics {
     pub fn book_days(&self, id: i64) -> Result<Vec<(Date, Totals)>, Error> {
         let mut query = self.db()?.prepare_cached(
             "SELECT day, count(*), sum(d) FROM (
-                 SELECT date(start_time - ?2, 'unixepoch', 'localtime') AS day,
+                 SELECT date(local_time(start_time - ?2), 'unixepoch') AS day,
                      sum(duration) AS d
                  FROM page_stat WHERE id_book = ?1 GROUP BY page, day)
              GROUP BY day ORDER BY day",
@@ -312,7 +310,7 @@ impl Statistics {
     pub fn book_new_pages(&self, id: i64) -> Result<Vec<(Date, u64)>, Error> {
         let mut query = self.db()?.prepare_cached(
             "SELECT day, count(*) FROM (
-                 SELECT min(date(start_time - ?2, 'unixepoch', 'localtime')) AS day
+                 SELECT min(date(local_time(start_time - ?2), 'unixepoch')) AS day
                  FROM page_stat WHERE id_book = ?1 GROUP BY page)
              GROUP BY day ORDER BY day",
         )?;
@@ -331,7 +329,7 @@ impl Statistics {
         };
         let next = self.date_after(first, "+1 month")?;
         let mut query = self.db()?.prepare_cached(&format!(
-            "{RANGE} SELECT date(start_time - ?3, 'unixepoch', 'localtime') AS day,
+            "{RANGE} SELECT date(local_time(start_time - ?3), 'unixepoch') AS day,
                  sum(duration) AS seconds, id_book, title
              FROM visits JOIN book ON book.id = id_book
              GROUP BY day, id_book, title
@@ -422,7 +420,7 @@ impl Statistics {
         self.db()?
             .prepare_cached(
                 "SELECT sum(duration), count(DISTINCT page), min(start_time),
-                     count(DISTINCT date(start_time - ?2, 'unixepoch', 'localtime'))
+                     count(DISTINCT date(local_time(start_time - ?2), 'unixepoch'))
                  FROM page_stat WHERE id_book = ?1",
             )?
             .query_row(params![id, self.shift()], |row| {

@@ -80,6 +80,7 @@ struct WordCard {
 
 /// Opens the card over the page. Nothing, where there are no services.
 pub fn open(text: &str, language: &str, context: &mut Context) -> Outcome {
+    context.shared.network_in_use();
     let shared = &*context.shared;
     let (Some(services), word) = (&shared.services, word(text)) else {
         return Outcome::Nothing;
@@ -120,6 +121,7 @@ impl WordCard {
         context: &mut Context,
         act: impl FnOnce(&mut Card, &dyn Source) -> cards::Outcome,
     ) -> Outcome {
+        context.shared.network_in_use();
         let shared = &*context.shared;
         let Some(services) = &shared.services else {
             return Outcome::Back;

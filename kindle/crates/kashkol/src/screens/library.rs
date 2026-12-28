@@ -7,25 +7,26 @@ use std::path::{Path, PathBuf};
 use kashkol_services::Task;
 use kashkol_services::stats::partial_md5;
 
+use reading_data::LibraryView;
 use ui::icons::{self, Icon};
-use ui::marks::{self, Mark};
+use ui::marks;
 use ui::screens::Page;
 use ui::widgets::{Kind, Look, Node};
 
 use crate::canvas::{BLACK, Canvas, LIGHT, Rect, WHITE};
-use crate::catalog::{Book, Progress};
+
 use crate::decorations;
 use crate::layout::Layout;
-use crate::library::{Card, Info};
+use crate::library::{Ahead, Card, Info};
 use crate::screens::details::Details;
 use crate::screens::{
     Context, Outcome, Place, Refresh, STATUS, Screen, ServicesChanged, components, draw_status,
     head_back_area, page_head,
 };
-use crate::screens::{overlay, settings};
+use crate::screens::{overlay, rows, settings};
 use crate::shelf::Checked;
 use crate::text::{Line, Style};
-use crate::view::{Category, Filter, Grid, Item, Language, Show, Sort, books_count};
+use crate::view::{Category, Filter, Grid, Group, Item, Language, Show, Sort, books_count};
 
 /// A full refresh after this many scrolls.
 const FULL_EVERY: u32 = 6;
@@ -44,6 +45,8 @@ enum Wanted {
 #[derive(Default)]
 pub struct LibraryScreen {
     top_row: usize,
+    /// The view the rows were moved over in, and how many books its rows had.
+    drawn_as: Option<(LibraryView, usize)>,
     /// Whether the rows below the first have been moved to, which hides the
     /// book being read.
     past_head: bool,
@@ -55,6 +58,10 @@ pub struct LibraryScreen {
     /// The filter rows were moved over.
     filter: Filter,
     sort: Sort,
+    /// Where the rows were before a series or genre was opened.
+    before_group: Option<(usize, bool)>,
+    /// Covers of the rows around, being read before they are scrolled to.
+    ahead: Option<Ahead>,
     /// A book found gone, for which the folder was asked to be read again.
     gone: Option<PathBuf>,
     chips: Vec<(Rect, Chip)>,
@@ -74,6 +81,8 @@ enum Chip {
 const TOP: i32 = 192;
 /// The row of categories and the order.
 const CHIPS: i32 = 136;
+/// From the top of the chips to the books.
+const UNDER_CHIPS: i32 = 124;
 /// What the strip of the book being read adds above the chips.
 const STRIP: i32 = 220;
 
@@ -198,11 +207,6 @@ fn words(canvas: &mut Canvas, context: &mut Context, text: &str, style: Style, x
     context.fonts.label(canvas, text, style, x, baseline);
 }
 
-/// The height of a row of the grid: a cover and up to two lines under it.
-fn row_height(layout: &Layout) -> i32 {
-    layout.cover_height + layout.scale(103)
-}
-
 /// Where the chips are with nothing scrolled: under the strip of the book
 /// being read, if there is one.
 fn chips_top(layout: &Layout, head: bool) -> i32 {
@@ -213,20 +217,26 @@ fn chips_top(layout: &Layout, head: bool) -> i32 {
 /// grid and with no folders in it.
 pub fn cover_area(layout: &Layout, slot: usize) -> Rect {
     let (column, row) = (slot as i32 % layout.columns, slot as i32 / layout.columns);
-    cell(
-        layout,
-        column,
-        layout.scale(TOP + CHIPS) + row * row_height(layout),
-    )
+    let top = layout.scale(TOP + UNDER_CHIPS);
+    let (_, height) = spread(layout, top, rows::grid_row(layout));
+    let pad = (height - rows::grid_row(layout)) / 3;
+    cell(layout, column, top + row * height + pad)
+}
+
+/// How many rows of at least `least` go under `top`, and the height each has
+/// when they share what is left.
+fn spread(layout: &Layout, top: i32, least: i32) -> (i32, i32) {
+    let room = layout.key.height - top;
+    let rows = (room / least).max(1);
+    (rows, room / rows)
 }
 
 fn cell(layout: &Layout, column: i32, top: i32) -> Rect {
-    Rect::new(
-        layout.margin() + column * (layout.cover_width + layout.gap()),
-        top,
-        layout.cover_width,
-        layout.cover_height,
-    )
+    let (width, height) = layout.grid_cover();
+    // The last column's shadow ends at the margin.
+    let room = layout.key.width - 2 * layout.margin() - layout.scale(10);
+    let gap = (room - layout.columns * width) / (layout.columns - 1).max(1);
+    Rect::new(layout.margin() + column * (width + gap), top, width, height)
 }
 
 /// The strip of the book being read: a tap anywhere on it goes on reading.
@@ -247,13 +257,14 @@ fn cover_size(area: Rect) -> (usize, usize) {
 
 /// Every size at which a screen has a cover kept: the grid, the book being
 /// read, the details and a folder's small ones.
-pub(crate) fn cover_sizes(layout: &Layout) -> [(usize, usize); 4] {
+pub(crate) fn cover_sizes(layout: &Layout) -> [(usize, usize); 5] {
     let grid = cell(layout, 0, 0);
     [
         cover_size(grid),
         cover_size(strip_cover(layout)),
         cover_size(crate::screens::details::cover_area(layout)),
         cover_size(stacked(layout, grid, 0, 1)),
+        rows::list_cover_size(layout),
     ]
 }
 
@@ -261,46 +272,8 @@ fn look(layout: &Layout) -> Look {
     Look::new(layout.key.width, layout.key.height, layout.key.dpi)
 }
 
-fn mark_of(book: &Book) -> Option<Mark> {
-    match book.progress {
-        Progress::Unread => None,
-        Progress::Read => Some(Mark::Finished),
-        Progress::Reading | Progress::OnHold => Some(Mark::Read(book.permille)),
-    }
-}
-
-fn theirs(area: Rect) -> ui::canvas::Rect {
+pub(super) fn theirs(area: Rect) -> ui::canvas::Rect {
     ui::canvas::Rect::new(area.x, area.y, area.w, area.h)
-}
-
-fn draw_mark(canvas: &mut Canvas, context: &mut Context, area: Rect, mark: Option<Mark>) {
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
-    match mark {
-        None => {}
-        Some(Mark::Finished) => {
-            let look = look(&layout);
-            context.shared.with_ui(canvas, |c, _| {
-                marks::draw(c, look, theirs(area), Mark::Finished)
-            });
-        }
-        // The design's bar, with a white line around it and round ends.
-        Some(Mark::Read(permille)) => {
-            let (edge, tall) = (s(3).max(1), s(8).max(2));
-            let outer = Rect::new(
-                area.x + s(11),
-                area.y + area.h - s(11) - tall - 2 * edge,
-                area.w - 2 * s(11),
-                tall + 2 * edge,
-            );
-            rounded(canvas, context, outer, outer.h / 2, WHITE);
-            let bar = Rect::new(outer.x + edge, outer.y + edge, outer.w - 2 * edge, tall);
-            rounded(canvas, context, bar, tall / 2, LIGHT);
-            let done = bar.w * i32::from(permille.min(1000)) / 1000;
-            let done = Rect::new(bar.x, bar.y, done.max(tall).min(bar.w), tall);
-            rounded(canvas, context, done, tall / 2, BLACK);
-        }
-    }
 }
 
 /// A filled shape with smooth round corners.
@@ -366,6 +339,19 @@ pub(super) fn draw_cover(
     card: &Card,
     make: bool,
 ) -> bool {
+    let done = put_cover(canvas, context, area, card, make);
+    round_cover(canvas, context, area);
+    done
+}
+
+/// The picture of a cover, or its stand-in, with nothing around it.
+pub(super) fn put_cover(
+    canvas: &mut Canvas,
+    context: &mut Context,
+    area: Rect,
+    card: &Card,
+    make: bool,
+) -> bool {
     canvas.fill(area, WHITE);
     let mut done = true;
     match &card.cover {
@@ -381,7 +367,6 @@ pub(super) fn draw_cover(
             }
         }
     }
-    round_cover(canvas, context, area);
     done
 }
 
@@ -409,6 +394,8 @@ struct Shown {
     head: bool,
     chips_top: i32,
     grid_top: i32,
+    /// Rows of one book, not covers side by side.
+    list: bool,
     grid: Grid,
     /// The places in the list that are in the grid: all but the book in the
     /// strip.
@@ -436,7 +423,14 @@ impl Shown {
     fn cell(&self, top: usize, slot: usize, layout: &Layout) -> Rect {
         let columns = self.grid.columns;
         let above: i32 = self.heights.iter().skip(top).take(slot / columns).sum();
-        cell(layout, (slot % columns) as i32, self.grid_top + above)
+        if self.list {
+            let width = layout.key.width - 2 * layout.margin();
+            let height = self.heights.get(top + slot).copied().unwrap_or(0);
+            return Rect::new(layout.margin(), self.grid_top + above, width, height);
+        }
+        let height = self.heights.get(top).copied().unwrap_or(0);
+        let pad = (height - rows::grid_row(layout)).max(0) / 3;
+        cell(layout, (slot % columns) as i32, self.grid_top + above + pad)
     }
 }
 
@@ -447,24 +441,37 @@ impl LibraryScreen {
         let current = shelf
             .catalog
             .current()
-            .filter(|_| shelf.filter.folder.as_os_str().is_empty());
+            .filter(|_| shelf.filter.folder.as_os_str().is_empty() && shelf.filter.group.is_none());
         let head = current.is_some() && !self.past_head;
         let chips_top = chips_top(&layout, head);
-        let columns = layout.columns.max(1) as usize;
+        let list = context.shared.settings.library_view == LibraryView::List;
+        let columns = if list {
+            1
+        } else {
+            layout.columns.max(1) as usize
+        };
         let items: Vec<usize> = (0..shelf.items.len())
             .filter(|&at| match shelf.items[at] {
                 Item::Book(book) => current != Some(book as usize),
-                Item::Folder { .. } => true,
+                Item::Folder { .. } | Item::Group { .. } => true,
             })
             .collect();
         let rows = items.len().div_ceil(columns);
-        let heights = vec![row_height(&layout); rows];
-        let view = layout.key.height - layout.scale(TOP + CHIPS);
+        let least = if list {
+            rows::list_row(&layout)
+        } else {
+            rows::grid_row(&layout)
+        };
+        let grid_top = chips_top + layout.scale(UNDER_CHIPS);
+        let (_, row) = spread(&layout, grid_top, least);
+        let heights = vec![row; rows];
+        let view = layout.key.height - layout.scale(TOP + UNDER_CHIPS);
         Shown {
             current,
             head,
             chips_top,
-            grid_top: chips_top + layout.scale(CHIPS),
+            grid_top,
+            list,
             grid: Grid {
                 columns,
                 rows: ui::scroll::shown(&heights, view, 0).max(1),
@@ -484,10 +491,12 @@ impl LibraryScreen {
     fn book_of(context: &Context, item: usize) -> Option<usize> {
         match context.library.shelf.items.get(item)? {
             Item::Book(index) => Some(*index as usize),
-            Item::Folder { .. } => None,
+            Item::Folder { .. } | Item::Group { .. } => None,
         }
     }
 
+    /// A place of the grid, or a row of the list. False if a cover is still
+    /// to be drawn.
     fn draw_cell(
         canvas: &mut Canvas,
         context: &mut Context,
@@ -496,8 +505,29 @@ impl LibraryScreen {
         card: Option<Card>,
         make: bool,
     ) -> bool {
-        let mut done = true;
+        let list = context.shared.settings.library_view == LibraryView::List;
+        let layout = context.layout;
+        let s = |v| layout.scale(v);
         match context.library.shelf.items.get(item) {
+            Some(Item::Group {
+                group,
+                books,
+                covers,
+            }) => {
+                let (name, books, covers) = (group_name(group), *books, covers.clone());
+                if list {
+                    rows::group_row(canvas, context, area, &name, books);
+                    let cover = rows::list_cover(context, area);
+                    Self::draw_stack(canvas, context, cover, "", &covers);
+                } else {
+                    let all = Rect::new(area.x, area.y - s(8), area.w + s(10), area.h + s(66));
+                    canvas.fill(all, WHITE);
+                    Self::draw_stack(canvas, context, area, &name, &covers);
+                    rows::tag(canvas, context, area, &books.to_string());
+                    rows::centred(canvas, context, title_line(&layout, area), &name, 28);
+                }
+                true
+            }
             Some(Item::Folder {
                 name,
                 books,
@@ -505,8 +535,13 @@ impl LibraryScreen {
                 ..
             }) => {
                 let (name, books, covers) = (name.clone(), *books, covers.clone());
-                Self::draw_stack(canvas, context, area, &name, &covers);
-                Self::draw_caption(canvas, context, area, &name, books);
+                if list {
+                    rows::folder_row(canvas, context, area, &name, books);
+                } else {
+                    Self::draw_stack(canvas, context, area, &name, &covers);
+                    Self::draw_caption(canvas, context, area, &name, books);
+                }
+                true
             }
             Some(Item::Book(index)) => {
                 let index = *index as usize;
@@ -514,43 +549,45 @@ impl LibraryScreen {
                     info: context.library.name_only(index),
                     cover: None,
                 });
-                done = draw_cover(canvas, context, area, &card, make);
-                let mark = context
-                    .library
-                    .shelf
-                    .catalog
-                    .books
-                    .get(index)
-                    .and_then(mark_of);
-                draw_mark(canvas, context, area, mark);
-                Self::draw_title(canvas, context, area, index);
+                if list {
+                    return rows::book_row(canvas, context, area, index, &card, make);
+                }
+                // The cover, its shadow and marks, and the line under it.
+                let all = Rect::new(area.x, area.y, area.w + s(10), area.h + s(58));
+                canvas.fill(all, WHITE);
+                let done = rows::grid_cover(canvas, context, area, index, &card, make);
+                let line = title_line(&layout, area);
+                if let Some(book) = context.library.shelf.catalog.books.get(index) {
+                    let title = book.title.to_string();
+                    let px = if script(&title) == Script::Urdu {
+                        24
+                    } else {
+                        28
+                    };
+                    rows::centred(canvas, context, line, &title, px);
+                }
+                done
             }
-            None => {}
+            None => true,
         }
-        done
     }
 
-    /// The title under a cover, in up to two lines.
-    fn draw_title(canvas: &mut Canvas, context: &mut Context, area: Rect, index: usize) {
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
-        let below = area.y + area.h;
-        canvas.fill(Rect::new(area.x, below, area.w, s(91)), WHITE);
-        let Some(book) = context.library.shelf.catalog.books.get(index) else {
-            return;
-        };
-        let title = book.title.to_string();
-        let tall = if script(&title) == Script::Urdu {
-            42
+    /// Where in a place a stack is drawn.
+    fn stack_area(context: &Context, area: Rect) -> Rect {
+        if context.shared.settings.library_view == LibraryView::List {
+            rows::list_cover(context, area)
         } else {
-            38
-        };
-        let lines = context
-            .fonts
-            .wrap(&title, context.style(28), area.w as f32, 2);
-        let style = context.style(28);
-        let at = (area.x, below + s(7));
-        set_lines(canvas, context, &lines, style, at, s(tall), Some(area.w));
+            area
+        }
+    }
+
+    /// The size a cover has in a place.
+    fn size_in(context: &Context, area: Rect) -> (usize, usize) {
+        if context.shared.settings.library_view == LibraryView::List {
+            rows::list_cover_size(&context.layout)
+        } else {
+            cover_size(area)
+        }
     }
 
     /// A folder's name in bold, and how many books it has.
@@ -811,6 +848,8 @@ impl LibraryScreen {
             Sort::Title => "Title",
             Sort::Author => "Author",
             Sort::Added => "Added",
+            Sort::Series => "Series",
+            Sort::Genres => "Genres",
         };
         // In a folder, only the categories of the books in it.
         let books = &context.library.books;
@@ -951,6 +990,27 @@ impl LibraryScreen {
         true
     }
 
+    /// Has the covers of the next screenful read, then of the one before.
+    fn look_ahead(&mut self, context: &mut Context, shown: &Shown) {
+        let layout = context.layout;
+        let drawn = shown.drawn(self.top_row, &layout);
+        let screenful = drawn.len();
+        let next = drawn.end..(drawn.end + screenful).min(shown.items.len());
+        let before = drawn.start.saturating_sub(screenful)..drawn.start;
+        let size = if shown.list {
+            rows::list_cover_size(&layout)
+        } else {
+            let (width, height) = layout.grid_cover();
+            (width as usize, height as usize)
+        };
+        let jobs = next
+            .chain(before)
+            .filter_map(|at| Self::book_of(context, shown.items[at]))
+            .filter_map(|index| context.library.missing_cover(index, size))
+            .collect();
+        self.ahead = Ahead::start(jobs);
+    }
+
     /// The item of the grid at a point.
     fn item_at(&self, x: i32, y: i32, context: &Context) -> Option<usize> {
         let layout = context.layout;
@@ -960,7 +1020,9 @@ impl LibraryScreen {
             .enumerate()
             .find(|&(slot, _)| {
                 let mut area = shown.cell(self.top_row, slot, &layout);
-                area.h += layout.scale(84);
+                if !shown.list {
+                    area.h += layout.scale(58);
+                }
                 area.contains(x, y)
             })
             .map(|(_, at)| shown.items[at])
@@ -978,6 +1040,35 @@ impl LibraryScreen {
 
     fn redraw(&mut self) -> Outcome {
         Outcome::Redraw(Refresh::Partial)
+    }
+}
+
+/// The line under a cover: as wide as the column and its gap allow, centred
+/// on the cover with its shadow.
+fn title_line(layout: &Layout, area: Rect) -> Rect {
+    let next = cell(layout, 1, 0).x - cell(layout, 0, 0).x;
+    let width = next - layout.scale(8);
+    Rect::new(
+        area.x + (area.w + layout.scale(10) - width) / 2,
+        area.y + area.h + layout.scale(16),
+        width,
+        layout.scale(40),
+    )
+}
+
+/// The covers on the tile at a place.
+fn covers_of<'a>(context: &'a Context, item: usize) -> Option<&'a Vec<u32>> {
+    match context.library.shelf.items.get(item)? {
+        Item::Folder { covers, .. } | Item::Group { covers, .. } => Some(covers),
+        Item::Book(_) => None,
+    }
+}
+
+/// The name of a series or genre.
+fn group_name(group: &Group) -> String {
+    match group {
+        Group::Series(name) | Group::Genre(name) => name.clone(),
+        Group::NoGenre => "Without genre".to_owned(),
     }
 }
 
@@ -1023,13 +1114,33 @@ impl Screen for LibraryScreen {
             (self.top_row, self.past_head) = (0, false);
         }
         self.version = context.library.shelf.version;
+        let view = context.shared.settings.library_view;
+        let columns = if view == LibraryView::List {
+            1
+        } else {
+            layout.columns.max(1) as usize
+        };
+        if let Some((before, across)) = self.drawn_as.replace((view, columns))
+            && before != view
+        {
+            // The same book stays at the top.
+            self.top_row = self.top_row * across / columns;
+        }
+        if context.library.shelf.filter.group.is_none()
+            && let Some(place) = self.before_group.take()
+        {
+            (self.top_row, self.past_head) = place;
+        }
         let shown = self.shown(context);
         self.top_row = self
             .top_row
             .min(ui::scroll::last_top(&shown.heights, shown.view));
         self.pending.clear();
+        self.ahead = None;
         let folder = context.library.shelf.filter.folder.clone();
-        if folder.as_os_str().is_empty() {
+        if let Some(group) = context.library.shelf.filter.group.clone() {
+            page_head(canvas, context, &group_name(&group));
+        } else if folder.as_os_str().is_empty() {
             draw_status(canvas, context);
             draw_search(canvas, context);
         } else {
@@ -1076,10 +1187,22 @@ impl Screen for LibraryScreen {
             let item = shown.items[at];
             let area = shown.cell(self.top_row, slot, &layout);
             let book = Self::book_of(context, item);
-            let card = book.and_then(|index| context.library.cached(index, cover_size(area)));
+            let size = Self::size_in(context, area);
+            let card = book.and_then(|index| {
+                context
+                    .library
+                    .cached(index, size)
+                    .or_else(|| context.library.scaled(index, &layout, size))
+            });
             let unread = book.is_some() && card.is_none();
-            if let Some(Item::Folder { covers, .. }) = context.library.shelf.items.get(item) {
-                let size = cover_size(stacked(&layout, area, 0, 1));
+            if let Some(covers) = covers_of(context, item)
+                && (!shown.list
+                    || matches!(
+                        context.library.shelf.items.get(item),
+                        Some(Item::Group { .. })
+                    ))
+            {
+                let size = cover_size(stacked(&layout, Self::stack_area(context, area), 0, 1));
                 let missing = |&i: &u32| context.library.cached(i as usize, size).is_none();
                 if covers.iter().any(missing) {
                     self.pending.push(Wanted::Stack(slot));
@@ -1100,6 +1223,9 @@ impl Screen for LibraryScreen {
             );
         }
         self.scroll_bar(canvas, context, &shown);
+        if self.pending.is_empty() {
+            self.look_ahead(context, &shown);
+        }
     }
 
     fn busy(&self) -> bool {
@@ -1121,7 +1247,7 @@ impl Screen for LibraryScreen {
                     draw_cover(canvas, context, area, &card, true);
                     // The size of the grid too: opening shows it, and so
                     // does the grid once another book is in the strip.
-                    let size = (layout.cover_width, layout.cover_height);
+                    let size = layout.grid_cover();
                     context
                         .library
                         .card(index, (size.0 as usize, size.1 as usize));
@@ -1130,9 +1256,9 @@ impl Screen for LibraryScreen {
             Wanted::Stack(slot) => {
                 let item = shown.items[shown.drawn(self.top_row, &layout).start + slot];
                 let area = shown.cell(self.top_row, slot, &layout);
-                if let Some(Item::Folder { covers, .. }) = context.library.shelf.items.get(item) {
-                    let size = cover_size(stacked(&layout, area, 0, 1));
-                    for index in covers.clone() {
+                if let Some(covers) = covers_of(context, item).cloned() {
+                    let size = cover_size(stacked(&layout, Self::stack_area(context, area), 0, 1));
+                    for index in covers {
                         context.library.card(index as usize, size);
                     }
                     Self::draw_cell(canvas, context, area, item, None, true);
@@ -1142,16 +1268,25 @@ impl Screen for LibraryScreen {
                 let item = shown.items[shown.drawn(self.top_row, &layout).start + slot];
                 let area = shown.cell(self.top_row, slot, &layout);
                 if let Some(index) = Self::book_of(context, item) {
-                    let card = context.library.card(index, cover_size(area));
+                    let size = Self::size_in(context, area);
+                    let card = context.library.card(index, size);
                     Self::draw_cell(canvas, context, area, item, card, true);
                 }
             }
         }
+        if self.pending.is_empty() {
+            self.look_ahead(context, &shown);
+        }
         vec![context.whole()]
+    }
+
+    fn release(&mut self) {
+        self.ahead = None;
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         context.library.shelf.gate.touched();
+        self.ahead = None;
         let layout = context.layout;
         if y < layout.scale(STATUS) {
             // The clock goes back to the top; the rest is the panel.
@@ -1163,6 +1298,12 @@ impl Screen for LibraryScreen {
         }
         if menu_area(&layout).contains(x, y) {
             return Outcome::Push(Box::new(overlay::open(&layout, Page::Menu)));
+        }
+        if context.library.shelf.filter.group.is_some() && head_back_area(&layout).contains(x, y) {
+            let shelf = &mut context.library.shelf;
+            shelf.filter.group = None;
+            shelf.arrange();
+            return self.redraw();
         }
         let within = !context.library.shelf.filter.folder.as_os_str().is_empty();
         if within && head_back_area(&layout).contains(x, y) {
@@ -1176,7 +1317,7 @@ impl Screen for LibraryScreen {
         } else {
             search_area(&layout)
         };
-        if search.contains(x, y) {
+        if search.contains(x, y) && context.library.shelf.filter.group.is_none() {
             return Outcome::Open(Place::Search);
         }
         if context.library.books.is_empty() {
@@ -1240,6 +1381,14 @@ impl Screen for LibraryScreen {
             context.library.shelf.arrange();
             return self.redraw();
         }
+        if let Some(item) = self.item_at(x, y, context)
+            && let Some(Item::Group { group, .. }) = context.library.shelf.items.get(item)
+        {
+            self.before_group = Some((self.top_row, self.past_head));
+            context.library.shelf.filter.group = Some(group.clone());
+            context.library.shelf.arrange();
+            return self.redraw();
+        }
         let Some(book) = self.book_at(x, y, context) else {
             return Outcome::Nothing;
         };
@@ -1249,6 +1398,7 @@ impl Screen for LibraryScreen {
 
     fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         context.library.shelf.gate.touched();
+        self.ahead = None;
         let index = self
             .book_at(x, y, context)
             .and_then(|path| context.library.books.iter().position(|b| *b == path));
@@ -1259,6 +1409,7 @@ impl Screen for LibraryScreen {
 
     fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
         context.library.shelf.gate.touched();
+        self.ahead = None;
         if !self.step(context, dy < 0) {
             return Outcome::Nothing;
         }
@@ -1305,11 +1456,13 @@ pub fn menu_row(layout: &Layout, at: usize) -> Rect {
 }
 
 /// The orders the sort button offers.
-pub const SORTS: [(Sort, &str); 4] = [
+pub const SORTS: [(Sort, &str); 6] = [
     (Sort::Recent, "Recently read"),
     (Sort::Title, "Title"),
     (Sort::Author, "Author"),
     (Sort::Added, "Recently added"),
+    (Sort::Series, "Series"),
+    (Sort::Genres, "Genres"),
 ];
 
 /// The box under the sort button, drawn like the menu.
@@ -1321,7 +1474,7 @@ impl SortMenu {
     /// Under the button at `button`, moved in where it would leave the screen.
     pub fn whole(layout: &Layout, button: Rect) -> Rect {
         let s = |v| layout.scale(v);
-        let (width, height) = (s(560), s(112) * SORTS.len() as i32 + s(8));
+        let (width, height) = (s(560), s(112) * (SORTS.len() as i32 + 1) + s(8));
         let x = (layout.key.width - s(24) - width).max(s(12));
         let under = button.y + s(116);
         let y = under.min(layout.key.height - height - s(12)).max(s(12));
@@ -1333,12 +1486,22 @@ impl SortMenu {
         let whole = Self::whole(layout, button);
         Rect::new(
             whole.x,
-            whole.y + layout.scale(4) + at as i32 * layout.scale(112),
+            whole.y + layout.scale(4) + (at as i32 + 1) * layout.scale(112),
             whole.w,
             layout.scale(112),
         )
     }
+
+    /// The half of the first row that says Grid, or List.
+    pub fn view_half(layout: &Layout, button: Rect, view: LibraryView) -> Rect {
+        let whole = Self::whole(layout, button);
+        let half = whole.w / 2;
+        let x = whole.x + if view == LibraryView::List { half } else { 0 };
+        Rect::new(x, whole.y + layout.scale(4), half, layout.scale(112))
+    }
 }
+
+const VIEWS: [(LibraryView, &str); 2] = [(LibraryView::Grid, "Grid"), (LibraryView::List, "List")];
 
 impl Screen for SortMenu {
     // All of it takes taps: one beside the box closes it.
@@ -1356,6 +1519,25 @@ impl Screen for SortMenu {
             ink: BLACK,
         };
         components(canvas, context, vec![Node::new(theirs(whole), panel)]);
+        for (view, label) in VIEWS {
+            let half = Self::view_half(&layout, self.button, view);
+            let chosen = context.shared.settings.library_view == view;
+            if chosen {
+                let pill = Rect::new(half.x + s(16), half.y + s(16), half.w - s(32), s(80));
+                rounded(canvas, context, pill, pill.h / 2, BLACK);
+            }
+            let style = context.style(40).ink(if chosen { WHITE } else { BLACK });
+            let style = if chosen { style.bold() } else { style };
+            let wide = context.fonts.single(label, style).width.ceil() as i32;
+            words(
+                canvas,
+                context,
+                label,
+                style,
+                half.x + (half.w - wide) / 2,
+                half,
+            );
+        }
         for (at, (sort, label)) in SORTS.iter().enumerate() {
             let row = Self::row(&layout, self.button, at);
             let current = *sort == context.library.shelf.sort;
@@ -1371,7 +1553,7 @@ impl Screen for SortMenu {
                     icons::Painter::default().line_in(c, &tick, wide, BLACK);
                 });
             }
-            if at > 0 {
+            {
                 let thick = s(4).max(1);
                 let line = Rect::new(row.x + thick, row.y, row.w - 2 * thick, thick);
                 canvas.fill(line, LIGHT);
@@ -1381,6 +1563,13 @@ impl Screen for SortMenu {
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         let layout = context.layout;
+        for (view, _) in VIEWS {
+            if Self::view_half(&layout, self.button, view).contains(x, y) {
+                context.shared.settings.library_view = view;
+                context.shared.save_settings();
+                return Outcome::Home;
+            }
+        }
         let chosen =
             (0..SORTS.len()).find(|&at| Self::row(&layout, self.button, at).contains(x, y));
         if let Some(at) = chosen {

@@ -70,6 +70,7 @@ impl Sample {
         }
         s.yes(Key::NetworkConnected(0));
         s.yes(Key::WifiOffAfterUse);
+        s.yes(Key::WifiStopSearching);
         s.int(Key::SshPort, 2222);
         s.int(Key::SshKeys, 1);
         s.yes(Key::SshStopOnExit);

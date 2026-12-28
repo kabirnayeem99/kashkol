@@ -485,6 +485,7 @@ dependencies = [
 name = "kashkol-stats"
 version = "0.1.0"
 dependencies = [
+ "kashkol-reading-data",
  "md-5",
  "rusqlite",
 ]

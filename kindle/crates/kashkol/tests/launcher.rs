@@ -791,9 +791,13 @@ fn the_drawing_is_on_the_first_screen_of_starting_and_of_closing() {
         let logos: Vec<usize> = (0..calls.len())
             .filter(|&i| calls[i].starts_with("logo "))
             .collect();
-        let [starting, closing] = logos[..] else {
-            panic!("{calls:#?}");
-        };
+        // Without the framework also once it has stopped.
+        assert_eq!(
+            logos.len(),
+            if mode.is_empty() { 2 } else { 3 },
+            "{calls:#?}"
+        );
+        let (starting, closing) = (logos[0], logos[logos.len() - 1]);
         assert!(!calls[starting].contains("--night"));
         // Once the screen is cleared, before the app; and once after it.
         let app = position(&calls, "app-started");
@@ -813,6 +817,49 @@ fn the_drawing_is_on_the_first_screen_of_starting_and_of_closing() {
     let calls = kindle.calls();
     let named = calls.iter().filter(|c| c.ends_with(" Kashkol")).count();
     assert_eq!(named, 2, "{calls:#?}");
+}
+
+#[test]
+fn the_whole_screen_is_drawn_again_after_the_framework_has_stopped() {
+    let kindle = Kindle::new("redrawn");
+    assert!(run(&kindle, "--no-framework", "").success());
+    let calls = kindle.calls();
+    let stopped = position(&calls, "stop lab126_gui");
+    let app = position(&calls, "app-started");
+    let between = &calls[stopped..app];
+    in_order(between, &["fbink -q -b -k", "fbink -q -s"]);
+    assert!(
+        between.iter().any(|c| c.starts_with("logo ")),
+        "{between:#?}"
+    );
+    // One refresh, of the whole screen.
+    let shown = between.iter().filter(|c| c.starts_with("fbink -q -s"));
+    assert_eq!(shown.collect::<Vec<_>>(), ["fbink -q -s"], "{between:#?}");
+}
+
+#[test]
+fn wifi_stopped_by_the_app_is_on_again_after_it_however_it_ends() {
+    for (m, fake) in ["", "crash", "killed"].into_iter().enumerate() {
+        let kindle = Kindle::new(&format!("wifi-back{m}"));
+        fs::create_dir_all(kindle.path("home/data")).unwrap();
+        // As a run that a restart of the Kindle ended leaves it, or as this
+        // one does.
+        fs::write(kindle.path("home/data/wifi-off"), "").unwrap();
+        run(&kindle, "", fake);
+        let calls = kindle.calls();
+        in_order(
+            &calls,
+            &[
+                "lipc-set-prop com.lab126.cmd wirelessEnable 1",
+                "lipc-set-prop com.lab126.wifid enable 1",
+                "app-started",
+            ],
+        );
+        assert!(!kindle.path("home/data/wifi-off").exists());
+    }
+    let kindle = Kindle::new("wifi-untouched");
+    run(&kindle, "", "");
+    assert!(!kindle.calls().iter().any(|c| c.contains("wirelessEnable")));
 }
 
 #[test]

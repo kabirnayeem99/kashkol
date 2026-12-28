@@ -75,11 +75,11 @@ fn sizes(context: &Context) -> Sizes {
 }
 
 /// Now, as the reader's clock has it.
-fn now(offset_minutes: i32) -> String {
+fn now(settings: &reading_data::AppSettings) -> String {
     let unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
-    reading_data::format_datetime(unix, offset_minutes)
+    reading_data::format_datetime(unix, settings.offset_minutes(unix))
 }
 
 impl Words {
@@ -295,7 +295,7 @@ impl Words {
                 // No page number while only a part of the book is laid out.
                 let page = book.preparing().is_none().then(|| book.page());
                 let settings = &context.shared.settings;
-                let now = now(settings.utc_offset_minutes);
+                let now = now(settings);
                 if let (Some(selecting), Some(sidecar)) = (&self.selecting, book.sidecar()) {
                     let stamp = Stamp {
                         style: settings.highlight_style,

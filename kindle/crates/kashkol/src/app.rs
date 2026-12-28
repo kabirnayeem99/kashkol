@@ -5,8 +5,10 @@ use std::io;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kashkol_services::Services;
+use ui::quick::Wifi;
 
 use crate::canvas::{Canvas, Rect};
 use crate::idle::{self, Idle};
@@ -148,6 +150,8 @@ pub struct App {
     /// How long a minute of the time before sleep is: shorter in tests.
     pub minute: Duration,
     idle: Idle,
+    /// When the search for a network was last looked at.
+    looked: Instant,
 }
 
 struct Layer {
@@ -170,6 +174,16 @@ struct Press {
 const DRAWN_AGAIN: Duration = Duration::from_secs(3);
 
 const MINUTE: Duration = Duration::from_secs(60);
+
+/// Minutes Wi-Fi may search for a network before it is switched off.
+const SEARCHES: u32 = 2;
+
+/// How Wi-Fi stands, asked while it may be searching.
+struct Searched {
+    state: Wifi,
+    /// The count of choices when asked.
+    asked: u32,
+}
 
 /// How long a finger stays still to be a hold.
 const HOLD: Duration = Duration::from_millis(600);
@@ -213,6 +227,7 @@ impl App {
             down: None,
             timing: false,
             tidied: false,
+            looked: Instant::now(),
             minute: MINUTE,
             idle: Idle::new(MINUTE, Instant::now()),
             drop_touches: false,
@@ -667,6 +682,9 @@ impl App {
         if let Some(report) = report {
             self.shared.note(report);
         }
+        if let Some(found) = message.0.downcast_ref::<Searched>() {
+            self.searched(found);
+        }
         if let Some(free) = message.0.downcast_ref::<StorageFree>() {
             self.shared.storage_free = Some(free.0.clone());
         }
@@ -744,6 +762,88 @@ impl App {
         }
         if self.idle.keeps(now, after) {
             device.user_active();
+        }
+    }
+
+    /// When to see next whether Wi-Fi has found a network: once a minute
+    /// while it is on.
+    fn search_due(&self) -> Option<Instant> {
+        let shared = &self.shared;
+        let wanted = shared.settings.wifi_stop_searching && shared.tools.is_some();
+        let from = shared.searching_since.max(Some(self.looked));
+        (wanted && shared.wifi_may_search())
+            .then(|| from.map(|at| at + self.minute))
+            .flatten()
+    }
+
+    /// Whether something is under way that needs Wi-Fi to stay as it is.
+    fn wifi_needed(&self) -> bool {
+        self.wants_awake(Instant::now()).is_some()
+            || self.stack.iter().any(|l| l.screen.needs_wifi())
+    }
+
+    /// Asks how the search for a network goes, off the event loop.
+    fn search_look(&mut self) {
+        let now = Instant::now();
+        if self.search_due().is_none_or(|due| now < due) {
+            return;
+        }
+        self.looked = now;
+        let Some(tools) = self.shared.tools.clone() else {
+            return;
+        };
+        if self.wifi_needed() {
+            self.shared.search_anew();
+        } else if tools.linked() {
+            self.shared.searching_since = None;
+        } else {
+            let (post, asked) = (self.shared.post.clone(), self.shared.changes);
+            // Without a thread it is left as it is.
+            let _ = std::thread::Builder::new()
+                .name("wifi".into())
+                .spawn(move || {
+                    if let Some(state) = tools.wifi() {
+                        post.send(Searched { state, asked });
+                    }
+                });
+        }
+    }
+
+    /// Takes what was asked: after 2 minutes without a network Wi-Fi is
+    /// switched off.
+    fn searched(&mut self, found: &Searched) {
+        // Chosen since, or no longer the question.
+        if found.asked != self.shared.changes || self.search_due().is_none() {
+            return;
+        }
+        match found.state {
+            Wifi::Off => self.shared.note(&Report::done(Wifi::Off)),
+            Wifi::Connected { .. } => self.shared.searching_since = None,
+            _ if self.wifi_needed() => self.shared.search_anew(),
+            _ => match self.shared.searching_since {
+                // Lost, or never there: the 2 minutes start.
+                None => self.shared.search_anew(),
+                Some(since) if since.elapsed() >= self.minute * SEARCHES => {
+                    self.log
+                        .line(&format!("no network, Wi-Fi off at {}", clock()));
+                    self.shared.stop_searching();
+                }
+                Some(_) => {}
+            },
+        }
+    }
+
+    /// Switches off the Wi-Fi that was switched on here and is not used.
+    fn wifi_due(&mut self) {
+        let now = Instant::now();
+        let due = self.shared.wifi_off_at(self.minute);
+        if due.is_some_and(|due| now >= due) {
+            if self.wants_awake(now).is_some() {
+                self.shared.network_in_use();
+            } else {
+                self.log.line(&format!("Wi-Fi unused, off at {}", clock()));
+                self.shared.switch_wifi_off();
+            }
         }
     }
 
@@ -996,6 +1096,16 @@ impl App {
         result
     }
 
+    /// Reads the zone to tell the time and the days by.
+    fn use_zone(&mut self) {
+        let place = self.shared.settings.use_zone();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+        let minutes = self.shared.settings.offset_minutes(now);
+        self.log
+            .line(&format!("time zone: {place}, {minutes} minutes east"));
+    }
+
     fn serve(
         &mut self,
         device: &mut dyn Device,
@@ -1006,6 +1116,7 @@ impl App {
     ) -> io::Result<Ended> {
         device.grab(true)?;
         self.shared.system_sleeps = device.system_sleeps();
+        self.use_zone();
         self.read_link();
         // While the list is being read, the launcher's words stay up for a moment.
         if self.loading.is_none() {
@@ -1015,6 +1126,8 @@ impl App {
 
         let mut touched = Instant::now();
         self.idle = Idle::new(self.minute, touched);
+        self.looked = touched;
+        self.shared.search_anew();
         let mut asleep = false;
         // When to draw once more after waking.
         let mut again: Option<Instant> = None;
@@ -1052,6 +1165,8 @@ impl App {
             }
             if !asleep {
                 self.idle_due(device);
+                self.wifi_due();
+                self.search_look();
             }
             self.watch_reading(asleep);
             let busy = !asleep && self.with_screen(|s, _, _| s.busy());
@@ -1104,7 +1219,12 @@ impl App {
                 }
                 if !asleep {
                     let after = self.shared.settings.sleep_after_minutes;
-                    let due = [self.idle.sleep_at(after), self.idle.keep_at(after)];
+                    let due = [
+                        self.idle.sleep_at(after),
+                        self.idle.keep_at(after),
+                        self.shared.wifi_off_at(self.minute),
+                        self.search_due(),
+                    ];
                     for due in due.into_iter().flatten() {
                         wait = wait.min(due.saturating_duration_since(Instant::now()));
                     }
@@ -1231,6 +1351,9 @@ impl App {
                     device.grab(true)?;
                     touched = Instant::now();
                     self.idle.woke(touched);
+                    // Travel, or the change of the clocks.
+                    self.use_zone();
+                    self.shared.search_anew();
                     self.read_link();
                     self.redraw(device, Refresh::Full)?;
                     self.ask_kindle();

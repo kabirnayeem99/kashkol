@@ -9,7 +9,8 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicUsize;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;
 
 use luadata::{Limits, Value};
@@ -542,6 +543,49 @@ impl Library {
         Some(card)
     }
 
+    /// The card made by scaling down a cover kept at a larger size, which
+    /// takes no reading of the book.
+    pub fn scaled(&self, index: usize, layout: &Layout, size: (usize, usize)) -> Option<Card> {
+        let book = self.books.get(index)?;
+        let custom = self.custom(book);
+        for kept in cover_sizes(layout) {
+            if kept.0 <= size.0 {
+                break;
+            }
+            let found = self
+                .cache_file(book, &custom, kept)
+                .and_then(|file| self.read_cached(&file, kept));
+            let Some(pixels) = found.and_then(|card| card.cover) else {
+                continue;
+            };
+            let grey = picture::Grey {
+                width: kept.0,
+                height: kept.1,
+                pixels,
+            };
+            let card = Card {
+                info: self.name_only(index),
+                cover: Some(picture::cover(&grey, size.0, size.1)),
+            };
+            if let Some(file) = self.cache_file(book, &custom, size) {
+                // A failure only means the work is done again.
+                let _ = replace(&file, &encode(&card, size));
+            }
+            return Some(card);
+        }
+        None
+    }
+
+    /// The work of reading the cover at `size`, if it is not kept yet.
+    pub fn missing_cover(&self, index: usize, size: (usize, usize)) -> Option<CoverJob> {
+        let book = self.books.get(index)?;
+        let job = self.cover_job(book, size);
+        job.file
+            .as_deref()
+            .is_some_and(|f| !f.is_file())
+            .then_some(job)
+    }
+
     /// The title and authors the list has.
     pub fn name_only(&self, index: usize) -> Info {
         match (self.shelf.catalog.books.get(index), self.books.get(index)) {
@@ -596,7 +640,7 @@ impl Library {
 }
 
 /// The sizes covers are kept at, largest first.
-fn cover_sizes(layout: &Layout) -> [(usize, usize); 4] {
+fn cover_sizes(layout: &Layout) -> [(usize, usize); 5] {
     let mut sizes = crate::screens::library::cover_sizes(layout);
     sizes.sort_by_key(|&(width, height)| std::cmp::Reverse(width * height));
     sizes
@@ -657,6 +701,40 @@ impl CoverJob {
             }
         }
         (card, written)
+    }
+}
+
+/// Covers being read before they are asked for, on a thread of low priority.
+/// Dropping it stops it after the cover in hand.
+pub struct Ahead(Arc<AtomicBool>);
+
+impl Drop for Ahead {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Ahead {
+    pub fn start(jobs: Vec<CoverJob>) -> Option<Ahead> {
+        if jobs.is_empty() {
+            return None;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let spawned = std::thread::Builder::new()
+            .name("ahead".into())
+            .spawn(move || {
+                // Linux gives each thread its own niceness.
+                #[cfg(target_os = "linux")]
+                let _ = rustix::process::nice(10);
+                for job in jobs {
+                    if stopped.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    job.make();
+                }
+            });
+        spawned.ok().map(|_| Ahead(stop))
     }
 }
 
@@ -847,7 +925,8 @@ mod kept_cover_tests {
     fn a_cover_kept_at_any_size_is_had_at_any_other() {
         let root = std::env::temp_dir().join(format!("kashkol-covers-{}", std::process::id()));
         let layout = Layout::compute(crate::layout::Key::PW4);
-        let grid = (layout.cover_width as usize, layout.cover_height as usize);
+        let (width, height) = layout.grid_cover();
+        let grid = (width as usize, height as usize);
         for (i, size) in cover_sizes(&layout).into_iter().enumerate() {
             let folder = root.join(i.to_string());
             fs::create_dir_all(folder.join("books")).unwrap();
