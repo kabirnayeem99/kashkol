@@ -222,7 +222,9 @@ impl QuickPanel {
             },
             Tap::Sleep => {
                 self.tell(Order::Sleep);
-                Outcome::Back
+                // It stays on the screen until the sleep picture covers it.
+                context.shared.sleep_asked = true;
+                Outcome::Nothing
             }
             Tap::Settings => {
                 registry::open(Place::Settings, context).map_or(Outcome::Nothing, Outcome::Replace)

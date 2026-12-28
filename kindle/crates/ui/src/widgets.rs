@@ -611,12 +611,15 @@ impl Painting<'_> {
             Kind::Handle { up } => self.handle(canvas, cx, cy, self.s(110), *up),
             Kind::ScrollBar { thumb } => {
                 let (top, end) = (a.y + thumb.0, a.y + thumb.1);
-                let bar = Rect::new(a.x, top, a.w, end - top);
                 let half = a.w as f32 / 2.0;
-                canvas.hard(bar, BLACK, |x, y| {
-                    let middle = y.max(top as f32 + half).min(end as f32 - half);
-                    (x - a.x as f32 - half).hypot(y - middle) <= half
-                });
+                // The whole way, and on it the thumb.
+                for (from, to, grey) in [(a.y, a.bottom(), PALE), (top, end, BLACK)] {
+                    let bar = Rect::new(a.x, from, a.w, to - from);
+                    canvas.hard(bar, grey, |x, y| {
+                        let middle = y.max(from as f32 + half).min(to as f32 - half);
+                        (x - a.x as f32 - half).hypot(y - middle) <= half
+                    });
+                }
             }
             Kind::Arrow { up, on, .. } => {
                 let look = self.look;

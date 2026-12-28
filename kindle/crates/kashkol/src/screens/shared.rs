@@ -143,6 +143,8 @@ pub struct Shared {
     wifi_at_start: Option<bool>,
     /// Switched off here as no known network was near.
     pub wifi_paused: bool,
+    /// The panel's sleep button was tapped.
+    pub sleep_asked: bool,
     /// The Kindle shows its own sleep screen, so the app's is never seen.
     pub system_sleeps: bool,
     pub post: Post,

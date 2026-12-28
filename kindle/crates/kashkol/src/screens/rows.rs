@@ -18,9 +18,19 @@ const DARK: u8 = 0x33;
 /// The line between two books of the list.
 const RULE: u8 = 0xaa;
 
-/// The least height of a row of the grid: the cover and one line under it.
+/// From one row of the grid to the next, whatever is above the grid.
 pub(super) fn grid_row(layout: &Layout) -> i32 {
-    layout.grid_cover().1 + layout.scale(58)
+    layout.scale(386)
+}
+
+/// Above the covers of a row.
+pub(super) fn grid_pad(layout: &Layout) -> i32 {
+    layout.scale(8)
+}
+
+/// How much less than a row the last one takes: the room under its title.
+pub(super) fn grid_slack(layout: &Layout) -> i32 {
+    grid_row(layout) - grid_pad(layout) - layout.grid_cover().1 - layout.scale(56)
 }
 
 /// The least height of a row of the list.

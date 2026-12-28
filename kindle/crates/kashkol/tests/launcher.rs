@@ -117,6 +117,8 @@ if [ "$1" = --version ]; then [ "${FAKE:-}" != unrunnable ]; exit; fi
 if [ "$1" = --check-screen ]; then [ "${FAKE:-}" != strange-screen ] || exit 3; exit 0; fi
 if [ "$1" = --logo ]; then echo "logo $*" >>"$SYS/calls"; [ "${FAKE:-}" != no-logo ]; exit; fi
 echo app-started >>"$SYS/calls"
+# As it is left if the app dies with the light put out.
+[ -z "${LEAVE_LIGHT:-}" ] || echo "$LEAVE_LIGHT" >"$SYS/../home/data/light-out"
 echo "$*" >"$SYS/app-arguments"
 while [ $# -gt 0 ]; do
     [ "$1" = --power-pid ] && power=$2
@@ -216,6 +218,7 @@ impl Kindle {
             .env("KASHKOL_UPSTART", self.path("upstart"))
             .env("KASHKOL_MEMINFO", self.path("meminfo"))
             .env("KASHKOL_UPTIME", self.path("uptime"))
+            .env("KASHKOL_BACKLIGHT", self.path("brightness"))
             .env("KASHKOL_BOOKS", self.path("books"))
             .env("KASHKOL_KOREADER", self.path("koreader"))
             .env_remove("KASHKOL_HOME")
@@ -860,6 +863,22 @@ fn wifi_stopped_by_the_app_is_on_again_after_it_however_it_ends() {
     let kindle = Kindle::new("wifi-untouched");
     run(&kindle, "", "");
     assert!(!kindle.calls().iter().any(|c| c.contains("wirelessEnable")));
+}
+
+#[test]
+fn a_light_left_out_is_on_again_after_a_crash() {
+    for (m, fake) in ["crash", "killed"].into_iter().enumerate() {
+        let kindle = Kindle::new(&format!("light-back{m}"));
+        fs::create_dir_all(kindle.path("home/data")).unwrap();
+        fs::write(kindle.path("brightness"), "0\n").unwrap();
+        // As the app leaves it when it dies asleep.
+        let mut command = kindle.command("", fake);
+        command.env("LEAVE_LIGHT", "900");
+        end(command.spawn().unwrap());
+        let level = fs::read_to_string(kindle.path("brightness")).unwrap();
+        assert_eq!(level.trim(), "900", "{fake}");
+        assert!(!kindle.path("home/data/light-out").exists());
+    }
 }
 
 #[test]

@@ -383,11 +383,11 @@ function leftIn(t){ return '<span style="display:inline-flex;align-items:center;
 /* the book being read: one slim strip, all of it opens the book; a long press shows its details */
 function current(c){
   var b=B[c.k], x=textOf(c.k), ur=x.rtl, dir=ur?' dir="rtl"':'';
-  return '<div'+go(readerOf(c.k))+' data-strip="1" style="margin:28px 60px 6px;height:186px;display:flex;gap:28px;align-items:center">'+cover(c.k,124,186)+
+  return '<div'+go(readerOf(c.k))+' data-strip="1" style="margin:38px 60px 12px;height:186px;display:flex;gap:28px;align-items:center">'+cover(c.k,124,186)+
     '<div style="flex:1;min-width:0;'+(ur?'text-align:left':'')+'">'+
-    '<div data-clamp="'+(ur?1:2)+'" data-min="40" class="'+x.cls+'"'+dir+' style="text-align:left;font-size:'+(ur?36:40)+'px;font-weight:'+(ur?400:700)+';line-height:'+(ur?'66px':x.cls==='bn'?'50px':'48px')+'">'+b[0]+'</div>'+
-    '<div data-clamp="1" data-author="1" data-min="32" class="'+x.cls+'"'+dir+' style="text-align:left;font-size:'+(ur?28:32)+'px;line-height:'+(ur?'54px':'42px')+'">'+b[1]+'</div>'+
-    '<div style="display:flex;align-items:center;gap:22px;margin-top:4px;height:40px;direction:ltr"><div style="flex:1;height:10px;border-radius:5px;background:#ccc;overflow:hidden"><div style="height:10px;background:#000;width:'+Math.max(1.5,c.pct)+'%"></div></div><span style="font-size:32px;white-space:nowrap">'+c.pct+'% · '+c.left+' left</span></div></div>'+
+    '<div data-clamp="'+(ur?1:2)+'" data-min="'+(ur?34:x.cls==='bn'?38:40)+'" class="'+x.cls+'"'+dir+' style="text-align:left;font-size:'+(ur?34:x.cls==='bn'?38:40)+'px;font-weight:'+(ur?400:700)+';line-height:'+(ur?'64px':x.cls==='bn'?'48px':'46px')+'">'+b[0]+'</div>'+
+    '<div data-clamp="1" data-author="1" data-min="32" class="'+x.cls+'"'+dir+' style="text-align:left;font-size:'+(ur?28:32)+'px;line-height:'+(ur?'52px':'40px')+';margin-top:4px">'+b[1]+'</div>'+
+    '<div style="display:flex;align-items:center;gap:22px;margin-top:6px;height:36px;direction:ltr"><div style="flex:1;height:10px;border-radius:5px;background:#ccc;overflow:hidden"><div style="height:10px;background:#000;width:'+Math.max(1.5,c.pct)+'%"></div></div><span style="font-size:32px;white-space:nowrap">'+c.pct+'% · '+c.left+' left</span></div></div>'+
     '<div style="width:190px;height:80px;flex:none;box-sizing:border-box;border:4px solid #000;border-radius:24px;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:700">Continue</div></div>';
 }
 /* ---------- book details ---------- */
@@ -786,7 +786,7 @@ function scroller(items,rowH,top,height,letters,head,start){
 function tri(up){ return '<svg width="32" height="28" viewBox="0 0 32 28"><path d="'+(up?'M16 4L29 24H3Z':'M16 24L29 4H3Z')+'" stroke="#000" stroke-width="5" stroke-linejoin="round"/></svg>'; }
 function scrollBar(top,height,bar){
   function arr(up){ return '<div class="arr '+(up?'up':'dn')+'" data-d="'+(up?-1:1)+'" style="'+(up?'top:'+top+'px;align-items:flex-start;padding-top:14px':'bottom:0;align-items:flex-end;padding-bottom:14px')+'">'+tri(up)+'</div>'; }
-  return '<div class="sbar" style="position:absolute;right:0;top:'+(top+58)+'px;bottom:58px;width:44px"><i style="position:absolute;right:15px;top:0;width:10px;height:'+bar+'px;border-radius:5px;background:#000"></i><b style="display:none;position:absolute;right:50px;top:0;width:100px;height:100px;background:#fff;border:4px solid #000;border-radius:24px;text-align:center;line-height:92px;font-size:60px"></b></div>'+arr(true)+arr(false);
+  return '<div class="sbar" style="position:absolute;right:0;top:'+(top+58)+'px;bottom:58px;width:44px"><s style="position:absolute;right:15px;top:0;bottom:0;width:10px;border-radius:5px;background:#ccc"></s><i style="position:absolute;right:15px;top:0;width:10px;height:'+bar+'px;border-radius:5px;background:#000"></i><b style="display:none;position:absolute;right:50px;top:0;width:100px;height:100px;background:#fff;border:4px solid #000;border-radius:24px;text-align:center;line-height:92px;font-size:60px"></b></div>'+arr(true)+arr(false);
 }
 /* one tap: one screenful of whole rows; low rows keep the last one as the first */
 function pageBy(el,d){ setK(el,+el.dataset.k+d); }
@@ -1301,6 +1301,68 @@ function sbooks(){
    hh('By language','June')+'<svg width="952" height="70" style="display:block;margin:0 60px"><defs><pattern id="stripe" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="16" height="16" fill="#fff"/><rect width="7" height="16" fill="#000"/></pattern></defs><rect width="628" height="70" fill="#000"/><rect x="632" width="197" height="70" fill="url(#stripe)"/><rect x="833" width="117" height="68" y="1" fill="#ccc" stroke="#000" stroke-width="2"/></svg>'+
    '<div style="display:flex;margin:6px 60px;font-size:32px"><span style="width:632px">English 66%</span><span style="width:201px"><span class="bn">বাংলা</span> 21%</span><span><span class="ur">اردو</span> 13%</span></div>';
 }
+/* The calendar tab holds two views: a month, and a year as a heatmap. */
+function calBar(prev,title,next,view){
+  return '<div style="display:flex;justify-content:space-between;align-items:center;height:136px;padding:0 60px"><div style="display:flex;align-items:center;gap:10px">'+prev+'<b style="font-weight:600;min-width:'+(view?150:280)+'px;text-align:center">'+title+'</b>'+next+'</div>'+
+    '<div class="seg">'+[['Month','scal'],['Year','syear']].map(function(x,i){ return '<div'+(i===view?' class="on"':go(x[1]))+'>'+x[0]+'</div>'; }).join('')+'</div></div>';
+}
+var MONTH_NAMES=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+var yearShown=2027;
+/* Invented minutes per day; 2027 runs up to today, 25 June, and ends like the month view. */
+function yearMinutes(y){
+  var days=[], seed=y, n=(y%4===0?366:365), last=y===2027?175:n-1, i;
+  function rnd(){ seed=(seed*16807)%2147483647; return seed/2147483647; }
+  for(i=0;i<=last;i++){
+    var a=rnd(), b=rnd(), m=0;
+    if(y===2027) m=a<0.3?0:Math.round(5+b*b*90);
+    if(y===2026) m=a<0.04?0:Math.round(25+b*150);
+    days.push(m);
+  }
+  if(y===2027){ for(i=64;i<95;i++) days[i]=days[i]||22; days[63]=days[95]=0; JUNE.forEach(function(m,d){ days[151+d]=m; }); }
+  return days;
+}
+/* Shades go by the reader's own year: its read days in four equal parts. With
+   fewer than 8 of them, the steps are under 20 minutes, under 40, under 65. */
+var HEAT=['#fff','#ccc','#999','#555','#000'];
+function steps(mins){
+  var read=mins.filter(function(m){ return m; }).sort(function(a,b){ return a-b; }), n=read.length;
+  return n<8?[19,39,64]:[1,2,3].map(function(k){ return read[Math.ceil(n*k/4)-1]; });
+}
+function level(m,s){ return !m?0:m<=s[0]?1:m<=s[1]?2:m<=s[2]?3:4; }
+/* a day: its shade, an outline without reading, or with level -1 one still to come */
+function heatCell(x,y,w,h,l){
+  if(l>0) return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="7" fill="'+HEAT[l]+'"/>';
+  var t=l<0?1:2;
+  return '<rect x="'+(x+t/2)+'" y="'+(y+t/2)+'" width="'+(w-t)+'" height="'+(h-t)+'" rx="6" fill="#fff" stroke="'+(l<0?'#ccc':'#999')+'" stroke-width="'+t+'"/>';
+}
+function syear(){
+  var y=yearShown, mins=yearMinutes(y), shades=steps(mins);
+  var lead=(new Date(Date.UTC(y,0,1)).getUTCDay()+1)%7; /* weeks start on Saturday, as in the month view */
+  function dayOf(month){ return (Date.UTC(y,month,1)-Date.UTC(y,0,1))/864e5; }
+  /* four months, in at most 19 columns of weeks */
+  var W=45, H=35, PX=48, PY=38, X=43, Y=34;
+  function block(q){
+    var from=dayOf(q*4), to=dayOf(q*4+4), first=(from+lead)-(from+lead)%7, svg='', i, m;
+    function at(i){ var n=i+lead-first; return [X+Math.floor(n/7)*PX, Y+(n%7)*PY]; }
+    for(i=from;i<to;i++){
+      var p=at(i), past=i<mins.length;
+      svg+='<g'+(mins[i]?go('sday'):'')+'><rect x="'+(p[0]-1)+'" y="'+(p[1]-1)+'" width="'+PX+'" height="'+PY+'" fill="#fff"/>'+heatCell(p[0],p[1],W,H,past?level(mins[i],shades):-1)+'</g>';
+    }
+    if(y===2027&&mins.length-1>=from&&mins.length-1<to){ var t=at(mins.length-1); svg+='<rect x="'+(t[0]-3)+'" y="'+(t[1]-3)+'" width="'+(W+6)+'" height="'+(H+6)+'" rx="10" fill="none" stroke="#000" stroke-width="4"/>'; }
+    for(m=q*4;m<q*4+4;m++) svg+='<text x="'+at(dayOf(m))[0]+'" y="24">'+MONTH_NAMES[m]+'</text>';
+    ['M','W','F'].forEach(function(d,k){ svg+='<text x="14" y="'+(Y+(2+2*k)*PY+27)+'" text-anchor="middle">'+d+'</text>'; });
+    return '<svg width="952" height="'+(Y+7*PY-3)+'" style="display:block;margin:0 60px;font-size:30px;overflow:visible">'+svg+'</svg>';
+  }
+  var read=0, run=0, best=0, total=0;
+  mins.forEach(function(m){ total+=m; if(m){ read++; run++; best=Math.max(best,run); } else run=0; });
+  function arrow(icon,to){ var off=to<2025||to>2027; return '<div class="hit'+(off?' off':'')+'"'+(off?'':' data-act="year" data-y="'+to+'"')+'>'+ic(icon)+'</div>'; }
+  var scale='<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;height:30px;margin-top:16px;padding:0 60px;font-size:30px"><span style="margin-right:8px">Less</span><svg width="182" height="30">'+[0,1,2,3,4].map(function(l){ return heatCell(l*38,0,30,30,l); }).join('')+'</svg><span style="margin-left:8px">More</span></div>';
+  function figure(value,what){ return '<span><b style="font-size:44px">'+value+'</b> '+what+'</span>'; }
+  return statHead(3)+calBar(arrow('prevp',y-1),y,arrow('nextp',y+1),1)+
+    block(0)+'<div style="height:22px"></div>'+block(1)+'<div style="height:22px"></div>'+block(2)+scale+
+    '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:30px;padding:0 60px;font-size:32px;white-space:nowrap">'+
+    figure(read,'days read')+figure(best,'longest streak')+figure(total<600?hm(total):Math.round(total/60)+'h','in all')+'</div>';
+}
 function scal(){
   var cells='', d;
   ['Sat','Sun','Mon','Tue','Wed','Thu','Fri'].forEach(function(x){ cells+='<div style="height:56px;font-size:32px;text-align:center">'+x+'</div>'; });
@@ -1309,7 +1371,7 @@ function scal(){
     var m=JUNE[d-1], st=m===undefined?-1:m===0?0:m<40?1:m<65?2:3, bg=['#fff','#ccc','#555','#000'][st<0?0:st], done=(d===6||d===17);
     cells+='<div'+(st>0?go('sday'):'')+' style="height:118px;border:'+(d===25?'6px':'2px')+' solid '+(d===25?'#000':'#ccc')+';background:'+bg+';color:'+(st>=2?'#fff':'#000')+';font-size:32px;padding:4px 10px;position:relative">'+d+(done?'<span style="position:absolute;right:8px;bottom:8px;width:30px;height:30px;background:#fff;border:6px solid #000;transform:rotate(45deg)"></span>':'')+'</div>';
   }
-  return statHead(3)+'<div style="display:flex;justify-content:center;align-items:center;gap:40px;height:110px">'+hit('prevp')+'<b style="font-weight:600;min-width:300px;text-align:center">June 2027</b>'+hit('nextp',null,'off')+'</div>'+
+  return statHead(3)+calBar(hit('prevp'),'June 2027',hit('nextp',null,'off'),0)+
    '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;padding:0 50px">'+cells+'</div>'+
    '<div style="display:flex;gap:28px;align-items:center;padding:20px 60px;font-size:32px">'+[['#fff','none'],['#ccc','under 40m'],['#555','40–64m'],['#000','65m +']].map(function(x){return '<span style="display:flex;gap:10px;align-items:center"><i style="width:34px;height:34px;border:2px solid #000;background:'+x[0]+'"></i>'+x[1]+'</span>';}).join('')+'<span style="display:flex;gap:14px;align-items:center"><i style="width:22px;height:22px;border:5px solid #000;transform:rotate(45deg)"></i>finished</span></div>'+
    figures([['2','day streak'],['31','longest streak'],[hm(sum(JUNE)),'in June']]);
@@ -1459,6 +1521,7 @@ var S = [
  ['stime','Statistics','Statistics: time',stime,'Reading by hour of the day and over 12 months.',''],
  ['sbooks','Statistics','Statistics: books',sbooks,'Time and speed per book, and the share of each language.',''],
  ['scal','Statistics','Statistics: calendar',scal,'Darker days mean more reading. A diamond marks a finished book. Tap a day.',''],
+ ['syear','Statistics','Statistics: year',syear,'One cell a day in four months a block, shaded by the year’s own quarters. The arrows change the year, a tap on a day opens it. Read only when opened.',''],
  ['sday','Statistics','Statistics: one day',sday,'The books read on the day you tapped.',''],
  ['book','Statistics','Statistics: one book',book,'Progress, time per chapter and when you may finish.',''],
  ['sempty','Statistics','Statistics: no data yet',sempty,'What a new reader sees.',''],
@@ -1521,7 +1584,7 @@ var S = [
 
 /* ---------- page logic ---------- */
 var cur = 0, $ = function(i){return document.getElementById(i);};
-var SUB={note:'11B',noteweb:'11C',notewait:'11D',noteback:'11E',sleepplaces:'36C',sleepfolders:'36D',sleepset:'36E',sortpop:'5B',libsearch0:'6A',find0:'21B',rdefoff:'33C',fontbn:'33D',startnf2:'2B',startmid:'2C',startscan:'2D',startcov:'2E',closing:'2F',closing2:'2G',restarting:'2H',installing:'2I',bigbook:'2J',startfail:'2K',upchk:'39E',uplat:'39F',upnew:'39G',updl:'39H',uprdy:'39I',upfail:'39J',upnet:'39K',upbat:'39L',upback:'39M',libnight:'3N2',credits:'39B',credend:'39C',lictext:'39D',licences:'39N',delask:'3J',details:'3I',libs:'3S',homenone:'3B',homenew:'3D',homebn:'3E',homeur:'3F',homelong:'3G',homenc:'3H',list:'4B',inside:'4C',libcat:'3K',libmore:'3M',libfilt:'3P',catbn:'3N',lset:'27L',lrun:'27M',lask:'27N',bfolder:'27F',fempty:'27G',fmissing:'3Q',qbusy:'15D',qthree:'15E',qnight:'15F',warm:'15C',tbmid:'12B',tblong:'12C',tbbn:'12D',tbur:'12E',tbwait:'12F',kshift:'6B',ksym:'6C',kbn:'6D',kur:'6E',marks:'3C',mdone:'3C2',klist:'6F',wpass:'28B',artEn:'3X',artBn:'3Y',artUr:'3Z',spat0:'23D',spat1:'23E',spat2:'23F',spat3:'23G',chEn:'9C',chUr:'9D',lrebuild:'27O',dfull:'3R',dnew:'3T',dbook_bn:'3U',dbook_ur:'3V',dopen:'3W',ren9b:'9B',quick0:'15B',stime:'22B',sbooks:'22C',scal:'22D',sday:'22E',book:'22F',sempty:'22G',sleepown:'23B',sleepcard:'23C',sline:'33B',sleeppick:'36B',dnone:'17N',woff:'17O',wready:'17R',wfind:'17S',wiki:'17W',wmany:'17M',wnone:'17E',wcon:'17C',wread:'17X'};
+var SUB={syear:'YB',note:'11B',noteweb:'11C',notewait:'11D',noteback:'11E',sleepplaces:'36C',sleepfolders:'36D',sleepset:'36E',sortpop:'5B',libsearch0:'6A',find0:'21B',rdefoff:'33C',fontbn:'33D',startnf2:'2B',startmid:'2C',startscan:'2D',startcov:'2E',closing:'2F',closing2:'2G',restarting:'2H',installing:'2I',bigbook:'2J',startfail:'2K',upchk:'39E',uplat:'39F',upnew:'39G',updl:'39H',uprdy:'39I',upfail:'39J',upnet:'39K',upbat:'39L',upback:'39M',libnight:'3N2',credits:'39B',credend:'39C',lictext:'39D',licences:'39N',delask:'3J',details:'3I',libs:'3S',homenone:'3B',homenew:'3D',homebn:'3E',homeur:'3F',homelong:'3G',homenc:'3H',list:'4B',inside:'4C',libcat:'3K',libmore:'3M',libfilt:'3P',catbn:'3N',lset:'27L',lrun:'27M',lask:'27N',bfolder:'27F',fempty:'27G',fmissing:'3Q',qbusy:'15D',qthree:'15E',qnight:'15F',warm:'15C',tbmid:'12B',tblong:'12C',tbbn:'12D',tbur:'12E',tbwait:'12F',kshift:'6B',ksym:'6C',kbn:'6D',kur:'6E',marks:'3C',mdone:'3C2',klist:'6F',wpass:'28B',artEn:'3X',artBn:'3Y',artUr:'3Z',spat0:'23D',spat1:'23E',spat2:'23F',spat3:'23G',chEn:'9C',chUr:'9D',lrebuild:'27O',dfull:'3R',dnew:'3T',dbook_bn:'3U',dbook_ur:'3V',dopen:'3W',ren9b:'9B',quick0:'15B',stime:'22B',sbooks:'22C',scal:'22D',sday:'22E',book:'22F',sempty:'22G',sleepown:'23B',sleepcard:'23C',sline:'33B',sleeppick:'36B',dnone:'17N',woff:'17O',wready:'17R',wfind:'17S',wiki:'17W',wmany:'17M',wnone:'17E',wcon:'17C',wread:'17X'};
 var NUM = (function(){ var n=0; return S.map(function(s){ return SUB[s[0]] || String(++n); }); })();
 function idx(id){ for(var i=0;i<S.length;i++) if(S[i][0]===id) return i; return -1; }
 function scr(i, scale){ return '<div class="scr" style="transform:scale('+scale+')">'+S[i][3]()+'</div>'; }
@@ -1660,6 +1723,7 @@ $('holder').addEventListener('click', function(e){
     if(a==='clear') el.closest('.note').remove();
     var left=a==='clear'?box.querySelectorAll('.note').length:0, all=box.querySelector('.clearall');
     if(left<3&&all) all.remove(); if(!left) box.remove(); return; }
+  if(a==='year'){ yearShown=+el.dataset.y; show(cur); return; }
   if(a==='aa'){ $('holder').querySelector('#aa').innerHTML=aaBody(el.textContent); return; }
   if(el.dataset.go){
     var here=S[cur][0], lg={den:'en',dbn:'bn',dur:'ur',dnone:'en'}[here];

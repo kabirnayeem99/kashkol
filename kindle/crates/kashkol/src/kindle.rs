@@ -17,6 +17,7 @@ use crate::refresh;
 use crate::screen_info::{Geometry, parse};
 use crate::screens::Refresh;
 use crate::screens::panel::Tools;
+use crate::screens::settings::battery;
 use crate::touch::{Axis, Panel, RECORD, Recogniser};
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(8);
@@ -322,6 +323,10 @@ impl Device for Kindle {
 
     fn idle(&mut self) {
         self.collect_waking();
+    }
+
+    fn charging(&self) -> bool {
+        battery().is_some_and(|(_, charging)| charging)
     }
 
     fn go_to_sleep(&mut self) {

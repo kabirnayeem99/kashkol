@@ -84,7 +84,7 @@ const CHIPS: i32 = 136;
 /// From the top of the chips to the books.
 const UNDER_CHIPS: i32 = 124;
 /// What the strip of the book being read adds above the chips.
-const STRIP: i32 = 220;
+const STRIP: i32 = 236;
 
 /// The three dots.
 pub fn menu_area(layout: &Layout) -> Rect {
@@ -217,10 +217,8 @@ fn chips_top(layout: &Layout, head: bool) -> i32 {
 /// grid and with no folders in it.
 pub fn cover_area(layout: &Layout, slot: usize) -> Rect {
     let (column, row) = (slot as i32 % layout.columns, slot as i32 / layout.columns);
-    let top = layout.scale(TOP + UNDER_CHIPS);
-    let (_, height) = spread(layout, top, rows::grid_row(layout));
-    let pad = (height - rows::grid_row(layout)) / 3;
-    cell(layout, column, top + row * height + pad)
+    let top = layout.scale(TOP + UNDER_CHIPS) + rows::grid_pad(layout);
+    cell(layout, column, top + row * rows::grid_row(layout))
 }
 
 /// How many rows of at least `least` go under `top`, and the height each has
@@ -242,7 +240,43 @@ fn cell(layout: &Layout, column: i32, top: i32) -> Rect {
 /// The strip of the book being read: a tap anywhere on it goes on reading.
 pub fn strip_area(layout: &Layout) -> Rect {
     let width = layout.key.width - 2 * layout.margin();
-    Rect::new(layout.margin(), layout.scale(220), width, layout.scale(186))
+    Rect::new(layout.margin(), layout.scale(230), width, layout.scale(186))
+}
+
+/// The button at its right.
+fn strip_button(layout: &Layout) -> Rect {
+    let strip = strip_area(layout);
+    let (width, height) = (layout.scale(190), layout.scale(80));
+    Rect::new(
+        strip.x + strip.w - width,
+        strip.y + (strip.h - height) / 2,
+        width,
+        height,
+    )
+}
+
+/// Where the lines of the strip go: those of the title, the author's if there
+/// is one and the line of progress, centred on the cover. `tall` and `under`
+/// are the heights of a line of the title and of the author. The title has two
+/// lines only where they fit.
+fn strip_lines(layout: &Layout, tall: i32, under: Option<i32>, titles: usize) -> Vec<Rect> {
+    let s = |v| layout.scale(v);
+    let (strip, cover) = (strip_area(layout), strip_cover(layout));
+    let x = cover.x + cover.w + s(28);
+    let width = strip_button(layout).x - s(28) - x;
+    let rest = under.map_or(0, |u| s(4) + s(u)) + s(6) + s(36);
+    let titles = titles.min(((strip.h - rest) / s(tall)).max(1) as usize);
+    let height = titles as i32 * s(tall) + rest;
+    let mut y = strip.y + (strip.h - height) / 2;
+    let mut line = |gap: i32, height: i32| {
+        let area = Rect::new(x, y + gap, width, height);
+        y += gap + height;
+        area
+    };
+    let mut lines: Vec<Rect> = (0..titles).map(|_| line(0, s(tall))).collect();
+    lines.extend(under.map(|u| line(s(4), s(u))));
+    lines.push(line(s(6), s(36)));
+    lines
 }
 
 /// Its cover.
@@ -394,6 +428,7 @@ struct Shown {
     head: bool,
     chips_top: i32,
     grid_top: i32,
+    slack: i32,
     /// Rows of one book, not covers side by side.
     list: bool,
     grid: Grid,
@@ -409,7 +444,8 @@ struct Shown {
 impl Shown {
     /// How many whole rows are on the screen, from `top`.
     fn rows(&self, top: usize, layout: &Layout) -> usize {
-        ui::scroll::shown(&self.heights, layout.key.height - self.grid_top, top)
+        let room = layout.key.height - self.grid_top + self.slack;
+        ui::scroll::shown(&self.heights, room, top)
     }
 
     /// The items on the screen, the first row being `top`.
@@ -428,8 +464,7 @@ impl Shown {
             let height = self.heights.get(top + slot).copied().unwrap_or(0);
             return Rect::new(layout.margin(), self.grid_top + above, width, height);
         }
-        let height = self.heights.get(top).copied().unwrap_or(0);
-        let pad = (height - rows::grid_row(layout)).max(0) / 3;
+        let pad = rows::grid_pad(layout);
         cell(layout, (slot % columns) as i32, self.grid_top + above + pad)
     }
 }
@@ -457,20 +492,23 @@ impl LibraryScreen {
             })
             .collect();
         let rows = items.len().div_ceil(columns);
-        let least = if list {
-            rows::list_row(&layout)
-        } else {
-            rows::grid_row(&layout)
-        };
         let grid_top = chips_top + layout.scale(UNDER_CHIPS);
-        let (_, row) = spread(&layout, grid_top, least);
+        // Rows of the list share the height; those of the grid keep their
+        // distance, and the last needs no room under it.
+        let (row, slack) = if list {
+            let (_, row) = spread(&layout, grid_top, rows::list_row(&layout));
+            (row, 0)
+        } else {
+            (rows::grid_row(&layout), rows::grid_slack(&layout))
+        };
         let heights = vec![row; rows];
-        let view = layout.key.height - layout.scale(TOP + UNDER_CHIPS);
+        let view = layout.key.height - layout.scale(TOP + UNDER_CHIPS) + slack;
         Shown {
             current,
             head,
             chips_top,
             grid_top,
+            slack,
             list,
             grid: Grid {
                 columns,
@@ -682,56 +720,53 @@ impl LibraryScreen {
         let (permille, read, path) = (book.permille, book.read, book.path.clone());
         self.ask_left(context, index, (path.clone(), read, permille));
         let left = context.library.shelf.time_left(&path);
-        let strip = strip_area(&layout);
-        let go = Rect::new(
-            strip.x + strip.w - s(190),
-            strip.y + (strip.h - s(80)) / 2,
-            s(190),
-            s(80),
-        );
+        let go = strip_button(&layout);
         let kind = Kind::Strong {
             label: "Continue".into(),
             filled: false,
             px: 32,
         };
         components(canvas, context, vec![Node::new(theirs(go), kind)]);
-        let x = area.x + area.w + s(28);
-        let width = go.x - s(28) - x;
         // Urdu is set smaller, on taller lines, and its title keeps to one.
         let (px, tall, most) = match script(&title) {
-            Script::Latin => (40, 48, 2),
-            Script::Bangla => (40, 50, 2),
-            Script::Urdu => (36, 66, 1),
+            Script::Latin => (40, 46, 2),
+            Script::Bangla => (38, 48, 2),
+            Script::Urdu => (34, 64, 1),
         };
+        let (author_px, under) = match script(&authors) {
+            Script::Urdu => (28, 52),
+            _ => (32, 40),
+        };
+        let under = (!authors.is_empty()).then_some(under);
+        let lines = strip_lines(&layout, tall, under, most);
+        let titles = lines.len() - 1 - usize::from(under.is_some());
+        let (x, width) = (lines[0].x, lines[0].w);
         let title_style = context.style(px).bold();
-        let title = context.fonts.wrap(&title, title_style, width as f32, most);
-        let (px, under) = match script(&authors) {
-            Script::Urdu => (28, 54),
-            _ => (32, 42),
-        };
-        let author_style = context.style(px);
-        let authors = match authors.is_empty() {
-            true => Vec::new(),
-            false => context.fonts.wrap(&authors, author_style, width as f32, 1),
-        };
-        // The whole is centred on the cover.
-        let height = title.len() as i32 * s(tall) + authors.len() as i32 * s(under) + s(4 + 40);
-        let y = strip.y + ((strip.h - height) / 2).max(0);
-        let y = set_lines(canvas, context, &title, title_style, (x, y), s(tall), None);
-        let at = (x, y);
-        let y = set_lines(canvas, context, &authors, author_style, at, s(under), None);
+        let wrapped = context
+            .fonts
+            .wrap(&title, title_style, width as f32, titles);
+        // A title of one line leaves the second to the others.
+        let lines = strip_lines(&layout, tall, under, wrapped.len().max(1));
+        let at = (x, lines[0].y);
+        set_lines(canvas, context, &wrapped, title_style, at, s(tall), None);
+        if let Some(under) = under {
+            let style = context.style(author_px);
+            let authors = context.fonts.wrap(&authors, style, width as f32, 1);
+            let at = (x, lines[lines.len() - 2].y);
+            set_lines(canvas, context, &authors, style, at, s(under), None);
+        }
         let percent = format!("{}%", ((permille + 5) / 10).max(1));
         let style = context.style(32);
         // The bar keeps the room of the longest words after it, so that
         // nothing moves when the time comes.
-        let longest = context.fonts.single("99% · 99h left", style).width;
+        let longest = context.fonts.single("99% · 999h left", style).width;
         let room = longest.ceil() as i32;
         let text = match left {
             Some(seconds) => format!("{percent} · {}", left_words(seconds)),
             None => percent,
         };
-        let line = Rect::new(x, y + s(4), width, s(40));
-        let bar = Rect::new(x, line.y + s(15), width - room - s(22), s(10));
+        let line = lines[lines.len() - 1];
+        let bar = Rect::new(x, line.y + (line.h - s(10)) / 2, width - room - s(22), s(10));
         words(canvas, context, &text, style, bar.x + bar.w + s(22), line);
         let done = (bar.w * i32::from(permille) / 1000).max(bar.h).min(bar.w);
         rounded(canvas, context, bar, bar.h / 2, LIGHT);
@@ -1581,6 +1616,35 @@ impl Screen for SortMenu {
             Some(_) => Outcome::Home,
             None if Self::whole(&layout, self.button).contains(x, y) => Outcome::Nothing,
             None => Outcome::Back,
+        }
+    }
+}
+
+#[cfg(test)]
+mod strip_tests {
+    use super::*;
+    use crate::layout::Key;
+
+    #[test]
+    fn the_lines_stay_in_the_strip_and_apart() {
+        let layout = Layout::compute(Key::PW4);
+        let (strip, button) = (strip_area(&layout), strip_button(&layout));
+        // A line of each script, for the title and for the author.
+        for tall in [46, 48, 64] {
+            for under in [None, Some(40), Some(52)] {
+                for titles in [1, 2] {
+                    let lines = strip_lines(&layout, tall, under, titles);
+                    assert!(lines.len() >= 2 + usize::from(under.is_some()));
+                    for line in &lines {
+                        assert!(line.y >= strip.y, "{tall} {under:?} {titles}");
+                        assert!(line.y + line.h <= strip.y + strip.h);
+                        assert!(line.x + line.w < button.x);
+                    }
+                    for pair in lines.windows(2) {
+                        assert!(pair[0].y + pair[0].h <= pair[1].y);
+                    }
+                }
+            }
         }
     }
 }

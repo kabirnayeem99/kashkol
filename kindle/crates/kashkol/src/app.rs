@@ -4,12 +4,12 @@
 use std::io;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
-use std::time::{Duration, Instant};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kashkol_services::Services;
 use ui::quick::Wifi;
 
+use crate::backlight::Backlight;
 use crate::canvas::{Canvas, Rect};
 use crate::idle::{self, Idle};
 use crate::layout::Layout;
@@ -67,6 +67,10 @@ pub trait Device {
     /// which it does not see by itself, or the app means to stay awake longer
     /// than it. It must not wait for anything.
     fn user_active(&mut self) {}
+    /// Whether the battery is being charged.
+    fn charging(&self) -> bool {
+        false
+    }
     /// Puts the Kindle to sleep, the time without a touch being over. It must
     /// not wait for anything.
     fn go_to_sleep(&mut self) {}
@@ -149,7 +153,12 @@ pub struct App {
     tidied: bool,
     /// How long a minute of the time before sleep is: shorter in tests.
     pub minute: Duration,
+    /// The time of day, which runs on while the Kindle is suspended.
+    pub wall: Box<dyn Fn() -> SystemTime>,
     idle: Idle,
+    light: Backlight,
+    /// The panel's sleep button was tapped: the panel is to be closed.
+    closing: bool,
     /// When the search for a network was last looked at.
     looked: Instant,
 }
@@ -172,6 +181,12 @@ struct Press {
 /// After waking on a Kindle with ads, when its screen may still be drawn over
 /// the app's: the page is drawn once more, as KOReader does.
 const DRAWN_AGAIN: Duration = Duration::from_secs(3);
+
+/// A Kindle asleep longer than this has hibernated, and its "waking up"
+/// banner may be left at the bottom of the page: that part is shown once more,
+/// this long after waking, as KOReader does.
+const HIBERNATED: Duration = Duration::from_secs(3600);
+const BANNER_GONE: Duration = Duration::from_millis(1500);
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -227,8 +242,11 @@ impl App {
             down: None,
             timing: false,
             tidied: false,
+            light: Backlight::default(),
+            closing: false,
             looked: Instant::now(),
             minute: MINUTE,
+            wall: Box::new(SystemTime::now),
             idle: Idle::new(MINUTE, Instant::now()),
             drop_touches: false,
             beat: None,
@@ -1088,12 +1106,37 @@ impl App {
         launch_ms: Option<u64>,
     ) -> io::Result<Ended> {
         let result = self.serve(device, events, limits, started, launch_ms);
+        self.light.back();
         self.pause_screen();
         self.beat(false);
         let _ = device.wait();
         // Whatever happened, the touchscreen goes back.
         let _ = device.grab(false);
         result
+    }
+
+    /// Puts the frontlight out, the first thing on the way to sleep.
+    fn light_out(&mut self, since: Instant) {
+        let data = self.shared.sources.data.clone();
+        if let Some(tools) = &self.shared.tools
+            && self.light.out(&tools.backlight, data.as_deref())
+        {
+            let ms = since.elapsed().as_millis();
+            self.log.line(&format!("light out after {ms} ms"));
+        }
+    }
+
+    /// Takes the panel off the stack without showing anything: the sleep
+    /// picture or the next page goes over it.
+    fn close_unseen(&mut self) {
+        if std::mem::take(&mut self.closing)
+            && let Some(mut layer) = self.stack.pop()
+        {
+            layer.screen.pause();
+            if layer.under.len() == self.canvas.pixels.len() {
+                self.canvas.pixels = layer.under;
+            }
+        }
     }
 
     /// Reads the zone to tell the time and the days by.
@@ -1131,6 +1174,10 @@ impl App {
         let mut asleep = false;
         // When to draw once more after waking.
         let mut again: Option<Instant> = None;
+        // When the Kindle went to sleep, and when to show the bottom of the
+        // page once more after a long one.
+        let mut slept: Option<SystemTime> = None;
+        let mut banner: Option<Instant> = None;
         // Results that came while asleep, for after waking.
         let mut kept = Vec::new();
         // An event met while throwing touches away.
@@ -1163,6 +1210,20 @@ impl App {
                 again = None;
                 self.redraw(device, Refresh::Full)?;
             }
+            if self.light.due.is_some_and(|due| Instant::now() >= due) {
+                self.light.back();
+                // The Kindle did not go to sleep.
+                if std::mem::take(&mut self.closing) {
+                    self.pop(device)?;
+                }
+            }
+            if banner.is_some_and(|due| Instant::now() >= due) {
+                banner = None;
+                let (width, height) = (self.canvas.width, self.canvas.height);
+                let tenth = (height + 9) / 10;
+                let bottom = Rect::new(0, height - tenth, width, tenth);
+                self.show_part(device, bottom, Refresh::Partial)?;
+            }
             if !asleep {
                 self.idle_due(device);
                 self.wifi_due();
@@ -1186,7 +1247,12 @@ impl App {
                 self.rest = rest.map(|wait| self.rest.unwrap_or_else(|| Instant::now() + wait));
                 if !asleep {
                     // After the screen is shown, so that it delays nothing.
-                    if std::mem::take(&mut self.used) && self.idle.touch_reset(Instant::now()) {
+                    // Not while charging, when it causes trouble: the timer
+                    // is then reset only if it would end too soon.
+                    if std::mem::take(&mut self.used)
+                        && !device.charging()
+                        && self.idle.touch_reset(Instant::now())
+                    {
                         device.user_active();
                     }
                     // Not complete while something waits for the finger.
@@ -1211,7 +1277,10 @@ impl App {
                 if let Some(press) = self.press.as_ref().filter(|p| !p.held && !asleep) {
                     wait = wait.min(press.due.saturating_duration_since(Instant::now()));
                 }
-                if let Some(due) = again {
+                for due in [again, banner].into_iter().flatten() {
+                    wait = wait.min(due.saturating_duration_since(Instant::now()));
+                }
+                if let Some(due) = self.light.due {
                     wait = wait.min(due.saturating_duration_since(Instant::now()));
                 }
                 if let Some(due) = self.rest {
@@ -1293,9 +1362,12 @@ impl App {
                 }
                 Event::Sleep if !asleep => {
                     let began = Instant::now();
+                    self.light_out(began);
                     self.log.line(&format!("sleep at {}", clock()));
                     asleep = true;
                     again = None;
+                    banner = None;
+                    slept = Some((self.wall)());
                     self.press = None;
                     self.pause_screen();
                     // Before the sleep picture, which may show the figures.
@@ -1303,6 +1375,7 @@ impl App {
                     if let Some(services) = self.shared.services.as_ref().filter(|_| self.timing) {
                         drop(reading_time::sleep(&services.statistics, now()));
                     }
+                    self.close_unseen();
                     let system = device.system_sleeps();
                     let drawn = !system && self.above(crate::screens::sleep::picture);
                     if drawn {
@@ -1340,6 +1413,7 @@ impl App {
                     match next {
                         // Asleep again before anything was drawn.
                         Ok(Event::Sleep) => {
+                            self.light_out(began);
                             asleep = true;
                             device.sleeping(true);
                             continue;
@@ -1356,8 +1430,18 @@ impl App {
                     self.shared.search_anew();
                     self.read_link();
                     self.redraw(device, Refresh::Full)?;
+                    // The page first, then the light.
+                    self.light.due = Some(Instant::now() + self.minute / 100);
                     self.ask_kindle();
                     again = device.system_sleeps().then(|| Instant::now() + DRAWN_AGAIN);
+                    // A clock set back meanwhile gives no time asleep, and
+                    // no second look.
+                    let asleep_for = slept
+                        .take()
+                        .and_then(|at| (self.wall)().duration_since(at).ok());
+                    let hibernated = asleep_for.is_some_and(|time| time > HIBERNATED);
+                    banner = (hibernated && !device.system_sleeps())
+                        .then(|| Instant::now() + BANNER_GONE);
                     self.log.line(&format!(
                         "page back after {} ms",
                         began.elapsed().as_millis()
@@ -1366,6 +1450,13 @@ impl App {
                         if self.message(&message, device)? {
                             return Ok(Ended::Exit);
                         }
+                    }
+                }
+                // Woken before it slept at all.
+                Event::Wake => {
+                    self.light.back();
+                    if std::mem::take(&mut self.closing) {
+                        self.pop(device)?;
                     }
                 }
                 Event::Message(message) if asleep => kept.push(message),
@@ -1381,8 +1472,17 @@ impl App {
                     touched = Instant::now();
                     self.idle.touched(touched);
                     self.used = true;
+                    // Touched while waiting for sleep: lit again at once.
+                    self.light.back();
+                    self.closing = false;
                     if self.gesture(gesture, device)? {
                         return Ok(Ended::Exit);
+                    }
+                    if std::mem::take(&mut self.shared.sleep_asked) {
+                        self.light_out(touched);
+                        self.closing = true;
+                        // Within some seconds it sleeps, or is taken not to.
+                        self.light.due = Some(Instant::now() + self.minute / 12);
                     }
                     self.drop_queued_touches(events, &mut deferred);
                 }
