@@ -73,6 +73,13 @@
 - [Standard Ebooks](https://standardebooks.org): Books and paintings shown
 - [Urdu Wikisource](https://ur.wikisource.org): Ghalib's verses shown
 
+## Sleep pictures
+
+- [SVG Repo](https://www.svgrepo.com/page/licensing/#SVG%20Repo): Books and moon on the sleep screen, changed
+- [soco-st: Coffee](https://www.svgrepo.com/svg/493206/coffee): Model for the cup, drawn anew
+- [joypixels: Emoji One](https://www.svgrepo.com/svg/404298/watermelon): Watermelon slice, changed
+- [Lantern 1](https://www.svgrepo.com/svg/479842/lantern-1): Lantern, changed
+
 ## Licences
 
 Kashkol is [AGPL v3](LICENSE). Third-party code keeps its own licence: see [vendor](vendor/readme.md), the [texts in the Kindle package](kindle/crates/ui/licences), the [fonts](kindle/fonts/readme.md) (OFL 1.1) and the [icons](kindle/crates/ui/icons/LICENSE-phosphor) (MIT). Parts of the Mac app that follow calibre and its plugins stay under [GPL v3](kindle/crates/ui/licences/gpl-3.0.txt).

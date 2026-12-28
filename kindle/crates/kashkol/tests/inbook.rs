@@ -358,7 +358,7 @@ fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     // The next screenful, then a result there.
     let turned = desk.tap(&mut reading, screen.as_mut(), DOWN.0, DOWN.1);
     assert!(matches!(turned, Outcome::Update(_)), "{turned:?}");
-    let chosen = desk.tap(&mut reading, screen.as_mut(), 500, 280 + 75);
+    let chosen = desk.tap(&mut reading, screen.as_mut(), 500, 300 + 95);
     assert_eq!(chosen, Outcome::Back);
     drop(screen);
     desk.with_book(|canvas, context| {

@@ -249,7 +249,18 @@ struct KkDoc {
                look.space_width == l.space_width && look.min_space == l.min_space &&
                look.columns == l.columns && look.dpi == l.dpi && look.book_styles == l.book_styles &&
                look.book_fonts == l.book_fonts && look.font_weight == l.font_weight && look.align == l.align &&
-               look.hyphenation == l.hyphenation;
+               look.hyphenation == l.hyphenation && look.kerning == l.kerning &&
+               look.word_expansion == l.word_expansion;
+    }
+
+    // What only changes how a page is drawn, not where its lines break
+    void set_drawing(const KkLook &l) {
+        // Both are the whole program's, and either one empties the cache of letters
+        if (fontMan->GetGammaIndex() != l.gamma) fontMan->SetGammaIndex(l.gamma);
+        const hinting_mode_t hinting = hinting_mode_t(l.hinting);
+        if (fontMan->GetHintingMode() != hinting) fontMan->SetHintingMode(hinting);
+        look.gamma = l.gamma;
+        look.hinting = l.hinting;
     }
 
     void set_colors(const KkLook &l) {
@@ -274,8 +285,8 @@ struct KkDoc {
         p->setInt(PROP_FONT_BASE_WEIGHT, l.font_weight);
         p->setInt(PROP_TEXTLANG_HYPHENATION_ENABLED, l.hyphenation);
         p->setString(PROP_FALLBACK_FONT_FACES, lString32(fallback_names(lString8(l.fallback_fonts)).c_str()));
-        p->setInt(PROP_FONT_KERNING, 3);  // HarfBuzz, needed for all but the simplest scripts
-        p->setInt(PROP_FONT_HINTING, 2);  // automatic, KOReader's default
+        p->setInt(PROP_FONT_KERNING, l.kerning);
+        p->setInt(PROP_FORMAT_MAX_ADDED_LETTER_SPACING_PERCENT, l.word_expansion);
         p->setInt(PROP_FORMAT_SPACE_WIDTH_SCALE_PERCENT, l.space_width);
         p->setInt(PROP_FORMAT_MIN_SPACE_CONDENSING_PERCENT, l.min_space);
         p->setInt(PROP_FONT_ANTIALIASING, 2);
@@ -310,6 +321,7 @@ struct KkDoc {
         view.setPageMargins(lvRect(l.margin_x, l.margin_y, l.margin_x, l.margin_bottom));
         view.setVisiblePageCount(l.columns, false);
         set_colors(l);
+        set_drawing(l);
         view.Resize(l.width, l.height);
         fontMan->SetAsPreferredFontWithBias(face, 1 + 128 * 5 + 256 * 5, true);
         look = l;
@@ -576,6 +588,7 @@ void kk_set_look(KkDoc *doc, const KkLook *look) {
         doc->activate();
         if (!doc->partial() && doc->only_colors_differ(*look)) {
             doc->set_colors(*look);
+            doc->set_drawing(*look);
             return 0;
         }
         doc->whole();

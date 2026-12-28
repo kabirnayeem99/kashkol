@@ -17,7 +17,7 @@ use self::marks::{Marks, Stamp};
 use self::overlay::Choice;
 use self::select::{Selecting, Sizes};
 use crate::canvas::{Canvas, Rect};
-use crate::screens::{Book, Context, Outcome, Refresh, book_search};
+use crate::screens::{Book, Context, Outcome, Refresh, book_search, note};
 
 /// What selecting and marking need of an open book.
 pub trait Pages {
@@ -61,8 +61,11 @@ pub struct Words {
     asking: Option<AnnotationId>,
     /// The words last copied
     copied: String,
-    /// Their meaning was asked for: the card's close ends the selection too
+    /// Their meaning or note was asked for: the close of that ends the
+    /// selection too
     looked: bool,
+    /// A highlight just made, whose note is offered, and where
+    offered: Option<(AnnotationId, Rect)>,
 }
 
 fn sizes(context: &Context) -> Sizes {
@@ -75,7 +78,7 @@ fn sizes(context: &Context) -> Sizes {
 }
 
 /// Now, as the reader's clock has it.
-fn now(settings: &reading_data::AppSettings) -> String {
+pub(super) fn now(settings: &reading_data::AppSettings) -> String {
     let unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
@@ -106,7 +109,41 @@ impl Words {
     /// foot if it would cover what is selected.
     fn bar(&self, page: Rect, context: &Context) -> Rect {
         let boxes = self.selecting.as_ref().map_or(&[][..], Selecting::boxes);
-        overlay::bar(&context.layout, page, boxes)
+        let highlighted = self.highlighted().is_some();
+        let mut bar = overlay::bar(&context.layout, page, boxes, highlighted);
+        // One word has its meaning in a card over the bottom of the screen: a
+        // bar that cannot be at the top stands over the card, not under it.
+        let one = self
+            .selecting
+            .as_ref()
+            .is_some_and(|s| !s.selection.text.trim().contains(char::is_whitespace));
+        let s = |v| context.layout.scale(v);
+        if one && bar.y > page.y + s(32) {
+            bar.y = context.layout.key.height - s(cards::HEIGHT) - s(32) - bar.h;
+        }
+        bar
+    }
+
+    /// Opens the note of a highlight.
+    fn write_note(
+        &mut self,
+        id: &AnnotationId,
+        book: &mut dyn Book,
+        context: &mut Context,
+    ) -> Outcome {
+        let Some(mark) = self.marks.list().iter().find(|m| m.id == *id) else {
+            return Outcome::Nothing;
+        };
+        let about = note::About {
+            id: mark.id.clone(),
+            start: &mark.start,
+            end: &mark.end,
+            words: &mark.text,
+            note: mark.note.as_deref(),
+        };
+        let outcome = note::open_in(about, book, context.shared, &context.layout);
+        self.looked |= matches!(outcome, Outcome::Push(_));
+        outcome
     }
 
     /// Adds everything the selection covers to what is to be refreshed.
@@ -201,7 +238,7 @@ impl Words {
         if text.trim().contains(char::is_whitespace) {
             return Some(Outcome::Nothing);
         }
-        Some(self.look_up(book.language(), context))
+        Some(self.look_up(book.language(), book.page_area(), context))
     }
 
     pub fn tap(
@@ -212,6 +249,20 @@ impl Words {
         context: &mut Context,
     ) -> Option<Outcome> {
         let area = book.page_area();
+        // A tap that gets here with a card asked for came through it.
+        self.looked = false;
+        // The offer of a note: taken, closed, or gone with whatever else the
+        // tap does.
+        if let Some((id, at)) = self.offered.take() {
+            self.damage.push(at);
+            let (chip, cross) = overlay::offer(&context.layout, at);
+            if cross.contains(x, y) {
+                return Some(Outcome::Update(Refresh::Partial));
+            }
+            if chip.contains(x, y) {
+                return Some(self.write_note(&id, book, context));
+            }
+        }
         if let Some(id) = self.asking.take() {
             self.damage
                 .push(overlay::question_area(&context.layout, area));
@@ -219,6 +270,10 @@ impl Words {
             self.spoil(area, context);
             if overlay::delete_button(&context.layout, area).contains(x, y) {
                 if let Some(sidecar) = book.sidecar() {
+                    if let Some(mark) = self.marks.list().iter().find(|m| m.id == id) {
+                        let data = context.shared.sources.data.as_deref();
+                        note::forget(data, sidecar.path(), &mark.start, &mark.end);
+                    }
                     marks::delete(sidecar, &id);
                     // A save that fails is tried again when the book closes.
                     let _ = sidecar.save();
@@ -232,11 +287,13 @@ impl Words {
         if self.selecting.is_some() {
             let bar = self.bar(area, context);
             if overlay::touch(&context.layout, bar).contains(x, y) {
-                return Some(self.choose(overlay::choice(bar, x), book, context));
+                let highlighted = self.highlighted().is_some();
+                let choice = overlay::choice(bar, highlighted, x, y);
+                return Some(self.choose(choice, book, context));
             }
             let selecting = self.selecting.as_ref()?;
             if selecting.boxes().iter().any(|b| b.contains(x, y)) {
-                return Some(self.look_up(book.language(), context));
+                return Some(self.look_up(book.language(), area, context));
             }
             self.unselect(area, context);
             return Some(Outcome::Update(Refresh::Partial));
@@ -260,11 +317,12 @@ impl Words {
     }
 
     /// Opens the card of the selected words.
-    fn look_up(&mut self, language: &str, context: &mut Context) -> Outcome {
+    fn look_up(&mut self, language: &str, page: Rect, context: &mut Context) -> Outcome {
         let Some(selecting) = &self.selecting else {
             return Outcome::Nothing;
         };
-        let outcome = card::open(&selecting.selection.text, language, context);
+        let bar = (self.bar(page, context), self.highlighted().is_some());
+        let outcome = card::open(&selecting.selection.text, language, bar, context);
         self.looked |= matches!(outcome, Outcome::Push(_));
         outcome
     }
@@ -296,6 +354,7 @@ impl Words {
                 let page = book.preparing().is_none().then(|| book.page());
                 let settings = &context.shared.settings;
                 let now = now(settings);
+                let bar = self.bar(area, context);
                 if let (Some(selecting), Some(sidecar)) = (&self.selecting, book.sidecar()) {
                     let stamp = Stamp {
                         style: settings.highlight_style,
@@ -303,13 +362,19 @@ impl Words {
                         now: &now,
                     };
                     let chapter = Some(chapter.as_str()).filter(|c| !c.is_empty());
-                    marks::highlight(sidecar, &selecting.selection, chapter, page, stamp);
+                    let id = marks::highlight(sidecar, &selecting.selection, chapter, page, stamp);
                     let _ = sidecar.save();
+                    self.offered = Some((id, bar));
+                    self.damage.push(overlay::offer(&context.layout, bar).0);
                 }
                 self.unselect(area, context);
                 Outcome::Update(Refresh::Partial)
             }
-            Choice::Dictionary => self.look_up(book.language(), context),
+            Choice::Note => match self.highlighted().map(|m| m.id.clone()) {
+                Some(id) => self.write_note(&id, book, context),
+                None => Outcome::Nothing,
+            },
+            Choice::Dictionary => self.look_up(book.language(), area, context),
             Choice::Search => {
                 let text = self.selecting.as_ref().map(|s| s.selection.text.clone());
                 self.unselect(area, context);
@@ -342,8 +407,14 @@ impl Words {
             None => self.marks = Marks::default(),
         }
         let thick = context.layout.scale(4).max(1);
+        let margin = book.look().margin_x as i32;
+        let side = context.layout.scale(28);
         if let Some(document) = book.document() {
             self.marks.draw(canvas, document, page, thick);
+            self.marks.draw_notes(canvas, document, page, margin, side);
+        }
+        if let Some((_, at)) = &self.offered {
+            overlay::draw_offer(canvas, context, *at);
         }
         let Some(selecting) = &self.selecting else {
             return;
@@ -354,7 +425,8 @@ impl Words {
             overlay::question(canvas, context, area, note);
         } else if !(self.dragging && self.moved) {
             let bar = self.bar(area, context);
-            overlay::draw_bar(canvas, context, bar, self.highlighted().is_some());
+            let note = self.highlighted().map(|m| m.note.is_some());
+            overlay::draw_bar(canvas, context, bar, note.is_some(), note == Some(true));
         }
     }
 
@@ -383,6 +455,7 @@ impl Words {
         self.selecting = None;
         self.dragging = false;
         self.asking = None;
+        self.offered = None;
         self.damage.clear();
     }
 }

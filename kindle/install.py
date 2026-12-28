@@ -65,6 +65,11 @@ PROGRAM_FILES = (
     "documents/kashkol.sh",
     "documents/kashkol-no-framework.sh",
 )
+# Kashkol's own sleep pictures go into the owner's folder of pictures. One is
+# written only where no file has its name, and none there is ever overwritten,
+# moved or deleted: they are not among the installed files.
+SLEEP_PICTURES = tuple(f"kashkol/sleep/kashkol-{name}.png"
+                       for name in ("cup", "frame", "lantern", "melon", "moon"))
 # Not the second entry: older packages have none and can be restored.
 REQUIRED = (
     "kashkol/bin/kashkol",
@@ -296,6 +301,7 @@ def allowed(relative: str, data: bool = False) -> bool:
         return False
     trees = PROGRAM_TREES + (DATA_TREES if data else ())
     files = PROGRAM_FILES + (DATA_FILES if data else ())
+    files += SLEEP_PICTURES
     return relative in files or any(relative.startswith(t + "/") for t in trees)
 
 
@@ -630,6 +636,8 @@ def install(package: str | None = None, *, yes: bool = False, untested_model: bo
             unpack(source, unpacked)
             source = unpacked
         files = read_package(str(source))
+        files = [f for f in files
+                 if f not in SLEEP_PICTURES or not safe_path(root, f).exists()]
         need_space(root, source, files)
         # Of the fonts an update takes away the old font's files and no other.
         old = [f for f in installed(root, data=False) if f not in files

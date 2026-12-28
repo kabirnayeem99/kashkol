@@ -28,7 +28,7 @@ use ui::text::Fonts;
 use ui::widgets::{Act, Kind, Look, Node, Row};
 
 /// The height of the card in the design's measure, and of its parts.
-const HEIGHT: i32 = 751;
+pub const HEIGHT: i32 = 751;
 const BORDER: i32 = 4;
 const TABS: i32 = 112;
 const FOOT: i32 = 120;
@@ -200,6 +200,11 @@ impl Card {
         }
         let high = look.s(HEIGHT).min(look.height);
         Rect::new(0, look.height - high, look.width, high)
+    }
+
+    /// Back to the dictionary, as its tab does.
+    pub fn dictionary(&mut self, source: &dyn Source) -> Outcome {
+        self.act(source, tapped::DICTIONARY)
     }
 
     /// Whether an article covers the screen.

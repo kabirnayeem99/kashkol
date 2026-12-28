@@ -47,7 +47,7 @@ pub fn decode_for(data: &[u8], width: usize, height: usize) -> Result<Grey, Fail
     let picture = if data.starts_with(b"\xff\xd8") {
         jpeg(data, (width, height))
     } else if data.starts_with(b"\x89PNG") {
-        png(data)
+        png(data).map(over_white)
     } else {
         Err(Failure::Unreadable)
     }?;
@@ -111,7 +111,27 @@ fn jpeg(data: &[u8], target: (usize, usize)) -> Result<Grey, Failure> {
         .ok_or(Failure::Unreadable)
 }
 
-fn png(data: &[u8]) -> Result<Grey, Failure> {
+/// A picture's greys, and how much of each shows where not all of it does.
+pub type Layers = (Grey, Option<Vec<u8>>);
+
+/// What shows through is white.
+fn over_white((mut picture, alpha): Layers) -> Grey {
+    for (grey, alpha) in picture.pixels.iter_mut().zip(alpha.into_iter().flatten()) {
+        let (g, a) = (u32::from(*grey), u32::from(alpha));
+        *grey = ((g * a + 255 * (255 - a)) / 255) as u8;
+    }
+    picture
+}
+
+/// A PNG with what is transparent in it, within the limits of covers.
+pub fn png_layers(data: &[u8]) -> Result<Layers, Failure> {
+    if data.len() as u64 > MAX_FILE_BYTES {
+        return Err(Failure::TooLarge);
+    }
+    png(data)
+}
+
+fn png(data: &[u8]) -> Result<Layers, Failure> {
     let bad = |_| Failure::Unreadable;
     let limits = png::Limits { bytes: 4 << 20 };
     let mut decoder = png::Decoder::new_with_limits(Cursor::new(data), limits);
@@ -129,7 +149,8 @@ fn png(data: &[u8]) -> Result<Grey, Failure> {
         .map_err(|_| Failure::Unreadable)?;
     let channels = frame.color_type.samples();
     buffer.truncate(frame.buffer_size());
-    // In place, over white: the grey pixel is never ahead of its source.
+    // In place: the grey pixel is never ahead of its source.
+    let mut alphas = matches!(channels, 2 | 4).then(|| Vec::with_capacity(width * height));
     for at in 0..buffer.len() / channels {
         let p = &buffer[at * channels..(at + 1) * channels];
         let luma =
@@ -141,20 +162,34 @@ fn png(data: &[u8]) -> Result<Grey, Failure> {
             [r, g, b, a] => (luma(r, g, b), u32::from(a)),
             _ => return Err(Failure::Unreadable),
         };
-        buffer[at] = ((grey * alpha + 255 * (255 - alpha)) / 255) as u8;
+        buffer[at] = grey as u8;
+        if let Some(alphas) = &mut alphas {
+            alphas.push(alpha as u8);
+        }
     }
     buffer.truncate(width * height);
     buffer.shrink_to_fit();
-    Ok(Grey {
+    if let Some(alphas) = &mut alphas {
+        alphas.truncate(width * height);
+    }
+    let picture = Grey {
         width,
         height,
         pixels: buffer,
-    })
+    };
+    Ok((picture, alphas.filter(|a| a.iter().any(|&a| a < 255))))
 }
 
 /// Fills `width` x `height`, cutting the long side equally at both ends, and
 /// dithers to the panel's 16 greys.
 pub fn cover(source: &Grey, width: usize, height: usize) -> Vec<u8> {
+    let mut out = shrink(source, width, height);
+    dither(&mut out, width);
+    out
+}
+
+/// As [`cover`], every grey kept.
+pub fn shrink(source: &Grey, width: usize, height: usize) -> Vec<u8> {
     let (sw, sh) = (source.width as f64, source.height as f64);
     let scale = (width as f64 / sw).max(height as f64 / sh);
     let (cw, ch) = (width as f64 / scale, height as f64 / scale);
@@ -183,7 +218,6 @@ pub fn cover(source: &Grey, width: usize, height: usize) -> Vec<u8> {
             out.push((sum / (rows.len() * column.len()) as u64) as u8);
         }
     }
-    dither(&mut out, width);
     out
 }
 

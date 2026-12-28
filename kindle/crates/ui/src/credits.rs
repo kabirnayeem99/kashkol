@@ -360,7 +360,38 @@ mod rust {
 }
 
 /// The groups after KOReader, each with its heading.
-pub const GROUPS: [(&str, &[Entry]); 8] = [
+const SLEEP: &[Entry] = &[
+    text(
+        "SVG Repo",
+        "Books and moon on the sleep screen, changed",
+        "https://www.svgrepo.com/page/licensing/#SVG%20Repo",
+        "SVG Repo License",
+        "sleep-pictures.txt",
+    ),
+    text(
+        "soco-st: Coffee",
+        "Model for the cup, drawn anew",
+        "https://www.svgrepo.com/svg/493206/coffee",
+        "CC BY",
+        "sleep-pictures.txt",
+    ),
+    text(
+        "joypixels: Emoji One",
+        "Watermelon slice, changed",
+        "https://www.svgrepo.com/svg/404298/watermelon",
+        "CC BY 4.0, MIT",
+        "sleep-pictures.txt",
+    ),
+    text(
+        "Lantern 1",
+        "Lantern, changed",
+        "https://www.svgrepo.com/svg/479842/lantern-1",
+        "Public domain",
+        "sleep-pictures.txt",
+    ),
+];
+
+pub const GROUPS: [(&str, &[Entry]); 9] = [
     ("Book engine and pictures", ENGINE),
     ("Kindle", KINDLE),
     ("Words", WORDS),
@@ -369,6 +400,7 @@ pub const GROUPS: [(&str, &[Entry]); 8] = [
     ("Fonts and icons", FONTS),
     ("Ideas", IDEAS),
     ("Books in the pictures", PICTURES),
+    ("Sleep pictures", SLEEP),
 ];
 
 /// Where the source is, shown on About.

@@ -1,5 +1,8 @@
 //! Every page, built from the data as a list of nodes.
 
+mod note;
+pub(crate) use note::MOST as NOTE_MOST;
+
 use std::ops::Range;
 
 use crate::canvas::{BLACK, PALE, Rect, WHITE};
@@ -96,12 +99,13 @@ const FONT_ROWS: [(&str, Language); 3] = [
     ("Urdu font", Language::Urdu),
 ];
 
-pub const SLEEP_SCREENS: [&str; 7] = [
+pub const SLEEP_SCREENS: [&str; 8] = [
     "Reading statistics",
     "Book cover",
     "My pictures",
     "Current page",
     "Kashkol drawing",
+    "Drawing over the page",
     "Patterns",
     "Blank",
 ];
@@ -142,6 +146,13 @@ pub struct State {
     /// The heights of the list's rows seen so far; 0 is not seen.
     pub heights: Vec<u16>,
     pub counts: Vec<u16>,
+    /// The first line shown of a note.
+    pub note_top: std::cell::Cell<usize>,
+    /// The note was moved by its scroll bar, away from the cursor.
+    pub scrolled: bool,
+    /// How wide each word of a note is, as shaping them all at every key
+    /// would be slow.
+    pub widths: std::cell::RefCell<std::collections::HashMap<String, f32>>,
 }
 
 impl State {
@@ -156,6 +167,9 @@ impl State {
             reveal: false,
             heights: Vec::new(),
             counts: Vec::new(),
+            note_top: std::cell::Cell::new(0),
+            widths: Default::default(),
+            scrolled: false,
         }
     }
 }
@@ -302,6 +316,16 @@ impl Build<'_> {
     }
 
     /// The top of a full page: the status line if asked, back arrow and title.
+    /// The status line, whose touch opens the panel.
+    fn head_status(&mut self, area: Rect) {
+        let bar = status_bar(self.data, false);
+        self.layout.fixed.push(Node::new(area, Kind::Status(bar)));
+        let reach = Rect::new(0, 0, self.w(), area.h);
+        self.layout
+            .fixed
+            .push(Node::new(reach, Kind::Hit).act(Act::Open(Page::Panel)));
+    }
+
     fn head(&mut self, title: &str, status: bool) {
         self.head_beside(title, status, 0);
     }
@@ -1322,12 +1346,17 @@ impl Build<'_> {
     }
 
     fn text_entry(&mut self, purpose: Purpose, state: &State) {
+        if purpose == Purpose::Note {
+            return self.note_entry(state);
+        }
         let (title, enter) = match purpose {
             Purpose::Search | Purpose::CatalogueSearch => ("Search", "Search"),
             Purpose::BookSearch => ("Search in book", "Search"),
             Purpose::Password => ("Password", "Join"),
             Purpose::NetworkName => ("Other network", "OK"),
             Purpose::CatalogueAddress => ("Add a catalogue", "Save"),
+            // Has a page of its own.
+            Purpose::Note => ("Note", "Save"),
         };
         let named = self.data.get(Key::ActionName).text();
         let enter = if named.is_empty() { enter } else { named };
@@ -1641,6 +1670,8 @@ impl Build<'_> {
         for (label, icon, wide, press) in bottom {
             let area = Rect::new(x, y, wide, height);
             let act = match press {
+                // In a note it starts a line.
+                Press::Enter if purpose == Purpose::Note => Act::Key(Press::Char('\n')),
                 Press::Enter => Act::Do(Action::Entered(purpose)),
                 press => Act::Key(press),
             };

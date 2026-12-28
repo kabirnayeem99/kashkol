@@ -41,7 +41,7 @@ extern "C" {
 }
 
 fn buffer(width: u32, height: u32) -> Option<Vec<u8>> {
-    let fits = (1..=4000).contains(&width) && (1..=4000).contains(&height);
+    let fits = (1..=4000).contains(&width) && (1..=8000).contains(&height);
     fits.then(|| vec![255; width as usize * height as usize])
 }
 
@@ -51,6 +51,16 @@ pub fn cover_grey(data: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     // SAFETY: data is as long as said, and out has width * height bytes
     let ok =
         unsafe { kk_picture_cover(data.as_ptr(), data.len(), out.as_mut_ptr(), width, height) };
+    (ok != 0).then_some(out)
+}
+
+/// The picture at exactly width x height, a grey and an alpha byte a pixel
+pub fn grey_alpha(data: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let mut out = buffer(width, height.checked_mul(2)?)?;
+    // SAFETY: data is as long as said, and out has width * height * 2 bytes
+    let ok = unsafe {
+        raw::kk_picture_decode(data.as_ptr(), data.len(), out.as_mut_ptr(), width, height)
+    };
     (ok != 0).then_some(out)
 }
 

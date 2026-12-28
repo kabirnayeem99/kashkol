@@ -547,7 +547,7 @@ fn the_sort_button_offers_the_orders_and_the_choice_is_kept() {
         app
     };
     let first = app().library.shelf.items.clone();
-    for (at, (sort, _)) in SORTS.iter().enumerate().rev() {
+    for (at, (sort, ..)) in SORTS.iter().enumerate().rev() {
         let mut chosen = app();
         drive(&mut chosen, &[sort_button(&layout), sort_row(&layout, at)]);
         assert_eq!(chosen.library.shelf.sort, *sort);

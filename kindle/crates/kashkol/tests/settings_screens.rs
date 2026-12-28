@@ -225,11 +225,11 @@ fn several_quick_taps_on_the_aa_sheet_lay_the_book_out_once() {
     let mut sheet = frame
         .with(|context, _| registry::open(Place::Appearance, context))
         .unwrap();
-    let top = 1448 - 817;
+    let top = 1448 - 930;
     frame.draw(sheet.as_mut(), "aa-font");
     // Three steps larger.
     for _ in 0..3 {
-        frame.tap(sheet.as_mut(), 960, top + 495);
+        frame.tap(sheet.as_mut(), 960, top + 294);
     }
     frame.draw(sheet.as_mut(), "aa-font-larger");
     let mut laid = 0;
@@ -241,7 +241,12 @@ fn several_quick_taps_on_the_aa_sheet_lay_the_book_out_once() {
     assert_eq!((laid, book.laid_out), (1, 1));
     assert_eq!(book.sidecar.look().font_size, Some(36.0));
 
-    for (x, name) in [(161, "aa-themes"), (661, "aa-layout"), (911, "aa-more")] {
+    for (x, name) in [
+        (136, "aa-themes"),
+        (536, "aa-layout"),
+        (736, "aa-text"),
+        (936, "aa-more"),
+    ] {
         frame.tap(sheet.as_mut(), x, top + 50);
         frame.draw(sheet.as_mut(), name);
     }
@@ -261,7 +266,7 @@ fn several_quick_taps_on_the_aa_sheet_lay_the_book_out_once() {
 
     let mut page = appearance::defaults(Language::Urdu);
     frame.draw(page.as_mut(), "defaults-urdu");
-    frame.tap(page.as_mut(), 960, 480 + 65);
+    frame.tap(page.as_mut(), 960, 444);
     drop(frame);
     let kept = AppSettings::load(&root.join("settings.txt")).unwrap().0;
     assert_eq!((kept.urdu_size, kept.english_size), (30, 28));

@@ -14,7 +14,6 @@ use crate::view::counted;
 
 /// The flat shadow of a cover in the grid.
 const SHADOW: u8 = 0x99;
-const DARK: u8 = 0x33;
 /// The line between two books of the list.
 const RULE: u8 = 0xaa;
 
@@ -100,44 +99,76 @@ fn framed(
     done
 }
 
-/// A bookmark: a strip with a notch cut from its end.
-fn ribbon(canvas: &mut Canvas, area: Rect, notch: i32, grey: u8) {
-    let half = area.w / 2;
-    for dy in 0..area.h {
-        let cut = ((dy - (area.h - notch) + 1).max(0) * half) / notch.max(1);
-        let y = area.y + dy;
-        if cut == 0 {
-            canvas.fill(Rect::new(area.x, y, area.w, 1), grey);
-        } else {
-            canvas.fill(Rect::new(area.x, y, half - cut, 1), grey);
-            let right = area.x + half + cut;
-            canvas.fill(Rect::new(right, y, area.x + area.w - right, 1), grey);
-        }
-    }
+/// A badge inside a cover, at one of its top corners: white, with a black edge.
+const BADGE_TALL: i32 = 48;
+const BADGE_WIDE: i32 = 58;
+/// From a cover's edge to what is drawn inside it.
+const BADGE_INSET: i32 = 12;
+
+fn badge(canvas: &mut Canvas, context: &mut Context, area: Rect) {
+    let layout = context.layout;
+    let (radius, edge) = (layout.scale(10), layout.scale(3).max(1));
+    context.shared.with_ui(canvas, |c, _| {
+        c.round(theirs(area), radius, WHITE);
+        c.round_frame(theirs(area), radius, edge, BLACK);
+    });
 }
 
-/// The white ribbon with a tick of a finished book.
-fn finished(canvas: &mut Canvas, context: &mut Context, area: Rect) {
-    let edge = context.layout.scale(3).max(1);
-    let notch = area.h / 4;
-    ribbon(canvas, area, notch, BLACK);
-    let inside = Rect::new(
-        area.x + edge,
-        area.y + edge,
-        area.w - 2 * edge,
-        area.h - 2 * edge - edge / 2,
-    );
-    ribbon(canvas, inside, notch - edge / 2, WHITE);
-    let (w, x, y) = (area.w as f32, area.x as f32, area.y as f32);
-    let tick = [
-        (x + w * 0.25, y + w * 0.44),
-        (x + w * 0.43, y + w * 0.62),
-        (x + w * 0.76, y + w * 0.27),
+/// A tick in the square of side `side` at `(x, y)`.
+fn tick(canvas: &mut Canvas, context: &mut Context, x: i32, y: i32, side: i32) {
+    let (x, y, side) = (x as f32, y as f32, side as f32);
+    let points = [
+        (x + side * 0.08, y + side * 0.52),
+        (x + side * 0.38, y + side * 0.82),
+        (x + side * 0.92, y + side * 0.2),
     ];
-    let wide = (w * 0.11).max(2.0);
+    let wide = (side * 0.16).max(2.0);
     context.shared.with_ui(canvas, |c, _| {
-        icons::Painter::default().line_in(c, &tick, wide, BLACK);
+        icons::Painter::default().line_in(c, &points, wide, BLACK);
     });
+}
+
+/// The badge with a tick of a finished book, in the top left corner.
+fn finished(canvas: &mut Canvas, context: &mut Context, cover: Rect) {
+    let layout = context.layout;
+    let s = |v| layout.scale(v);
+    let area = Rect::new(
+        cover.x + s(BADGE_INSET),
+        cover.y + s(BADGE_INSET),
+        s(BADGE_WIDE),
+        s(BADGE_TALL),
+    );
+    badge(canvas, context, area);
+    let side = s(30);
+    let (x, y) = (area.x + (area.w - side) / 2, area.y + (area.h - side) / 2);
+    tick(canvas, context, x, y, side);
+}
+
+/// How far the read part of a book is, along the foot of its cover: a slim bar
+/// with a white rim, to be seen on any cover.
+fn progress_bar(canvas: &mut Canvas, context: &mut Context, cover: Rect, permille: u16) {
+    let layout = context.layout;
+    let s = |v| layout.scale(v);
+    let (inset, tall, rim) = (s(BADGE_INSET), s(10).max(5), s(2).max(1));
+    let around = Rect::new(
+        cover.x + inset,
+        cover.y + cover.h - inset - tall,
+        cover.w - 2 * inset,
+        tall,
+    );
+    rounded(canvas, context, around, around.h / 2, WHITE);
+    let bar = Rect::new(
+        around.x + rim,
+        around.y + rim,
+        around.w - 2 * rim,
+        around.h - 2 * rim,
+    );
+    rounded(canvas, context, bar, bar.h / 2, RULE);
+    let done = bar.w * i32::from(permille.min(1000)) / 1000;
+    if done > 0 {
+        let done = Rect::new(bar.x, bar.y, done.max(bar.h), bar.h);
+        rounded(canvas, context, done, bar.h / 2, BLACK);
+    }
 }
 
 /// "#1", "#1.5", "#12": the book's number in its series.
@@ -146,20 +177,30 @@ fn number(book: &Book) -> Option<String> {
     (!book.series.is_empty() && index > 0.0).then(|| format!("#{index}"))
 }
 
-/// The number on a white tag over the top right corner.
-pub(super) fn tag(canvas: &mut Canvas, context: &mut Context, area: Rect, text: &str) {
+/// The number on a white tag in the top right corner.
+pub(super) fn tag(canvas: &mut Canvas, context: &mut Context, cover: Rect, text: &str) {
     let layout = context.layout;
     let s = |v| layout.scale(v);
     let style = Style::new(s(28) as f32).bold();
+    let mut line = None;
+    context.shared.with_ui(canvas, |_, fonts| {
+        line = Some(fonts.single(text, style));
+    });
+    let Some(line) = line else {
+        return;
+    };
+    let wide = (line.width.ceil() as i32 + s(22)).max(s(BADGE_WIDE));
+    let inset = s(BADGE_INSET);
+    let area = Rect::new(
+        cover.x + cover.w - inset - wide,
+        cover.y + inset,
+        wide,
+        s(BADGE_TALL),
+    );
+    badge(canvas, context, area);
     context.shared.with_ui(canvas, |c, fonts| {
-        let line = fonts.single(text, style);
-        let wide = (line.width.ceil() as i32 + s(22)).max(s(58));
-        let tall = s(48);
-        let box_ = ui::canvas::Rect::new(area.x + area.w - wide + s(8), area.y - s(8), wide, tall);
-        c.round(box_, s(10), WHITE);
-        c.round_frame(box_, s(10), s(3).max(1), BLACK);
-        let x = box_.x as f32 + (wide as f32 - line.width) / 2.0;
-        let y = ui::text::Fonts::middle(&line, box_.y as f32 + tall as f32 / 2.0, style);
+        let x = area.x as f32 + (area.w as f32 - line.width) / 2.0;
+        let y = ui::text::Fonts::middle(&line, area.y as f32 + area.h as f32 / 2.0, style);
         fonts.draw(c, &line, x, y, style);
     });
 }
@@ -183,32 +224,10 @@ pub(super) fn grid_cover(
     };
     let (progress, permille) = (book.progress, book.permille);
     let number = number(book).filter(|_| numbered);
-    let bottom = area.y + area.h;
     match progress {
         Progress::Unread => {}
-        Progress::Read => {
-            let flag = Rect::new(area.x + s(18), bottom - s(40), s(44), s(54));
-            finished(canvas, context, flag);
-        }
-        Progress::Reading | Progress::OnHold => {
-            let flag = Rect::new(area.x + s(24), bottom - s(8), s(30), s(22));
-            ribbon(canvas, flag, s(9), DARK);
-            let bar = Rect::new(area.x + s(12), bottom - s(31), area.w - s(24), s(20));
-            rounded(canvas, context, bar, bar.h / 2, BLACK);
-            let edge = s(3).max(1);
-            let inside = Rect::new(
-                bar.x + edge,
-                bar.y + edge,
-                bar.w - 2 * edge,
-                bar.h - 2 * edge,
-            );
-            rounded(canvas, context, inside, inside.h / 2, WHITE);
-            let done = inside.w * i32::from(permille.min(1000)) / 1000;
-            if done > 0 {
-                let done = Rect::new(inside.x, inside.y, done.max(inside.h), inside.h);
-                rounded(canvas, context, done, inside.h / 2, DARK);
-            }
-        }
+        Progress::Read => finished(canvas, context, area),
+        Progress::Reading | Progress::OnHold => progress_bar(canvas, context, area, permille),
     }
     if let Some(number) = number {
         tag(canvas, context, area, &number);
@@ -310,6 +329,8 @@ impl<'a> Words<'a> {
 /// What is under a book's words: how long it is and how far.
 struct Foot {
     words: String,
+    /// A tick stands before the words of a finished book.
+    ticked: bool,
     /// The bar's length, from the shortest to the longest, and how much of it
     /// is read, both in thousandths.
     bar: Option<(i32, i32)>,
@@ -321,10 +342,12 @@ fn foot(book: &Book) -> Foot {
     match book.progress {
         Progress::Unread => Foot {
             words: pages.unwrap_or_default(),
+            ticked: false,
             bar: None,
         },
         Progress::Read => Foot {
             words: "Finished".to_owned(),
+            ticked: true,
             bar: None,
         },
         Progress::Reading | Progress::OnHold => {
@@ -339,6 +362,7 @@ fn foot(book: &Book) -> Foot {
                     Some(pages) => format!("{percent} of {pages}"),
                     None => percent,
                 },
+                ticked: false,
                 bar: Some((length, i32::from(book.permille.min(1000)))),
             }
         }
@@ -360,6 +384,7 @@ fn row_words(
     let x = cover.x + cover.w + s(32);
     let width = row.x + row.w - x;
     let foot = foot.filter(|f| !f.words.is_empty());
+    let mut ticked = None;
     let height: i32 = lines.iter().map(|l| s(l.tall)).sum::<i32>() + foot.map_or(0, |_| s(36));
     let mut top = row.y + (row.h - height).max(0) / 2;
     context.shared.with_ui(canvas, |c, fonts| {
@@ -384,6 +409,11 @@ fn row_words(
         let middle = top as f32 + s(36) as f32 / 2.0;
         let y = ui::text::Fonts::middle(&line, middle, style);
         fonts.draw(c, &line, (x + width) as f32 - line.width, y, style);
+        if foot.ticked {
+            let side = s(26);
+            let left = x + width - line.width.ceil() as i32 - s(10) - side;
+            ticked = Some((left, middle as i32 - side / 2, side));
+        }
         if let Some((length, read)) = foot.bar {
             // The room left beside the longest words.
             let longest = fonts.single("100% of 9999 pages", style).width.ceil() as i32;
@@ -399,6 +429,9 @@ fn row_words(
             );
         }
     });
+    if let Some((x, y, side)) = ticked {
+        tick(canvas, context, x, y, side);
+    }
 }
 
 /// The line under a row.
@@ -428,7 +461,7 @@ pub(super) fn book_row(
     };
     let (title, authors) = (book.title.to_string(), book.authors.to_string());
     let description = book.description.to_string();
-    let (progress, foot) = (book.progress, foot(book));
+    let foot = foot(book);
     // The series follows the authors, where numbers are asked for.
     let mut byline = authors;
     if context.shared.settings.series_number && !book.series.is_empty() {
@@ -441,18 +474,6 @@ pub(super) fn book_row(
         } else {
             format!("{byline} · {series}")
         };
-    }
-    let bottom = area.y + area.h;
-    match progress {
-        Progress::Unread => {}
-        Progress::Read => {
-            let flag = Rect::new(area.x + s(8), bottom - s(28), s(32), s(40));
-            finished(canvas, context, flag);
-        }
-        Progress::Reading | Progress::OnHold => {
-            let flag = Rect::new(area.x + s(14), bottom - s(6), s(22), s(17));
-            ribbon(canvas, flag, s(7), DARK);
-        }
     }
     let mut lines = vec![Words {
         bold: true,

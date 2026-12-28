@@ -677,6 +677,12 @@ impl Reading {
     }
 
     /// The words on the card of a note or an address. For the tests.
+    /// The words last copied, for the tests.
+    #[doc(hidden)]
+    pub fn copied_text(&self) -> &str {
+        self.words.copied()
+    }
+
     #[doc(hidden)]
     pub fn card_text(&self) -> Option<String> {
         self.links.card_text()

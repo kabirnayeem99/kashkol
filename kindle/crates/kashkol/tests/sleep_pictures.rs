@@ -215,7 +215,7 @@ fn to_chooser() -> Vec<Step> {
         Step::Tap(500, 795),
         Step::Tap(500, 243),
         shot("sleep-folders-page"),
-        Step::Tap(500, 905),
+        Step::Tap(500, 1012),
     ]
 }
 
@@ -630,4 +630,28 @@ fn how_long_it_takes() {
     timed("a preview, kept", &mut || {
         previews.get(&folder.join("big.png")).unwrap();
     });
+}
+
+#[test]
+fn a_transparent_picture_is_looked_at_over_light_checks() {
+    let storage = Storage::new("clear");
+    let drawn = Path::new(env!("CARGO_MANIFEST_DIR")).join("pictures/sleep");
+    for name in ["cup", "frame", "lantern", "melon", "moon"] {
+        let file = format!("kashkol-{name}.png");
+        fs::copy(drawn.join(&file), storage.path("kashkol/sleep").join(&file)).unwrap();
+    }
+    let mut app = storage.app();
+    let mut steps = to_chooser();
+    steps.extend([tap(row(0)), shot("sleep-clear-previews")]);
+    // The frame in full: its middle is checks of two greys.
+    steps.extend([
+        tap(preview(0, 0)),
+        shot("sleep-clear-full"),
+        does(|screen| {
+            let checks = [screen.pixel(530, 700), screen.pixel(583, 700)];
+            assert!(checks == [255, 221] || checks == [221, 255], "{checks:?}");
+        }),
+        Step::Tap(500, 700),
+    ]);
+    play(&mut app, steps);
 }

@@ -146,6 +146,26 @@ class Install(Case):
         self.assertNotIn("kashkol/bin/dropped", now)
         self.assertOthersUntouched()
 
+    def test_a_sleep_picture_is_added_and_no_picture_is_ever_touched(self):
+        fill(self.package, {other: b"ours" for other in install.SLEEP_PICTURES})
+        name = "kashkol/sleep/kashkol-frame.png"
+        mine = {"kashkol/sleep/mine.png": b"the owner's own"}
+        fill(self.root, mine)
+        folder = lambda: {k: v for k, v in tree(self.root).items() if "/sleep/" in k}
+        self.install(yes=True)
+        ours = {other: b"ours" for other in install.SLEEP_PICTURES}
+        self.assertEqual(folder(), {**mine, **ours})
+        mine.update(ours)
+        mine[name] = b"the owner's own of this name"
+        fill(self.root, mine)
+        self.install(yes=True)
+        self.assertEqual(folder(), mine)
+        for saved in self.saved():
+            self.assertNotIn("/sleep/", str(tree(saved / "files").keys()))
+        install.restore(str(self.saved()[0]), yes=True, path=str(self.root), backups=self.backups)
+        install.remove(yes=True, path=str(self.root), backups=self.backups)
+        self.assertEqual(folder(), mine)
+
     def test_update_takes_away_the_old_fonts_and_nothing_else(self):
         old = {name: b"old font" for name in install.OLD_FONTS}
         kept = {"kashkol/data/store/done": b"mine", "kashkol/settings": b"night",

@@ -289,6 +289,8 @@ pub enum Purpose {
     Password,
     NetworkName,
     CatalogueAddress,
+    /// A note on a highlight, of several lines.
+    Note,
 }
 
 /// The values of [`Key::UpdateState`].
@@ -310,6 +312,8 @@ pub enum UpdateState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Exit,
+    /// Leave the note as it was.
+    NoteCancel,
     Restart,
     Sleep,
     /// Close the book and let the computer have the storage.

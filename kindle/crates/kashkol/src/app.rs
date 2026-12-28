@@ -474,6 +474,36 @@ impl App {
         }
     }
 
+    /// Closes the screen in front and gives its tap to the one under it,
+    /// showing only what that leads to.
+    fn tap_under(&mut self, x: i32, y: i32, device: &mut dyn Device) -> io::Result<bool> {
+        let Some(mut layer) = self.stack.pop() else {
+            return Ok(false);
+        };
+        layer.screen.pause();
+        drop(layer.screen);
+        let kept = layer.under.len() == self.canvas.pixels.len();
+        if kept {
+            self.canvas.pixels = layer.under;
+        }
+        match self.with_screen(|s, _, context| s.tap(x, y, context)) {
+            Outcome::Update(refresh) if kept => {
+                self.fonts.start_screen();
+                let mut areas = self.with_screen(|s, canvas, context| s.update(canvas, context));
+                self.fonts.end_screen();
+                areas.push(layer.covered);
+                self.drawn(areas, refresh);
+                Ok(false)
+            }
+            // A whole screen is drawn and shows the rest.
+            outcome @ Outcome::Push(_) => self.apply(outcome, device),
+            _ => {
+                self.redraw(device, Refresh::Partial)?;
+                Ok(false)
+            }
+        }
+    }
+
     /// Does what a screen asked for. True to end the app.
     fn apply(&mut self, outcome: Outcome, device: &mut dyn Device) -> io::Result<bool> {
         match outcome {
@@ -522,6 +552,7 @@ impl App {
                 self.read(&path, true, device)?;
             }
             Outcome::Back => self.pop(device)?,
+            Outcome::Under(x, y) => return self.tap_under(x, y, device),
             Outcome::Home => {
                 self.pause_screen();
                 self.stack.clear();

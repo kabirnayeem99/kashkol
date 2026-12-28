@@ -327,22 +327,28 @@ impl Book {
     /// Takes this book's own choices of type, lines and margins out of the
     /// file, so that the settings apply again.
     pub fn reset_look(&mut self) {
-        let aligned = match self.table.get("kashkol") {
-            Some(Value::Table(own)) if own.get("alignment").is_some() => Some(own.clone()),
-            _ => None,
-        };
-        if let Some(mut own) = aligned {
+        let mut own = self.table.table("kashkol").cloned().unwrap_or_default();
+        if own.get("alignment").is_some() || own.get("exact").is_some() {
             own.set("alignment", None);
+            own.set("exact", None);
             self.table.set("kashkol", Some(Value::Table(own)));
             self.changed();
         }
-        const OWN: [&str; 8] = [
+        const OWN: [&str; 16] = [
             "hyphenation",
             "font_face",
             "copt_font_size",
             "copt_line_spacing",
             "copt_h_page_margins",
+            "copt_t_page_margin",
+            "copt_b_page_margin",
+            "copt_sync_t_b_page_margins",
             "copt_font_base_weight",
+            "copt_font_kerning",
+            "copt_font_gamma",
+            "copt_font_hinting",
+            "copt_word_spacing",
+            "copt_word_expansion",
             "copt_embedded_css",
             "copt_embedded_fonts",
         ];

@@ -1,5 +1,5 @@
 //! Highlights: of one book or of all. Tap one to go to it; hold one of the
-//! open book to delete it.
+//! open book to write its note or delete it.
 
 use std::path::{Path, PathBuf};
 
@@ -8,6 +8,7 @@ use ui::widgets::{Kind, Look, Node};
 
 use crate::canvas::{Canvas, DARK, LIGHT, Rect};
 use crate::layout::Layout;
+use crate::screens::note;
 use crate::screens::words::Pages;
 use crate::screens::words::marks::{self, Mark, Marks};
 use crate::screens::words::overlay;
@@ -27,6 +28,8 @@ struct Shown {
     chapter: Option<String>,
     title: Option<String>,
     start: String,
+    end: String,
+    text: String,
 }
 
 #[derive(Default)]
@@ -78,6 +81,8 @@ fn shown(mark: &Mark, book: Option<PathBuf>, title: Option<String>) -> Shown {
         chapter: mark.chapter.clone(),
         title,
         start: mark.start.clone(),
+        end: mark.end.clone(),
+        text: mark.text.clone(),
     }
 }
 
@@ -156,6 +161,15 @@ impl Highlights {
         let at = self.top + row;
         (row < rows(layout) && at < self.marks.len()).then_some(at)
     }
+}
+
+/// Whether notes can be written in the open book: not on the fixed pages of a
+/// PDF or comic.
+fn takes_notes(context: &Context) -> bool {
+    context
+        .book
+        .as_deref()
+        .is_some_and(|b| b.fixed_view().is_none())
 }
 
 impl Screen for Highlights {
@@ -263,17 +277,44 @@ impl Screen for Highlights {
         }
         if let Some(mark) = self.asking.and_then(|i| self.marks.get(i)) {
             let whole = context.whole();
-            overlay::question(canvas, context, whole, mark.note.is_some());
+            let has_note = mark.note.is_some();
+            if takes_notes(context) {
+                overlay::choose_for(canvas, context, whole, has_note);
+            } else {
+                overlay::question(canvas, context, whole, has_note);
+            }
         }
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         let layout = context.layout;
         if let Some(at) = self.asking.take() {
-            if overlay::delete_button(&layout, context.whole()).contains(x, y)
+            let notes = takes_notes(context);
+            let [_, write, third] = overlay::three_buttons(&layout, context.whole());
+            let delete = if notes {
+                third
+            } else {
+                overlay::delete_button(&layout, context.whole())
+            };
+            if notes
+                && write.contains(x, y)
+                && let Some(mark) = self.marks.get(at)
+            {
+                let about = note::About {
+                    id: mark.id.clone(),
+                    start: &mark.start,
+                    end: &mark.end,
+                    words: &mark.text,
+                    note: mark.note.as_deref(),
+                };
+                return note::open(about, context);
+            }
+            if delete.contains(x, y)
                 && let Some(mark) = self.marks.get(at)
                 && let Some(sidecar) = context.book.as_deref_mut().and_then(|b| b.sidecar())
             {
+                let data = context.shared.sources.data.as_deref();
+                note::forget(data, sidecar.path(), &mark.start, &mark.end);
                 marks::delete(sidecar, &mark.id);
                 // A save that fails is tried again when the book closes.
                 let _ = sidecar.save();
@@ -321,6 +362,7 @@ impl Screen for Highlights {
         // Only the open book's can be deleted here.
         self.asking = self
             .row_at(y, &context.layout)
+            .filter(|_| context.book.is_some())
             .filter(|&at| self.marks[at].book.is_none());
         match self.asking {
             Some(_) => Outcome::Redraw(Refresh::Partial),

@@ -382,6 +382,8 @@ fn look_and_counts() {
         side_margins: Some((15.0, 15.0)),
         publisher_fonts: Some(false),
         alignment: Some(crate::Alignment::Left),
+        // Read as KOReader wrote it
+        gamma: Some(15.0),
         ..Look::default()
     };
     book.set_look(&look);

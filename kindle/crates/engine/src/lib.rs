@@ -6,7 +6,7 @@ mod args;
 mod chapter;
 mod engine;
 
-pub use kashkol_mupdf::{cover_grey, pdf_page_grey};
+pub use kashkol_mupdf::{cover_grey, grey_alpha, pdf_page_grey};
 
 use engine::{c, c_path, entries, lock, take, Engine, KkDoc, KkLook, KkRect};
 use std::cell::{RefCell, RefMut};
@@ -84,6 +84,15 @@ pub struct Look {
     pub space_width: u32,
     pub min_space: u32,
     pub two_columns: bool,
+    /// KOReader's 0 (none) to 3 (HarfBuzz). Bangla and Arabic are fully
+    /// shaped whatever it says
+    pub kerning: u32,
+    /// The index of a gamma step for the letters' edges; 15 is none
+    pub gamma: u32,
+    /// 0 none, 1 the font's, 2 automatic
+    pub hinting: u32,
+    /// Percent of letter spacing added to justify a line
+    pub word_expansion: u32,
     /// For sizes the book gives, 96 is one screen pixel for one CSS pixel
     pub dpi: u32,
     pub book_styles: bool,
@@ -151,6 +160,10 @@ impl Default for Look {
             space_width: 100,
             min_space: 80,
             two_columns: false,
+            kerning: 3,
+            gamma: 15,
+            hinting: 2,
+            word_expansion: 0,
             dpi: 96,
             book_styles: true,
             book_fonts: false,
@@ -190,12 +203,16 @@ impl Look {
             dpi: int(self.dpi.clamp(48, 600)),
             book_styles: self.book_styles.into(),
             book_fonts: self.book_fonts.into(),
-            font_weight: int(self.font_weight.clamp(100, 900)),
+            font_weight: int(self.font_weight.clamp(100, 950)),
             align: self.align as i32,
             hyphenation: self.hyphenation.into(),
             paper: color(self.paper),
             ink: color(self.ink),
             invert: dark.into(),
+            kerning: int(self.kerning.min(3)),
+            gamma: int(self.gamma.min(56)),
+            hinting: int(self.hinting.min(2)),
+            word_expansion: int(self.word_expansion.min(20)),
         })
     }
 }
@@ -433,6 +450,8 @@ fn note(book: &Path, look: &Look) -> Option<String> {
     let changed = file.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
     let mut look = look.clone();
     (look.paper, look.ink, look.dither) = (255, 0, false);
+    // How the letters' edges are drawn, which breaks no line differently
+    (look.gamma, look.hinting) = (15, 2);
     Some(format!("{} {:?} {look:?}", file.len(), changed.ok()?))
 }
 

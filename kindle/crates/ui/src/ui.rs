@@ -380,6 +380,7 @@ impl Ui {
                 if let (Some(state), Some(byte)) = (self.pages.last_mut(), place) {
                     state.cursor = Some(byte);
                     state.hidden = false;
+                    state.scrolled = false;
                 }
                 self.refresh = Refresh::Fast;
                 Reply::Redraw
@@ -439,6 +440,7 @@ impl Ui {
     fn put(&mut self, text: &str, cursor: usize, data: &mut dyn Data) -> Reply {
         if let Some(state) = self.pages.last_mut() {
             state.cursor = (cursor < text.len()).then_some(cursor);
+            state.scrolled = false;
         }
         // New results are shown from the first.
         if let Some(state) = self.pages.last_mut() {
@@ -468,7 +470,12 @@ impl Ui {
         self.refresh = Refresh::Fast;
         match press {
             Press::Char(shown) => {
-                if text.chars().count() >= 200 {
+                let most = if state.page == Page::TextEntry(crate::data::Purpose::Note) {
+                    crate::screens::NOTE_MOST
+                } else {
+                    200
+                };
+                if text.chars().count() >= most {
                     return Reply::Nothing;
                 }
                 let c = keyboard::resolve(state.board, shown);
@@ -538,6 +545,8 @@ impl Ui {
             return Reply::Nothing;
         };
         state.top = to;
+        state.note_top.set(to);
+        state.scrolled = true;
         self.refresh = Refresh::Normal;
         Reply::Redraw
     }

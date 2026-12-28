@@ -14,11 +14,13 @@ use ui::widgets::Look;
 
 use crate::canvas::{Canvas, WHITE};
 use crate::decorations;
+use crate::picture::{self, Grey};
 use crate::screens::Context;
 use crate::screens::logo::{self, ornament_line};
 use crate::screens::nodes::{self, Build, Flat};
 use crate::screens::settings::now;
 use crate::screens::statistics::WEEKDAYS;
+use crate::sleep_pictures::{lay, parts};
 use crate::statistics::{Overview, overview, weekday};
 
 /// How long sleep waits for the figures.
@@ -32,6 +34,10 @@ const PATTERNS: [ornament::Pattern; 4] = [
 /// The book of the last sleep with one open, and its page as it looked.
 const BOOK: &str = "sleep-book.txt";
 const PAGE: &str = "sleep-page.grey";
+/// The line drawing with its white edge, made by `pictures/draw.py` for a
+/// screen this wide.
+const STICKER: &[u8] = include_bytes!("../../pictures/sticker.png");
+const STICKER_FOR: usize = 1072;
 
 /// Draws the sleep picture over the whole canvas. False if the Kindle's own
 /// is to stay.
@@ -47,6 +53,7 @@ pub fn picture(canvas: &mut Canvas, context: &mut Context) -> bool {
             true
         }
         SleepScreen::Drawing => drawing(canvas, context),
+        SleepScreen::Overlay => sticker(canvas, context),
         SleepScreen::CurrentPage => last_page(canvas, context, cache.as_deref()),
         // With no book open, the drawing.
         SleepScreen::Cover => match book.as_deref() {
@@ -68,7 +75,7 @@ pub fn picture(canvas: &mut Canvas, context: &mut Context) -> bool {
     }
     let pictures = matches!(
         settings.sleep_screen,
-        SleepScreen::Cover | SleepScreen::Pictures | SleepScreen::Patterns
+        SleepScreen::Cover | SleepScreen::Overlay | SleepScreen::Pictures | SleepScreen::Patterns
     );
     if pictures && settings.statistics_on_picture {
         card(canvas, context, book.as_deref());
@@ -147,15 +154,69 @@ fn cover(canvas: &mut Canvas, context: &mut Context, book: &Path) -> bool {
     true
 }
 
+/// What a transparent picture lies on: the open book's page without anything
+/// over it, else what is on the screen. The page is not written down: that
+/// takes longer than all the rest of this.
+fn beneath(canvas: &mut Canvas, context: &mut Context) {
+    if context.book.is_some() {
+        last_page(canvas, context, None);
+    }
+}
+
 fn own_picture(canvas: &mut Canvas, context: &mut Context) -> bool {
-    let Some(pixels) = context
+    let Some(sheet) = context
         .shared
         .sleep_wish(canvas.width, canvas.height)
         .take()
     else {
         return false;
     };
-    canvas.pixels = pixels;
+    let width = canvas.width as usize;
+    let screen = width * canvas.height as usize;
+    if sheet.len() == 2 * screen {
+        beneath(canvas, context);
+    }
+    canvas.pixels.resize(screen, WHITE);
+    let night = context.shared.settings.night_mode;
+    lay(
+        &mut canvas.pixels,
+        width,
+        parts(&sheet, screen),
+        width,
+        (0, 0),
+        night,
+    );
+    true
+}
+
+/// The drawing as a sticker in the middle of the page.
+fn sticker(canvas: &mut Canvas, context: &mut Context) -> bool {
+    let Ok((art, Some(alpha))) = picture::png_layers(STICKER) else {
+        return false;
+    };
+    let (width, height) = (canvas.width as usize, canvas.height as usize);
+    let (w, h) = (
+        art.width * width / STICKER_FOR,
+        art.height * width / STICKER_FOR,
+    );
+    if w == 0 || h == 0 || w > width || h > height {
+        return false;
+    }
+    let (greys, alphas) = if w == art.width {
+        (art.pixels, alpha)
+    } else {
+        let shown = Grey {
+            width: art.width,
+            height: art.height,
+            pixels: alpha,
+        };
+        (picture::shrink(&art, w, h), picture::shrink(&shown, w, h))
+    };
+    beneath(canvas, context);
+    canvas.pixels.resize(width * height, WHITE);
+    let night = context.shared.settings.night_mode;
+    let at = ((width - w) / 2, (height - h) / 2);
+    lay(&mut canvas.pixels, width, (&greys, &alphas), w, at, night);
     true
 }
 

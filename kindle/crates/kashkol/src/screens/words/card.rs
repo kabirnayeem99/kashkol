@@ -11,7 +11,7 @@ use kashkol_services::wiki::{Article, Error, Search, Summary};
 use ui::canvas::Rect as Area;
 use ui::widgets::{Kind, Node};
 
-use super::overlay::{look, ours, render};
+use super::overlay::{self, look, ours, render};
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
 use crate::screens::inbook::status_bar;
@@ -76,10 +76,13 @@ fn word(text: &str) -> &str {
 
 struct WordCard {
     card: Card,
+    /// The bar of words still to be seen over the page, and whether it is a
+    /// highlight's.
+    bar: (Rect, bool),
 }
 
 /// Opens the card over the page. Nothing, where there are no services.
-pub fn open(text: &str, language: &str, context: &mut Context) -> Outcome {
+pub fn open(text: &str, language: &str, bar: (Rect, bool), context: &mut Context) -> Outcome {
     context.shared.network_in_use();
     let shared = &*context.shared;
     let (Some(services), word) = (&shared.services, word(text)) else {
@@ -97,7 +100,7 @@ pub fn open(text: &str, language: &str, context: &mut Context) -> Outcome {
         language: language.to_owned(),
     };
     let card = Card::open(&source, look(&context.layout), asked);
-    Outcome::Push(Box::new(WordCard { card }))
+    Outcome::Push(Box::new(WordCard { card, bar }))
 }
 
 impl WordCard {
@@ -167,6 +170,20 @@ impl Screen for WordCard {
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+        let (bar, highlighted) = self.bar;
+        // A word of the bar over the page does what it says, at once.
+        if !ours(self.card.area()).contains(x, y)
+            && overlay::touch(&context.layout, bar).contains(x, y)
+        {
+            if overlay::choice(bar, highlighted, x, y) != overlay::Choice::Dictionary {
+                return Outcome::Under(x, y);
+            }
+            // The card is the dictionary: only its other tab may be open.
+            return match self.with_source(context, |card, source| card.dictionary(source)) {
+                Outcome::Nothing => Outcome::Update(Refresh::Partial),
+                outcome => outcome,
+            };
+        }
         self.with_source(context, |card, source| card.tap(source, x, y))
     }
 

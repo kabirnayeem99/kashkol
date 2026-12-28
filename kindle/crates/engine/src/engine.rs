@@ -33,6 +33,10 @@ pub struct KkLook {
     pub paper: u32,
     pub ink: u32,
     pub invert: i32,
+    pub kerning: i32,
+    pub gamma: i32,
+    pub hinting: i32,
+    pub word_expansion: i32,
 }
 
 #[repr(C)]

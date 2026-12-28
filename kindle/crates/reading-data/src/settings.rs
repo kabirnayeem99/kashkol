@@ -73,7 +73,7 @@ macro_rules! choice {
 choice!(FullRefresh { EveryPage = "page", Every12Pages = "12", ChapterOnly = "chapter" });
 choice!(SleepScreen {
     Statistics = "statistics", Cover = "cover", Pictures = "pictures",
-    CurrentPage = "page", Drawing = "drawing", Patterns = "patterns", Blank = "blank"
+    CurrentPage = "page", Drawing = "drawing", Overlay = "overlay", Patterns = "patterns", Blank = "blank"
 });
 choice!(Margins { Narrow = "narrow", Normal = "normal", Wide = "wide" });
 choice!(Spacing { Tight = "tight", Normal = "normal", Loose = "loose", VeryLoose = "very-loose" });
@@ -196,6 +196,11 @@ settings! {
     urdu_font: String = "reading.ur.font", "Noto Nastaliq Urdu".to_owned();
     urdu_size: u32 = "reading.ur.size", 28;
     urdu_scale: u32 = "reading.ur.scale", 140;
+    /// The finer options of a language, as the Aa sheet keeps them; what is
+    /// not named follows the settings above
+    english_text: String = "reading.en.text", String::new();
+    bangla_text: String = "reading.bn.text", String::new();
+    urdu_text: String = "reading.ur.text", String::new();
     /// 1 to 5
     boldness: u32 = "reading.bold", 1;
     margins: Margins = "reading.margins", Margins::Normal;
