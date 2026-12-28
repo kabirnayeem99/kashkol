@@ -74,7 +74,7 @@ impl Layout {
     /// The cover of the library's grid: a little smaller than the columns
     /// allow, so that the titles under them have air.
     pub fn grid_cover(&self) -> (i32, i32) {
-        let width = self.cover_width - self.scale(10);
+        let width = self.cover_width - self.scale(18);
         (width, width * 3 / 2)
     }
 

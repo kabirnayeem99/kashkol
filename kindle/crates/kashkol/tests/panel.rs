@@ -187,6 +187,7 @@ fn a_hung_kindle_program_delays_nothing() {
         get: hangs.clone(),
         set: hangs,
         link: root.join("link"),
+        backlight: root.join("brightness"),
     };
     let app = &mut app();
     let mut context = Context {
@@ -239,6 +240,7 @@ fn answering(root: &Path, name: &str, seconds: u32, light: &str) -> panel::Tools
         get: script(root, name, &get),
         set: script(root, "set", "exit 0"),
         link: root.join("no-link"),
+        backlight: root.join("brightness"),
     }
 }
 

@@ -2,6 +2,7 @@
 //! Kindle Paperwhite 4.
 
 pub mod app;
+pub mod backlight;
 pub mod canvas;
 pub mod catalog;
 pub mod chapter_log;

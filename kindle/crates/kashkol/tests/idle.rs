@@ -3,16 +3,18 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use common::fonts_folder;
 use kashkol::app::{App, Device, Event, Limits};
-use kashkol::canvas::Canvas;
+use kashkol::backlight::Backlight;
+use kashkol::canvas::{Canvas, Rect};
 use kashkol::layout::{Key, Layout};
 use kashkol::library::Library;
 use kashkol::log::Log;
@@ -50,6 +52,10 @@ struct Kindle {
     reset: Vec<Duration>,
     /// Where going to sleep is told, as powerd does.
     events: Option<Sender<Event>>,
+    charging: bool,
+    system_sleeps: bool,
+    /// The parts shown alone: top and height, and when.
+    parts: Vec<(i32, i32, Duration)>,
 }
 
 impl Kindle {
@@ -63,12 +69,25 @@ impl Device for Kindle {
         Ok(())
     }
 
+    fn show_area(&mut self, _: &Canvas, area: Rect, _: Refresh) -> io::Result<()> {
+        self.parts.push((area.y, area.h, self.since()));
+        Ok(())
+    }
+
+    fn system_sleeps(&self) -> bool {
+        self.system_sleeps
+    }
+
     fn grab(&mut self, _: bool) -> io::Result<()> {
         Ok(())
     }
 
     fn user_active(&mut self) {
         self.reset.push(self.since());
+    }
+
+    fn charging(&self) -> bool {
+        self.charging
     }
 
     fn go_to_sleep(&mut self) {
@@ -82,6 +101,10 @@ impl Device for Kindle {
 /// Runs the app with a touch or a power event at each of the minutes given,
 /// until the last.
 fn run(after: u32, wanted: Option<u32>, events: Vec<(u32, Event)>) -> Kindle {
+    run_on(after, wanted, false, events)
+}
+
+fn run_on(after: u32, wanted: Option<u32>, charging: bool, events: Vec<(u32, Event)>) -> Kindle {
     let mut app = App::new(
         Fonts::open(&fonts_folder()).unwrap(),
         Library::empty(),
@@ -96,6 +119,7 @@ fn run(after: u32, wanted: Option<u32>, events: Vec<(u32, Event)>) -> Kindle {
     let mut device = Kindle {
         start: Some(Instant::now()),
         events: Some(sender.clone()),
+        charging,
         ..Kindle::default()
     };
     let started = Instant::now();
@@ -162,6 +186,23 @@ fn something_forgotten_is_left_after_its_own_time() {
 }
 
 #[test]
+fn reading_while_charging_resets_only_as_often_as_is_needed() {
+    let mut events: Vec<(u32, Event)> = (1..=24).map(|m| (m, tap())).collect();
+    events.push((31, Event::Quit));
+    let kindle = run_on(5, None, true, events);
+    // Not interrupted, and asleep in its time once the reading ends.
+    assert_eq!(minutes(&kindle.slept), [29]);
+    // And never long enough without one for the Kindle's ten minutes.
+    let reset = minutes(&kindle.reset);
+    assert!(reset.len() <= 7, "{reset:?}");
+    let mut last = 0;
+    for at in reset.into_iter().chain([29]) {
+        assert!(at - last < 10, "{at} after {last}");
+        last = at;
+    }
+}
+
+#[test]
 fn waking_starts_the_count_anew() {
     let events = vec![(10, Event::Wake), (13, tap()), (22, Event::Quit)];
     let kindle = run(5, None, events);
@@ -195,6 +236,7 @@ fn lipc(name: &str, state: Option<&str>, deaf: bool) -> (Tools, PathBuf) {
         get,
         set,
         link: folder.join("link"),
+        backlight: folder.join("brightness"),
     };
     (tools, folder)
 }
@@ -467,7 +509,7 @@ fn joining_and_sleep_start_the_two_minutes_anew() {
     });
     assert!(off.is_some_and(|m| (5..=6).contains(&m)), "{off:?}");
     let (off, _) = search(Searching {
-        name: "asleep",
+        name: "sleeping",
         enabled: Some("1"),
         events: vec![(1, Event::Sleep), (5, Event::Wake)],
         end: 10,
@@ -493,5 +535,238 @@ fn wifi_that_is_off_unreadable_connected_or_to_stay_is_left_alone() {
             ..Searching::default()
         });
         assert_eq!((off, noted), (None, false), "{name}");
+    }
+}
+
+/// What the light stood at when something happened.
+struct Lit {
+    file: PathBuf,
+    seen: Vec<(&'static str, String)>,
+    /// What the Kindle does itself on waking.
+    system_sleeps: bool,
+}
+
+impl Lit {
+    fn note(&mut self, what: &'static str) {
+        let level = fs::read_to_string(&self.file).unwrap_or_default();
+        self.seen.push((what, level.trim().to_owned()));
+    }
+}
+
+impl Device for Lit {
+    fn show(&mut self, _: &Canvas, refresh: Refresh) -> io::Result<()> {
+        if refresh == Refresh::Full {
+            self.note("picture");
+        }
+        Ok(())
+    }
+
+    fn grab(&mut self, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn system_sleeps(&self) -> bool {
+        self.system_sleeps
+    }
+
+    fn sleeping(&mut self, on: bool) {
+        self.note(if on { "asleep" } else { "waking" });
+    }
+}
+
+/// A screen whose every tap is the sleep button.
+struct Button;
+
+impl Screen for Button {
+    fn draw(&mut self, _: &mut Canvas, _: &mut Context) {}
+
+    fn tap(&mut self, _: i32, _: i32, context: &mut Context) -> Outcome {
+        context.shared.sleep_asked = true;
+        Outcome::Nothing
+    }
+}
+
+/// Runs the events, each after its time in tenths of a minute, with the light
+/// at `level`. Gives what the light was at each step and at the end, and
+/// whether the launcher still has a note.
+fn lit(
+    name: &str,
+    level: &str,
+    system_sleeps: bool,
+    events: Vec<(u32, Event)>,
+) -> (Vec<(&'static str, String)>, String, bool) {
+    let (tools, folder) = lipc(name, None, false);
+    let file = tools.backlight.clone();
+    fs::write(&file, level).unwrap();
+    let data = folder.join("data");
+    fs::create_dir_all(&data).unwrap();
+    let mut app = App::new(
+        Fonts::open(&fonts_folder()).unwrap(),
+        Library::empty(),
+        Stats::default(),
+        Log::default(),
+        Layout::compute(Key::PW4),
+    );
+    app.minute = MINUTE;
+    app.shared.tools = Some(tools);
+    app.shared.sources.data = Some(data.clone());
+    app.start_with(Box::new(Button));
+    let (sender, received) = mpsc::channel();
+    let watched = file.clone();
+    let player = std::thread::spawn(move || {
+        let mut at = Vec::new();
+        for (tenths, event) in events {
+            std::thread::sleep(MINUTE * tenths / 10);
+            at.push(fs::read_to_string(&watched).unwrap_or_default());
+            sender.send(event).unwrap();
+        }
+        std::thread::sleep(MINUTE / 2);
+        at.push(fs::read_to_string(&watched).unwrap_or_default());
+        sender.send(Event::Quit).unwrap();
+    });
+    let mut device = Lit {
+        file: file.clone(),
+        seen: Vec::new(),
+        system_sleeps,
+    };
+    app.run(
+        &mut device,
+        &received,
+        Limits::default(),
+        Instant::now(),
+        None,
+    )
+    .unwrap();
+    player.join().unwrap();
+    let end = fs::read_to_string(&file).unwrap_or_default();
+    let noted = data.join("light-out").exists();
+    fs::remove_dir_all(folder).unwrap();
+    (device.seen, end.trim().to_owned(), noted)
+}
+
+fn steps(seen: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
+    seen.iter().map(|(w, l)| (*w, (*l).to_owned())).collect()
+}
+
+#[test]
+fn the_light_goes_first_and_comes_back_after_the_page() {
+    let events = vec![(2, Event::Sleep), (5, Event::Wake)];
+    let (seen, end, noted) = lit("light", "900", false, events);
+    let expected = [
+        ("picture", "900"),
+        ("picture", "0"),
+        ("asleep", "0"),
+        ("waking", "0"),
+        ("picture", "0"),
+    ];
+    assert_eq!(seen, steps(&expected));
+    assert_eq!((end.as_str(), noted), ("900", false));
+    // With the Kindle's own sleep screen it goes first too; woken at once.
+    let events = vec![(2, Event::Sleep), (0, Event::Wake)];
+    let (seen, end, noted) = lit("light-ads", "900", true, events);
+    assert_eq!(seen[1], ("asleep", "0".into()));
+    assert_eq!((end.as_str(), noted), ("900", false));
+}
+
+#[test]
+fn the_button_puts_the_light_out_and_a_refused_sleep_or_a_touch_brings_it_back() {
+    // Refused: nothing comes of the tap.
+    let (_, end, noted) = lit("light-refused", "900", false, vec![(2, tap())]);
+    assert_eq!((end.as_str(), noted), ("900", false));
+    // The Kindle sleeps at once, and the app's end while asleep lights it.
+    let events = vec![(2, tap()), (0, Event::Sleep)];
+    let (seen, end, noted) = lit("light-button", "900", false, events);
+    assert_eq!(seen[1..], steps(&[("picture", "0"), ("asleep", "0")]));
+    assert_eq!((end.as_str(), noted), ("900", false));
+    let events = vec![(2, tap()), (0, Event::Wake)];
+    let (_, end, noted) = lit("light-cut-short", "900", false, events);
+    assert_eq!((end.as_str(), noted), ("900", false));
+}
+
+#[test]
+fn a_light_that_was_off_stays_off() {
+    let events = vec![(2, tap()), (0, Event::Sleep), (2, Event::Wake)];
+    let (seen, end, noted) = lit("light-off", "0", false, events);
+    assert!(seen.iter().all(|(_, level)| level == "0"), "{seen:?}");
+    assert_eq!((end.as_str(), noted), ("0", false));
+}
+
+#[test]
+fn a_light_the_kindle_lit_itself_is_left_so() {
+    let (tools, folder) = lipc("light-own", None, false);
+    let file = &tools.backlight;
+    fs::write(file, "900\n").unwrap();
+    let mut light = Backlight::default();
+    assert!(light.out(file, Some(&folder)));
+    assert_eq!(fs::read_to_string(folder.join("light-out")).unwrap(), "900");
+    fs::write(file, "300").unwrap();
+    light.back();
+    assert_eq!(fs::read_to_string(file).unwrap(), "300");
+    assert!(!folder.join("light-out").exists());
+    // No file: nothing is done.
+    assert!(!light.out(&folder.join("none"), Some(&folder)));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+/// Sleeps and wakes with the clock moved by `seconds` meanwhile, and says
+/// which parts were shown alone in the two seconds after.
+fn woken_after(seconds: i64, system_sleeps: bool) -> Vec<(i32, i32, Duration)> {
+    let mut app = App::new(
+        Fonts::open(&fonts_folder()).unwrap(),
+        Library::empty(),
+        Stats::default(),
+        Log::default(),
+        Layout::compute(Key::PW4),
+    );
+    let asked = Cell::new(0);
+    app.wall = Box::new(move || {
+        let moved = Duration::from_secs(seconds.unsigned_abs());
+        let start = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        match asked.replace(asked.get() + 1) {
+            0 => start,
+            _ if seconds < 0 => start - moved,
+            _ => start + moved,
+        }
+    });
+    app.start_with(Box::new(Page { wanted: None }));
+    let (sender, received) = mpsc::channel();
+    let mut device = Kindle {
+        start: Some(Instant::now()),
+        system_sleeps,
+        ..Kindle::default()
+    };
+    let player = std::thread::spawn(move || {
+        sender.send(Event::Sleep).unwrap();
+        sender.send(Event::Wake).unwrap();
+        std::thread::sleep(Duration::from_millis(2200));
+        sender.send(Event::Quit).unwrap();
+    });
+    app.run(
+        &mut device,
+        &received,
+        Limits::default(),
+        Instant::now(),
+        None,
+    )
+    .unwrap();
+    player.join().unwrap();
+    device.parts
+}
+
+#[test]
+fn after_a_long_sleep_the_bottom_of_the_page_is_shown_once_more() {
+    let parts = woken_after(2 * 3600, false);
+    let [(top, height, at)] = parts[..] else {
+        panic!("{parts:?}");
+    };
+    let screen = Layout::compute(Key::PW4).key.height;
+    assert_eq!((top + height, height), (screen, (screen + 9) / 10));
+    assert!(at >= Duration::from_millis(1500), "{at:?}");
+}
+
+#[test]
+fn not_after_a_short_one_a_clock_set_back_or_the_kindles_own_screen() {
+    for (seconds, system_sleeps) in [(600, false), (-7200, false), (7200, true)] {
+        assert_eq!(woken_after(seconds, system_sleeps), [], "{seconds}");
     }
 }

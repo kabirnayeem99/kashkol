@@ -196,6 +196,26 @@ wifi_back() {
         rm -f "${note}"
 }
 
+BACKLIGHT="${KASHKOL_BACKLIGHT:-/sys/class/backlight/bl/brightness}"
+
+# The light the app put out on the way to sleep, if it ended with it still
+# out. The note holds what the kernel's file held.
+light_back() {
+    note="${KASHKOL_HOME}/data/light-out"
+    [ -e "${note}" ] || return 0
+    level="$(cat "${note}")"
+    case "${level}" in
+        "" | *[!0-9]*) ;;
+        *)
+            if [ "$(cat "${BACKLIGHT}" 2>/dev/null)" = 0 ]; then
+                log "switching the light on again"
+                echo "${level}" >"${BACKLIGHT}"
+            fi
+            ;;
+    esac
+    rm -f "${note}"
+}
+
 # Undo, in reverse order, whatever is marked as done. Safe to run again.
 restore() {
     end_process "${RUN}/app.pid" kashkol
@@ -248,6 +268,7 @@ restore() {
         rm -f "${STATE}/pillow"
     fi
     wifi_back
+    light_back
 }
 
 clean_up() {
@@ -381,8 +402,9 @@ if ! "${RUN}/kashkol" --check-screen "${RUN}/fbink"; then
     exit 1
 fi
 mkdir -p "${STATE}" || refuse "Cannot write to /var/tmp."
-# Left by a run that a restart of the Kindle ended.
+# Left by a run that a restart of the Kindle ended: that lit it anew.
 wifi_back
+rm -f "${KASHKOL_HOME}/data/light-out"
 
 finish() {
     code="$1"

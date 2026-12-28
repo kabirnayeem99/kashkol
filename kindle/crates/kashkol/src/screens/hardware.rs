@@ -27,6 +27,8 @@ pub struct Tools {
     pub set: PathBuf,
     /// The kernel's file saying whether the Wi-Fi link is up.
     pub link: PathBuf,
+    /// The kernel's file holding the frontlight's brightness.
+    pub backlight: PathBuf,
 }
 
 impl Default for Tools {
@@ -35,6 +37,7 @@ impl Default for Tools {
             get: "lipc-get-prop".into(),
             set: "lipc-set-prop".into(),
             link: "/sys/class/net/wlan0/operstate".into(),
+            backlight: "/sys/class/backlight/bl/brightness".into(),
         }
     }
 }

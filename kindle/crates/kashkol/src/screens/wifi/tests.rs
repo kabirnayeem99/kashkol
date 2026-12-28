@@ -600,6 +600,7 @@ fn a_held_finger_on_the_panel_opens_the_page() {
         get: kindle.radio.get.clone(),
         set: kindle.radio.set.clone(),
         link: kindle.at().join("link"),
+        backlight: kindle.at().join("brightness"),
     };
     let (canvas, mut context) = desk.context();
     let mut screen = panel::open_with(&mut context, tools);
