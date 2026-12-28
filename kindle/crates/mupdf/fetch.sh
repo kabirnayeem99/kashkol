@@ -27,7 +27,7 @@ m=mupdf-1.27.2-source
 tar -xzf download/mupdf.tar.gz -C source/mupdf --strip-components=1 \
     $m/COPYING $m/README $m/include $m/source/fitz $m/source/pdf \
     $m/thirdparty/jbig2dec $m/thirdparty/openjpeg $m/thirdparty/libjpeg \
-    $m/thirdparty/mujs $m/scripts/libjpeg
+    $m/thirdparty/mujs $m/scripts/libjpeg $m/generated/resources/fonts/urw
 mv source/mupdf/scripts/libjpeg source/mupdf/libjpeg-config
 rm -rf source/mupdf/scripts
 w=libwebp-1.6.0

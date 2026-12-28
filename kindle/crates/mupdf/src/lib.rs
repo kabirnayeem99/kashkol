@@ -2,6 +2,8 @@
 //! Pictures and PDF pages as greys, through MuPDF. A damaged or huge file
 //! gives None.
 
+pub mod doc;
+
 use libz_sys as _;
 use std::ffi::{c_char, CString};
 use std::os::unix::ffi::OsStrExt;

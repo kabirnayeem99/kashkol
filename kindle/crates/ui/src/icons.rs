@@ -44,6 +44,37 @@ impl std::fmt::Debug for Icon {
     }
 }
 
+/// What the icon paints when drawn `side` wide, from its corner: the empty
+/// room of its box left out.
+pub fn ink(icon: Icon, side: i32) -> Rect {
+    let (mut left, mut top) = (f32::MAX, f32::MAX);
+    let (mut right, mut bottom) = (f32::MIN, f32::MIN);
+    for layer in icon.0.layers {
+        let half = f32::from(layer.width) / 2.0;
+        for &(x, y) in layer.points {
+            (left, right) = (
+                left.min(f32::from(x) - half),
+                right.max(f32::from(x) + half),
+            );
+            (top, bottom) = (
+                top.min(f32::from(y) - half),
+                bottom.max(f32::from(y) + half),
+            );
+        }
+    }
+    if left > right {
+        return Rect::new(0, 0, side, side);
+    }
+    let scale = side as f32 / (icon.0.size as f32 * UNIT);
+    let at = |v: f32| (v * scale).round() as i32;
+    Rect::new(
+        at(left),
+        at(top),
+        at(right) - at(left),
+        at(bottom) - at(top),
+    )
+}
+
 /// The battery at its level in steps of ten, charging, or nearly empty.
 pub fn battery(percent: i64, charging: bool) -> Icon {
     const STEPS: [&Shape; 10] = [

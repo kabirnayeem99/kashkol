@@ -579,14 +579,14 @@ fn reading() {
     assert!(refused(&damaged, &sources, &desk.shared.settings, &layout).contains("damaged"));
     let gone: PathBuf = root.join("gone.epub");
     assert!(refused(&gone, &sources, &desk.shared.settings, &layout).contains("no longer there"));
-    let kind = root.join("scan.pdf");
-    fs::write(&kind, b"%PDF").unwrap();
+    let kind = root.join("scan.djvu");
+    fs::write(&kind, b"AT&TFORM").unwrap();
     assert!(refused(&kind, &sources, &desk.shared.settings, &layout).contains("KOReader"));
-    for name in ["a.EPUB", "a.fb2.zip", "a.odt"] {
+    for name in ["a.EPUB", "a.fb2.zip", "a.odt", "a.PDF"] {
         assert!(openable(Path::new(name)), "{name}");
     }
     for name in [
-        "a.pdf", "a.cbz", "a.cbr", "a.djvu", "a.chm", "a.doc", "a.zip", "epub",
+        "a.cbz", "a.cbr", "a.djvu", "a.chm", "a.doc", "a.zip", "epub",
     ] {
         assert!(!openable(Path::new(name)), "{name}");
     }

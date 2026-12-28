@@ -63,8 +63,15 @@ const ENGINE: &[Entry] = &[
     ),
     text(
         "MuPDF",
-        "Pictures inside books",
+        "PDF pages and pictures inside books",
         "https://mupdf.com",
+        "AGPL 3",
+        "mupdf.txt",
+    ),
+    text(
+        "URW base 35 fonts",
+        "Fonts a PDF names but does not hold",
+        "https://github.com/ArtifexSoftware/urw-base35-fonts",
         "AGPL 3",
         "mupdf.txt",
     ),

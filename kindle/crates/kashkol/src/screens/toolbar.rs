@@ -29,6 +29,8 @@ pub struct At<'a> {
     pub marked: Option<bool>,
     /// Seconds a page takes, once enough of the book has been timed.
     pub pace: Option<f64>,
+    /// Fixed pages, which cannot be searched yet.
+    pub fixed: bool,
 }
 
 impl At<'_> {
@@ -191,6 +193,14 @@ pub fn draw(canvas: &mut Canvas, context: &mut Context, at: &At) -> Targets {
             nodes.retain(|n| n.act != Some(Act::Reading(Tap::Bookmark)));
         }
         nodes.extend(reading::bottom(look, fonts, &shown));
+        // Those left of it close up.
+        if at.fixed {
+            nodes.retain(|n| n.act != Some(Act::Reading(Tap::Search)));
+            let left = [Tap::Appearance, Tap::Contents].map(|t| Some(Act::Reading(t)));
+            for node in nodes.iter_mut().filter(|n| left.contains(&n.act)) {
+                node.area.x += look.s(106);
+            }
+        }
         let targets = Targets::of(&nodes, shown.rtl);
         Retained::default().render(look, canvas, fonts, &(), nodes, Ink::Normal);
         targets
@@ -213,6 +223,7 @@ mod left_tests {
             preparing: None,
             marked: None,
             pace: None,
+            fixed: false,
         };
         assert_eq!(at.shown().chapter_left.as_deref(), Some("5 pages"));
         at.pace = Some(60.0);

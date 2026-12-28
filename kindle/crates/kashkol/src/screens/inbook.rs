@@ -99,13 +99,6 @@ pub(super) fn page<T: Copy>(context: &mut Context, text: &str, close: T) -> Buil
     b
 }
 
-/// A screen with a title and the arrow back, at the left.
-pub(super) fn page_back<T: Copy>(context: &mut Context, text: &str, back: T) -> Build<T> {
-    let mut b = blank(context);
-    title(&mut b, text, 115, (18, &icons::PREVP, back));
-    b
-}
-
 /// The row of tabs under the title; `on` is the one shown.
 pub(super) fn tabs<T: Copy>(b: &mut Build<T>, tabs: &[(&str, T)], on: usize) {
     for (i, (&(name, tap), (x, w))) in tabs.iter().zip(WORDS).enumerate() {

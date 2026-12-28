@@ -1332,14 +1332,16 @@ impl Build<'_> {
         let named = self.data.get(Key::ActionName).text();
         let enter = if named.is_empty() { enter } else { named };
         let library = purpose == Purpose::Search;
+        // A search of books has its field beside the back arrow, with no title.
+        let beside = matches!(purpose, Purpose::Search | Purpose::BookSearch);
         // A password is asked under the network's name.
         let network = match purpose {
             Purpose::Password => self.data.get(Key::PasswordFor).text(),
             _ => "",
         };
         let heading = if network.is_empty() { title } else { network };
-        self.head(if library { "" } else { heading }, true);
-        if library {
+        self.head(if beside { "" } else { heading }, true);
+        if beside {
             // The arrow comes down to the middle of the field beside it.
             let y = self.s(100);
             let back = |n: &&mut Node| matches!(n.act, Some(Act::Back));
@@ -1348,8 +1350,7 @@ impl Build<'_> {
             }
         }
         let margin = self.s(60);
-        // The library's search has its field beside the back arrow.
-        let field = if library {
+        let field = if beside {
             let x = self.s(18 + 106);
             Rect::new(x, self.s(100), self.w() - x - margin, self.s(106))
         } else {
@@ -1374,7 +1375,7 @@ impl Build<'_> {
         if matches!(purpose, Purpose::Search | Purpose::BookSearch)
             && self.data.get(Key::Entry).text().is_empty()
         {
-            let gap = if library { 0 } else { self.s(8) };
+            let gap = if beside { 0 } else { self.s(8) };
             self.past_searches(field.bottom() + gap);
         }
         let above = if state.hidden {
@@ -1543,6 +1544,17 @@ impl Build<'_> {
         self.layout
             .fixed
             .push(Node::new(inner, kind).act(Act::Cursor));
+        // With nothing typed, the field says what is searched.
+        if purpose == Purpose::BookSearch && typed.is_empty() {
+            let high = self.s(44);
+            let y = area.y + (area.h - high) / 2;
+            let at = Rect::new(inner.x + self.s(20), y, inner.w - self.s(20), high);
+            let words = Kind::Note {
+                text: "Search in book".into(),
+                centred: false,
+            };
+            self.layout.fixed.push(Node::new(at, words));
+        }
     }
 
     /// What the search has found so far.

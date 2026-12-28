@@ -22,8 +22,10 @@ use crate::log;
 use crate::reading_look::{Language, page_look};
 use crate::reading_time;
 use crate::screens::book_search::{Bar, Found};
+use crate::screens::bookmarks::Places;
 use crate::screens::busy::Busy;
-use crate::screens::links::{self, Links};
+use crate::screens::links::{self, Linked, Links};
+use crate::screens::pages::{self, FixedView, Pages};
 use crate::screens::preparing::{Job, Order, Prepared};
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::words::Words;
@@ -31,8 +33,9 @@ use crate::screens::{Book, Context, Outcome, Place, Post, Preparation, Refresh, 
 use crate::screens::{bookmarks, toolbar};
 
 /// The endings of the kinds of book the engine may open.
-const OPENABLE: [&str; 11] = [
+const OPENABLE: [&str; 12] = [
     ".epub", ".fb2", ".fb2.zip", ".fb3", ".mobi", ".txt", ".html", ".htm", ".rtf", ".docx", ".odt",
+    ".pdf",
 ];
 
 /// Whether it is worth trying to open a book of this name.
@@ -231,9 +234,24 @@ impl Part {
     }
 }
 
+/// How long a screenful is waited for in silence.
+const PATIENCE: Duration = Duration::from_millis(600);
+
+/// Books of fixed pages.
+const FIXED: [&str; 1] = [".pdf"];
+
+fn fixed_pages(path: &Path) -> bool {
+    let name = path.to_string_lossy().to_ascii_lowercase();
+    FIXED.iter().any(|kind| name.ends_with(kind))
+}
+
 pub struct Reading {
-    /// Only `None` while being dropped.
+    /// `None` for fixed pages, and while being dropped.
     document: Option<Document>,
+    /// A book of fixed pages instead.
+    fixed: Option<Box<Pages>>,
+    /// How to show the screenful that is being drawn.
+    awaited: Option<Refresh>,
     part: Option<Part>,
     /// Reading of this book that the statistics have not been told of.
     log: ChapterLog,
@@ -337,57 +355,81 @@ impl Reading {
             .map(|v| v as u32);
         let language = crate::library::language(path);
         let look = look(settings, &language, place.as_ref(), layout);
-        let setup = set_up(path, sources)?;
-        let at = place.as_ref().map(reading_data::Book::position);
-        let saved = at.as_ref().and_then(|p| p.xpointer.clone());
-        let xpointer = sources.at.clone().or(saved);
-        // A fraction alone does not say which chapter.
-        let chapter_known = xpointer.is_some()
-            || at
-                .as_ref()
-                .and_then(|p| p.fraction)
-                .is_none_or(|f| f <= 0.0);
-        let mut part = None;
-        let mut document = None;
         let log = ChapterLog::load(data, path);
-        let started = Instant::now();
-        if let Some((program, cache)) = sources.preparer.as_ref().zip(sources.cache.as_ref())
-            && chapter_known
-            && !log.given_up()
-            && !kashkol_engine::has_layout(path, &look)
-        {
-            let which = Which::Place(xpointer.as_deref().unwrap_or_default());
-            // Anything that cannot be opened so is opened whole.
-            if let Ok(Some(one)) = Document::open_chapter(path, &look, &language, dom, which)
-                && let Some(chapter) = one.chapter()
+        let at = place.as_ref().map(reading_data::Book::position);
+        let height = layout.key.height - status_height(layout);
+        let (document, fixed, part, pages, page, chapters) = if fixed_pages(path) {
+            if !path.is_file() {
+                return Err("This book is no longer there.");
+            }
+            // A place chosen in a list is a page number.
+            let chosen = sources.at.as_ref().and_then(|p| p.parse().ok());
+            let number = chosen.or_else(|| at.as_ref().and_then(|p| p.page));
+            let fraction = at.as_ref().and_then(|p| p.fraction);
+            let kept = sources.data.as_deref();
+            let (fixed, page) =
+                Pages::open(path, place.as_ref(), number, fraction, layout, height, kept)
+                    .map_err(pages::words)?;
+            let (count, chapters) = (fixed.count(), fixed.chapters());
+            (None, Some(Box::new(fixed)), None, count, page, chapters)
+        } else {
+            let setup = set_up(path, sources)?;
+            let saved = at.as_ref().and_then(|p| p.xpointer.clone());
+            let xpointer = sources.at.clone().or(saved);
+            // A fraction alone does not say which chapter.
+            let chapter_known = xpointer.is_some()
+                || at
+                    .as_ref()
+                    .and_then(|p| p.fraction)
+                    .is_none_or(|f| f <= 0.0);
+            let mut part = None;
+            let mut document = None;
+            let started = Instant::now();
+            if let Some((program, cache)) = sources.preparer.as_ref().zip(sources.cache.as_ref())
+                && chapter_known
+                && !log.given_up()
+                && !kashkol_engine::has_layout(path, &look)
             {
-                part = Some(Part {
-                    number: chapter.number,
-                    count: chapter.count,
-                    program: program.clone(),
-                    cache: cache.clone(),
-                    setup,
-                    job: None,
-                    failed: false,
-                    low: false,
-                    ready: false,
-                    seen: None,
-                    started: Instant::now(),
-                });
-                document = Some(one);
-                log::note(&format!(
-                    "chapter shown {} ms",
-                    started.elapsed().as_millis()
-                ));
+                let which = Which::Place(xpointer.as_deref().unwrap_or_default());
+                // Anything that cannot be opened so is opened whole.
+                if let Ok(Some(one)) = Document::open_chapter(path, &look, &language, dom, which)
+                    && let Some(chapter) = one.chapter()
+                {
+                    part = Some(Part {
+                        number: chapter.number,
+                        count: chapter.count,
+                        program: program.clone(),
+                        cache: cache.clone(),
+                        setup,
+                        job: None,
+                        failed: false,
+                        low: false,
+                        ready: false,
+                        seen: None,
+                        started: Instant::now(),
+                    });
+                    document = Some(one);
+                    log::note(&format!(
+                        "chapter shown {} ms",
+                        started.elapsed().as_millis()
+                    ));
+                }
             }
-        }
-        let document = match document {
-            Some(document) => document,
-            None => {
-                Document::open_watched(path, &look, &language, dom, watch).map_err(|e| words(&e))?
-            }
+            let document = match document {
+                Some(document) => document,
+                None => Document::open_watched(path, &look, &language, dom, watch)
+                    .map_err(|e| words(&e))?,
+            };
+            let pages = count(&document).map_err(|e| words(&e))?;
+            let page = xpointer
+                .as_deref()
+                .and_then(|p| document.page_of_place(p))
+                .or_else(|| Some((at?.fraction? * f64::from(pages)) as u32))
+                .unwrap_or(0)
+                .min(pages.saturating_sub(1));
+            let chapters = chapters_of(&document);
+            (Some(document), None, part, pages, page, chapters)
         };
-        let pages = count(&document).map_err(|e| words(&e))?;
         if let Some((data, path)) = data.zip(path.to_str()) {
             let now = std::time::UNIX_EPOCH
                 .elapsed()
@@ -395,15 +437,14 @@ impl Reading {
             // Only the order of the library depends on it.
             let _ = reading_data::note_read(data, path, now);
         }
-        let page = xpointer
-            .as_deref()
-            .and_then(|p| document.page_of_place(p))
-            .or_else(|| Some((at?.fraction? * f64::from(pages)) as u32))
-            .unwrap_or(0)
-            .min(pages.saturating_sub(1));
-        let chapters = chapters_of(&document);
+        let awaited = fixed
+            .as_ref()
+            .is_some_and(|f| !f.ready(page))
+            .then_some(Refresh::Partial);
         let mut reading = Reading {
-            document: Some(document),
+            document,
+            fixed,
+            awaited,
             part,
             log,
             touched: None,
@@ -419,12 +460,7 @@ impl Reading {
             place,
             path: path.to_owned(),
             language,
-            area: Rect::new(
-                0,
-                0,
-                layout.key.width,
-                layout.key.height - status_height(layout),
-            ),
+            area: Rect::new(0, 0, layout.key.width, height),
             look,
             words: Words::default(),
             links: Links::default(),
@@ -472,13 +508,23 @@ impl Reading {
 
     /// The page still to be prepared.
     fn wanted(&self) -> Option<u32> {
+        if self.fixed.is_some() {
+            return None;
+        }
         self.neighbour()
             .filter(|&n| self.ready != Some(n) && self.gave_up != Some(n))
     }
 
     fn turn(&mut self, forward: bool, settings: &AppSettings) -> Outcome {
         self.forward = forward;
-        let chapter = if let Some(next) = self.neighbour() {
+        let chapter = if let Some(fixed) = &mut self.fixed {
+            let Some(next) = fixed.turn(self.page, forward) else {
+                return Outcome::Nothing;
+            };
+            let chapter = self.chapter(next) != self.chapter(self.page);
+            self.page = next;
+            chapter
+        } else if let Some(next) = self.neighbour() {
             let chapter = self.chapter(next) != self.chapter(self.page);
             self.page = next;
             chapter
@@ -503,12 +549,34 @@ impl Reading {
             FullRefresh::Every12Pages => 12,
             FullRefresh::ChapterOnly => u32::MAX,
         };
-        if self.turns.is_multiple_of(every) || (chapter && settings.refresh_at_chapter) {
-            self.turns = 0;
-            Outcome::Redraw(Refresh::Full)
-        } else {
-            Outcome::Redraw(Refresh::Page)
+        let refresh =
+            if self.turns.is_multiple_of(every) || (chapter && settings.refresh_at_chapter) {
+                self.turns = 0;
+                Refresh::Full
+            } else {
+                Refresh::Page
+            };
+        self.show_when_drawn(refresh)
+    }
+
+    fn turn_and_wake(&mut self, forward: bool, context: &mut Context) -> Outcome {
+        let outcome = self.turn(forward, &context.shared.settings);
+        if self.awaited.is_some() {
+            // To say so if it takes long.
+            wake_in(PATIENCE, context.shared.post.clone());
         }
+        outcome
+    }
+
+    /// The new page at once if it is drawn, else when it comes.
+    fn show_when_drawn(&mut self, refresh: Refresh) -> Outcome {
+        self.awaited = None;
+        let post = self.fixed.as_ref().filter(|f| !f.ready(self.page));
+        if post.is_none() {
+            return Outcome::Redraw(refresh);
+        }
+        self.awaited = Some(refresh);
+        Outcome::Nothing
     }
 
     /// Puts the chapter's title beside the place, for the library.
@@ -600,6 +668,9 @@ impl Reading {
     /// A touch came: the whole book waits a little, and is asked for again.
     fn note_touch(&mut self, post: &Post) {
         self.touched = Some(Instant::now());
+        if let Some(fixed) = &mut self.fixed {
+            fixed.set_post(post);
+        }
         if self.part.as_ref().is_some_and(|p| p.ready) {
             wake_in(SETTLE, post.clone());
         }
@@ -816,6 +887,13 @@ impl Reading {
             let _ = reading_data::set_read_again(&data, path, true);
         }
         self.note_chapter();
+        if let (Some(fixed), Some(place)) = (&self.fixed, &mut self.place) {
+            let read = f64::from(self.page + 1) / f64::from(self.pages.max(1));
+            place.set_position(&Saved::Page(self.page + 1), read);
+            fixed.keep(place);
+            self.unsaved = true;
+            return;
+        }
         let (Some(place), Some(document)) = (&mut self.place, &self.document) else {
             return;
         };
@@ -855,9 +933,18 @@ impl Reading {
             marked: self
                 .place
                 .as_ref()
-                .zip(self.document.as_ref())
-                .map(|(place, d)| self.toolbar && bookmarks::is_marked(place, d, self.page)),
+                .zip(self.places())
+                .map(|(place, p)| self.toolbar && bookmarks::is_marked(place, p, self.page)),
             pace: self.pace,
+            fixed: self.fixed.is_some(),
+        }
+    }
+
+    /// How the bookmarks' places are told.
+    fn places(&self) -> Option<Places<'_>> {
+        match &self.document {
+            Some(document) => Some(Places::Laid(document)),
+            None => self.fixed.as_ref().map(|_| Places::Fixed),
         }
     }
 
@@ -868,6 +955,7 @@ impl Reading {
     fn show_toolbar(&mut self, open: bool) -> Outcome {
         self.toolbar = open;
         self.bar_changed = true;
+        self.touch_pages();
         Outcome::Update(Refresh::Partial)
     }
 
@@ -884,9 +972,13 @@ impl Reading {
 
     fn toggle_bookmark(&mut self, settings: &AppSettings) -> Outcome {
         let chapter = self.chapter_title().to_owned();
-        if let (Some(place), Some(document)) = (&mut self.place, &self.document) {
+        let places = match &self.document {
+            Some(document) => Some(Places::Laid(document)),
+            None => self.fixed.as_ref().map(|_| Places::Fixed),
+        };
+        if let (Some(place), Some(places)) = (&mut self.place, places) {
             let offset = settings.offset_minutes(now());
-            bookmarks::toggle(place, document, self.page, &chapter, offset);
+            bookmarks::toggle(place, places, self.page, &chapter, offset);
         }
         self.show_toolbar(true)
     }
@@ -918,7 +1010,15 @@ impl Reading {
         }
     }
 
+    /// What is being prepared gives way to what was asked for.
+    fn touch_pages(&mut self) {
+        if let Some(fixed) = &mut self.fixed {
+            fixed.touched();
+        }
+    }
+
     fn toolbar_act(&mut self, tap: Tap) -> Outcome {
+        self.touch_pages();
         match tap {
             Tap::Back => Outcome::Back,
             Tap::Appearance => Outcome::Open(Place::Appearance),
@@ -1260,8 +1360,58 @@ impl Book for Reading {
             self.toolbar = false;
             self.words.page_changed();
             self.links.page_changed();
+            if let Some(fixed) = &mut self.fixed {
+                fixed.go_to(page);
+                self.awaited = (!fixed.ready(page)).then_some(Refresh::Partial);
+            }
             self.note_place();
         }
+    }
+
+    fn contents(&self) -> Vec<kashkol_engine::Chapter> {
+        match (&self.document, &self.fixed) {
+            (Some(document), _) => document.contents().unwrap_or_default(),
+            (None, Some(fixed)) => fixed
+                .contents()
+                .iter()
+                .map(|e| kashkol_engine::Chapter {
+                    depth: e.depth,
+                    page: e.page,
+                    title: e.title.clone(),
+                    place: (e.page + 1).to_string(),
+                })
+                .collect(),
+            (None, None) => Vec::new(),
+        }
+    }
+
+    fn page_of_place(&self, place: &str) -> Option<u32> {
+        self.places()?.page_of(place)
+    }
+
+    fn fixed_view(&self) -> Option<FixedView> {
+        self.fixed.as_ref().map(|f| f.view())
+    }
+
+    fn page_ready(&mut self) -> bool {
+        let Some(fixed) = &mut self.fixed else {
+            return false;
+        };
+        fixed.collect(self.page);
+        fixed.ready(self.page)
+    }
+
+    fn set_fixed_view(&mut self, view: FixedView) {
+        let Some(fixed) = &mut self.fixed else {
+            return;
+        };
+        fixed.set_view(view, self.page);
+        self.awaited = (!fixed.ready(self.page)).then_some(Refresh::Partial);
+        if let Some(place) = &mut self.place {
+            fixed.keep(place);
+            self.unsaved = true;
+        }
+        self.changed = true;
     }
 
     fn show_found(&mut self, found: Found) {
@@ -1332,7 +1482,20 @@ impl Screen for Reading {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let layout = context.layout;
         let area = Self::page_area(&layout);
-        let drawn = if self.ready == Some(self.page) {
+        let mut unshown = None;
+        let drawn = if let Some(fixed) = &mut self.fixed {
+            // Drawn while another screen was in front.
+            fixed.collect(self.page);
+            if fixed.ready(self.page) {
+                self.awaited = None;
+            }
+            unshown = fixed.draw(self.page, &mut canvas.pixels[..area]);
+            // Slow enough to be said.
+            if fixed.waiting(self.page).is_some_and(|t| t >= PATIENCE) {
+                unshown = Some("Drawing the page…");
+            }
+            Ok(())
+        } else if self.ready == Some(self.page) {
             canvas.pixels[..area].copy_from_slice(&self.spare);
             Ok(())
         } else {
@@ -1358,6 +1521,9 @@ impl Screen for Reading {
         if !self.toolbar {
             self.draw_status(canvas, context);
             self.links.draw_back(canvas, context);
+        }
+        if let Some(words) = unshown {
+            draw_notice(canvas, context, words);
         }
         let mut words = std::mem::take(&mut self.words);
         words.draw_over(self, canvas, context);
@@ -1421,6 +1587,13 @@ impl Screen for Reading {
     }
 
     fn seen(&mut self, visible: bool, context: &mut Context) {
+        if let Some(fixed) = &mut self.fixed {
+            fixed.set_post(&context.shared.post);
+            // What came before there was anybody to tell.
+            if self.awaited.is_some() && fixed.collect(self.page) {
+                context.shared.post.send(pages::Paged);
+            }
+        }
         // The statistics count pages of the whole book.
         if let Some(part) = &mut self.part {
             let here = (visible && !self.toolbar).then_some((part.number, self.page));
@@ -1509,12 +1682,13 @@ impl Screen for Reading {
         if let Some(outcome) = self.ask(|words, book| words.tap(book, x, y, context)) {
             return outcome;
         }
-        if let Some(document) = &self.document {
+        let linked: Option<&dyn Linked> = match &self.document {
+            Some(document) => Some(document),
+            None => self.fixed.as_deref().map(|f| f as &dyn Linked),
+        };
+        if let Some(book) = linked {
             let part = self.part.as_ref().map(|p| p.number);
-            if let Some(act) = self
-                .links
-                .tap_page(document, self.page, part, x, y, &layout)
-            {
+            if let Some(act) = self.links.tap_page(book, self.page, part, x, y, &layout) {
                 return self.follow(act);
             }
         }
@@ -1524,8 +1698,15 @@ impl Screen for Reading {
         if middle || y < height / 8 {
             return self.show_toolbar(true);
         }
-        // The left third goes back, the rest on, in every language.
-        self.turn(x >= width / 3, &context.shared.settings)
+        // The left third goes back, the rest on, in every language; a book of
+        // fixed pages may be told to run from the right.
+        let rtl = self.fixed.as_ref().is_some_and(|f| f.view().rtl);
+        let forward = if rtl {
+            x < width - width / 3
+        } else {
+            x >= width / 3
+        };
+        self.turn_and_wake(forward, context)
     }
 
     /// The position bar: the page turns once, where the finger is let go.
@@ -1548,7 +1729,8 @@ impl Screen for Reading {
         if self.toolbar || self.links.is_over() || !context.shared.settings.swipe_pages {
             return Outcome::Nothing;
         }
-        self.turn(dx < 0, &context.shared.settings)
+        let rtl = self.fixed.as_ref().is_some_and(|f| f.view().rtl);
+        self.turn_and_wake((dx < 0) != rtl, context)
     }
 
     fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
@@ -1572,6 +1754,16 @@ impl Screen for Reading {
                 return Outcome::Update(Refresh::Partial);
             }
         }
+        if event.is::<pages::Paged>()
+            && self.page_ready()
+            && let Some(refresh) = self.awaited.take()
+        {
+            return Outcome::Redraw(refresh);
+        }
+        if event.is::<Settled>() && self.awaited.is_some() {
+            // Still not drawn: said over the page that was there.
+            return Outcome::Redraw(Refresh::Partial);
+        }
         if event.is::<Lost>() {
             return self.lost().unwrap_or(Outcome::Nothing);
         }
@@ -1588,11 +1780,16 @@ impl Screen for Reading {
             self.log.strike(1);
         }
         self.log.save();
+        if let Some(fixed) = &mut self.fixed {
+            fixed.release(self.page);
+        }
     }
 
     fn busy(&self) -> bool {
         let part = self.part.as_ref();
-        self.unsaved
+        let ahead = self.fixed.as_ref().and_then(|f| f.unprepared(self.page));
+        (ahead.is_some() && !memory_is_low())
+            || self.unsaved
             || self.asked.is_some()
             || self.wanted().is_some()
             || part.is_some_and(Part::waiting)
@@ -1637,6 +1834,11 @@ impl Screen for Reading {
                 self.log.save();
             }
         }
+        if let Some(fixed) = &mut self.fixed
+            && !memory_is_low()
+        {
+            fixed.prepare(self.page);
+        }
         let Some(next) = self.wanted() else {
             return line.into_iter().collect();
         };
@@ -1665,7 +1867,7 @@ impl Screen for Reading {
         }
         self.log.save();
         // Also of a book left without a page turned.
-        if self.document.is_some() {
+        if self.document.is_some() || self.fixed.is_some() {
             self.note_chapter();
         }
         if let Some(place) = &mut self.place

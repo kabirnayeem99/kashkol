@@ -1,0 +1,15 @@
+[package]
+name = "kashkol-fixed"
+description = "Books of fixed pages: what part of a page is shown, and drawing it off the event loop"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+kashkol-mupdf = { path = "../mupdf" }
+# For FreeType, which it builds and MuPDF uses
+kashkol-engine = { path = "../engine" }
+
+[lints]
+workspace = true

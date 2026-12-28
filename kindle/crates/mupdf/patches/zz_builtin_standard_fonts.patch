@@ -1,0 +1,42 @@
+Kashkol: after external_fonts.patch. The standard fonts come from the program
+(c/kk_fonts.c) and not from a folder of files.
+
+--- a/source/fitz/font.c	2026-12-28 13:12:32
++++ b/source/fitz/font.c	2026-12-28 13:12:32
+@@ -918,6 +918,11 @@
+ 	if (!strcmp(name, "ZapfDingbats")) return 13;
+ 	return -1;
+ }
++
++#ifdef NOBUILTINFONT
++/* In Kashkol's kk_fonts.c */
++fz_font *kk_standard_font(fz_context *ctx, const char *name, int bold, int italic);
++#endif
+ 
+ fz_font *
+ fz_new_base14_font(fz_context *ctx, const char *name)
+@@ -946,9 +951,8 @@
+ 			return fz_keep_font(ctx, ctx->font->base14[x]);
+ 		}
+ #else
+-		filename = fz_lookup_base14_font_from_file(ctx, name);
+-		ctx->font->base14[x] = fz_new_font_from_file(ctx, NULL, filename, 0, 1);
+-		free(filename);
++		(void)filename;
++		ctx->font->base14[x] = kk_standard_font(ctx, name, 0, 0);
+ 		if (ctx->font->base14[x])
+ 		{
+ 			ctx->font->base14[x]->flags.is_serif = (name[0] == 'T'); /* Times-Roman */
+@@ -2218,11 +2222,7 @@
+ 	font = fz_load_fallback_boxes_font(ctx);
+ #else
+ 	if (!ctx->font->symbol1)
+-	{
+-		char *filename = get_font_file("freefont/FreeSerif.ttf");
+-		ctx->font->symbol1 = fz_new_font_from_file(ctx, NULL, filename, 0, 1);
+-		free(filename);
+-	}
++		ctx->font->symbol1 = kk_standard_font(ctx, "Symbol", 0, 0);
+ 	font = ctx->font->symbol1;
+ #endif
+ 	if (font)

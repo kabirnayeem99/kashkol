@@ -72,6 +72,16 @@ fn main() {
     mupdf.files(sources("mupdf/source/fitz", &["harfbuzz"]));
     mupdf.files(sources("mupdf/source/pdf", &[]));
     mupdf.file("c/kk_pictures.c");
+    mupdf.file("c/kk_doc.c");
+    mupdf.file("c/kk_fonts.c");
+    // URW's standard fonts, for PDFs that name one without holding it
+    let urw = "NimbusMonoPS-Regular NimbusMonoPS-Italic NimbusMonoPS-Bold NimbusMonoPS-BoldItalic \
+        NimbusSans-Regular NimbusSans-Italic NimbusSans-Bold NimbusSans-BoldItalic \
+        NimbusRoman-Regular NimbusRoman-Italic NimbusRoman-Bold NimbusRoman-BoldItalic \
+        StandardSymbolsPS Dingbats";
+    for name in urw.split_whitespace() {
+        mupdf.file(root("mupdf/generated/resources/fonts/urw").join(format!("{name}.cff.c")));
+    }
     for name in [
         "XPS",
         "SVG",

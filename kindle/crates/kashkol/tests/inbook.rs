@@ -323,12 +323,18 @@ fn read_tap(desk: &mut Desk, reading: &mut Reading, (x, y): (i32, i32)) -> Outco
     outcome
 }
 
+/// The middle of the cross at the field's right end.
+const CROSS: (i32, i32) = (946, 153);
+
 fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     let mut reading = open_book("searched", &book("en", ENGLISH, 3, 9));
     reading.go_to(5);
     let origin = reading.document().unwrap().place(5).unwrap();
     let mut screen = desk.open(&mut reading, book_search::open);
     desk.golden("search-keyboard");
+    // The arrow and the field, pixel for pixel where typing has them.
+    let header = |desk: &Desk| desk.canvas.pixels[1072 * 90..1072 * 212].to_vec();
+    let empty = header(desk);
     // Nothing typed, nothing searched.
     let enter = desk.tap(&mut reading, screen.as_mut(), ENTER.0, ENTER.1);
     assert_eq!(enter, Outcome::Nothing);
@@ -341,15 +347,18 @@ fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     let wait = std::mem::take(&mut desk.shared.search_wait);
     desk.draw(&mut reading, screen.as_mut());
     desk.golden("search-working");
+    let typed = header(desk);
+    assert_ne!(typed, empty);
     while screen.busy() {
         desk.with(&mut reading, |canvas, context| screen.work(canvas, context));
     }
     desk.golden("search-results");
+    assert_eq!(header(desk), typed);
     desk.shared.search_wait = wait;
     // The next screenful, then a result there.
     let turned = desk.tap(&mut reading, screen.as_mut(), DOWN.0, DOWN.1);
     assert!(matches!(turned, Outcome::Update(_)), "{turned:?}");
-    let chosen = desk.tap(&mut reading, screen.as_mut(), 500, 400 + 75);
+    let chosen = desk.tap(&mut reading, screen.as_mut(), 500, 280 + 75);
     assert_eq!(chosen, Outcome::Back);
     drop(screen);
     desk.with_book(|canvas, context| {
@@ -414,9 +423,15 @@ fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     desk.draw(&mut reading, screen.as_mut());
     desk.golden("search-none");
     // The field goes back to the keyboard, the arrow to the book.
-    desk.tap(&mut reading, screen.as_mut(), 500, 270);
+    desk.tap(&mut reading, screen.as_mut(), 500, 153);
     desk.draw(&mut reading, screen.as_mut());
     desk.golden("search-again");
+    // The cross of the results empties the field and brings the keyboard.
+    desk.tap(&mut reading, screen.as_mut(), ENTER.0, ENTER.1);
+    desk.draw(&mut reading, screen.as_mut());
+    desk.tap(&mut reading, screen.as_mut(), CROSS.0, CROSS.1);
+    desk.draw(&mut reading, screen.as_mut());
+    assert_eq!(header(desk), empty);
     let back = desk.tap(&mut reading, screen.as_mut(), 60, 135);
     assert_eq!(back, Outcome::Back);
 }

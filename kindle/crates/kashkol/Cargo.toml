@@ -11,6 +11,7 @@ book-library = { path = "../book-library" }
 book-meta = { path = "../book-meta" }
 cards = { package = "kashkol-cards", path = "../cards" }
 kashkol-engine = { path = "../engine" }
+kashkol-fixed = { path = "../fixed" }
 kashkol-services = { path = "../services" }
 ui = { path = "../ui" }
 ring = "0.17"

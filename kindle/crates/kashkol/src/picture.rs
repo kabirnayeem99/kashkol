@@ -188,7 +188,7 @@ pub fn cover(source: &Grey, width: usize, height: usize) -> Vec<u8> {
 }
 
 /// Floyd-Steinberg to the values 0, 17, ... 255.
-fn dither(pixels: &mut [u8], width: usize) {
+pub fn dither(pixels: &mut [u8], width: usize) {
     let mut error = vec![0i32; width + 2];
     for row in pixels.chunks_mut(width) {
         let mut next = vec![0i32; width + 2];

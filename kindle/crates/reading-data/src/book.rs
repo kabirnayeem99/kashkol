@@ -403,6 +403,19 @@ impl Book {
         self.changed();
     }
 
+    /// A number only Kashkol keeps about the book.
+    pub fn extra(&self, key: &str) -> Option<f64> {
+        self.table.number(key)
+    }
+
+    pub fn set_extra(&mut self, key: &str, value: f64) {
+        if self.table.number(key) == Some(value) {
+            return;
+        }
+        self.table.set(key, Some(value.into()));
+        self.changed();
+    }
+
     /// For page turns: writes at most once every `interval`
     pub fn save_if_due(&mut self, now: Instant, interval: Duration) -> Result<Saved> {
         if self

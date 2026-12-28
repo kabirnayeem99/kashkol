@@ -15,7 +15,8 @@ use ui::canvas::{BLACK, Rect as Area};
 use ui::data::{Action, Data, Key, Purpose, Value};
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
-use ui::screens::Page;
+use ui::keyboard::Press;
+use ui::screens::{Page, State};
 use ui::ui::{Reply, Ui};
 use ui::widgets::{Act, Kind, Node, Row};
 
@@ -30,7 +31,7 @@ use crate::screens::{Book, Context, Outcome, Place, Refresh, STATUS, Screen};
 /// No more results than this are asked for.
 const MOST: u32 = 1000;
 /// Where the results start, and how high each is, in the design's measure.
-const LIST_FROM: i32 = 400;
+const LIST_FROM: i32 = 280;
 const ROW: i32 = 150;
 /// As long as one part of a long search should take, so that a touch is soon
 /// answered.
@@ -39,7 +40,7 @@ const PART: Duration = Duration::from_millis(150);
 const FIRST_PART: u32 = 4;
 const LARGEST_PART: u32 = 512;
 /// Results enough to fill the screen.
-const SCREENFUL: usize = 6;
+const SCREENFUL: usize = 7;
 
 /// What was searched for and found, and where the reader is in it.
 #[derive(Clone, Default)]
@@ -291,6 +292,8 @@ enum View {
 enum Tap {
     Back,
     Field,
+    /// The cross: an empty field and the keyboard.
+    Clear,
     Row(usize),
     Scroll(usize),
 }
@@ -416,21 +419,35 @@ impl BookSearch {
         }
     }
 
-    fn build(&mut self, context: &mut Context) -> Build<Tap> {
-        let mut b = inbook::page_back(context, "Search in book", Tap::Back);
-        let panel = Kind::Panel {
-            radius: b.look.s(24),
-            border: b.look.s(4).max(1),
-            ink: BLACK,
+    /// The status line, the arrow and the field are those of the keyboard's
+    /// page, so that nothing moves between typing and the results.
+    fn header(&mut self, canvas: &mut Canvas, context: &mut Context) -> Build<Tap> {
+        self.entry.text.clone_from(&self.found.query);
+        let look = inbook::look(&context.layout);
+        let entry = &self.entry;
+        let state = State {
+            hidden: true,
+            ..State::new(Page::TextEntry(Purpose::BookSearch))
         };
-        let field = b.area(60, 216, 952, 112);
-        b.nodes.push(Node::new(field, panel));
-        b.taps.push((field, Tap::Field));
-        let glass = b.area(88, 216, 56, 112);
-        let side = b.look.s(56);
-        b.nodes
-            .push(Node::new(glass, Kind::Icon(Icon(&icons::SEARCH), side)));
-        b.text(&self.found.query, (164, 216, 820, 112), 40, false, false);
+        let nodes = context.shared.with_ui(canvas, |_, fonts| {
+            ui::screens::build(look, fonts, entry, &state).fixed
+        });
+        let mut b = Build::new(look, 0);
+        b.nodes = nodes.unwrap_or_default();
+        for node in &b.nodes {
+            let tap = match (&node.act, &node.kind) {
+                (Some(Act::Back), _) => Tap::Back,
+                (Some(Act::Key(Press::Clear)), _) => Tap::Clear,
+                (Some(Act::Cursor), _) | (_, Kind::Panel { .. }) => Tap::Field,
+                _ => continue,
+            };
+            b.taps.push((node.area, tap));
+        }
+        b
+    }
+
+    fn build(&mut self, canvas: &mut Canvas, context: &mut Context) -> Build<Tap> {
+        let mut b = self.header(canvas, context);
         let count = match (self.view, self.found.matches.len()) {
             (View::Searching, 0) => "Searching…".to_owned(),
             (View::Searching, n) => format!("Searching… {n} so far"),
@@ -439,7 +456,7 @@ impl BookSearch {
             (_, n) if n >= MOST as usize => format!("The first {n} results"),
             (_, n) => format!("{n} results"),
         };
-        b.text(&count, (60, 336, 952, 56), 32, false, false);
+        b.text(&count, (60, 218, 952, 56), 32, false, false);
         let document = context.book.as_deref().and_then(|b| b.document());
         let list = self.list();
         let look = b.look;
@@ -482,7 +499,7 @@ impl BookSearch {
             });
             return damage.unwrap_or_default();
         }
-        let built = self.build(context);
+        let built = self.build(canvas, context);
         self.taps = built.taps;
         nodes::render(
             &mut self.screen,
@@ -562,6 +579,11 @@ impl Screen for BookSearch {
         match tap {
             Tap::Back => Outcome::Back,
             Tap::Field => self.keyboard(),
+            Tap::Clear => {
+                let outcome = self.keyboard();
+                self.entry.text.clear();
+                outcome
+            }
             Tap::Row(i) => {
                 let Some(book) = context.book.as_deref_mut() else {
                     return Outcome::Nothing;

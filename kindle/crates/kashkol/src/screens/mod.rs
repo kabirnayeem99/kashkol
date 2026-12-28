@@ -26,6 +26,7 @@ pub mod logo;
 mod nodes;
 pub mod opening;
 pub mod overlay;
+pub mod pages;
 pub mod panel;
 pub mod preparing;
 pub mod reading;
@@ -40,6 +41,7 @@ pub mod statistics;
 pub mod test_page;
 pub mod toolbar;
 pub mod untested;
+mod view_sheet;
 pub mod wifi;
 pub mod words;
 

@@ -26,6 +26,7 @@ use crate::reading_look::{
 use crate::screens::nodes::{self, Build};
 use crate::screens::reading::FORCED_FONTS;
 use crate::screens::settings_data::shows;
+use crate::screens::view_sheet;
 use crate::screens::{Context, Outcome, Refresh, Screen, Shared, settings};
 
 /// How long after the last tap the book is laid out.
@@ -564,6 +565,9 @@ impl Screen for Sheet {
 /// The sheet over the open book.
 pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
     let book = context.book.as_mut()?;
+    if let Some(view) = book.fixed_view() {
+        return Some(view_sheet::open(view));
+    }
     let language = Language::of(book.language());
     let own = book.sidecar().map(|s| s.look()).unwrap_or_default();
     let mut sheet = Sheet::new(Target::Book, language, own);
