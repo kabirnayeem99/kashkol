@@ -15,6 +15,7 @@ pub mod calibre;
 pub mod collections;
 pub mod contents;
 pub mod details;
+pub mod hardware;
 pub mod highlights;
 mod inbook;
 pub mod library;

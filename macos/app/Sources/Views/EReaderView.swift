@@ -24,6 +24,9 @@ struct EReaderView: View {
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text(reader.books.isEmpty ? "No books yet" : "\(amount(reader.books.count)) on \(reader.name)").lineLimit(1)
+                if let count = model.takenOver[reader.root], count > 0 {
+                    Text("Reading progress of \(amount(count)) updated").foregroundStyle(.secondary).lineLimit(1)
+                }
                 Spacer()
                 Button("Show in Finder") { NSWorkspace.shared.open(reader.booksFolder) }
                 Button("Eject", systemImage: "eject") { model.eject(reader) }.disabled(model.job != nil)

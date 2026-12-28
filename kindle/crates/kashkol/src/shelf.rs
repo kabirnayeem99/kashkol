@@ -1,14 +1,15 @@
 //! The library as it stands: the saved list, what is picked out of it and the
 //! check for changes running behind the screen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
 use kashkol_services::categories::Categories;
+use reading_data::Locations;
 
-use crate::catalog::{Catalog, Control, Gate, Progress, Scan, ScanError};
+use crate::catalog::{Book, Catalog, Control, Gate, Progress, Scan, ScanError, read_state};
 use crate::view::{Filter, Item, Sort, categories, items};
 
 /// The saved list's name in the data folder.
@@ -198,17 +199,44 @@ impl Shelf {
                 Some((below.to_owned(), time))
             })
             .collect();
-        for book in &mut catalog.books {
+        let again: HashSet<PathBuf> = reading_data::read_again(data)
+            .into_iter()
+            .filter_map(|book| Some(Path::new(&book).strip_prefix(&folder).ok()?.to_owned()))
+            .collect();
+        // The places of the books opened since the list was made, and of the
+        // one opened last, which may have been saved after it.
+        let last = opened.iter().max_by_key(|o| o.1).map(|o| o.0.clone());
+        let own = Locations::own(data);
+        let refresh = |book: &mut Book| {
+            if let Some(file) = self.folder.join(&book.path).to_str() {
+                read_state(&own, file, book);
+            }
+        };
+        let mut refreshed = Vec::new();
+        for (at, book) in catalog.books.iter_mut().enumerate() {
+            book.opened = false;
             match opened.get(&book.path) {
                 Some(&time) => {
+                    if book.read != time || last.as_ref() == Some(&book.path) {
+                        refresh(book);
+                        refreshed.push(at);
+                    }
                     book.read = time;
                     if book.progress == Progress::Unread {
                         book.progress = Progress::Reading;
                     }
+                    book.opened = book.progress != Progress::Read || again.contains(&book.path);
                 }
                 // Never opened: after all that were, the newest first.
                 None if book.progress == Progress::Unread => book.read = 0,
                 None => {}
+            }
+        }
+        // The book of the strip, if it is not the one opened last.
+        if let Some(at) = catalog.current().filter(|at| !refreshed.contains(at)) {
+            let book = &mut catalog.books[at];
+            if opened.contains_key(&book.path) {
+                refresh(book);
             }
         }
     }
@@ -237,6 +265,7 @@ impl Shelf {
     pub fn mark(&mut self, index: usize, progress: Progress) {
         if let Some(book) = self.catalog.books.get_mut(index) {
             book.progress = progress;
+            book.opened &= progress != Progress::Read;
             if progress == Progress::Read {
                 book.permille = 1000;
             }

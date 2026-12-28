@@ -222,6 +222,10 @@ pub fn page_look(
     let scale = |v: u32| (v * dpi + 150) / 300;
     let percent = face(settings, language).scale;
     Look {
+        // The strip of the status line lies under the page and takes the
+        // place of nearly all of the bottom margin. With the line switched
+        // off, the space below is about the one above.
+        margin_bottom: scale(4),
         font: chosen.font,
         margin_x: scale(margin_width(chosen.margins)),
         margin_y: scale(60),

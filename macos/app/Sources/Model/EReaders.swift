@@ -91,6 +91,8 @@ struct EReader: Identifiable, Equatable, Sendable {
     let kind: EReaderKind
     let device: dev_t
     var hasKOReader = false
+    /// Kashkol runs on it, and noted something there
+    var hasKashkol = false
     var freeSpace: Int64?
     var books: [EReaderBook] = []
 
@@ -102,6 +104,7 @@ struct EReader: Identifiable, Equatable, Sendable {
         guard let device = EReaderCopy.deviceID(root) else { return nil }
         var reader = EReader(root: root, name: name, kind: kind, device: device)
         reader.hasKOReader = EReaderKind.hasKOReader(root)
+        reader.hasKashkol = kind == .kindle && isFolder(root, "kashkol/data/store")
         var system = statfs()
         if statfs(root.path, &system) == 0 { reader.freeSpace = Int64(system.f_bavail) * Int64(system.f_bsize) }
         let formats = Set(bookFormats())
@@ -125,6 +128,8 @@ struct EReader: Identifiable, Equatable, Sendable {
 final class EReaders {
     private(set) var list: [EReader] = []
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    /// Called once when an e-reader with Kashkol's data appears
+    @ObservationIgnored var foundKashkol: ((EReader) -> Void)?
 
     /// Not called in tests, which never look at the disks of this Mac
     func start() {
@@ -154,7 +159,7 @@ final class EReaders {
             guard VolumeTraits.of(volume).mayBeEReader, let kind = EReaderKind.of(volume) else { return nil }
             return EReader.read(volume, name: volumeName(volume), kind: kind)
         }
-        if let reader = found { put(reader) }
+        if let reader = found { appeared(reader) }
     }
 
     /// A disk the user says is an e-reader. False if it cannot be one.
@@ -165,8 +170,14 @@ final class EReaders {
             return EReader.read(volume, name: volumeName(volume), kind: EReaderKind.of(volume) ?? .other)
         }
         guard let reader = found else { return false }
-        put(reader)
+        appeared(reader)
         return true
+    }
+
+    private func appeared(_ reader: EReader) {
+        let isNew = !list.contains { $0.root.path == reader.root.path }
+        put(reader)
+        if isNew, reader.hasKashkol { foundKashkol?(reader) }
     }
 
     func put(_ reader: EReader) {

@@ -8,7 +8,7 @@ use crate::canvas::{BLACK, Canvas, DARK, MID, PALE, Rect, WHITE};
 use crate::data::{Data, Key, Language, Picture};
 use crate::icons::{self, Icon, Painter};
 use crate::keyboard::Press;
-use crate::reading::{Figure, places};
+use crate::reading::Figure;
 use crate::rich::BOLD;
 use crate::screens::Page;
 use crate::text::{Fonts, Line, Style};
@@ -142,6 +142,8 @@ pub struct ReadingLine {
     pub battery: Option<i64>,
     /// Per cent read, for the bar.
     pub bar: Option<i64>,
+    /// How far the words stand in from both ends, as the text above does.
+    pub inset: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -998,16 +1000,14 @@ impl Painting<'_> {
         }
     }
 
-    /// Icons and values only, together in the middle, over a full-width bar.
+    /// Icons and values only: the share read at the right end, the rest from the
+    /// left, over a full-width bar.
     fn reading_line(&mut self, canvas: &mut Canvas, a: Rect, line: &ReadingLine) {
         let plain = self.look.text(22);
         let mut parts: Vec<Figure> = Vec::new();
         let mut put = |icon, text, style| parts.push(Figure { icon, text, style });
         if let Some(clock) = &line.clock {
             put(Some(Icon(&icons::TINY_CLOCK)), clock.clone(), plain);
-        }
-        if let Some(percent) = line.percent {
-            put(None, format!("{percent}%"), plain.bold());
         }
         if let Some(chapter) = &line.chapter {
             put(Some(Icon(&icons::TINY_PAGE)), chapter.clone(), plain);
@@ -1020,16 +1020,33 @@ impl Painting<'_> {
             put(Some(icon), format!("{battery}%"), plain);
         }
         let (side, gap, between) = (self.s(24), self.s(8), self.s(36));
-        let cy = a.bottom() - self.s(17) - side / 2;
-        let places = places(self.fonts, &parts, a.x + a.w / 2, (side, gap, between));
-        for (figure, (icon_x, text_x, width)) in parts.iter().zip(places) {
-            if let Some(icon) = figure.icon {
-                self.icon(canvas, icon, side, icon_x, cy);
+        let cy = a.bottom() - self.s(19) - side / 2;
+        let inset = line.inset.max(self.s(40));
+        let mut end = a.right() - inset;
+        // The share read stands alone at the right.
+        if let Some(percent) = line.percent {
+            let text = format!("{percent}%");
+            let width = self.width_of(&text, plain.bold());
+            self.line(canvas, &text, plain.bold(), end - width, cy, width);
+            end -= width + between;
+        }
+        let mut x = a.x + inset;
+        for figure in &parts {
+            let icon = figure.icon.map_or(0, |_| side + gap);
+            let room = end - x - icon;
+            if room <= 0 {
+                break;
             }
-            self.line(canvas, &figure.text, figure.style, text_x, cy, width);
+            if let Some(shape) = figure.icon {
+                self.icon(canvas, shape, side, x, cy);
+            }
+            // Cut with an ellipsis where the room ends.
+            let width = self.width_of(&figure.text, figure.style).min(room);
+            self.line(canvas, &figure.text, figure.style, x + icon, cy, width);
+            x += icon + width + between;
         }
         if let Some(percent) = line.bar {
-            let height = self.s(5).max(2);
+            let height = self.s(8).max(2);
             let y = a.bottom() - height;
             canvas.fill(Rect::new(a.x, y, a.w, height), PALE);
             let done = (i64::from(a.w) * percent.clamp(0, 100) / 100) as i32;

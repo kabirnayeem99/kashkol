@@ -55,6 +55,9 @@ pub struct ReadingState {
     /// The day the status was last changed, `YYYY-MM-DD`
     pub status_changed: Option<String>,
     pub highlights: Vec<Highlight>,
+    /// Whether there is a list of highlights at all, if an empty one
+    #[serde(default)]
+    pub lists_highlights: bool,
     pub partial_md5: Option<String>,
 }
 
@@ -217,6 +220,7 @@ pub fn parse_sidecar(contents: &[u8]) -> Result<ReadingState> {
         review: text(summary, "note"),
         status_changed: text(summary, "modified"),
         highlights: highlights(&root),
+        lists_highlights: root.get("annotations").is_some(),
         partial_md5: text(&root, "partial_md5_checksum"),
     })
 }

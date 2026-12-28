@@ -7,6 +7,8 @@ use std::path::Path;
 use md5::{Digest, Md5};
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::merge;
+
 /// A document, described as KOReader describes it.
 #[derive(Clone, Debug, Default)]
 pub struct Book {
@@ -71,7 +73,16 @@ impl Book {
                 return Ok(found);
             }
         }
-        Ok(None)
+        // An old or replaced file of a book whose entries were made one.
+        merge::entry_of(db, &self.md5)
+    }
+
+    pub(crate) fn series_stored(&self) -> String {
+        match (&self.series, &self.series_index) {
+            (Some(series), Some(index)) => format!("{series} #{index}"),
+            (Some(series), None) => series.clone(),
+            _ => "N/A".to_owned(),
+        }
     }
 
     pub(crate) fn insert(
@@ -81,11 +92,7 @@ impl Book {
         now: i64,
         (highlights, notes): (u32, u32),
     ) -> rusqlite::Result<i64> {
-        let series = match (&self.series, &self.series_index) {
-            (Some(series), Some(index)) => format!("{series} #{index}"),
-            (Some(series), None) => series.clone(),
-            _ => "N/A".to_owned(),
-        };
+        let series = self.series_stored();
         db.prepare_cached("INSERT INTO book VALUES(NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)")?
             .insert(params![
                 self.title,

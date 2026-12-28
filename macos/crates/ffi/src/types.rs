@@ -287,9 +287,10 @@ pub struct Places {
 
 impl From<lib::Places> for Places {
     fn from(p: lib::Places) -> Self {
+        let device = p.latest_on_device().cloned().map(Place::from);
         Self {
+            device,
             mac: p.mac.map(Place::from),
-            device: p.device.map(Place::from),
         }
     }
 }
@@ -297,7 +298,10 @@ impl From<lib::Places> for Places {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Highlight {
     pub id: i64,
+    /// Made in KOReader
     pub from_device: bool,
+    /// Made in Kashkol on an e-reader
+    pub from_kashkol: bool,
     pub text: String,
     pub note: Option<String>,
     pub chapter: Option<String>,
@@ -317,6 +321,7 @@ impl From<lib::Highlight> for Highlight {
         Self {
             id: h.id,
             from_device: h.source == lib::Source::Device,
+            from_kashkol: h.source == lib::Source::Kashkol,
             text: h.text,
             note: h.note,
             chapter: h.chapter,
@@ -751,6 +756,22 @@ pub struct SyncSummary {
     pub problems: Vec<String>,
 }
 
+impl From<core::SyncReport> for SyncSummary {
+    fn from(r: core::SyncReport) -> Self {
+        Self {
+            updated: r.updated,
+            unchanged: r.unchanged,
+            without_progress: r.without_progress,
+            unknown: r.unknown,
+            problems: r
+                .problems
+                .into_iter()
+                .map(|(path, reason)| format!("{path}: {reason}"))
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Sending {
     pub title: String,
@@ -821,17 +842,7 @@ impl From<core::DeviceState> for DeviceState {
                 part: b.part,
                 finished: b.finished,
             }),
-            last_sync: s.last_sync.map(|r| SyncSummary {
-                updated: r.updated,
-                unchanged: r.unchanged,
-                without_progress: r.without_progress,
-                unknown: r.unknown,
-                problems: r
-                    .problems
-                    .into_iter()
-                    .map(|(path, reason)| format!("{path}: {reason}"))
-                    .collect(),
-            }),
+            last_sync: s.last_sync.map(SyncSummary::from),
             last_backup: s.last_backup.map(|b| BackupSummary {
                 folder: path_string(&b.folder),
                 made_at: b.made_at,

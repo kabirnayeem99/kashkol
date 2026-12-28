@@ -237,6 +237,7 @@ pub fn reading_line(data: &dyn Data) -> ReadingLine {
             && battery <= limit)
             .then_some(battery),
         bar: shown(Key::ShowProgressBar).then_some(percent),
+        inset: 70,
     }
 }
 

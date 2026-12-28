@@ -1,5 +1,5 @@
 use crate::sidecar::ReadingState;
-use crate::{BookToSend, Device, DeviceBook, DeviceInfo, Error, Result};
+use crate::{BookToSend, Device, DeviceBook, DeviceInfo, Error, KashkolBook, Result};
 
 /// A file of KOReader's own
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,11 @@ pub trait Link: Send {
     fn reading_states(&mut self, paths: &[&str]) -> Result<Vec<Result<Option<ReadingState>>>>;
     fn keep_alive(&mut self) -> Result<()>;
     fn eject(&mut self) -> Result<()>;
+
+    /// What Kashkol on the e-reader noted of these books, if it is there
+    fn kashkol_books(&mut self, paths: &[&str]) -> Result<Vec<Option<KashkolBook>>> {
+        Ok(vec![None; paths.len()])
+    }
 
     /// Settings, reading progress, highlights and statistics
     fn files_to_back_up(&mut self) -> Result<Vec<DeviceFile>> {

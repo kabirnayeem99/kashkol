@@ -552,3 +552,53 @@ fn backups() {
         .starts_with("KOReader was not backed up"));
     assert_eq!(state.last_backup, Some(second));
 }
+
+#[test]
+fn kashkol_data_is_read_too() {
+    let Some(kindle) = Kindle::new("kashkol") else {
+        return;
+    };
+    // As the `stat` of the e-reader's Linux, for the times
+    script(
+        &kindle.dir.join("bin/stat"),
+        "#!/bin/sh\n[ \"$2\" = %Y ] && exec /usr/bin/stat -f %m \"$3\"\nexit 1\n",
+    );
+    let us = kindle.dir.join("us");
+    let put = |place: String, contents: &str| {
+        let path = us.join(place);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    };
+    let store = "kashkol/data/store";
+    // The server's shell takes `/mnt/us` for the folder it stands for
+    let noted = format!("{store}/docsettings{}/books", us.display());
+    let at = |n: u32| {
+        format!(r#"return {{ ["last_xpointer"] = "/body/p[{n}]", ["percent_finished"] = 0.{n} }}"#)
+    };
+    put("books/A - X.epub".into(), "x");
+    put("books/B - Y.epub".into(), "y");
+    put("books/A - X.sdr/metadata.epub.lua".into(), &at(2));
+    put(format!("{noted}/A - X.sdr/metadata.epub.lua"), &at(7));
+    put(format!("{noted}/B - Y.sdr/metadata.epub.lua"), &at(4));
+    put(format!("{store}/done"), "version 1\n");
+
+    let (library, ids) = library(&kindle.dir, &["A - X.epub", "B - Y.epub"]);
+    kindle.allow(&make_ssh_key(&kindle.config().key).unwrap());
+    let service = DeviceService::start_ssh(
+        library.clone(),
+        kindle.config(),
+        kindle.backups(),
+        Arc::new(Listener::default()),
+    );
+    let state = connected(&service);
+    assert_eq!(state.error, None);
+    assert_eq!(state.last_sync.unwrap().updated.len(), 2);
+    for (id, percent) in ids.iter().zip([70.0, 40.0]) {
+        assert_eq!(library.book(*id).unwrap().reading.percent, Some(percent));
+    }
+    let files = state.last_backup.unwrap().folder.join("Files");
+    assert_eq!(
+        fs::read_to_string(files.join(store).join("done")).unwrap(),
+        "version 1\n"
+    );
+}

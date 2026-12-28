@@ -16,9 +16,10 @@ use ui::widgets::{Act, Look};
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
 use crate::picture;
+use crate::screens::hardware::{POWERD, Report};
 use crate::screens::library_update::{LibraryUpdate, Tick};
 use crate::screens::settings_data::language_of;
-use crate::screens::settings_data::{Facts, SettingsData, shows, storage_free};
+use crate::screens::settings_data::{Facts, LIGHT_MAX, SettingsData, shows, storage_free};
 use crate::screens::test_page::TestPage;
 use crate::screens::{Context, Outcome, Place, Refresh, Screen, Shared, appearance, sleep};
 use crate::shelf::Checked;
@@ -26,16 +27,13 @@ use crate::statistics::after;
 use crate::text;
 
 /// The free space, found off the event loop.
-struct StorageFree(String);
+pub(crate) struct StorageFree(pub String);
 
 /// The sleep pictures, small, in the order of their names.
 struct Thumbnails(Vec<Option<Vec<u8>>>);
 
 /// More pictures than this have no small ones made.
 const THUMBNAILS: usize = 40;
-
-/// The light as the Kindle has it now.
-struct LightNow(u32);
 
 /// The time of day and the date as the status bar shows them, in the zone of
 /// the settings. A clock that was never set shows neither.
@@ -85,28 +83,13 @@ pub(crate) fn battery() -> Option<(u32, bool)> {
 }
 
 /// Sets the front light, without waiting for the answer.
-fn set_light(level: u32) {
-    if cfg!(target_os = "linux") {
-        thread::spawn(move || {
-            // Without lipc the light stays as it is.
-            let _ = std::process::Command::new("lipc-set-prop")
-                .args(["com.lab126.powerd", "flIntensity", &level.to_string()])
-                .status();
-        });
+fn set_light(shared: &mut Shared, level: u32) {
+    let level = level.min(LIGHT_MAX) as u8;
+    shared.light_set(level);
+    if let Some(tools) = shared.tools.clone() {
+        // Without a thread the light stays as it is.
+        let _ = thread::Builder::new().spawn(move || tools.set(POWERD, "flIntensity", level));
     }
-}
-
-/// The light the Kindle has now. It runs a command, so call it off the event
-/// loop.
-fn light_now() -> Option<u32> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
-    let out = std::process::Command::new("lipc-get-prop")
-        .args(["com.lab126.powerd", "flIntensity"])
-        .output()
-        .ok()?;
-    std::str::from_utf8(&out.stdout).ok()?.trim().parse().ok()
 }
 
 /// The next time zone in half hours, from 12 hours behind to 14 ahead.
@@ -138,6 +121,7 @@ struct Shown {
     /// None where it cannot be read.
     battery: Option<u32>,
     charging: bool,
+    wifi: bool,
 }
 
 impl Shown {
@@ -175,6 +159,8 @@ impl Data for Shown {
             Key::ClockStyle => Value::Text(self.style),
             Key::Battery => self.battery.map_or(Value::None, |p| Value::Int(p.into())),
             Key::Charging => Value::Bool(self.charging),
+            Key::WifiOn => Value::Bool(self.wifi),
+            Key::WifiBars => Value::Int(3),
             Key::SystemSleepScreen => Value::Bool(self.settings.facts.system_sleeps),
             Key::BooksFolder => Value::Text(&self.folder),
             Key::Scanning | Key::ScanDone | Key::ScanTotal | Key::LibraryNote => {
@@ -259,6 +245,7 @@ impl Settings {
                 samples: None,
                 battery: None,
                 charging: false,
+                wifi: false,
             },
         }
     }
@@ -322,7 +309,8 @@ impl Settings {
             Reply::Changed(key) => {
                 self.keep(context);
                 if key == Key::Light {
-                    set_light(context.shared.settings.light);
+                    let level = context.shared.settings.light;
+                    set_light(context.shared, level);
                 }
                 Outcome::Update(Refresh::Partial)
             }
@@ -360,6 +348,7 @@ impl Settings {
 
 impl Screen for Settings {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
+        self.shown.wifi = context.shared.wifi;
         self.shown.load(&context.shared.settings);
         self.ui.forget();
         self.render(canvas, context.shared);
@@ -399,14 +388,14 @@ impl Screen for Settings {
                 Outcome::Nothing
             };
         }
-        if let Some(&LightNow(level)) = event.downcast_ref() {
-            // For the slider; the Kindle's level is left alone.
-            context.shared.settings.light = level;
+        if event.is::<Report>() {
+            // For the slider and the status line; the Kindle is left alone.
+            if let Some(level) = context.shared.light {
+                context.shared.settings.light = level.into();
+            }
+            self.shown.wifi = context.shared.wifi;
             self.shown.load(&context.shared.settings);
-            return match self.ui.page() {
-                Some(Page::Display) => Outcome::Update(Refresh::Partial),
-                _ => Outcome::Nothing,
-            };
+            return Outcome::Update(Refresh::Partial);
         }
         if let Some(Thumbnails(made)) = event.downcast_ref() {
             self.shown.thumbnails.clone_from(made);
@@ -441,22 +430,27 @@ pub(crate) fn open_at(context: &mut Context, page: Page) -> Box<dyn Screen> {
         started_with: context.stats.mode.clone(),
         device: "Kindle PaperWhite 4".into(),
         screen: format!("{} × {}, {} ppi", key.width, key.height, key.dpi),
-        storage_free: String::new(),
+        storage_free: context.shared.storage_free.clone().unwrap_or_default(),
         books,
         warm_light: false,
         system_sleeps: context.shared.system_sleeps,
     };
     let post = context.shared.post.clone();
     let data = context.shared.sources.data.clone();
+    let (tools, changes) = (context.shared.tools.clone(), context.shared.changes);
     thread::spawn(move || {
-        if let Some(level) = light_now() {
-            post.send(LightNow(level));
+        if let Some(tools) = tools {
+            tools.report_light(&post, changes);
         }
         let place = data.as_deref().unwrap_or(Path::new("."));
         if let Some(free) = storage_free(place) {
             post.send(StorageFree(free));
         }
     });
+    // The slider starts where the light is, as last known.
+    if let Some(level) = context.shared.light {
+        context.shared.settings.light = level.into();
+    }
     let settings = &context.shared.settings;
     let mut screen = Settings::new(context.layout, page, facts, folder, settings);
     let pictures = sleep::pictures(context.shared.sources.settings.as_deref());

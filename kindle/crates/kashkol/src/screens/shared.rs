@@ -10,9 +10,12 @@ use std::time::Duration;
 use kashkol_engine::{Document, Look};
 use kashkol_services::Services;
 use reading_data::{AppSettings, Loaded};
+use ui::quick::Wifi;
 
 use crate::app::Event;
 use crate::canvas::{Canvas, Rect};
+use crate::screens::hardware::{Report, Tools};
+use crate::screens::settings_data::LIGHT_MAX;
 use crate::settings::Writer;
 
 /// Where things are on this device.
@@ -109,6 +112,15 @@ pub struct Shared {
     pub services: Option<Services>,
     /// Whether Wi-Fi is on. Nothing uses the network while it is not.
     pub wifi: bool,
+    /// The programs that ask the Kindle; none where there is no Kindle.
+    pub tools: Option<Tools>,
+    /// The light, the Wi-Fi and the free space as last known.
+    pub light: Option<u8>,
+    pub wifi_state: Option<Wifi>,
+    pub storage_free: Option<String>,
+    /// How often the light or the Wi-Fi was chosen here: an answer to a
+    /// question asked before that is out of date.
+    pub changes: u32,
     /// The Kindle shows its own sleep screen, so the app's is never seen.
     pub system_sleeps: bool,
     pub post: Post,
@@ -123,6 +135,30 @@ impl Shared {
             sources,
             ..Shared::default()
         }
+    }
+
+    /// Whether what the Kindle said still holds.
+    pub fn accepts(&self, report: &Report) -> bool {
+        report.asked.is_none_or(|asked| asked == self.changes)
+    }
+
+    /// Remembers what the Kindle said.
+    pub fn note(&mut self, report: &Report) {
+        if !self.accepts(report) {
+            return;
+        }
+        if let Some(light) = report.light {
+            self.light = Some(light.min(LIGHT_MAX as u8));
+        }
+        if let Some(wifi) = report.wifi {
+            self.wifi_state = Some(wifi);
+            self.wifi = matches!(wifi, Wifi::Connected { .. });
+        }
+    }
+
+    pub fn light_set(&mut self, level: u8) {
+        self.light = Some(level);
+        self.changes += 1;
     }
 
     /// Call after changing `settings`. They are written off the event loop;

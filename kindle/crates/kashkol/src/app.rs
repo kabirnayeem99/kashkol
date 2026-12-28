@@ -13,11 +13,14 @@ use crate::loading::Loading;
 use crate::log::{Log, clock};
 use crate::reading_time;
 use crate::screens::busy::Busy;
+use crate::screens::hardware::Report;
 use crate::screens::library::LibraryScreen;
 use crate::screens::opening;
 use crate::screens::reading::{NOT_OPENABLE, openable};
 use crate::screens::registry;
+use crate::screens::settings::StorageFree;
 use crate::screens::settings::now;
+use crate::screens::settings_data::storage_free;
 use crate::screens::untested::Untested;
 use crate::screens::{Context, Message, Outcome, Place, Refresh, Screen, Shared, Sources, Stats};
 use crate::text::Fonts;
@@ -128,6 +131,8 @@ pub struct App {
     down: Option<(i32, i32)>,
     /// A book's reading time is being counted.
     timing: bool,
+    /// The statistics were looked at for entries to make one.
+    tidied: bool,
 }
 
 struct Layer {
@@ -182,6 +187,7 @@ impl App {
             press: None,
             down: None,
             timing: false,
+            tidied: false,
             drop_touches: false,
             beat: None,
             beats: 0,
@@ -547,8 +553,11 @@ impl App {
             && !self.stack.last().is_some_and(|l| l.screen.is_quick_panel())
         {
             let ended = self.open_place(Place::QuickPanel, device)?;
-            self.log
-                .line(&format!("panel {} ms", started.elapsed().as_millis()));
+            let light = self.shared.light.map_or("not known", |_| "known");
+            self.log.line(&format!(
+                "quick panel shown {} ms after the swipe, light {light}",
+                started.elapsed().as_millis()
+            ));
             return Ok(ended);
         }
         let travel = match gesture {
@@ -616,6 +625,15 @@ impl App {
 
     /// Gives a result from another thread to the screens.
     fn message(&mut self, message: &Message, device: &mut dyn Device) -> io::Result<bool> {
+        // What the Kindle says is kept, whoever is there to hear it.
+        let report = message.0.downcast_ref::<Report>();
+        let wifi = self.shared.wifi;
+        if let Some(report) = report {
+            self.shared.note(report);
+        }
+        if let Some(free) = message.0.downcast_ref::<StorageFree>() {
+            self.shared.storage_free = Some(free.0.clone());
+        }
         let mut outcome = Outcome::Nothing;
         for at in [None].into_iter().chain((0..self.stack.len()).map(Some)) {
             let answer = self.with_layer(at, |s, _, context| s.event(message.0.as_ref(), context));
@@ -631,7 +649,61 @@ impl App {
                 }
             }
         }
-        self.apply(outcome, device)
+        let exit = self.apply(outcome, device)?;
+        if self.shared.wifi != wifi {
+            self.show_wifi(device)?;
+        }
+        Ok(exit)
+    }
+
+    /// Draws the status line again where one is in view.
+    fn show_wifi(&mut self, device: &mut dyn Device) -> io::Result<()> {
+        if let Some(top) = self.stack.last_mut()
+            && top.screen.is_quick_panel()
+        {
+            // What lies under the panel is drawn again when it closes.
+            top.under.clear();
+            return Ok(());
+        }
+        if self.pending.is_some() || self.loading.is_some() {
+            return Ok(());
+        }
+        let height = self.layout.scale(crate::screens::STATUS);
+        let line = Rect::new(0, 0, self.layout.key.width, height);
+        let length = (self.layout.key.width * height) as usize;
+        let before = self.canvas.pixels[..length].to_vec();
+        self.compose();
+        if self.canvas.pixels[..length] != before {
+            self.show_part(device, line, Refresh::Partial)?;
+        }
+        Ok(())
+    }
+
+    /// Reads the link, which costs one small file.
+    fn read_link(&mut self) {
+        if let Some(tools) = &self.shared.tools {
+            self.shared.wifi = tools.linked();
+        }
+    }
+
+    /// Asks the Kindle for what screens show of it, off the event loop: after
+    /// the first screen and after waking.
+    fn ask_kindle(&self) {
+        let Some(tools) = self.shared.tools.clone() else {
+            return;
+        };
+        let post = self.shared.post.clone();
+        let changes = self.shared.changes;
+        let data = self.shared.sources.data.clone();
+        tools.check_wifi(&post, changes);
+        // Without a thread the screens ask when they open.
+        let _ = std::thread::Builder::new().spawn(move || {
+            tools.report_light(&post, changes);
+            let place = data.as_deref().unwrap_or(std::path::Path::new("."));
+            if let Some(free) = storage_free(place) {
+                post.send(StorageFree(free));
+            }
+        });
     }
 
     /// Draws what is pending.
@@ -808,6 +880,23 @@ impl App {
         }
     }
 
+    /// Once in a run, asks for the statistics' entries of one book to be made
+    /// one; they are looked at only if that was never done.
+    fn tidy_statistics(&mut self) {
+        if std::mem::replace(&mut self.tidied, true) {
+            return;
+        }
+        let sources = &self.shared.sources;
+        if let (Some(services), Some(data)) = (&self.shared.services, &sources.data)
+            && reading_data::import::is_done(data)
+        {
+            drop(reading_time::merge_duplicates(
+                &services.statistics,
+                data.clone(),
+            ));
+        }
+    }
+
     /// Writes what the screens must not lose.
     fn pause_screen(&mut self) {
         for layer in &mut self.stack {
@@ -844,9 +933,11 @@ impl App {
     ) -> io::Result<Ended> {
         device.grab(true)?;
         self.shared.system_sleeps = device.system_sleeps();
+        self.read_link();
         // While the list is being read, the launcher's words stay up for a moment.
         if self.loading.is_none() {
             self.first_screen(device, started, launch_ms)?;
+            self.ask_kindle();
         }
 
         let mut touched = Instant::now();
@@ -903,6 +994,11 @@ impl App {
                         device.user_active();
                     }
                     device.idle();
+                    // Off the way to the first screen, and once KOReader's
+                    // data has been taken over.
+                    if self.loading.is_none() {
+                        self.tidy_statistics();
+                    }
                 }
                 let total = limits.total.saturating_sub(started.elapsed());
                 let mut wait = if asleep {
@@ -970,6 +1066,7 @@ impl App {
                         if !asleep {
                             self.first_screen(device, started, launch_ms)?;
                         }
+                        self.ask_kindle();
                     }
                 }
                 Event::Sleep if !asleep => {
@@ -1031,7 +1128,9 @@ impl App {
                     }
                     device.grab(true)?;
                     touched = Instant::now();
+                    self.read_link();
                     self.redraw(device, Refresh::Full)?;
+                    self.ask_kindle();
                     again = device.system_sleeps().then(|| Instant::now() + DRAWN_AGAIN);
                     self.log.line(&format!(
                         "page back after {} ms",

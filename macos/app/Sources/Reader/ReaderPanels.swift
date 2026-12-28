@@ -195,7 +195,7 @@ private struct HighlightRow: View {
     @State private var isWriting = false
 
     private var about: String {
-        [highlight.chapter, highlight.page.map { "page \($0)" }, highlight.fromDevice ? "KOReader" : nil].compactMap { $0 }.joined(separator: " · ")
+        [highlight.chapter, highlight.page.map { "page \($0)" }, highlight.fromDevice ? "KOReader" : highlight.fromKashkol ? "Kindle" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {

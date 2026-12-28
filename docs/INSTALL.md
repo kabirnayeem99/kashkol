@@ -2,13 +2,13 @@
 
 **Your Kindle must be jailbroken.** Kashkol does not jailbreak a Kindle and gives no instructions for it. See the [Kindle Modding Wiki](https://kindlemodding.org/). You also need KUAL and KOReader, and the device passcode off. Use Kashkol at your own risk. KOReader stays as it is.
 
-There is no download yet. Kashkol is in testing, and some screens do not have their final design. The first download will be on the [releases page](https://github.com/kabirnayeem99/kashkol/releases). Until then, [build the package](BUILD.md) yourself.
+There is no download yet. The first download will be on the [releases page](https://github.com/kabirnayeem99/kashkol/releases). Until then, [build the package](BUILD.md) yourself.
 
 ## Supported Kindles
 
 | Kindle | Support |
 |---|---|
-| Paperwhite 4 (2018, 10th generation), firmware 5.18.1 | **Main device.** In testing |
+| Paperwhite 4 (2018, 10th generation), firmware 5.18.1 | **Main device.** Tested. |
 | Other jailbroken Kindles with a grey 8-bit screen on which KOReader runs | **Not tested.** Kashkol says so at the start and lets you continue or exit. |
 | Colour Kindles, and screens Kashkol does not understand | **Not supported.** Kashkol does not start and changes nothing. |
 

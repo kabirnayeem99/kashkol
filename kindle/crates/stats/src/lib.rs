@@ -12,6 +12,7 @@
 mod adopt;
 mod book;
 mod error;
+mod merge;
 mod questions;
 mod replay;
 mod session;
@@ -24,6 +25,7 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 pub use book::{Book, partial_md5};
 pub use error::Error;
+pub use merge::Merged;
 pub use questions::{
     BookPart, BookSummary, BookTime, Date, Finished, Streak, Totals, WeekComparison,
 };

@@ -403,6 +403,13 @@ impl Kashkol {
         self.with_device(|d| d.delete_books(paths))
     }
 
+    /// Takes over what Kashkol and KOReader noted about books on a Kindle that
+    /// is a disk at `root`. Nothing on it is changed.
+    pub fn sync_ereader(&self, root: String) -> Result<SyncSummary> {
+        let root = PathBuf::from(root);
+        Ok(kashkol_core::sync_disk(&self.library, &root)?.into())
+    }
+
     pub fn sync_reading(&self) -> Result<()> {
         self.with_device(DeviceService::sync_reading)
     }

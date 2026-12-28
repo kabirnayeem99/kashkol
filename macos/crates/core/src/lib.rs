@@ -16,7 +16,7 @@ pub use embed::{write_problem, Embedded, WriteProblem};
 pub use error::{Error, Result};
 pub use fulltext::index_epub;
 pub use proposals::{Proposal, Proposals};
-pub use sync::{find_book, SyncReport};
+pub use sync::{find_book, sync_disk, SyncReport};
 pub use tools::Tools;
 
 pub use kashkol_koreader::SshConfig;

@@ -508,7 +508,7 @@ pub(crate) fn write_reading(conn: &Connection, book_id: i64, state: &ReadingStat
 fn source_name(source: Source) -> &'static str {
     match source {
         Source::Mac => "mac",
-        Source::Device => "device",
+        Source::Device | Source::Kashkol => "device",
     }
 }
 
@@ -528,6 +528,12 @@ pub(crate) fn place(
     format: &str,
     source: Source,
 ) -> Result<Option<Place>> {
+    if source == Source::Kashkol {
+        return Ok(conn
+            .prepare_cached("SELECT * FROM kashkol_places WHERE book_id = ?1 AND format = ?2")?
+            .query_row(params![book_id, format], read_place)
+            .optional()?);
+    }
     Ok(conn
         .prepare_cached("SELECT * FROM places WHERE book_id = ?1 AND format = ?2 AND source = ?3")?
         .query_row(params![book_id, format, source_name(source)], read_place)
@@ -550,6 +556,13 @@ pub(crate) fn all_places(conn: &Connection, book_id: i64) -> Result<BTreeMap<Str
             places.device = Some(place);
         }
     }
+    let rows: Vec<(String, Place)> = conn
+        .prepare_cached("SELECT * FROM kashkol_places WHERE book_id = ?1")?
+        .query_map([book_id], |r| Ok((r.get("format")?, read_place(r)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (format, place) in rows {
+        ans.entry(format).or_default().kashkol = Some(place);
+    }
     Ok(ans)
 }
 
@@ -560,6 +573,23 @@ pub(crate) fn write_place(
     source: Source,
     place: &Place,
 ) -> Result<()> {
+    if source == Source::Kashkol {
+        conn.prepare_cached(
+            "INSERT OR REPLACE INTO kashkol_places
+                (book_id, format, place, page, percent, dom_version, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?
+        .execute(params![
+            book_id,
+            format,
+            place.place,
+            place.page,
+            place.percent,
+            place.dom_version,
+            place.updated_at
+        ])?;
+        return Ok(());
+    }
     conn.prepare_cached(
         "INSERT OR REPLACE INTO places
             (book_id, format, source, place, page, percent, dom_version, updated_at)
@@ -591,6 +621,8 @@ fn read_highlight(row: &Row) -> rusqlite::Result<Highlight> {
         id: row.get("id")?,
         source: if source == source_name(Source::Mac) {
             Source::Mac
+        } else if row.get("kashkol")? {
+            Source::Kashkol
         } else {
             Source::Device
         },
@@ -625,8 +657,8 @@ pub(crate) fn highlight(conn: &Connection, id: i64) -> Result<(i64, Highlight)> 
 pub(crate) fn insert_highlight(conn: &Connection, book_id: i64, h: &Highlight) -> Result<i64> {
     conn.prepare_cached(
         "INSERT INTO highlights (book_id, source, text, note, chapter, page, created,
-            start, \"end\", rects, color, style)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            start, \"end\", rects, color, style, kashkol)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     )?
     .execute(params![
         book_id,
@@ -640,14 +672,53 @@ pub(crate) fn insert_highlight(conn: &Connection, book_id: i64, h: &Highlight) -
         h.end,
         h.rects,
         h.color,
-        h.style
+        h.style,
+        h.source == Source::Kashkol
     ])?;
     Ok(conn.last_insert_rowid())
 }
 
 pub(crate) fn update_highlight(conn: &Connection, h: &Highlight) -> Result<()> {
-    conn.prepare_cached("UPDATE highlights SET source = ?2, note = ?3, color = ?4 WHERE id = ?1")?
-        .execute(params![h.id, source_name(h.source), h.note, h.color])?;
+    conn.prepare_cached(
+        "UPDATE highlights SET source = ?2, note = ?3, color = ?4, kashkol = ?5 WHERE id = ?1",
+    )?
+    .execute(params![
+        h.id,
+        source_name(h.source),
+        h.note,
+        h.color,
+        h.source == Source::Kashkol
+    ])?;
+    Ok(())
+}
+
+/// The highlights deleted on the e-reader, as far as needed to know them again
+pub(crate) fn read_deleted(conn: &Connection, book_id: i64) -> Result<Vec<Highlight>> {
+    let rows = conn
+        .prepare_cached("SELECT * FROM deleted_highlights WHERE book_id = ?1")?
+        .query_map([book_id], |r| {
+            Ok(Highlight {
+                text: r.get("text")?,
+                page: r.get("page")?,
+                start: r.get("start")?,
+                end: r.get("end")?,
+                ..Highlight::default()
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+pub(crate) fn write_deleted(conn: &Connection, book_id: i64, deleted: &[Highlight]) -> Result<()> {
+    conn.prepare_cached("DELETE FROM deleted_highlights WHERE book_id = ?1")?
+        .execute([book_id])?;
+    let mut insert = conn.prepare_cached(
+        "INSERT INTO deleted_highlights (book_id, text, page, start, \"end\")
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for h in deleted {
+        insert.execute(params![book_id, h.text, h.page, h.start, h.end])?;
+    }
     Ok(())
 }
 

@@ -5,6 +5,7 @@
 //! is missing on some e-readers. KOReader's own files are only read.
 
 use crate::device::{check_path, DeviceBook, DeviceInfo, SPARE_SPACE};
+use crate::kashkol::{self, KashkolBook};
 use crate::link::{DeviceFile, Link};
 use crate::lua;
 use crate::sidecar::{parse_sidecar, sidecar_path, ReadingState};
@@ -323,6 +324,21 @@ impl SshDevice {
         )
     }
 
+    /// When each file was last changed, None for those that are not there
+    fn times(&self, paths: &[String]) -> Result<Vec<Option<i64>>> {
+        let list: String = paths.iter().map(|path| format!("{path}\n")).collect();
+        let ans = self.run(
+            "while IFS= read -r f; do stat -c %Y \"$f\" 2>/dev/null || echo -; done",
+            list.as_bytes(),
+        )?;
+        let ans = String::from_utf8_lossy(&ans);
+        let mut lines = ans.lines();
+        Ok(paths
+            .iter()
+            .map(|_| lines.next().and_then(|line| line.trim().parse().ok()))
+            .collect())
+    }
+
     /// The files with the reading progress: by where they would be beside the
     /// book, the full path of where they are. KOReader can also keep them in a
     /// folder of its own.
@@ -615,6 +631,82 @@ impl Link for SshDevice {
             .collect())
     }
 
+    fn kashkol_books(&mut self, paths: &[&str]) -> Result<Vec<Option<KashkolBook>>> {
+        let none = vec![None; paths.len()];
+        // Kashkol runs on Kindles only
+        if self.info.name != "Kindle" || self.koreader.is_empty() {
+            return Ok(none);
+        }
+        let disk = disk_of(&self.koreader);
+        let store = format!("{disk}/{}", kashkol::STORE);
+        let done = format!("{store}/done");
+        let history = format!("{store}/history.lua");
+        let theirs = format!("{}/history.lua", self.koreader);
+        let own: Vec<String> = paths
+            .iter()
+            .map(|path| {
+                let full = format!("{}/{path}", self.folder);
+                format!(
+                    "{store}/docsettings{}",
+                    sidecar_path(&kashkol::canonical(&full))
+                )
+            })
+            .collect();
+        let mut asked = vec![done.clone()];
+        asked.extend(own.iter().cloned());
+        let times = self.times(&asked)?;
+        let Some(imported) = times[0] else {
+            return Ok(none);
+        };
+        if times[1..].iter().all(Option::is_none) {
+            return Ok(none);
+        }
+        let sidecars = self.sidecars()?;
+        let other: Vec<String> = paths
+            .iter()
+            .map(|path| {
+                sidecars
+                    .get(&sidecar_path(path))
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .collect();
+        let other_times = self.times(&other)?;
+        let mut wanted: Vec<&str> = vec![&done, &history, &theirs];
+        wanted.extend(
+            own.iter()
+                .zip(&times[1..])
+                .filter(|(_, time)| time.is_some())
+                .map(|(path, _)| path.as_str()),
+        );
+        let mut contents = self.read_files(&wanted)?.into_iter();
+        let mut next = || contents.next().flatten().unwrap_or_default();
+        if !kashkol::is_done(&next()) {
+            return Ok(none);
+        }
+        let (history, theirs) = (kashkol::history(&next()), kashkol::history(&next()));
+        Ok(paths
+            .iter()
+            .enumerate()
+            .map(|(i, path)| {
+                let modified = times[i + 1]?;
+                // A file that is damaged or half written says nothing
+                let state = parse_sidecar(&next()).ok()?;
+                let full = format!("{}/{path}", self.folder);
+                let full = kashkol::canonical(&full);
+                let newer = kashkol::is_newer(
+                    (history.get(full.as_ref()).copied(), modified),
+                    (theirs.get(full.as_ref()).copied(), other_times[i]),
+                );
+                Some(KashkolBook {
+                    state,
+                    newer,
+                    imported,
+                })
+            })
+            .collect())
+    }
+
     fn files_to_back_up(&mut self) -> Result<Vec<DeviceFile>> {
         if self.koreader.is_empty() {
             return Err(Error::Protocol("KOReader was not found there".into()));
@@ -624,10 +716,12 @@ impl Link for SshDevice {
         let ans = self.run(
             &format!(
                 "cd {} && find {KEPT} -type f ! -name 'bookinfo_cache*' ! -name '*-shm' 2>/dev/null | sed 's#^#'{}'/#'; \
-                 find {} -name koreader -prune -o -type f \\( -name 'metadata.*.lua' -o -name custom_metadata.lua \\) -print 2>/dev/null; true",
+                 find {} -name koreader -prune -o -type f \\( -name 'metadata.*.lua' -o -name custom_metadata.lua \\) -print 2>/dev/null; \
+                 find {} -type f ! -name '*-shm' ! -name '*.part' ! -name '*.before-merge' 2>/dev/null; true",
                 quote(&self.koreader),
                 quote(&self.koreader),
                 quote(&format!("{disk}/")),
+                quote(&format!("{disk}/{}", kashkol::STORE)),
             ),
             &[],
         )?;
@@ -644,7 +738,8 @@ impl Link for SshDevice {
             })
             .collect();
         files.sort_by(|a, b| a.place.cmp(&b.place));
-        files.dedup();
+        // Kashkol's metadata files are found both ways
+        files.dedup_by(|a, b| a.place == b.place);
         if files.is_empty() {
             return Err(Error::Protocol("KOReader has no files yet".into()));
         }

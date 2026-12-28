@@ -172,7 +172,7 @@ const DOWN: (i32, i32) = (1030, 1398);
 
 fn contents_screen(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     let mut reading = open_book("tides", &book("en", ENGLISH, 3, 9));
-    assert!(reading.pages() > 30, "{}", reading.pages());
+    assert!(reading.pages() > 25, "{}", reading.pages());
 
     let mut screen = desk.open(&mut reading, contents::open);
     desk.golden("contents");

@@ -16,7 +16,7 @@ use kashkol::canvas::{BLACK, Canvas, Rect};
 use kashkol::layout::{Key, Layout};
 use kashkol::library::Library;
 use kashkol::log::Log;
-use kashkol::screens::{Context, Outcome, Post, Refresh, Screen, Stats, panel};
+use kashkol::screens::{Context, Fixed, Outcome, Post, Refresh, Screen, Stats, panel};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
 
@@ -186,6 +186,7 @@ fn a_hung_kindle_program_delays_nothing() {
     let tools = panel::Tools {
         get: hangs.clone(),
         set: hangs,
+        link: root.join("link"),
     };
     let app = &mut app();
     let mut context = Context {
@@ -204,5 +205,111 @@ fn a_hung_kindle_program_delays_nothing() {
     }
     let took = started.elapsed();
     assert!(took < Duration::from_secs(20), "{took:?}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// Opens the panel over a page, waits, and gives back what was shown of it.
+fn panel_shows(app: &mut App, wait: Duration) -> Vec<Vec<u8>> {
+    app.shared.sources.fonts = fonts_folder();
+    app.start_with(Box::new(Page));
+    let (sender, events) = mpsc::channel();
+    app.shared.post = Post::new(sender.clone());
+    let player = std::thread::spawn(move || {
+        // After what is asked at the start, where that is quick.
+        std::thread::sleep(Duration::from_millis(500));
+        sender.send(Event::Touch(down_from(20))).unwrap();
+        std::thread::sleep(wait);
+        sender.send(Event::Quit).unwrap();
+    });
+    let mut device = Shown::default();
+    let started = Instant::now();
+    app.run(&mut device, &events, Limits::default(), started, None)
+        .unwrap();
+    player.join().unwrap();
+    // The panel reaches from the top; the rest is the status line, if shown.
+    let panel = device.parts.into_iter().filter(|(a, _)| a.y < 600);
+    panel.map(|(_, pixels)| pixels).collect()
+}
+
+/// Programs that answer after `seconds`: the light is `light`, Wi-Fi is off.
+fn answering(root: &Path, name: &str, seconds: u32, light: &str) -> panel::Tools {
+    let get =
+        format!("sleep {seconds}\ncase $2 in flIntensity) echo '{light}';; enable) echo 0;; esac");
+    panel::Tools {
+        get: script(root, name, &get),
+        set: script(root, "set", "exit 0"),
+        link: root.join("no-link"),
+    }
+}
+
+/// An app that last heard of this light, with the Wi-Fi off.
+fn knowing(tools: &panel::Tools, light: u8) -> App {
+    let mut app = app();
+    app.shared.tools = Some(tools.clone());
+    app.shared.light = Some(light);
+    app.shared.wifi_state = Some(ui::quick::Wifi::Off);
+    // The clock stands, so that pictures of different runs can be compared.
+    app.shared.fixed = Some(Fixed {
+        time: 1_800_000_000,
+        battery: Some((80, false)),
+    });
+    app
+}
+
+#[test]
+fn the_first_picture_has_the_light_and_nothing_is_shown_again() {
+    let root = std::env::temp_dir().join(format!("kashkol-known-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let long = Duration::from_millis(3000);
+    let short = Duration::from_millis(300);
+
+    // Slow tools that agree: one picture, complete from the start.
+    let same = answering(&root, "same", 2, "7");
+    let shown = panel_shows(&mut knowing(&same, 7), long);
+    assert_eq!(shown.len(), 1, "a second refresh though nothing changed");
+    let at_seven = shown[0].clone();
+
+    // The first picture is the last known one; a changed level follows.
+    let changed = answering(&root, "changed", 2, "12");
+    let shown = panel_shows(&mut knowing(&changed, 7), long);
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[0], at_seven);
+    let at_twelve = panel_shows(&mut knowing(&changed, 12), short);
+    assert_eq!(at_twelve[0], shown[1]);
+    assert_ne!(at_twelve[0], at_seven);
+
+    // Failing, hanging and nonsense leave what was known.
+    for (name, seconds, light) in [("nonsense", 0, "bright"), ("hangs", 30, "3")] {
+        let tools = answering(&root, name, seconds, light);
+        let shown = panel_shows(&mut knowing(&tools, 7), short * 3);
+        assert_eq!(shown, std::slice::from_ref(&at_seven), "{name}");
+    }
+    let mut fails = answering(&root, "fails", 0, "3");
+    fails.get = script(&root, "failing", "exit 1");
+    let shown = panel_shows(&mut knowing(&fails, 7), short * 3);
+    assert_eq!(shown, std::slice::from_ref(&at_seven));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn the_light_is_asked_after_the_start() {
+    let root = std::env::temp_dir().join(format!("kashkol-asked-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let tools = answering(&root, "quick", 0, "9");
+    let mut app = app();
+    app.shared.tools = Some(tools.clone());
+    let shown = panel_shows(&mut app, Duration::from_millis(500));
+    assert_eq!(shown.len(), 1, "known before the panel was opened");
+    assert_eq!(app.shared.light, Some(9));
+    assert!(!app.shared.wifi);
+
+    // The link's file says the Wi-Fi is up before any program has answered.
+    fs::write(root.join("link"), "up\n").unwrap();
+    let mut slow = answering(&root, "slow", 30, "9");
+    slow.link = root.join("link");
+    let mut app = knowing(&slow, 9);
+    app.shared.wifi_state = None;
+    panel_shows(&mut app, Duration::from_millis(100));
+    assert!(app.shared.wifi);
     fs::remove_dir_all(&root).unwrap();
 }

@@ -57,6 +57,30 @@ fn run(
     lane.run(move |recording, _| job(recording))
 }
 
+/// Makes one entry of those that are surely of one book, if that was not done
+/// for Kashkol's copy of the statistics yet. KOReader's is never touched.
+pub fn merge_duplicates(lane: &Lane<Recording>, data: PathBuf) -> Done {
+    run(lane, move |r| {
+        let present = |md5: &str| {
+            reading_data::book_of_fingerprint(&data, md5)
+                .is_some_and(|book| partial_md5(&book).is_ok_and(|now| now == md5))
+        };
+        let merged = r.statistics.merge_duplicates(&present);
+        if let Ok(Some(m)) = &merged {
+            eprintln!(
+                "statistics: {} entries before, {} after, {} titles left apart",
+                m.records_before,
+                m.records_after,
+                m.doubtful.len()
+            );
+        }
+        merged.map(drop).map_err(|e| {
+            eprintln!("statistics not merged: {e}");
+            e.to_string()
+        })
+    })
+}
+
 /// A book was opened, `pages` long as it is laid out now, at `page` (from 0).
 pub fn open(
     lane: &Lane<Recording>,

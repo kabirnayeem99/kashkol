@@ -114,8 +114,11 @@ pub struct ReadingState {
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Mac,
+    /// KOReader on an e-reader
     #[default]
     Device,
+    /// Kashkol on an e-reader
+    Kashkol,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -146,6 +149,19 @@ impl Place {
 pub struct Places {
     pub mac: Option<Place>,
     pub device: Option<Place>,
+    pub kashkol: Option<Place>,
+}
+
+impl Places {
+    /// The place on the e-reader that was found there last, by either reader
+    pub fn latest_on_device(&self) -> Option<&Place> {
+        match (&self.device, &self.kashkol) {
+            (Some(device), Some(kashkol)) if kashkol.updated_at > device.updated_at => {
+                Some(kashkol)
+            }
+            (device, kashkol) => device.as_ref().or(kashkol.as_ref()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -175,7 +191,7 @@ pub struct Highlight {
 impl Highlight {
     /// PDFs have no xpointers and each program finds slightly different boxes,
     /// so there the page and the text decide, if there is any
-    pub(crate) fn is_same_spot(&self, other: &Highlight) -> bool {
+    pub fn is_same_spot(&self, other: &Highlight) -> bool {
         let range = |h: &Highlight| h.start.clone().zip(h.end.clone());
         match (range(self), range(other)) {
             (Some(a), Some(b)) => a == b,

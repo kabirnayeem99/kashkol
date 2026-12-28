@@ -3,7 +3,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 /// One entry per database version. Never change an entry that was released,
 /// add a new one.
-const MIGRATIONS: &[&str] = &[V1, V2, V3];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
 
 const V1: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -176,6 +176,31 @@ DROP TABLE old_highlights;
 CREATE INDEX highlights_book ON highlights(book_id);
 ";
 
+/// For what Kashkol on the e-reader notes, which is kept apart from what
+/// KOReader does, and for the highlights deleted there, which KOReader's copy
+/// must not bring back.
+const V4: &str = "
+ALTER TABLE highlights ADD COLUMN kashkol INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE kashkol_places (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    format TEXT NOT NULL,
+    place TEXT,
+    page INTEGER,
+    percent REAL NOT NULL,
+    dom_version INTEGER,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (book_id, format)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE deleted_highlights (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    page INTEGER,
+    start TEXT,
+    \"end\" TEXT
+) STRICT;
+CREATE INDEX deleted_highlights_book ON deleted_highlights(book_id);
+";
+
 pub(crate) fn configure(conn: &Connection) -> Result<()> {
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -263,7 +288,7 @@ mod tests {
             let found: i64 = db
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(found, 3);
+            assert_eq!(found, MIGRATIONS.len() as i64);
             let one = |sql: &str| -> String { db.query_row(sql, [], |r| r.get(0)).unwrap() };
             assert_eq!(one("SELECT percent || status FROM reading"), "42.5reading");
             assert_eq!(
