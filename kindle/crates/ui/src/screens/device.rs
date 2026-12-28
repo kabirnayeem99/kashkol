@@ -1,0 +1,154 @@
+//! The list of settings, and the pages of sleep, time and the USB cable.
+
+use super::parts::wifi_icon;
+use super::{Build, Page, SLEEP_SCREENS};
+use crate::canvas::Rect;
+use crate::data::{Action, Key, Shows};
+use crate::icons::{self, Icon};
+use crate::widgets::{Act, Kind, Node, Row, Tail};
+
+impl Build<'_> {
+    pub(super) fn settings(&mut self) {
+        self.head("Settings", true);
+        let on = |b: bool| if b { "On" } else { "Off" };
+        let d = self.data;
+        let battery = icons::battery(d.get(Key::Battery).int(), false);
+        let light = icons::light(d.get(Key::Light).int(), d.get(Key::LightMax).int());
+        let folder = d.get(Key::BooksFolder).text();
+        let groups: [(&str, Icon, &str, Page); 11] = [
+            (
+                "Wi-Fi",
+                wifi_icon(d),
+                on(d.get(Key::WifiOn).on()),
+                Page::Wifi,
+            ),
+            (
+                "SSH",
+                ssh_icon(d.get(Key::Ssh).on()),
+                on(d.get(Key::Ssh).on()),
+                Page::Ssh,
+            ),
+            ("Library", Icon(&icons::BOOKS), folder, Page::Library),
+            ("Display", light, "", Page::Display),
+            (
+                "Reading defaults",
+                Icon(&icons::TEXTSIZE),
+                "",
+                Page::ReadingDefaults,
+            ),
+            ("Dictionaries", Icon(&icons::BOOK), "", Page::Dictionaries),
+            ("Gestures", Icon(&icons::TOUCH), "", Page::Gestures),
+            ("Keyboard", Icon(&icons::GLOBE), "", Page::Keyboard),
+            ("Sleep and battery", battery, "", Page::Sleep),
+            ("Time sync", Icon(&icons::CLOCK), "", Page::TimeSync),
+            ("About", Icon(&icons::INFO), "", Page::About),
+        ];
+        for (title, icon, value, page) in groups {
+            if !d.shows(Shows::Group(page)) {
+                continue;
+            }
+            let mut row = Row::new(title);
+            row.icon = Some(icon);
+            row.value = value.into();
+            row.chevron = true;
+            self.row(row, Some(Act::Open(page)), 110);
+        }
+    }
+
+    pub(super) fn sleep(&mut self) {
+        self.head("Sleep and battery", true);
+        let d = self.data;
+        let chosen = d
+            .get(Key::SleepScreen)
+            .int()
+            .clamp(0, SLEEP_SCREENS.len() as i64 - 1) as usize;
+        if d.get(Key::SystemSleepScreen).on() {
+            self.heading("This Kindle shows its own sleep screen, with ads");
+        } else if self.has(Key::SleepScreen) {
+            let act = Act::Open(Page::SleepPicture);
+            self.open("Sleep screen", SLEEP_SCREENS[chosen], act);
+        }
+        if self.has(Key::SleepAfter) {
+            self.heading("Sleep after");
+            let labels = ["5 min", "10 min", "15 min", "30 min"];
+            self.segments(&labels, Key::SleepAfter, Some(50), 16, 24);
+        }
+        if self.has(Key::BatteryShownBelow) {
+            self.heading("Show battery when at or below");
+            let labels = ["20%", "30%", "40%", "Always"];
+            self.segments(&labels, Key::BatteryShownBelow, Some(50), 16, 24);
+        }
+        self.switch("Warn me at 15%", "", Key::WarnAtLow, 110);
+        self.switch("Sleep when the cover closes", "", Key::SleepOnCover, 110);
+    }
+
+    pub(super) fn sleep_picture(&mut self) {
+        self.head("Sleep screen", false);
+        let d = self.data;
+        let chosen = d.get(Key::SleepScreen).int();
+        for (i, name) in SLEEP_SCREENS.iter().enumerate() {
+            let mut row = Row::new(name);
+            row.tail = Tail::Radio(chosen == i as i64);
+            self.row(row, Some(Act::Choose(Key::SleepScreen, i)), 106);
+        }
+        let act = Act::Do(Action::ChoosePicture);
+        let name = d.get(Key::PictureName);
+        self.open("Choose a picture", name.text(), act);
+        let folder = d.get(Key::PictureFolder).text();
+        let from = format!("From {folder}");
+        self.switch(
+            "A different picture each time",
+            &from,
+            Key::PictureMode,
+            106,
+        );
+        self.switch(
+            "Show statistics on the picture",
+            "",
+            Key::StatsOnPicture,
+            106,
+        );
+        self.switch("Show whole picture", "", Key::WholePicture, 106);
+    }
+
+    pub(super) fn time_sync(&mut self) {
+        self.head("Time sync", true);
+        let d = self.data;
+        self.simple("Time now", d.get(Key::Clock).text(), None);
+        self.simple("Date", d.get(Key::Date).text(), None);
+        self.switch("Set the clock when Wi-Fi connects", "", Key::SyncClock, 110);
+        let zone = Act::Do(Action::ChangeTimeZone);
+        self.simple("Time zone", d.get(Key::TimeZone).text(), Some(zone));
+        let style = Act::Do(Action::ChangeClockStyle);
+        self.simple("Clock style", d.get(Key::ClockStyle).text(), Some(style));
+        self.button(
+            "Set the time now",
+            false,
+            None,
+            Act::Do(Action::SetTimeNow),
+            40,
+        );
+    }
+
+    pub(super) fn usb(&mut self) {
+        self.head("Connect to computer", true);
+        let side = self.s(150);
+        let area = Rect::new((self.wide - side) / 2, self.s(60), side, side);
+        let icon = Node::new(area, Kind::Icon(Icon(&icons::USB), side));
+        self.push(area.bottom() + self.s(40), vec![icon]);
+        self.para("USB is paused while Kashkol is open.", 40, true, 0, 0);
+        self.para(
+            "Kashkol will first close your book and save your place. Then you can use the USB cable.",
+            40,
+            true,
+            30,
+            0,
+        );
+        let act = Act::Do(Action::AllowUsb);
+        self.button("Close book and allow USB", true, Some(700), act, 70);
+    }
+}
+
+fn ssh_icon(on: bool) -> Icon {
+    Icon(if on { &icons::SSHON } else { &icons::SSHOFF })
+}

@@ -23,6 +23,7 @@ use crate::screens::{
     Context, Outcome, Post, Refresh, Screen, Sources, back_area, button_node, components,
     exit_area, top_bar,
 };
+use crate::text::Placing;
 
 /// Quicker than this, the page comes without an opening screen.
 pub const UNNOTICED: Duration = Duration::from_millis(300);
@@ -303,8 +304,10 @@ impl Screen for Opening {
                 &self.title,
                 style,
                 (layout.margin(), under),
-                layout.key.width - 2 * layout.margin(),
-                layout.key.height - Self::lines(&layout).h,
+                (
+                    layout.key.width - 2 * layout.margin(),
+                    layout.key.height - Self::lines(&layout).h,
+                ),
                 true,
             );
         }

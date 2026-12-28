@@ -103,6 +103,7 @@ impl App {
             layer.screen.release();
         }
         self.shared.release();
+        self.fonts.release();
         // With the app's own picture up, the touchscreen stays the
         // app's: touches must not reach what is paused behind it.
         if system {

@@ -7,7 +7,7 @@ use ui::widgets::{Kind, Node};
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
-use crate::screens::Context;
+use crate::screens::{Context, with_ui};
 
 struct NoData;
 
@@ -31,7 +31,7 @@ pub fn render(
     nodes: impl FnOnce(&mut Fonts) -> Vec<Node>,
 ) {
     let look = look(&context.layout);
-    context.shared.with_ui(canvas, |canvas, fonts| {
+    with_ui(canvas, context.fonts, |canvas, fonts| {
         let nodes = nodes(fonts);
         Retained::default().render(look, canvas, fonts, &NoData, nodes, ui::ui::Refresh::Normal);
     });

@@ -17,7 +17,7 @@ use crate::canvas::Canvas;
 use crate::layout::Key;
 use crate::screen_info::{Geometry, parse};
 use crate::screens::nodes::{self, Build};
-use crate::screens::{Shared, Sources};
+use crate::text::Fonts;
 
 /// The drawing's side, and its height with the star under it, at 300 ppi.
 const SIDE: i32 = 400;
@@ -43,11 +43,11 @@ fn build(key: Key) -> Build<()> {
     b
 }
 
-/// Draws it on a clear canvas. False if the app's fonts cannot be read.
-pub fn draw(canvas: &mut Canvas, shared: &mut Shared, key: Key) -> bool {
+/// Draws it on a clear canvas. False if nothing was drawn.
+pub fn draw(canvas: &mut Canvas, fonts: &mut Fonts, key: Key) -> bool {
     canvas.clear();
     let b = build(key);
-    !nodes::render(&mut Retained::default(), canvas, shared, b.look, b.nodes).is_empty()
+    !nodes::render(&mut Retained::default(), canvas, fonts, b.look, b.nodes).is_empty()
 }
 
 /// Writes the rows of the drawing into the framebuffer, for the launcher,
@@ -60,13 +60,11 @@ pub fn write(fbink: &Path, framebuffer: &Path, fonts: &Path, night: bool) -> io:
         .output()?;
     let Geometry { key, stride, .. } =
         parse(&String::from_utf8_lossy(&asked.stdout)).map_err(io::Error::other)?;
-    let mut shared = Shared::new(Sources {
-        fonts: fonts.to_owned(),
-        ..Sources::default()
-    });
+    let cannot = || io::Error::other("the drawing cannot be made");
+    let mut fonts = Fonts::open(fonts).map_err(|_| cannot())?;
     let mut canvas = Canvas::new(key.width, key.height);
-    if !draw(&mut canvas, &mut shared, key) {
-        return Err(io::Error::other("the drawing cannot be made"));
+    if !draw(&mut canvas, &mut fonts, key) {
+        return Err(cannot());
     }
     let framebuffer = OpenOptions::new().write(true).open(framebuffer)?;
     let b = build(key);

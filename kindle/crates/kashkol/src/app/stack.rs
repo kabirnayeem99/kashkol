@@ -37,7 +37,7 @@ impl App {
             top.under.clone_from(&self.canvas.pixels);
         }
         self.with_screen(|s, canvas, context| s.draw(canvas, context));
-        // One that drew nothing, as with unreadable fonts, would take every
+        // One that drew nothing would take every
         // touch unseen.
         if self
             .stack

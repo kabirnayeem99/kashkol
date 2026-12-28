@@ -22,11 +22,13 @@ use crate::screens::library_update::{LibraryUpdate, Tick};
 use crate::screens::settings_data::language_of;
 use crate::screens::settings_data::{Facts, LIGHT_MAX, SettingsData, shows, storage_free};
 use crate::screens::test_page::TestPage;
-use crate::screens::{Context, Outcome, Place, Refresh, Screen, Shared, appearance, chooser};
+use crate::screens::{
+    Context, Outcome, Place, Refresh, Screen, Shared, appearance, chooser, with_ui,
+};
 use crate::shelf::Checked;
 use crate::sleep_pictures;
 use crate::statistics::after;
-use crate::text;
+use crate::text::Fonts;
 
 /// The free space, found off the event loop.
 pub(crate) struct StorageFree(pub String);
@@ -290,23 +292,21 @@ impl Settings {
         // A font without the sample's letters leaves them to the other one, as
         // the book's pages do.
         let line =
-            |file: &str| text::sample(&fonts.join(file), text, width as usize, height as usize);
+            |file: &str| ui::text::sample(&fonts.join(file), text, width as usize, height as usize);
         let made =
             FONT_FILES.map(|file| line(file).or_else(|| FONT_FILES.into_iter().find_map(line)));
         self.shown.samples = Some((language, made.into()));
     }
 
-    fn render(&mut self, canvas: &mut Canvas, shared: &mut Shared) -> Vec<Rect> {
+    fn render(&mut self, canvas: &mut Canvas, shared: &mut Shared, fonts: &mut Fonts) -> Vec<Rect> {
         self.make_samples(&shared.sources.fonts);
         let (ui, shown) = (&mut self.ui, &self.shown);
-        shared
-            .with_ui(canvas, |c, fonts| {
-                ui.render(c, fonts, shown)
-                    .iter()
-                    .map(|d| area(d.area))
-                    .collect()
-            })
-            .unwrap_or_default()
+        with_ui(canvas, fonts, |c, fonts| {
+            ui.render(c, fonts, shown)
+                .iter()
+                .map(|d| area(d.area))
+                .collect()
+        })
     }
 
     /// Keeps what a tap changed.
@@ -379,11 +379,11 @@ impl Screen for Settings {
         (self.shown.wifi, self.shown.bars) = (context.shared.wifi, context.shared.bars());
         self.shown.load(&context.shared.settings);
         self.ui.forget();
-        self.render(canvas, context.shared);
+        self.render(canvas, context.shared, context.fonts);
     }
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
-        self.render(canvas, context.shared)
+        self.render(canvas, context.shared, context.fonts)
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
@@ -536,9 +536,10 @@ mod tests {
     fn every_row_that_is_shown_does_something() {
         let layout = Layout::compute(crate::layout::Key::PW4);
         let settings = AppSettings::default();
-        let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
+        let mut fonts = Fonts::open(&folder).expect("the fonts");
         let mut shared = Shared::new(crate::screens::Sources {
-            fonts,
+            fonts: folder,
             ..Default::default()
         });
         let mut pages = vec![Page::Settings];
@@ -552,7 +553,7 @@ mod tests {
                 Settings::new(layout, page, Facts::default(), String::new(), &settings);
             screen.shown.load(&settings);
             let mut canvas = Canvas::new(layout.key.width, layout.key.height);
-            screen.render(&mut canvas, &mut shared);
+            screen.render(&mut canvas, &mut shared, &mut fonts);
             assert!(!screen.ui.nodes().is_empty(), "{page:?} was not drawn");
             for act in screen.ui.nodes().iter().filter_map(|n| n.act) {
                 match act {
@@ -604,9 +605,10 @@ mod tests {
     #[test]
     fn the_font_list_has_a_line_in_each_font() {
         let layout = Layout::compute(crate::layout::Key::PW4);
-        let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
+        let mut fonts = Fonts::open(&folder).expect("the fonts");
         let mut shared = Shared::new(crate::screens::Sources {
-            fonts,
+            fonts: folder,
             ..Default::default()
         });
         let settings = AppSettings::default();
@@ -620,7 +622,7 @@ mod tests {
                 Settings::new(layout, page, Facts::default(), String::new(), &settings);
             screen.shown.load(&settings);
             let mut canvas = Canvas::new(layout.key.width, layout.key.height);
-            screen.render(&mut canvas, &mut shared);
+            screen.render(&mut canvas, &mut shared, &mut fonts);
             let (_, made) = screen.shown.samples.as_ref().unwrap();
             for line in made {
                 let pixels = line.as_ref().expect("a sample");

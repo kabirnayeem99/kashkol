@@ -16,7 +16,7 @@ use ui::widgets::Look;
 use crate::app::Event;
 use crate::canvas::{Canvas, Rect};
 use crate::library::Library;
-use crate::screens::{Context, Outcome, Screen, exit_area, logo, top_bar};
+use crate::screens::{Context, Outcome, Screen, exit_area, logo, top_bar, with_ui};
 
 /// Work shorter than this is not announced.
 pub const UNNOTICED: Duration = Duration::from_millis(500);
@@ -37,7 +37,7 @@ impl Waiting {
     pub fn draw_lines(&self, canvas: &mut Canvas, context: &mut Context) -> Rect {
         let key = context.layout.key;
         let look = Look::new(key.width, key.height, key.dpi);
-        context.shared.with_ui(canvas, |canvas, fonts| {
+        with_ui(canvas, context.fonts, |canvas, fonts| {
             let nodes = waiting::bottom(look, &self.message, &self.detail, Some(self.done));
             Retained::default().render(look, canvas, fonts, &(), nodes, Ink::Normal);
         });
@@ -49,7 +49,7 @@ impl Waiting {
 impl Screen for Waiting {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         // The launcher's picture stays, so that nothing jumps.
-        logo::draw(canvas, context.shared, context.layout.key);
+        logo::draw(canvas, context.fonts, context.layout.key);
         top_bar(canvas, context, "", 0, false);
         self.draw_lines(canvas, context);
     }

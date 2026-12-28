@@ -19,6 +19,7 @@ use crate::screens::{
     Book, Context, Outcome, Post, Preparation, Screen, back_area, button_node, components,
     exit_area, top_bar,
 };
+use crate::text::Placing;
 
 /// The program's first argument as the second process.
 pub const LAY_OUT: &str = "--lay-out";

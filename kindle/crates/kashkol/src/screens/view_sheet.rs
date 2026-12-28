@@ -11,7 +11,8 @@ use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
 use crate::screens::nodes::{self, Build};
 use crate::screens::pages::{FixedView, Paged};
-use crate::screens::{Context, Outcome, Refresh, Screen, Shared};
+use crate::screens::{Context, Outcome, Refresh, Screen};
+use crate::text::Fonts;
 
 /// The sheet's height, for 300 ppi.
 const SHEET: i32 = 540;
@@ -54,17 +55,17 @@ impl ViewSheet {
         b
     }
 
-    fn render(&mut self, canvas: &mut Canvas, layout: Layout, shared: &mut Shared) -> Vec<Rect> {
+    fn render(&mut self, canvas: &mut Canvas, layout: Layout, fonts: &mut Fonts) -> Vec<Rect> {
         let built = self.build(layout);
         self.taps = built.taps;
-        nodes::render(&mut self.screen, canvas, shared, built.look, built.nodes)
+        nodes::render(&mut self.screen, canvas, fonts, built.look, built.nodes)
     }
 }
 
 impl Screen for ViewSheet {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         self.screen.forget();
-        self.render(canvas, context.layout, context.shared);
+        self.render(canvas, context.layout, context.fonts);
     }
 
     fn area(&self, layout: &Layout) -> Option<Rect> {
@@ -78,7 +79,7 @@ impl Screen for ViewSheet {
     }
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
-        self.render(canvas, context.layout, context.shared)
+        self.render(canvas, context.layout, context.fonts)
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {

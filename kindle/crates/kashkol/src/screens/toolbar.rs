@@ -9,8 +9,8 @@ use ui::widgets::{Act, Kind, Look, Node, StatusBar};
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
-use crate::screens::Context;
 use crate::screens::settings::{battery, clock_and_date, now};
+use crate::screens::{Context, with_ui};
 
 /// Languages written from the right.
 pub(super) const RIGHT_TO_LEFT: [&str; 8] = ["ur", "urd", "ar", "ara", "fa", "fas", "he", "heb"];
@@ -185,7 +185,7 @@ pub fn draw(canvas: &mut Canvas, context: &mut Context, at: &At) -> Targets {
         battery_icon: icons::battery(i64::from(percent), charging),
     };
     let shown = at.shown();
-    let targets = context.shared.with_ui(canvas, |canvas, fonts| {
+    with_ui(canvas, context.fonts, |canvas, fonts| {
         let mut nodes = reading::top(look, status, at.marked == Some(true));
         // No button that would do nothing: without a record of the book there
         // is nowhere to keep a bookmark.
@@ -204,8 +204,7 @@ pub fn draw(canvas: &mut Canvas, context: &mut Context, at: &At) -> Targets {
         let targets = Targets::of(&nodes, shown.rtl);
         Retained::default().render(look, canvas, fonts, &(), nodes, Ink::Normal);
         targets
-    });
-    targets.unwrap_or_default()
+    })
 }
 
 #[cfg(test)]

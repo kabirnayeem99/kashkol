@@ -137,6 +137,70 @@ fn many_changed_parts_are_shown_as_one() {
     );
 }
 
+/// A screen with Urdu on it until it is touched, and work left to do. When that
+/// is done it is touched.
+struct Urdu {
+    left: u32,
+    done: mpsc::Sender<Event>,
+}
+
+impl Screen for Urdu {
+    fn draw(&mut self, _: &mut Canvas, context: &mut Context) {
+        let style = context.style(40);
+        context.fonts.single("دریا", style);
+    }
+
+    fn update(&mut self, _: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        assert!(context.fonts.urdu_loaded(), "lost by the work");
+        Vec::new()
+    }
+
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
+        Outcome::Update(Refresh::Partial)
+    }
+
+    fn busy(&self) -> bool {
+        self.left > 0
+    }
+
+    fn work(&mut self, _: &mut Canvas, _: &mut Context) -> Vec<Rect> {
+        self.left -= 1;
+        if self.left == 0 {
+            let touch = Event::Touch(Gesture::Tap { x: 500, y: 700 });
+            self.done.send(touch).unwrap();
+            self.done.send(Event::Quit).unwrap();
+        }
+        Vec::new()
+    }
+}
+
+#[test]
+fn the_urdu_font_goes_with_the_urdu_also_after_deferred_work() {
+    let fonts = Fonts::open(&fonts_folder()).unwrap();
+    if !fonts.folder().join("NotoNastaliqUrdu-Regular.ttf").exists() {
+        eprintln!("SKIPPED: no NotoNastaliqUrdu-Regular.ttf in the font folder");
+        return;
+    }
+    let mut app = App::new(
+        fonts,
+        Library::empty(),
+        Stats::default(),
+        Log::default(),
+        Layout::compute(Key::PW4),
+    );
+    let (done, events) = mpsc::channel();
+    app.start_with(Box::new(Urdu { left: 3, done }));
+    app.run(
+        &mut Shown::default(),
+        &events,
+        Limits::default(),
+        Instant::now(),
+        None,
+    )
+    .unwrap();
+    assert!(!app.fonts.urdu_loaded());
+}
+
 #[derive(Default)]
 struct Shown {
     whole: Vec<Vec<u8>>,

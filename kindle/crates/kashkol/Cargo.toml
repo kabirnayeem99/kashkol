@@ -18,11 +18,8 @@ ring = "0.17"
 zeroize = "1"
 reading-data = { package = "kashkol-reading-data", path = "../reading-data" }
 luadata = { path = "../luadata" }
-ab_glyph_rasterizer = { version = "0.1", default-features = false, features = ["std"] }
 ornament = { path = "../ornament" }
 png = "0.18"
-rustybuzz = "0.20"
-unicode-bidi = "0.3"
 zune-core = "0.5"
 zune-jpeg = { version = "0.5", default-features = false, features = ["std", "scaled"] }
 

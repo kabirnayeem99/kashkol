@@ -19,7 +19,9 @@ use crate::canvas::{Canvas, Rect};
 use crate::idle;
 use crate::screens::hardware::Report;
 use crate::screens::settings::{battery, clock_and_date, now};
-use crate::screens::{Context, Outcome, Place, Post, Refresh, Screen, Shared, settings_data};
+use crate::screens::{
+    Context, Outcome, Place, Post, Refresh, Screen, Shared, settings_data, with_ui,
+};
 use crate::wifi::{self, Joined, Known, Network, Radio, Security};
 
 /// The longest text the password field takes.
@@ -405,13 +407,12 @@ impl WifiScreen {
 
     fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         let (ui, view) = (&mut self.ui, &self.view);
-        let areas = context.shared.with_ui(canvas, |c, fonts| {
+        with_ui(canvas, context.fonts, |c, fonts| {
             ui.render(c, fonts, view)
                 .iter()
                 .map(|d| Rect::new(d.area.x, d.area.y, d.area.w, d.area.h))
                 .collect()
-        });
-        areas.unwrap_or_default()
+        })
     }
 
     /// Keeps what the rest of the app shows of the Wi-Fi.

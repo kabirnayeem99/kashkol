@@ -7,7 +7,7 @@ use ui::widgets::Look;
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
-use crate::screens::{Context, Outcome, Place, Refresh, Screen, registry};
+use crate::screens::{Context, Outcome, Place, Refresh, Screen, registry, with_ui};
 use ui::screens::Page;
 
 struct Facts;
@@ -46,7 +46,7 @@ impl Screen for Overlay {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         self.ui.forget();
         let ui = &mut self.ui;
-        context.shared.with_ui(canvas, |c, fonts| {
+        with_ui(canvas, context.fonts, |c, fonts| {
             ui.render(c, fonts, &Facts);
         });
     }

@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::canvas::{Canvas, Rect, WHITE};
 use crate::library;
 use crate::picture::{self, Grey};
-use crate::text::{Fonts, Style};
+use crate::text::{Fonts, Placing, Style};
 
 /// The picture kept in `folder` under `name`, or drawn now and kept there. A
 /// folder that cannot be written only means drawing it again.
@@ -70,8 +70,8 @@ pub fn cover(
         return canvas.pixels;
     }
     let grey = variation.text_grey();
-    let large = Style::new(width as f32 / 9.0).bold().ink(grey);
-    let small = Style::new(width as f32 / 13.0).ink(grey);
+    let large = Style::own(width as f32 / 9.0).bold().ink(grey);
+    let small = Style::own(width as f32 / 13.0).ink(grey);
     let step = |style: Style| (1.35 * style.px) as i32;
     let writers = if author.is_empty() {
         Vec::new()
@@ -92,13 +92,13 @@ pub fn cover(
     let middle = area.x as f32 + area.w as f32 / 2.0;
     for line in &lines {
         let base = y as f32 + step(large) as f32 / 2.0 + 0.35 * large.px;
-        fonts.draw(&mut canvas, line, middle - line.width / 2.0, base, large);
+        fonts.paint(&mut canvas, line, middle - line.width / 2.0, base, large);
         y += step(large);
     }
     y += gap;
     for line in &writers {
         let base = y as f32 + step(small) as f32 / 2.0 + 0.35 * small.px;
-        fonts.draw(&mut canvas, line, middle - line.width / 2.0, base, small);
+        fonts.paint(&mut canvas, line, middle - line.width / 2.0, base, small);
         y += step(small);
     }
     canvas.pixels

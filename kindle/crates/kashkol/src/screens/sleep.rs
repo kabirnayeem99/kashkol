@@ -116,7 +116,7 @@ fn screen_look(context: &Context) -> Look {
 
 /// Kashkol's drawing in the middle of the screen.
 fn drawing(canvas: &mut Canvas, context: &mut Context) -> bool {
-    logo::draw(canvas, context.shared, context.layout.key)
+    logo::draw(canvas, context.fonts, context.layout.key)
 }
 
 /// The page of the open book without anything over it, else as it was when the
@@ -305,7 +305,7 @@ fn statistics(canvas: &mut Canvas, context: &mut Context) -> bool {
     }
     b.fill(326, 884, 420, 3, BLACK);
     let mut once = Retained::default();
-    nodes::render(&mut once, canvas, context.shared, b.look, b.nodes);
+    nodes::render(&mut once, canvas, context.fonts, b.look, b.nodes);
     true
 }
 
@@ -329,5 +329,5 @@ fn card(canvas: &mut Canvas, context: &mut Context, book: Option<&Path>) {
         b.text(&line, (100, 1267, 872, 60), 40, false, true);
     }
     let mut once = Retained::default();
-    nodes::render(&mut once, canvas, context.shared, b.look, b.nodes);
+    nodes::render(&mut once, canvas, context.fonts, b.look, b.nodes);
 }

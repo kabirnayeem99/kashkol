@@ -1,9 +1,6 @@
 # Lines allowed for each file over 800 lines. It may only shrink.
-2207 kindle/crates/ui/src/screens.rs
-1642 kindle/crates/kashkol/src/screens/library.rs
 1310 kindle/crates/engine/src/lib.rs
 1306 macos/crates/library/tests/library.rs
-1204 kindle/crates/ui/src/widgets.rs
 1117 kindle/crates/kashkol/tests/launcher.rs
 1115 kindle/crates/kashkol/tests/screens.rs
 1069 macos/crates/library/src/query.rs
@@ -15,5 +12,4 @@
 886 macos/crates/ffi/src/types.rs
 874 macos/crates/library/src/library.rs
 864 kindle/crates/engine/cpp/bridge.cpp
-853 kindle/crates/ui/src/text.rs
 807 kindle/crates/kashkol/src/catalog.rs

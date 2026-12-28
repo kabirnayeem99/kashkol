@@ -1,7 +1,8 @@
 //! Shaping (rustybuzz), right-to-left order (unicode-bidi) and drawing of text.
 //!
-//! The Latin and Bengali fonts stay loaded. The Urdu Nastaliq font is read when
-//! Urdu text is first drawn and dropped after a screen without any.
+//! The Latin and Bengali fonts stay loaded. The italics are read when first set.
+//! The Urdu Nastaliq font is read when Urdu text is first drawn and dropped
+//! after a screen without any.
 //!
 //! Taken over from the app's `text.rs`. What differs: the rasteriser and a
 //! shaping buffer are kept and reused (so `draw` takes `&mut self`), figures are
@@ -13,13 +14,17 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use ab_glyph_rasterizer::{Point, Rasterizer, point};
-use rustybuzz::ttf_parser::{GlyphId, OutlineBuilder};
+use ab_glyph_rasterizer::Rasterizer;
 use rustybuzz::{Direction, Face, Feature, UnicodeBuffer, script};
 use unicode_bidi::{BidiInfo, Level};
 
 use crate::canvas::{Canvas, Rect};
 use crate::rich::{BOLD, ITALIC, SUBSCRIPT, SUPERSCRIPT, UNDERLINE};
+use outline::rasterize;
+pub use sample::sample;
+
+mod outline;
+mod sample;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weight {
@@ -27,11 +32,31 @@ pub enum Weight {
     Bold,
 }
 
+/// Which shapes the digits take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Figures {
+    /// Lining and of one width each, as in the design.
+    Lining,
+    /// Whatever the font gives without being asked.
+    Own,
+}
+
+/// Which font an ellipsis comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dots {
+    /// That of the text before it, as other punctuation.
+    Neighbour,
+    /// The main font, whatever surrounds it.
+    Main,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Style {
     pub px: f32,
     pub weight: Weight,
     pub ink: u8,
+    pub figures: Figures,
+    pub dots: Dots,
 }
 
 impl Style {
@@ -40,7 +65,17 @@ impl Style {
             px,
             weight: Weight::Regular,
             ink: 0,
+            figures: Figures::Lining,
+            dots: Dots::Neighbour,
         }
+    }
+
+    /// The font's own figures, and the ellipsis of the main font.
+    pub const fn own(px: f32) -> Self {
+        let mut style = Style::new(px);
+        style.figures = Figures::Own;
+        style.dots = Dots::Main;
+        style
     }
 
     pub const fn bold(mut self) -> Self {
@@ -74,7 +109,11 @@ fn script_of(c: char) -> Option<Script> {
 }
 
 /// Splits a run of one direction into pieces of one script, in reading order.
-fn script_runs(text: &str) -> Vec<(Script, Range<usize>)> {
+fn script_runs(text: &str, dots: Dots) -> Vec<(Script, Range<usize>)> {
+    let script_of = |c| match (c, dots) {
+        ('…', Dots::Main) => Some(Script::Latin),
+        _ => script_of(c),
+    };
     let first = text.chars().find_map(script_of).unwrap_or(Script::Latin);
     let mut runs: Vec<(Script, Range<usize>)> = Vec::new();
     for (at, c) in text.char_indices() {
@@ -113,9 +152,12 @@ pub struct Fonts {
     bengali: Option<(FontFile, FontFile)>,
     italic: Option<FontFile>,
     bold_italic: Option<FontFile>,
+    italic_read: bool,
     urdu: Option<FontFile>,
     urdu_used: bool,
     urdu_missing: bool,
+    /// How many screens have been started and not ended.
+    screens: u32,
     rasterizer: Rasterizer,
 }
 
@@ -184,30 +226,47 @@ impl Fonts {
             regular,
             bold,
             bengali,
-            italic: named("Mutala-Italic.ttf").ok(),
-            bold_italic: named("Mutala-BoldItalic.ttf").ok(),
+            italic: None,
+            bold_italic: None,
+            italic_read: false,
             urdu: None,
             urdu_used: false,
             urdu_missing: false,
+            screens: 0,
             rasterizer: Rasterizer::new(1, 1),
         })
     }
 
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// A screen drawn inside another is part of that one.
     pub fn start_screen(&mut self) {
-        self.urdu_used = false;
+        if self.screens == 0 {
+            self.urdu_used = false;
+        }
+        self.screens += 1;
     }
 
     pub fn end_screen(&mut self) {
+        self.screens = self.screens.saturating_sub(1);
+        if self.screens > 0 {
+            return;
+        }
         if !self.urdu_used {
             self.urdu = None;
         }
         self.rasterizer = Rasterizer::new(0, 0);
     }
 
-    /// Gives back everything that can be read again: the Urdu font and the
-    /// drawing buffer. No glyphs are kept anywhere.
+    /// Gives back everything that can be read again: the Urdu font, the italics
+    /// and the drawing buffer. No glyphs are kept anywhere.
     pub fn release(&mut self) {
         self.urdu = None;
+        self.italic = None;
+        self.bold_italic = None;
+        self.italic_read = false;
         self.rasterizer = Rasterizer::new(0, 0);
     }
 
@@ -227,6 +286,17 @@ impl Fonts {
                 Err(_) => self.urdu_missing = true,
             }
         }
+    }
+
+    /// Reads the italics if a span asks for them.
+    fn need_italic(&mut self, spans: &[(usize, u8)]) {
+        if self.italic_read || !spans.iter().any(|s| s.1 & ITALIC != 0) {
+            return;
+        }
+        let named = |name: &str| FontFile::load(&self.folder.join(name)).ok();
+        self.italic = named("Mutala-Italic.ttf");
+        self.bold_italic = named("Mutala-BoldItalic.ttf");
+        self.italic_read = true;
     }
 
     fn file(&self, script: Script, weight: Weight, bits: u8) -> &FontFile {
@@ -302,7 +372,11 @@ impl Fonts {
             Feature::new(rustybuzz::ttf_parser::Tag::from_bytes(b"lnum"), 1, ..),
             Feature::new(rustybuzz::ttf_parser::Tag::from_bytes(b"tnum"), 1, ..),
         ];
-        let shaped = rustybuzz::shape(&face, &figures, buffer);
+        let features: &[Feature] = match style.figures {
+            Figures::Lining => &figures,
+            Figures::Own => &[],
+        };
+        let shaped = rustybuzz::shape(&face, features, buffer);
         for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
             line.glyphs.push(Glyph {
                 cluster: offset + info.cluster as usize,
@@ -355,7 +429,7 @@ impl Fonts {
         let (levels, runs): (Vec<Level>, _) = bidi.visual_runs(paragraph, range);
         for run in runs {
             let rtl = levels[run.start].is_rtl();
-            let mut pieces = script_runs(&bidi.text[run.clone()]);
+            let mut pieces = script_runs(&bidi.text[run.clone()], style.dots);
             if rtl {
                 pieces.reverse();
             }
@@ -443,6 +517,7 @@ impl Fonts {
         width: f32,
     ) -> Vec<Line> {
         self.need(text);
+        self.need_italic(spans);
         let mut lines = Vec::new();
         self.wrap_paragraph(text, spans, style, width, usize::MAX, &mut lines);
         lines
@@ -458,6 +533,7 @@ impl Fonts {
         style: Style,
     ) -> Line {
         self.need(text);
+        self.need_italic(spans);
         self.line(&BidiInfo::new(text, None), range, style, spans)
     }
 
@@ -668,155 +744,8 @@ fn break_points(word: &str) -> Vec<usize> {
     points
 }
 
-struct Outline<'a> {
-    rasterizer: &'a mut Rasterizer,
-    scale: f32,
-    dx: f32,
-    dy: f32,
-    start: Point,
-    at: Point,
-}
-
-/// Draws a glyph whose origin is at `(gx, gy)` into the rasterizer, and
-/// returns where the rasterizer's top left corner is on the canvas.
-fn rasterize(
-    rasterizer: &mut Rasterizer,
-    face: &Face,
-    glyph: u16,
-    scale: f32,
-    (gx, gy): (f32, f32),
-) -> Option<(i32, i32)> {
-    let bounds = face.glyph_bounding_box(GlyphId(glyph))?;
-    let left = (gx + f32::from(bounds.x_min) * scale).floor();
-    let top = (gy - f32::from(bounds.y_max) * scale).floor();
-    let w = (gx + f32::from(bounds.x_max) * scale).ceil() - left;
-    let h = (gy - f32::from(bounds.y_min) * scale).ceil() - top;
-    // A broken font must not ask for a huge buffer.
-    if !(w >= 1.0 && h >= 1.0 && w <= 512.0 && h <= 512.0) {
-        return None;
-    }
-    // One spare column and row, so that nothing wraps into the next line.
-    rasterizer.reset(w as usize + 1, h as usize + 1);
-    let mut outline = Outline {
-        rasterizer,
-        scale,
-        dx: gx - left,
-        dy: gy - top,
-        start: point(0.0, 0.0),
-        at: point(0.0, 0.0),
-    };
-    face.outline_glyph(GlyphId(glyph), &mut outline);
-    Some((left as i32, top as i32))
-}
-
-impl Outline<'_> {
-    fn point(&self, x: f32, y: f32) -> Point {
-        // Rounding can put a point of the left edge just outside, and the
-        // rasterizer then drops the line, which floods the rest of the glyph.
-        let x = (x * self.scale + self.dx).max(0.0);
-        point(x, self.dy - y * self.scale)
-    }
-}
-
-impl OutlineBuilder for Outline<'_> {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.at = self.point(x, y);
-        self.start = self.at;
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        let to = self.point(x, y);
-        self.rasterizer.draw_line(self.at, to);
-        self.at = to;
-    }
-
-    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        let (control, to) = (self.point(x1, y1), self.point(x, y));
-        self.rasterizer.draw_quad(self.at, control, to);
-        self.at = to;
-    }
-
-    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        let (a, b, to) = (self.point(x1, y1), self.point(x2, y2), self.point(x, y));
-        self.rasterizer.draw_cubic(self.at, a, b, to);
-        self.at = to;
-    }
-
-    fn close(&mut self) {
-        self.rasterizer.draw_line(self.at, self.start);
-        self.at = self.start;
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scripts_are_split_and_neutrals_stay_with_their_neighbour() {
-        let runs = script_runs("প্রজেক্ট Hail, اردو");
-        let kinds: Vec<Script> = runs.iter().map(|r| r.0).collect();
-        assert_eq!(kinds, [Script::Bengali, Script::Latin, Script::Arabic]);
-    }
-
-    #[test]
-    fn no_glyph_floods_its_rectangle() {
-        let fonts = std::env::var_os("KASHKOL_FONTS").map_or_else(
-            || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts"),
-            std::path::PathBuf::from,
-        );
-        let data = std::fs::read(fonts.join("Mutala-Regular.ttf")).unwrap();
-        let face = Face::from_slice(&data, 0).unwrap();
-        let mut rasterizer = Rasterizer::new(1, 1);
-        let mut flooded = Vec::new();
-        for glyph in 0..face.number_of_glyphs() {
-            let Some(bounds) = face.glyph_bounding_box(GlyphId(glyph)) else {
-                continue;
-            };
-            // Caption sizes, with the left edge on a whole pixel and a hair
-            // to either side, where rounding goes wrong.
-            for px in [26.0, 30.0, 34.0] {
-                let scale = px / face.units_per_em() as f32;
-                let edge = 800.0 - f32::from(bounds.x_min) * scale;
-                for gx in [edge.next_down().next_down(), edge.next_down(), edge] {
-                    if rasterize(&mut rasterizer, &face, glyph, scale, (gx, 200.0)).is_none() {
-                        continue;
-                    }
-                    let mut corner = 0.0;
-                    rasterizer.for_each_pixel(|_, coverage| corner = coverage);
-                    if corner > 0.01 {
-                        flooded.push((glyph, px, gx));
-                    }
-                }
-            }
-        }
-        assert!(
-            flooded.is_empty(),
-            "{}, such as {:?}",
-            flooded.len(),
-            flooded.first()
-        );
-    }
-
-    #[test]
-    fn a_wide_word_shrinks_before_it_is_cut() {
-        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
-        let mut fonts = Fonts::open(&folder).expect("the fonts");
-        let style = Style::new(30.0);
-        let wide = fonts.single("Extraordinarily", style).width;
-        let lines = fonts.wrap("Extraordinarily", style, wide * 0.9, 2);
-        assert_eq!(lines.len(), 1);
-        assert!(lines[0].px < 30.0 && lines[0].px >= 30.0 * SMALLEST);
-        let lines = fonts.wrap("Extraordinarily", style, wide * 0.4, 2);
-        assert_eq!((lines.len(), lines[0].px), (2, 30.0 * SMALLEST));
-    }
-
-    #[test]
-    fn words_are_not_cut_inside_a_syllable() {
-        // ক্ষি is one syllable.
-        assert_eq!(break_points("ক্ষিক"), [12, 15]);
-    }
-}
+mod tests;
 
 #[cfg(test)]
 mod cursor_tests {

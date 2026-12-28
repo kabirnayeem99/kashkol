@@ -1,0 +1,218 @@
+//! Drawing a node, and the steps the drawings share.
+
+use super::figures::scroll_bar;
+use super::{Kind, Node};
+use super::{Look, height_of, line_height};
+use crate::canvas::{BLACK, Canvas, Rect};
+use crate::data::Data;
+use crate::icons::{Icon, Painter};
+use crate::text::{Fonts, Line, Style};
+
+mod drawing {
+    include!(concat!(env!("OUT_DIR"), "/drawing.rs"));
+    pub static DRAWING: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/drawing.grey"));
+}
+
+/// The middle of an area, across and down.
+pub(super) fn centre(a: Rect) -> (i32, i32) {
+    (a.x + a.w / 2, a.y + a.h / 2)
+}
+
+/// Everything needed to measure and draw nodes.
+pub struct Painting<'a> {
+    pub look: Look,
+    pub fonts: &'a mut Fonts,
+    pub icons: &'a mut Painter,
+}
+
+impl Painting<'_> {
+    pub(super) fn s(&self, v: i32) -> i32 {
+        self.look.s(v)
+    }
+
+    /// One line, at most `width` wide, its middle at height `y`.
+    pub(super) fn line(
+        &mut self,
+        canvas: &mut Canvas,
+        text: &str,
+        style: Style,
+        x: i32,
+        y: i32,
+        width: i32,
+    ) {
+        if let Some(line) = self.fonts.wrap(text, style, width.max(1) as f32, 1).pop() {
+            let base = Fonts::middle(&line, y as f32, style);
+            self.fonts.draw(canvas, &line, x as f32, base, style);
+        }
+    }
+
+    pub(super) fn width_of(&mut self, text: &str, style: Style) -> i32 {
+        self.fonts.single(text, style).width.ceil() as i32
+    }
+
+    /// Lines centred both ways in `area`, or starting at its left.
+    pub(super) fn block(
+        &mut self,
+        canvas: &mut Canvas,
+        lines: &[Line],
+        style: Style,
+        area: Rect,
+        each: f32,
+        centred: bool,
+    ) {
+        let mut top = area.y as f32 + (area.h as f32 - height_of(lines, each)) / 2.0;
+        for line in lines {
+            let height = line_height(line, each);
+            let x = if centred {
+                area.x as f32 + (area.w as f32 - line.width) / 2.0
+            } else {
+                area.x as f32
+            };
+            let base = Fonts::middle(line, top + height / 2.0, style);
+            self.fonts.draw(canvas, line, x, base, style);
+            top += height;
+        }
+    }
+
+    pub(super) fn icon(&mut self, canvas: &mut Canvas, icon: Icon, side: i32, x: i32, middle: i32) {
+        self.icons.draw(canvas, icon, x, middle - side / 2, side);
+    }
+
+    pub fn node(&mut self, canvas: &mut Canvas, node: &Node, data: &dyn Data) {
+        let a = node.area;
+        let (cx, cy) = centre(a);
+        match &node.kind {
+            Kind::Hit => {}
+            Kind::Fill(grey) => canvas.fill(a, *grey),
+            Kind::Panel {
+                radius,
+                border,
+                ink,
+            } => self.panel(canvas, a, *radius, *border, *ink),
+            Kind::Text {
+                text,
+                px,
+                bold,
+                centred,
+                lines,
+            } => self.text(canvas, a, text, (*px, *bold), *centred, *lines),
+            Kind::Icon(icon, side) => {
+                self.icon(canvas, *icon, *side, cx - side / 2, cy);
+            }
+            Kind::Status(status) => self.status(canvas, a, status),
+            Kind::Row(row) => self.row(canvas, a, row),
+            Kind::Segment {
+                label,
+                selected,
+                first,
+                last,
+            } => self.segment(canvas, a, label, *selected, *first, *last),
+            Kind::Button {
+                label,
+                filled,
+                icon,
+            } => self.button(canvas, a, label, *filled, *icon),
+            Kind::Strong { label, filled, px } => self.strong(canvas, a, label, *filled, *px),
+            Kind::Link(label) => self.link(canvas, a, label),
+            Kind::RowButton { label, icon, width } => {
+                self.row_button(canvas, a, label, *icon, *width)
+            }
+            Kind::Plain {
+                label,
+                bold,
+                centred,
+            } => self.plain(canvas, a, label, *bold, *centred),
+            Kind::Quick {
+                icon,
+                label,
+                on,
+                faint,
+            } => self.quick(canvas, a, *icon, label, *on, *faint),
+            Kind::Handle { up } => self.handle(canvas, cx, cy, self.s(110), *up),
+            Kind::ScrollBar { thumb } => scroll_bar(canvas, a, *thumb),
+            Kind::Arrow { up, on, .. } => self.arrow(canvas, a, *up, *on),
+            Kind::Field {
+                text,
+                start,
+                cursor,
+                ..
+            } => self.field(canvas, a, text, *start, *cursor),
+            Kind::Rich {
+                flat,
+                range,
+                px,
+                bold,
+                rtl,
+            } => self.rich(canvas, a, flat, range, (*px, *bold), *rtl),
+            Kind::Tinted(icon, side, ink) => self.tinted(canvas, a, *icon, *side, *ink),
+            Kind::Position { at, chapters, rtl } => self.position(canvas, a, *at, chapters, *rtl),
+            Kind::Tab => self.tab(canvas, a),
+            Kind::Chip(label) => self.chip(canvas, a, label),
+            Kind::Chosen(label) => self.chosen(canvas, a, label),
+            Kind::Mark(mark) => crate::marks::draw(canvas, self.look, a, *mark),
+            Kind::Stack => crate::marks::folder(canvas, self.look, a),
+            Kind::Stars(halves) => self.stars(canvas, a, *halves),
+            Kind::Key {
+                label,
+                icon,
+                small,
+                dark,
+            } => self.key(canvas, a, label, *icon, *small, *dark),
+            Kind::Cover(index) => self.cover(canvas, a, *index, data),
+            Kind::Excerpt {
+                text,
+                strong,
+                place,
+            } => self.excerpt(canvas, a, text, strong.clone(), place),
+            Kind::Credit {
+                name,
+                line,
+                address,
+            } => self.credit(canvas, a, name, line, address),
+            Kind::Note { text, centred } => self.note(canvas, a, text, *centred),
+            Kind::Sample(language, i) => self.sample(canvas, a, *language, *i, data),
+            Kind::Art => art(canvas, a),
+            Kind::ReadingLine(line) => self.reading_line(canvas, a, line),
+        }
+    }
+
+    pub(super) fn handle(&mut self, canvas: &mut Canvas, cx: i32, cy: i32, width: i32, up: bool) {
+        let (cx, cy) = (cx as f32, cy as f32);
+        let half = width as f32 / 2.0 - self.s(3) as f32;
+        let rise = width as f32 / 10.0 - self.s(2) as f32;
+        let tip = if up { -rise } else { rise };
+        let points = [(cx - half, cy - tip), (cx, cy + tip), (cx + half, cy - tip)];
+        self.icons.line(canvas, &points, self.s(5).max(2) as f32);
+    }
+}
+
+/// The drawing, shrunk to the area by averaging, in a frame with slightly
+/// rounded corners.
+fn art(canvas: &mut Canvas, a: Rect) {
+    let side = drawing::DRAWING_SIDE;
+    let (w, h) = (a.w.max(1) as usize, a.h.max(1) as usize);
+    let radius = a.w.min(a.h) * 11 / 100;
+    // Nothing of the picture shows outside the corners.
+    let inside = |x: i32, y: i32| {
+        let dx = (radius - x).max(x - (a.w - 1 - radius)).max(0);
+        let dy = (radius - y).max(y - (a.h - 1 - radius)).max(0);
+        dx * dx + dy * dy <= radius * radius
+    };
+    for y in 0..h {
+        let (y0, y1) = (y * side / h, ((y + 1) * side / h).max(y * side / h + 1));
+        for x in 0..w {
+            let (x0, x1) = (x * side / w, ((x + 1) * side / w).max(x * side / w + 1));
+            let mut sum = 0;
+            for row in y0..y1 {
+                let line = &drawing::DRAWING[row * side + x0..row * side + x1];
+                sum += line.iter().map(|&p| usize::from(p)).sum::<usize>();
+            }
+            let grey = (sum / ((x1 - x0) * (y1 - y0))) as u8;
+            if inside(x as i32, y as i32) {
+                canvas.blend(a.x + x as i32, a.y + y as i32, grey, 255);
+            }
+        }
+    }
+    // As thick against the drawing as its own lines.
+    canvas.round_frame(a, radius, (a.w * 7 / 400).max(1), BLACK);
+}

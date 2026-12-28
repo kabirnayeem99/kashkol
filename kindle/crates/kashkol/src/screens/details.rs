@@ -22,8 +22,9 @@ use crate::screens::settings::clock_and_date;
 use crate::screens::words::marks::Marks;
 use crate::screens::{
     Context, Outcome, PAGE_TOP, Place, Refresh, STATUS, Screen, button_node, components,
-    head_back_area, page_head,
+    head_back_area, page_head, with_ui,
 };
+use crate::text::Placing;
 
 /// Lines of the description before "Read more".
 const SHORT: usize = 6;
@@ -145,8 +146,7 @@ impl Details {
             &card.info.title,
             style,
             (x, cover.y),
-            width,
-            2,
+            (width, 2),
             false,
         );
         let series = if book.series_index > 0.0 {
@@ -166,7 +166,7 @@ impl Details {
             let top = row.y + (row.h - (style.px * 1.35) as i32) / 2;
             context
                 .fonts
-                .paragraph_lines(canvas, text, style, (x, top), width - s(60), 1, false);
+                .paragraph_lines(canvas, text, style, (x, top), (width - s(60), 1), false);
             chevron(canvas, context, row, x + width - s(40));
             self.head.push((row, target));
             y += row.h;
@@ -193,8 +193,7 @@ impl Details {
                 &text,
                 style,
                 (x, y + s(12)),
-                width,
-                1,
+                (width, 1),
                 false,
             );
         }
@@ -224,12 +223,8 @@ impl Details {
         let about = self.about.get_or_insert_with(Vec::new);
         if !about.is_empty() {
             let limit = (!self.whole).then_some(SHORT);
-            let mut cut = false;
-            context.shared.with_ui(&mut Canvas::new(0, 0), |_, fonts| {
-                let (lines, more) = rich::blocks(look, fonts, about, x, width, limit);
-                cut = more;
-                blocks.extend(lines.into_iter().map(|b| (b, None)));
-            });
+            let (lines, cut) = rich::blocks(look, context.fonts, about, x, width, limit);
+            blocks.extend(lines.into_iter().map(|b| (b, None)));
             if cut {
                 let area = ui::canvas::Rect::new(x, s(20), s(260), s(80));
                 let kind = Kind::Button {
@@ -279,26 +274,19 @@ impl Details {
             let labels: Vec<String> = categories.iter().map(|c| format!("{c}  ›")).collect();
             let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
             let (left, room) = (x + s(240), width - s(240));
-            let mut chips = None;
-            context.shared.with_ui(&mut Canvas::new(0, 0), |_, fonts| {
-                let more = Act::Back;
-                chips = Some(ui::book::chips(
-                    look, fonts, &labels, left, room, false, more,
-                ));
-            });
-            if let Some(mut block) = chips {
-                // To the right edge, and centred in the row.
-                let end = block.nodes.iter().map(|n| n.area.right()).max();
-                let shift = x + width - end.unwrap_or(x + width);
-                for node in &mut block.nodes {
-                    node.area.x += shift;
-                    node.area.y += s(4);
-                }
-                let row = fact("Categories", String::new());
-                block.nodes.extend(row.nodes);
-                block.height = s(108);
-                blocks.push((block, None));
+            let mut block =
+                ui::book::chips(look, context.fonts, &labels, left, room, false, Act::Back);
+            // To the right edge, and centred in the row.
+            let end = block.nodes.iter().map(|n| n.area.right()).max();
+            let shift = x + width - end.unwrap_or(x + width);
+            for node in &mut block.nodes {
+                node.area.x += shift;
+                node.area.y += s(4);
             }
+            let row = fact("Categories", String::new());
+            block.nodes.extend(row.nodes);
+            block.height = s(108);
+            blocks.push((block, None));
         }
         if !book.language.is_empty() {
             let name = language_name(&book.language).to_owned();
@@ -480,7 +468,7 @@ impl Screen for Details {
             area.h,
             self.top,
         ));
-        nodes::render(&mut Default::default(), canvas, context.shared, look, nodes);
+        nodes::render(&mut Default::default(), canvas, context.fonts, look, nodes);
     }
 
     fn busy(&self) -> bool {
@@ -639,8 +627,7 @@ impl Screen for Delete {
             &question,
             style,
             (whole.x + s(50), whole.y + s(44)),
-            whole.w - s(100),
-            2,
+            (whole.w - s(100), 2),
             true,
         );
         let after = if self.failed {
@@ -653,8 +640,7 @@ impl Screen for Delete {
             after,
             context.style(40),
             (whole.x + s(60), whole.y + s(188)),
-            whole.w - s(120),
-            2,
+            (whole.w - s(120), 2),
             true,
         );
         let delete = Self::delete_area(&layout);
@@ -693,7 +679,7 @@ impl Screen for Delete {
 fn chevron(canvas: &mut Canvas, context: &mut Context, row: Rect, x: i32) {
     let side = context.layout.scale(40);
     let y = row.y + (row.h - side) / 2;
-    context.shared.with_ui(canvas, |c, _| {
+    with_ui(canvas, context.fonts, |c, _| {
         icons::Painter::default().draw(c, Icon(&icons::NEXTP), x, y, side);
     });
 }

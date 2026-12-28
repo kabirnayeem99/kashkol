@@ -3,6 +3,7 @@
 //! another thread.
 
 use crate::screens::wifi::Seen;
+use crate::text::Fonts;
 use crate::wifi::Radio;
 use std::any::Any;
 use std::path::{Path, PathBuf};
@@ -105,6 +106,23 @@ impl Drop for Lent<'_> {
     }
 }
 
+/// Draws with the `ui` crate onto the app's canvas.
+pub fn with_ui<T>(
+    canvas: &mut Canvas,
+    fonts: &mut Fonts,
+    draw: impl FnOnce(&mut ui::canvas::Canvas, &mut Fonts) -> T,
+) -> T {
+    let mut lent = Lent {
+        theirs: ui::canvas::Canvas::over(
+            std::mem::take(&mut canvas.pixels),
+            canvas.width as u32,
+            canvas.height as u32,
+        ),
+        ours: canvas,
+    };
+    draw(&mut lent.theirs, fonts)
+}
+
 /// A time and a charge to show instead of the Kindle's, for pictures.
 #[derive(Clone, Copy, Debug)]
 pub struct Fixed {
@@ -148,7 +166,6 @@ pub struct Shared {
     /// The Kindle shows its own sleep screen, so the app's is never seen.
     pub system_sleeps: bool,
     pub post: Post,
-    ui_fonts: Option<ui::text::Fonts>,
     writer: Writer,
     /// How long a search in a book may hold its first picture back.
     pub search_wait: Duration,
@@ -327,33 +344,10 @@ impl Shared {
         }
     }
 
-    /// Draws with the `ui` crate onto the app's canvas. Its fonts are opened on
-    /// the first use. `None` if they cannot be read.
-    pub fn with_ui<T>(
-        &mut self,
-        canvas: &mut Canvas,
-        draw: impl FnOnce(&mut ui::canvas::Canvas, &mut ui::text::Fonts) -> T,
-    ) -> Option<T> {
-        if self.ui_fonts.is_none() {
-            self.ui_fonts = ui::text::Fonts::open(&self.sources.fonts).ok();
-        }
-        let fonts = self.ui_fonts.as_mut()?;
-        let mut lent = Lent {
-            theirs: ui::canvas::Canvas::over(
-                std::mem::take(&mut canvas.pixels),
-                canvas.width as u32,
-                canvas.height as u32,
-            ),
-            ours: canvas,
-        };
-        Some(draw(&mut lent.theirs, fonts))
-    }
-
     /// Frees what can be had again: before sleep and when memory is low.
     pub fn release(&mut self) {
         // What cannot be written now is tried again at the next change.
         self.writer.flush(Duration::from_secs(2));
-        self.ui_fonts = None;
         if let Some(services) = &self.services {
             let _ = services.release();
         }
