@@ -58,7 +58,7 @@ impl Record {
 }
 
 /// Open it again after a wireless connection, which changes the files.
-pub struct BookList {
+pub struct CalibreList {
     folder: PathBuf,
     list_file: PathBuf,
     drive_file: PathBuf,
@@ -119,7 +119,7 @@ fn texts(value: &Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-impl BookList {
+impl CalibreList {
     pub fn open(folder: &Path) -> Result<Self> {
         let list_file = calibre_file(folder, "metadata.calibre");
         let records: Vec<Box<RawValue>> = load(&list_file, MAX_LIST_BYTES)?.unwrap_or_default();
@@ -314,7 +314,7 @@ mod tests {
         let text = format!(r#"[{a}, {{"lpath":"gone.epub"}}, 7]"#);
         fs::write(&file, &text).unwrap();
 
-        let mut list = BookList::open(dir.path()).unwrap();
+        let mut list = CalibreList::open(dir.path()).unwrap();
         list.save().unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), text, "not rewritten");
         let book = list.get("a.epub").unwrap();
@@ -340,13 +340,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for damaged in ["[{", "{}", "\0\0"] {
             fs::write(dir.path().join(".metadata.calibre"), damaged).unwrap();
-            assert!(BookList::open(dir.path()).unwrap().is_empty());
+            assert!(CalibreList::open(dir.path()).unwrap().is_empty());
             let kept = dir.path().join(".metadata.calibre.damaged");
             assert_eq!(fs::read_to_string(kept).unwrap(), damaged);
             assert!(!dir.path().join(".metadata.calibre").exists());
         }
         let file = fs::File::create(dir.path().join(".metadata.calibre")).unwrap();
         file.set_len(MAX_LIST_BYTES + 1).unwrap();
-        assert!(matches!(BookList::open(dir.path()), Err(Error::TooLarge)));
+        assert!(matches!(
+            CalibreList::open(dir.path()),
+            Err(Error::TooLarge)
+        ));
     }
 }

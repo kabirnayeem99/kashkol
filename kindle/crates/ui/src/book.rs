@@ -9,7 +9,7 @@ use crate::canvas::{PALE, Rect};
 use crate::rich::{self, Paragraph};
 use crate::screens::Block;
 use crate::text::Fonts;
-use crate::widgets::{Act, Kind, Look, Node, height_of};
+use crate::widgets::{Act, Kind, Node, ScreenSize, height_of};
 
 /// Lines of a closed description.
 const CLOSED: usize = 6;
@@ -32,7 +32,7 @@ fn words(text: &str, px: i32, bold: bool) -> Kind {
 /// "Less". The row with those words does `act`.
 #[allow(clippy::too_many_arguments)]
 pub fn description(
-    look: Look,
+    screen_size: ScreenSize,
     fonts: &mut Fonts,
     text: &[Paragraph],
     x: i32,
@@ -41,12 +41,12 @@ pub fn description(
     act: Act,
 ) -> Vec<Block> {
     let limit = (!open).then_some(CLOSED);
-    let (mut blocks, cut) = rich::blocks(look, fonts, text, x, width, limit);
+    let (mut blocks, cut) = rich::blocks(screen_size, fonts, text, x, width, limit);
     let long = cut || (open && blocks.len() > CLOSED);
     if long {
-        let height = look.s(100);
+        let height = screen_size.s(100);
         let label = if open { "Less" } else { "Read more" };
-        let area = Rect::new(x, 0, look.s(320), height);
+        let area = Rect::new(x, 0, screen_size.s(320), height);
         let node = Node::new(area, words(label, 40, true)).act(act);
         blocks.push(block(height, vec![node]));
     }
@@ -57,7 +57,7 @@ pub fn description(
 /// that ends in "+3 more", which does `act`.
 #[allow(clippy::too_many_arguments)]
 pub fn chips(
-    look: Look,
+    screen_size: ScreenSize,
     fonts: &mut Fonts,
     labels: &[&str],
     x: i32,
@@ -65,11 +65,11 @@ pub fn chips(
     all: bool,
     act: Act,
 ) -> Block {
-    let (height, gap, pad) = (look.s(100), look.s(16), look.s(30));
-    let style = look.text(34);
+    let (height, gap, pad) = (screen_size.s(100), screen_size.s(16), screen_size.s(30));
+    let style = screen_size.text(34);
     let mut wide = |label: &str| {
         let text = fonts.single(label, style).width.ceil() as i32;
-        (text + 2 * pad).max(look.s(100)).min(width)
+        (text + 2 * pad).max(screen_size.s(100)).min(width)
     };
     let widths: Vec<i32> = labels.iter().map(|l| wide(l)).collect();
     let chip = |label: &str, at: Rect| Node::new(at, Kind::Chip(label.into()));
@@ -98,16 +98,23 @@ pub fn chips(
 }
 
 /// "Language ........ English", compact, with a pale line under it.
-pub fn fact(look: Look, fonts: &mut Fonts, label: &str, value: &str, x: i32, width: i32) -> Block {
-    let rule = look.s(4).max(1);
-    let style = look.text(34);
+pub fn fact(
+    screen_size: ScreenSize,
+    fonts: &mut Fonts,
+    label: &str,
+    value: &str,
+    x: i32,
+    width: i32,
+) -> Block {
+    let rule = screen_size.s(4).max(1);
+    let style = screen_size.text(34);
     let name = fonts.single(label, style).width.ceil() as i32 + 1;
     let name = name.min(width / 2);
-    let free = width - name - look.s(28);
+    let free = width - name - screen_size.s(28);
     // The value is set bold.
     let lines = fonts.wrap(value, style.bold(), free as f32, 2);
     let high = height_of(&lines, 1.35 * style.px).ceil() as i32;
-    let height = look.s(72).max(high + look.s(20));
+    let height = screen_size.s(72).max(high + screen_size.s(20));
     let inner = height - rule;
     let value_wide = lines.iter().map(|l| l.width.ceil() as i32 + 1).max();
     let value_wide = value_wide.unwrap_or(0).min(free);
@@ -129,9 +136,9 @@ pub fn fact(look: Look, fonts: &mut Fonts, label: &str, value: &str, x: i32, wid
 }
 
 /// Five stars showing `halves` of ten. It only shows.
-pub fn rating(look: Look, halves: u8, x: i32) -> Block {
-    let side = look.s(48);
-    let area = Rect::new(x, look.s(8), 5 * side, side);
+pub fn rating(screen_size: ScreenSize, halves: u8, x: i32) -> Block {
+    let side = screen_size.s(48);
+    let area = Rect::new(x, screen_size.s(8), 5 * side, side);
     let node = Node::new(area, Kind::Stars(halves.min(10)));
-    block(side + look.s(16), vec![node])
+    block(side + screen_size.s(16), vec![node])
 }

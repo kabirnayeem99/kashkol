@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// The least time between two [`Notice::Progress`].
+/// The least time between two [`TransferEvent::Progress`].
 const PROGRESS_EVERY: Duration = Duration::from_secs(1);
 
 /// Takes the cover calibre sent for the book at this path: width, height and
@@ -17,7 +17,7 @@ const PROGRESS_EVERY: Duration = Duration::from_secs(1);
 pub type CoverSink = Arc<dyn Fn(&Path, u32, u32, &[u8]) + Send + Sync>;
 
 /// What a connection has to tell.
-pub enum Notice {
+pub enum TransferEvent {
     Searching,
     Connected,
     /// At most once a second.
@@ -71,21 +71,21 @@ impl Control {
 
 /// An open connection. Dropping it disconnects.
 pub struct Connection {
-    notices: Receiver<Notice>,
+    notices: Receiver<TransferEvent>,
     control: Control,
 }
 
 impl Connection {
-    pub fn try_next(&self) -> Option<Notice> {
+    pub fn try_next(&self) -> Option<TransferEvent> {
         self.notices.try_recv().ok()
     }
 
     /// The next notice; `None` after the last.
-    pub fn wait(&self) -> Option<Notice> {
+    pub fn wait(&self) -> Option<TransferEvent> {
         self.notices.recv().ok()
     }
 
-    /// Ends the connection; [`Notice::Done`] still follows.
+    /// Ends the connection; [`TransferEvent::Done`] still follows.
     pub fn disconnect(&self) {
         self.control.stop();
     }
@@ -110,12 +110,12 @@ pub struct Calibre {
 }
 
 struct Outbox {
-    notices: Sender<Notice>,
+    notices: Sender<TransferEvent>,
     wake: Wake,
 }
 
 impl Outbox {
-    fn send(&self, notice: Notice) {
+    fn send(&self, notice: TransferEvent) {
         // Nobody listening means the connection is being dropped
         let _ = self.notices.send(notice);
         (self.wake)();
@@ -124,7 +124,7 @@ impl Outbox {
     /// Asks the user and waits, until the connection is stopped.
     fn confirm(&self, books: &[ListedBook], stopped: &AtomicBool) -> bool {
         let (answer, answered) = sync_channel(1);
-        self.send(Notice::ConfirmDelete(DeleteRequest {
+        self.send(TransferEvent::ConfirmDelete(DeleteRequest {
             titles: books.iter().map(|book| book.title.clone()).collect(),
             answer,
         }));
@@ -154,7 +154,7 @@ impl Relay {
             .is_none_or(|last| last.elapsed() >= PROGRESS_EVERY)
         {
             self.last_progress = Some(Instant::now());
-            self.outbox.send(Notice::Progress {
+            self.outbox.send(TransferEvent::Progress {
                 title: title.to_owned(),
                 done,
                 size,
@@ -164,20 +164,20 @@ impl Relay {
 
     fn event(&mut self, event: Event) {
         let notice = match event {
-            Event::Searching => Notice::Searching,
-            Event::Connected => Notice::Connected,
+            Event::Searching => TransferEvent::Searching,
+            Event::Connected => TransferEvent::Connected,
             Event::Receiving {
                 title, done, size, ..
             } => return self.progress(title, done, size),
             Event::Sending { lpath, done, size } => return self.progress(lpath, done, size),
-            Event::Received { title, .. } => Notice::Received {
+            Event::Received { title, .. } => TransferEvent::Received {
                 title: title.to_owned(),
             },
-            Event::Refused { title, reason } => Notice::Refused {
+            Event::Refused { title, reason } => TransferEvent::Refused {
                 title: title.to_owned(),
                 reason,
             },
-            Event::Deleted { title, .. } => Notice::Deleted {
+            Event::Deleted { title, .. } => TransferEvent::Deleted {
                 title: title.to_owned(),
             },
             Event::Cover {
@@ -203,7 +203,7 @@ impl Calibre {
     }
 
     /// Connects. Only for the user's tap on Connect. `config.may_delete` is
-    /// replaced: the question comes as [`Notice::ConfirmDelete`]. `None`
+    /// replaced: the question comes as [`TransferEvent::ConfirmDelete`]. `None`
     /// while a connection is open, or if no thread can be had.
     pub fn connect(&self, mut config: Config, server: Server) -> Option<Connection> {
         let mut active = lock(&self.active);
@@ -231,7 +231,7 @@ impl Calibre {
         let thread = thread::Builder::new()
             .spawn(move || {
                 let result = connect(&config, &server, &cancel, &mut |event| relay.event(event));
-                outbox.send(Notice::Done(result));
+                outbox.send(TransferEvent::Done(result));
             })
             .ok()?;
         *active = Some(Active {

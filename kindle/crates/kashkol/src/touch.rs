@@ -60,7 +60,7 @@ const SWIPE_LENGTH: i32 = 100;
 /// Milliseconds.
 const HOLD: i64 = 600;
 
-/// One axis of the panel: the range it reports and the pixels it covers.
+/// One axis of the touch sensor: the range it reports and the pixels it covers.
 #[derive(Clone, Copy, Debug)]
 pub struct Axis {
     pub min: i32,
@@ -79,15 +79,15 @@ impl Axis {
     }
 }
 
-/// How the panel's figures relate to the screen.
+/// How the touch sensor's figures relate to the screen.
 #[derive(Clone, Copy, Debug)]
-pub struct Panel {
+pub struct TouchSensor {
     pub x: Axis,
     pub y: Axis,
     pub dpi: i32,
 }
 
-impl Default for Panel {
+impl Default for TouchSensor {
     /// Figures that are already screen pixels, at 300 ppi.
     fn default() -> Self {
         let same = Axis {
@@ -95,7 +95,7 @@ impl Default for Panel {
             max: 0,
             pixels: 0,
         };
-        Panel {
+        TouchSensor {
             x: same,
             y: same,
             dpi: 300,
@@ -125,7 +125,7 @@ struct Track {
 pub struct Recogniser {
     /// The time of the event at hand, in milliseconds.
     now: i64,
-    panel: Panel,
+    sensor: TouchSensor,
     slots: [Slot; SLOTS],
     current: usize,
     track: Option<Track>,
@@ -137,15 +137,15 @@ pub struct Recogniser {
 }
 
 impl Recogniser {
-    pub fn new(panel: Panel) -> Self {
+    pub fn new(sensor: TouchSensor) -> Self {
         Recogniser {
-            panel,
+            sensor,
             ..Recogniser::default()
         }
     }
 
     pub fn reset(&mut self) {
-        *self = Recogniser::new(self.panel);
+        *self = Recogniser::new(self.sensor);
     }
 
     pub fn record(&mut self, record: &[u8; RECORD]) -> Option<Gesture> {
@@ -168,8 +168,8 @@ impl Recogniser {
         match (kind, code) {
             (EV_ABS, SLOT) => self.current = usize::try_from(value).unwrap_or(0),
             (EV_ABS, _) if self.current >= SLOTS => {}
-            (EV_ABS, POSITION_X) => self.slots[self.current].x = self.panel.x.apply(value),
-            (EV_ABS, POSITION_Y) => self.slots[self.current].y = self.panel.y.apply(value),
+            (EV_ABS, POSITION_X) => self.slots[self.current].x = self.sensor.x.apply(value),
+            (EV_ABS, POSITION_Y) => self.slots[self.current].y = self.sensor.y.apply(value),
             (EV_ABS, TRACKING_ID) => {
                 let down = value >= 0;
                 self.slots[self.current].down = down;
@@ -212,7 +212,7 @@ impl Recogniser {
         // Positions of a new contact arrive before the first report.
         let (x0, y0) = *track.start.get_or_insert((slot.x, slot.y));
         let (dx, dy) = (slot.x - x0, slot.y - y0);
-        let radius = TAP_RADIUS * self.panel.dpi / 300;
+        let radius = TAP_RADIUS * self.sensor.dpi / 300;
         track.moved |= dx.abs() > radius || dy.abs() > radius;
         let changed = std::mem::replace(&mut track.at, (slot.x, slot.y)) != (slot.x, slot.y);
         if !std::mem::take(&mut self.lifted) {
@@ -229,7 +229,7 @@ impl Recogniser {
         }
         let (moved, held) = (track.moved, self.now - track.since >= HOLD);
         self.track = None;
-        let length = SWIPE_LENGTH * self.panel.dpi / 300;
+        let length = SWIPE_LENGTH * self.sensor.dpi / 300;
         Some(if !moved && held {
             Gesture::Hold { x: x0, y: y0 }
         } else if !moved {
@@ -365,7 +365,7 @@ mod tests {
             max: 1747,
             pixels: 1648,
         };
-        let mut r = Recogniser::new(Panel { x, y, dpi: 300 });
+        let mut r = Recogniser::new(TouchSensor { x, y, dpi: 300 });
         feed(&mut r, &down(4095, 100));
         assert_eq!(feed(&mut r, &UP), [Gesture::Tap { x: 1235, y: 0 }]);
     }

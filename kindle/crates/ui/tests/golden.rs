@@ -8,8 +8,8 @@ use std::path::Path;
 use common::{PAGES, Sample, centre, fonts, load, save, show, sixteen};
 use ui::data::{Key, Purpose, Value};
 use ui::keyboard::Press;
-use ui::screens::Page;
-use ui::widgets::{Act, Look};
+use ui::screens::ScreenId::{self, ReadingDefaults};
+use ui::widgets::{Act, ScreenSize};
 
 #[test]
 fn screens_look_as_before() {
@@ -23,35 +23,35 @@ fn screens_look_as_before() {
     busy.put(Key::Busy, Value::Text("Opening the book…"));
     busy.put(Key::Message, Value::Text("Saved"));
     let mut screens: Vec<_> = PAGES.iter().map(|&(n, p)| (n, p, &sample)).collect();
-    screens.push(("panel-bare", Page::Panel, &bare));
-    screens.push(("busy", Page::Settings, &busy));
+    screens.push(("panel-bare", ScreenId::Panel, &bare));
+    screens.push(("busy", ScreenId::Settings, &busy));
     let mut warm = sample.clone();
     warm.put(Key::Warmth, Value::Int(6));
     warm.put(Key::WarmthMax, Value::Int(24));
-    screens.push(("panel-warmth", Page::Panel, &warm));
+    screens.push(("panel-warmth", ScreenId::Panel, &warm));
     let mut updating = sample.clone();
     updating.put(Key::Scanning, Value::Int(1));
     updating.put(Key::ScanDone, Value::Int(37));
     updating.put(Key::ScanTotal, Value::Int(216));
-    screens.push(("library-updating", Page::Library, &updating));
+    screens.push(("library-updating", ScreenId::Library, &updating));
     let mut empty = sample.clone();
     empty.put(Key::SubfolderCount, Value::Int(0));
-    screens.push(("folder-empty", Page::FolderPicker, &empty));
+    screens.push(("folder-empty", ScreenId::FolderPicker, &empty));
     let mut missing = empty.clone();
     missing.put(Key::FolderMissing, Value::Bool(true));
-    screens.push(("folder-missing", Page::FolderPicker, &missing));
-    let search = Page::TextEntry(Purpose::Search);
+    screens.push(("folder-missing", ScreenId::FolderPicker, &missing));
+    let search = ScreenId::TextEntry(Purpose::Search);
     let mut licence = sample.clone();
     let phosphor = include_str!("../icons/LICENSE-phosphor");
     let number = (0..)
         .find(|&i| ui::credits::get(i).is_none_or(|e| e.name == "Phosphor Icons"))
         .expect("an entry");
     licence.put(Key::LicenceText(number), Value::Text(phosphor));
-    screens.push(("licence-text", Page::Licence(number), &licence));
-    screens.push(("credits-end", Page::Credits, &sample));
+    screens.push(("licence-text", ScreenId::Licence(number), &licence));
+    screens.push(("credits-end", ScreenId::Credits, &sample));
     let mut own = sample.clone();
     own.put(Key::BookFonts, Value::Bool(false));
-    screens.push(("reading-defaults-own-fonts", Page::ReadingDefaults, &own));
+    screens.push(("reading-defaults-own-fonts", ReadingDefaults, &own));
     let updates: Vec<_> = [
         ("about-update-idle", 0),
         ("about-update-available", 3),
@@ -71,7 +71,7 @@ fn screens_look_as_before() {
     })
     .collect();
     for (name, data) in &updates {
-        screens.push((name, Page::About, data));
+        screens.push((name, ScreenId::About, data));
     }
     // Taps on the language key, and on shift.
     screens.push(("keyboard-bangla", search, &sample));
@@ -81,7 +81,7 @@ fn screens_look_as_before() {
     screens.push(("keyboard-shift", search, &sample));
     let mut wrong = Vec::new();
     for (name, page, data) in screens {
-        let (mut ui, mut canvas) = show(Look::PW4, page, data, &mut fonts);
+        let (mut ui, mut canvas) = show(ScreenSize::PW4, page, data, &mut fonts);
         let presses: &[Press] = match name {
             "keyboard-bangla" => &[Press::Language],
             "keyboard-bangla-shift" => &[Press::Language, Press::Shift],

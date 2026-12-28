@@ -15,11 +15,11 @@ use common::fonts_folder;
 use kashkol::app::{App, Device, Event, Limits};
 use kashkol::backlight::Backlight;
 use kashkol::canvas::{Canvas, Rect};
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
 use kashkol::screens::panel::Tools;
-use kashkol::screens::{Context, Outcome, Post, Refresh, Screen, Shared, Stats};
+use kashkol::screens::{Context, Post, Refresh, Screen, ScreenRequest, Shared, TestPageFacts};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
 use ui::quick::Wifi;
@@ -35,8 +35,8 @@ struct Page {
 impl Screen for Page {
     fn draw(&mut self, _: &mut Canvas, _: &mut Context) {}
 
-    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
-        Outcome::Nothing
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> ScreenRequest {
+        ScreenRequest::Nothing
     }
 
     fn stays_awake(&self, touched: Instant, minute: Duration) -> Option<Instant> {
@@ -107,10 +107,10 @@ fn run(after: u32, wanted: Option<u32>, events: Vec<(u32, Event)>) -> Kindle {
 fn run_on(after: u32, wanted: Option<u32>, charging: bool, events: Vec<(u32, Event)>) -> Kindle {
     let mut app = App::new(
         Fonts::open(&fonts_folder()).unwrap(),
-        Library::empty(),
-        Stats::default(),
+        CoverCache::empty(),
+        TestPageFacts::default(),
         Log::default(),
-        Layout::compute(Key::PW4),
+        ScreenMetrics::compute(ScreenShape::PW4),
     );
     app.minute = MINUTE;
     app.shared.settings.sleep_after_minutes = after;
@@ -284,10 +284,10 @@ fn wifi_after(was: Option<Wifi>, off_after_use: bool, wanted: Option<u32>) -> St
     let (tools, folder) = lipc(&name, Some("0"), true);
     let mut app = App::new(
         Fonts::open(&fonts_folder()).unwrap(),
-        Library::empty(),
-        Stats::default(),
+        CoverCache::empty(),
+        TestPageFacts::default(),
         Log::default(),
-        Layout::compute(Key::PW4),
+        ScreenMetrics::compute(ScreenShape::PW4),
     );
     app.minute = MINUTE;
     app.shared.settings.sleep_after_minutes = 30;
@@ -369,8 +369,8 @@ struct Joining {
 impl Screen for Joining {
     fn draw(&mut self, _: &mut Canvas, _: &mut Context) {}
 
-    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
-        Outcome::Nothing
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> ScreenRequest {
+        ScreenRequest::Nothing
     }
 
     fn needs_wifi(&self) -> bool {
@@ -433,10 +433,10 @@ fn search(what: Searching) -> (Option<u128>, bool) {
     tools.link = folder.join("link");
     let mut app = App::new(
         Fonts::open(&fonts_folder()).unwrap(),
-        Library::empty(),
-        Stats::default(),
+        CoverCache::empty(),
+        TestPageFacts::default(),
         Log::default(),
-        Layout::compute(Key::PW4),
+        ScreenMetrics::compute(ScreenShape::PW4),
     );
     app.minute = SLOW;
     app.shared.settings.sleep_after_minutes = 30;
@@ -589,9 +589,9 @@ struct Button;
 impl Screen for Button {
     fn draw(&mut self, _: &mut Canvas, _: &mut Context) {}
 
-    fn tap(&mut self, _: i32, _: i32, context: &mut Context) -> Outcome {
+    fn tap(&mut self, _: i32, _: i32, context: &mut Context) -> ScreenRequest {
         context.shared.sleep_asked = true;
-        Outcome::Nothing
+        ScreenRequest::Nothing
     }
 }
 
@@ -611,10 +611,10 @@ fn lit(
     fs::create_dir_all(&data).unwrap();
     let mut app = App::new(
         Fonts::open(&fonts_folder()).unwrap(),
-        Library::empty(),
-        Stats::default(),
+        CoverCache::empty(),
+        TestPageFacts::default(),
         Log::default(),
-        Layout::compute(Key::PW4),
+        ScreenMetrics::compute(ScreenShape::PW4),
     );
     app.minute = MINUTE;
     app.shared.tools = Some(tools);
@@ -722,10 +722,10 @@ fn a_light_the_kindle_lit_itself_is_left_so() {
 fn woken_after(seconds: i64, system_sleeps: bool) -> Vec<(i32, i32, Duration)> {
     let mut app = App::new(
         Fonts::open(&fonts_folder()).unwrap(),
-        Library::empty(),
-        Stats::default(),
+        CoverCache::empty(),
+        TestPageFacts::default(),
         Log::default(),
-        Layout::compute(Key::PW4),
+        ScreenMetrics::compute(ScreenShape::PW4),
     );
     let asked = Cell::new(0);
     app.wall = Box::new(move || {
@@ -768,7 +768,7 @@ fn after_a_long_sleep_the_bottom_of_the_page_is_shown_once_more() {
     let [(top, height, at)] = parts[..] else {
         panic!("{parts:?}");
     };
-    let screen = Layout::compute(Key::PW4).key.height;
+    let screen = ScreenMetrics::compute(ScreenShape::PW4).screen.height;
     assert_eq!((top + height, height), (screen, (screen + 9) / 10));
     assert!(at >= Duration::from_millis(1500), "{at:?}");
 }

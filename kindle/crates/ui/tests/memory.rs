@@ -4,7 +4,7 @@
 mod common;
 
 use common::{PAGES, Sample, fonts, show};
-use ui::widgets::Look;
+use ui::widgets::ScreenSize;
 
 /// The resident size in kB, as `ps` tells it.
 fn resident() -> u64 {
@@ -22,11 +22,11 @@ fn resident() -> u64 {
 fn memory_stays_level() {
     let mut fonts = fonts();
     let data = Sample::long();
-    let look = Look::new(600, 800, 167);
+    let screen_size = ScreenSize::new(600, 800, 167);
     let mut early = 0;
     for round in 0..100 {
         for (_, page) in PAGES {
-            drop(show(look, page, &data, &mut fonts));
+            drop(show(screen_size, page, &data, &mut fonts));
         }
         // The allocator has its working set by now.
         if round == 19 {

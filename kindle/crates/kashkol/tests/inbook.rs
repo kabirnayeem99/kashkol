@@ -10,12 +10,14 @@ use std::path::{Path, PathBuf};
 
 use common::{fonts_folder, zip};
 use kashkol::canvas::Canvas;
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::screens::Fixed;
 use kashkol::screens::book_search;
-use kashkol::screens::reading::Reading;
-use kashkol::screens::{Book, Context, Outcome, Refresh, Screen, Shared, Sources, Stats, contents};
+use kashkol::screens::reading::OpenBook;
+use kashkol::screens::{
+    Context, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts, contents,
+};
 use kashkol::text::Fonts;
 
 /// A book of `parts` parts with `each` chapters in each.
@@ -61,20 +63,24 @@ fn book(language: &str, names: (&str, &str, &str), parts: usize, each: usize) ->
 
 struct Desk {
     fonts: Fonts,
-    library: Library,
-    stats: Stats,
-    layout: Layout,
+    covers: CoverCache,
+    facts: TestPageFacts,
+    metrics: ScreenMetrics,
     canvas: Canvas,
     shared: Shared,
 }
 
 impl Desk {
-    fn with<T>(&mut self, book: &mut Reading, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
+    fn with<T>(
+        &mut self,
+        book: &mut OpenBook,
+        f: impl FnOnce(&mut Canvas, &mut Context) -> T,
+    ) -> T {
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: Some(book),
         };
@@ -83,7 +89,7 @@ impl Desk {
 
     fn open(
         &mut self,
-        book: &mut Reading,
+        book: &mut OpenBook,
         open: fn(&mut Context) -> Option<Box<dyn Screen>>,
     ) -> Box<dyn Screen> {
         let mut screen = self
@@ -93,7 +99,7 @@ impl Desk {
         screen
     }
 
-    fn draw(&mut self, book: &mut Reading, screen: &mut dyn Screen) {
+    fn draw(&mut self, book: &mut OpenBook, screen: &mut dyn Screen) {
         self.with(book, |canvas, context| {
             canvas.clear();
             screen.draw(canvas, context);
@@ -101,21 +107,27 @@ impl Desk {
     }
 
     /// A tap, and what it changed drawn.
-    fn tap(&mut self, book: &mut Reading, screen: &mut dyn Screen, x: i32, y: i32) -> Outcome {
-        let outcome = self.with(book, |_, context| screen.tap(x, y, context));
-        if matches!(outcome, Outcome::Update(_)) {
+    fn tap(
+        &mut self,
+        book: &mut OpenBook,
+        screen: &mut dyn Screen,
+        x: i32,
+        y: i32,
+    ) -> ScreenRequest {
+        let request = self.with(book, |_, context| screen.tap(x, y, context));
+        if matches!(request, ScreenRequest::Update(_)) {
             self.with(book, |canvas, context| screen.update(canvas, context));
         }
-        outcome
+        request
     }
 
     /// For the reading screen itself, which needs no book from outside.
     fn with_book<T>(&mut self, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: None,
         };
@@ -170,7 +182,7 @@ const fn row(i: i32) -> i32 {
 }
 const DOWN: (i32, i32) = (1030, 1398);
 
-fn contents_screen(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
+fn contents_screen(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> OpenBook) {
     let mut reading = open_book("tides", &book("en", ENGLISH, 3, 9));
     assert!(reading.pages() > 25, "{}", reading.pages());
 
@@ -178,14 +190,14 @@ fn contents_screen(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) 
     desk.golden("contents");
     // The next screenful and back.
     let turned = desk.tap(&mut reading, screen.as_mut(), DOWN.0, DOWN.1);
-    assert!(matches!(turned, Outcome::Update(_)), "{turned:?}");
+    assert!(matches!(turned, ScreenRequest::Update(_)), "{turned:?}");
     let second = desk.canvas.pixels.clone();
     desk.draw(&mut reading, screen.as_mut());
     assert!(desk.canvas.pixels[80 * 1072..] == second[80 * 1072..]);
     // A chapter is gone to.
     assert_eq!(
         desk.tap(&mut reading, screen.as_mut(), 500, row(3)),
-        Outcome::Back
+        ScreenRequest::Back
     );
     assert!(reading.page() > 0);
     assert!(reading.chapter_title().starts_with("Chapter "));
@@ -196,7 +208,7 @@ fn contents_screen(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) 
     desk.golden("contents-end");
     assert_eq!(
         desk.tap(&mut reading, screen.as_mut(), 1000, 135),
-        Outcome::Back
+        ScreenRequest::Back
     );
     drop(reading);
 
@@ -216,7 +228,7 @@ fn contents_screen(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) 
     let start = std::time::Instant::now();
     for _ in 0..20 {
         let turned = desk.tap(&mut reading, screen.as_mut(), DOWN.0, DOWN.1);
-        assert!(matches!(turned, Outcome::Update(_)));
+        assert!(matches!(turned, ScreenRequest::Update(_)));
     }
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }
@@ -228,8 +240,8 @@ const fn mark_row(i: i32) -> i32 {
 }
 
 /// Opens the toolbar, taps its bookmark button and closes it again.
-fn toggle(desk: &mut Desk, reading: &mut Reading, golden: Option<&str>) {
-    let draw = |desk: &mut Desk, reading: &mut Reading| {
+fn toggle(desk: &mut Desk, reading: &mut OpenBook, golden: Option<&str>) {
+    let draw = |desk: &mut Desk, reading: &mut OpenBook| {
         desk.with_book(|canvas, context| {
             canvas.clear();
             reading.draw(canvas, context);
@@ -237,8 +249,8 @@ fn toggle(desk: &mut Desk, reading: &mut Reading, golden: Option<&str>) {
     };
     draw(desk, reading);
     for (x, y) in [(536, 724), BOOKMARK] {
-        let outcome = desk.with_book(|_, context| reading.tap(x, y, context));
-        assert_eq!(outcome, Outcome::Update(Refresh::Partial));
+        let request = desk.with_book(|_, context| reading.tap(x, y, context));
+        assert_eq!(request, ScreenRequest::Update(Refresh::Partial));
         draw(desk, reading);
     }
     if let Some(name) = golden {
@@ -247,7 +259,7 @@ fn toggle(desk: &mut Desk, reading: &mut Reading, golden: Option<&str>) {
     desk.with_book(|_, context| reading.tap(900, 700, context));
 }
 
-fn bookmark_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
+fn bookmark_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> OpenBook) {
     let data = book("en", ENGLISH, 3, 9);
     let mut reading = open_book("marks", &data);
     let mut screen = desk.open(&mut reading, contents::open);
@@ -263,9 +275,9 @@ fn bookmark_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading)
     toggle(desk, &mut reading, None);
 
     // Larger letters: the bookmark is still on its text.
-    let mut look = reading.look().clone();
-    look.font_size += look.font_size / 2;
-    assert!(reading.set_look(look.clone()));
+    let mut style = reading.style().clone();
+    style.font_size += style.font_size / 2;
+    assert!(reading.set_style(style.clone()));
     let page = reading.document().unwrap().page_of_place(&marked).unwrap();
     assert!(page > 12, "{page}");
 
@@ -273,9 +285,9 @@ fn bookmark_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading)
     desk.tap(&mut reading, screen.as_mut(), tab.0, tab.1);
     desk.golden("bookmarks");
     // Held, it asks; cancelled, nothing is gone.
-    let hold = |desk: &mut Desk, reading: &mut Reading, screen: &mut dyn Screen| {
-        let outcome = desk.with(reading, |_, context| screen.hold(500, mark_row(0), context));
-        assert_eq!(outcome, Outcome::Update(Refresh::Partial));
+    let hold = |desk: &mut Desk, reading: &mut OpenBook, screen: &mut dyn Screen| {
+        let request = desk.with(reading, |_, context| screen.hold(500, mark_row(0), context));
+        assert_eq!(request, ScreenRequest::Update(Refresh::Partial));
         desk.with(reading, |canvas, context| screen.update(canvas, context));
     };
     hold(desk, &mut reading, screen.as_mut());
@@ -285,17 +297,17 @@ fn bookmark_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading)
     desk.tap(&mut reading, screen.as_mut(), 746, 817);
     // The one left leads to its text.
     let gone = desk.tap(&mut reading, screen.as_mut(), 500, mark_row(0));
-    assert_eq!(gone, Outcome::Back);
+    assert_eq!(gone, ScreenRequest::Back);
     assert_eq!(reading.page(), page);
     let empty = desk.tap(&mut reading, screen.as_mut(), 500, mark_row(1));
-    assert_eq!(empty, Outcome::Nothing);
+    assert_eq!(empty, ScreenRequest::Nothing);
 
     // A second tap on the button takes the bookmark away.
     toggle(desk, &mut reading, None);
     let mut screen = desk.open(&mut reading, contents::open);
     desk.tap(&mut reading, screen.as_mut(), tab.0, tab.1);
     let gone = desk.tap(&mut reading, screen.as_mut(), 500, mark_row(0));
-    assert_eq!(gone, Outcome::Nothing);
+    assert_eq!(gone, ScreenRequest::Nothing);
 }
 
 /// The middles of some keys of the English keyboard.
@@ -306,7 +318,7 @@ const R: (i32, i32) = (378, 1033);
 const ENTER: (i32, i32) = (954, 1375);
 /// Taps the bar of the results, which is at the foot of the page or, when
 /// the mark is there, at its top.
-fn bar_tap(desk: &mut Desk, reading: &mut Reading, x: i32) -> Outcome {
+fn bar_tap(desk: &mut Desk, reading: &mut OpenBook, x: i32) -> ScreenRequest {
     let border = 1249 * 1072;
     let foot = desk.canvas.pixels[border + 200..border + 900]
         .iter()
@@ -314,19 +326,19 @@ fn bar_tap(desk: &mut Desk, reading: &mut Reading, x: i32) -> Outcome {
     read_tap(desk, reading, (36 + x, if foot { 1318 } else { 106 }))
 }
 
-fn read_tap(desk: &mut Desk, reading: &mut Reading, (x, y): (i32, i32)) -> Outcome {
-    let outcome = desk.with_book(|_, context| reading.tap(x, y, context));
+fn read_tap(desk: &mut Desk, reading: &mut OpenBook, (x, y): (i32, i32)) -> ScreenRequest {
+    let request = desk.with_book(|_, context| reading.tap(x, y, context));
     desk.with_book(|canvas, context| {
         canvas.clear();
         reading.draw(canvas, context);
     });
-    outcome
+    request
 }
 
 /// The middle of the cross at the field's right end.
 const CROSS: (i32, i32) = (946, 153);
 
-fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
+fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> OpenBook) {
     let mut reading = open_book("searched", &book("en", ENGLISH, 3, 9));
     reading.go_to(5);
     let origin = reading.document().unwrap().place(5).unwrap();
@@ -337,29 +349,31 @@ fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     let empty = header(desk);
     // Nothing typed, nothing searched.
     let enter = desk.tap(&mut reading, screen.as_mut(), ENTER.0, ENTER.1);
-    assert_eq!(enter, Outcome::Nothing);
+    assert_eq!(enter, ScreenRequest::Nothing);
     for key in [K, E, E, P, E, R] {
         desk.tap(&mut reading, screen.as_mut(), key.0, key.1);
     }
     let enter = desk.tap(&mut reading, screen.as_mut(), ENTER.0, ENTER.1);
-    assert_eq!(enter, Outcome::Redraw(Refresh::Partial));
+    assert_eq!(enter, ScreenRequest::Redraw(Refresh::Partial));
     // A search that takes long says so, and the results follow.
     let wait = std::mem::take(&mut desk.shared.search_wait);
     desk.draw(&mut reading, screen.as_mut());
     desk.golden("search-working");
     let typed = header(desk);
     assert_ne!(typed, empty);
-    while screen.busy() {
-        desk.with(&mut reading, |canvas, context| screen.work(canvas, context));
+    while screen.has_idle_work() {
+        desk.with(&mut reading, |canvas, context| {
+            screen.do_idle_work(canvas, context)
+        });
     }
     desk.golden("search-results");
     assert_eq!(header(desk), typed);
     desk.shared.search_wait = wait;
     // The next screenful, then a result there.
     let turned = desk.tap(&mut reading, screen.as_mut(), DOWN.0, DOWN.1);
-    assert!(matches!(turned, Outcome::Update(_)), "{turned:?}");
+    assert!(matches!(turned, ScreenRequest::Update(_)), "{turned:?}");
     let chosen = desk.tap(&mut reading, screen.as_mut(), 500, 300 + 95);
-    assert_eq!(chosen, Outcome::Back);
+    assert_eq!(chosen, ScreenRequest::Back);
     drop(screen);
     desk.with_book(|canvas, context| {
         canvas.clear();
@@ -371,7 +385,7 @@ fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     let first = reading.page();
     for _ in 0..40 {
         let next = bar_tap(desk, &mut reading, 360);
-        assert_eq!(next, Outcome::Redraw(Refresh::Partial));
+        assert_eq!(next, ScreenRequest::Redraw(Refresh::Partial));
     }
     assert!(reading.page() > first);
     for _ in 0..40 {
@@ -380,11 +394,11 @@ fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     assert_eq!(reading.page(), first);
     // All the results again, as they were.
     let list = bar_tap(desk, &mut reading, 530);
-    let Outcome::Push(mut list) = list else {
+    let ScreenRequest::Push(mut list) = list else {
         panic!("{list:?}");
     };
     desk.draw(&mut reading, list.as_mut());
-    assert!(!list.busy());
+    assert!(!list.has_idle_work());
     drop(list);
     desk.with_book(|canvas, context| {
         canvas.clear();
@@ -398,7 +412,7 @@ fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     // The bar is gone: the same place turns the page.
     let turned = read_tap(desk, &mut reading, (396, 1318));
     assert!(
-        matches!(turned, Outcome::Redraw(Refresh::Page | Refresh::Full)),
+        matches!(turned, ScreenRequest::Redraw(Refresh::Page | Refresh::Full)),
         "{turned:?}"
     );
 
@@ -433,13 +447,13 @@ fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     desk.draw(&mut reading, screen.as_mut());
     assert_eq!(header(desk), empty);
     let back = desk.tap(&mut reading, screen.as_mut(), 60, 135);
-    assert_eq!(back, Outcome::Back);
+    assert_eq!(back, ScreenRequest::Back);
 }
 
 /// Selects from one word to another and asks the selection's bar to search.
 fn search_selection(
     desk: &mut Desk,
-    reading: &mut Reading,
+    reading: &mut OpenBook,
     from: (i32, i32),
     to: (i32, i32),
     name: &str,
@@ -452,7 +466,7 @@ fn search_selection(
     desk.with_book(|_, context| reading.drag(to.0, to.1, context));
     desk.with_book(|_, context| reading.lift(to.0, to.1, context));
     let chosen = desk.with_book(|_, context| reading.tap(652, 86, context));
-    let Outcome::Push(mut screen) = chosen else {
+    let ScreenRequest::Push(mut screen) = chosen else {
         panic!("{chosen:?}");
     };
     desk.draw(reading, screen.as_mut());
@@ -484,18 +498,18 @@ fn screens_about_the_book() {
     }
     .run(&mut |_, _| {})
     .unwrap();
-    let key = Key {
+    let shape = ScreenShape {
         width: 1072,
         height: 1448,
         dpi: 300,
         rotation: 0,
     };
-    let layout = Layout::load(None, key).0;
+    let metrics = ScreenMetrics::load(None, shape).0;
     let mut desk = Desk {
         fonts: Fonts::open(&fonts_folder()).unwrap(),
-        library: Library::empty(),
-        stats: Stats::default(),
-        layout,
+        covers: CoverCache::empty(),
+        facts: TestPageFacts::default(),
+        metrics,
         canvas: Canvas::new(1072, 1448),
         shared: Shared::new(sources.clone()),
     };
@@ -508,7 +522,7 @@ fn screens_about_the_book() {
     let open_book = |name: &str, data: &[u8]| {
         let path: PathBuf = root.join(format!("{name}.epub"));
         fs::write(&path, data).unwrap();
-        Reading::open(&path, &sources, &settings, &layout).unwrap_or_else(|why| panic!("{why}"))
+        OpenBook::open(&path, &sources, &settings, &metrics).unwrap_or_else(|why| panic!("{why}"))
     };
 
     contents_screen(&mut desk, &open_book);

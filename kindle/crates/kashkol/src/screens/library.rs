@@ -1,10 +1,10 @@
-//! The library: the book being read, the categories, and the folder stacks and
+//! The library: the book being read, the subjects, and the folder stacks and
 //! books in a grid moved over in whole rows.
 
+mod areas;
 mod chips;
 mod covers;
 mod grid;
-mod layout;
 mod menu;
 mod screen;
 mod strip;
@@ -16,19 +16,19 @@ use std::path::PathBuf;
 use kashkol_services::Task;
 use reading_data::LibraryView;
 
-use self::layout::{TOP, UNDER_CHIPS, cell, chips_top, spread};
+use self::areas::{TOP, UNDER_CHIPS, cell, chips_top, spread};
 use crate::canvas::{Canvas, Rect};
-use crate::layout::Layout;
-use crate::library::Ahead;
-use crate::screens::{Context, Outcome, Refresh, rows, with_ui};
+use crate::cover_cache::CoverPreload;
+use crate::layout::ScreenMetrics;
+use crate::screens::{Context, Refresh, ScreenRequest, draw_with_ui, rows};
 use crate::text::{Line, Placing, Style};
 pub use crate::view::SORTS;
-use crate::view::{Category, Filter, Grid, Item, Sort};
+use crate::view::{Filter, Grid, Item, Sort, SubjectFilter};
 
+pub(crate) use areas::cover_sizes;
+pub use areas::{cover_area, menu_area, none_buttons, strip_area, strip_cover};
 pub use covers::title_cover;
 pub(super) use covers::{draw_cover, put_cover};
-pub(crate) use layout::cover_sizes;
-pub use layout::{cover_area, menu_area, none_buttons, strip_area, strip_cover};
 pub use menu::{SortMenu, menu_entries, menu_row};
 
 /// A picture still to be read.
@@ -58,10 +58,10 @@ pub struct LibraryScreen {
     /// The filter rows were moved over.
     filter: Filter,
     sort: Sort,
-    /// Where the rows were before a series or genre was opened.
+    /// Where the rows were before a series or subject was opened.
     before_group: Option<(usize, bool)>,
     /// Covers of the rows around, being read before they are scrolled to.
-    ahead: Option<Ahead>,
+    preload: Option<CoverPreload>,
     /// A book found gone, for which the folder was asked to be read again.
     gone: Option<PathBuf>,
     chips: Vec<(Rect, Chip)>,
@@ -72,7 +72,7 @@ pub struct LibraryScreen {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Chip {
-    Category(Category),
+    Subject(SubjectFilter),
     More,
     Sort,
 }
@@ -132,7 +132,7 @@ pub(super) fn rounded(
     radius: i32,
     grey: u8,
 ) {
-    with_ui(canvas, context.fonts, |c, _| {
+    draw_with_ui(canvas, context.fonts, |c, _| {
         c.round(theirs(area), radius, grey)
     });
 }
@@ -159,66 +159,69 @@ struct Shown {
 
 impl Shown {
     /// How many whole rows are on the screen, from `top`.
-    fn rows(&self, top: usize, layout: &Layout) -> usize {
-        let room = layout.key.height - self.grid_top + self.slack;
+    fn rows(&self, top: usize, metrics: &ScreenMetrics) -> usize {
+        let room = metrics.screen.height - self.grid_top + self.slack;
         ui::scroll::shown(&self.heights, room, top)
     }
 
     /// The items on the screen, the first row being `top`.
-    fn drawn(&self, top: usize, layout: &Layout) -> std::ops::Range<usize> {
+    fn drawn(&self, top: usize, metrics: &ScreenMetrics) -> std::ops::Range<usize> {
         let from = (top * self.grid.columns).min(self.grid.items);
-        let to = (from + self.rows(top, layout) * self.grid.columns).min(self.grid.items);
+        let to = (from + self.rows(top, metrics) * self.grid.columns).min(self.grid.items);
         from..to
     }
 
     /// Where the item in place `slot` of the screen is.
-    fn cell(&self, top: usize, slot: usize, layout: &Layout) -> Rect {
+    fn cell(&self, top: usize, slot: usize, metrics: &ScreenMetrics) -> Rect {
         let columns = self.grid.columns;
         let above: i32 = self.heights.iter().skip(top).take(slot / columns).sum();
         if self.list {
-            let width = layout.key.width - 2 * layout.margin();
+            let width = metrics.screen.width - 2 * metrics.margin();
             let height = self.heights.get(top + slot).copied().unwrap_or(0);
-            return Rect::new(layout.margin(), self.grid_top + above, width, height);
+            return Rect::new(metrics.margin(), self.grid_top + above, width, height);
         }
-        let pad = rows::grid_pad(layout);
-        cell(layout, (slot % columns) as i32, self.grid_top + above + pad)
+        let pad = rows::grid_pad(metrics);
+        cell(
+            metrics,
+            (slot % columns) as i32,
+            self.grid_top + above + pad,
+        )
     }
 }
 
 impl LibraryScreen {
     fn shown(&self, context: &Context) -> Shown {
-        let layout = context.layout;
-        let shelf = &context.library.shelf;
-        let current = shelf
-            .catalog
-            .current()
-            .filter(|_| shelf.filter.folder.as_os_str().is_empty() && shelf.filter.group.is_none());
+        let metrics = context.metrics;
+        let library = &context.covers.library;
+        let current = library.catalogue.current().filter(|_| {
+            library.filter.folder.as_os_str().is_empty() && library.filter.group.is_none()
+        });
         let head = current.is_some() && !self.past_head;
-        let chips_top = chips_top(&layout, head);
+        let chips_top = chips_top(&metrics, head);
         let list = context.shared.settings.library_view == LibraryView::List;
         let columns = if list {
             1
         } else {
-            layout.columns.max(1) as usize
+            metrics.columns.max(1) as usize
         };
-        let items: Vec<usize> = (0..shelf.items.len())
-            .filter(|&at| match shelf.items[at] {
+        let items: Vec<usize> = (0..library.items.len())
+            .filter(|&at| match library.items[at] {
                 Item::Book(book) => current != Some(book as usize),
                 Item::Folder { .. } | Item::Group { .. } => true,
             })
             .collect();
         let rows = items.len().div_ceil(columns);
-        let grid_top = chips_top + layout.scale(UNDER_CHIPS);
+        let grid_top = chips_top + metrics.scale(UNDER_CHIPS);
         // Rows of the list share the height; those of the grid keep their
         // distance, and the last needs no room under it.
         let (row, slack) = if list {
-            let (_, row) = spread(&layout, grid_top, rows::list_row(&layout));
+            let (_, row) = spread(&metrics, grid_top, rows::list_row(&metrics));
             (row, 0)
         } else {
-            (rows::grid_row(&layout), rows::grid_slack(&layout))
+            (rows::grid_row(&metrics), rows::grid_slack(&metrics))
         };
         let heights = vec![row; rows];
-        let view = layout.key.height - layout.scale(TOP + UNDER_CHIPS) + slack;
+        let view = metrics.screen.height - metrics.scale(TOP + UNDER_CHIPS) + slack;
         Shown {
             current,
             head,
@@ -243,13 +246,13 @@ impl LibraryScreen {
 
     /// The book of a place in the grid: a folder has none.
     fn book_of(context: &Context, item: usize) -> Option<usize> {
-        match context.library.shelf.items.get(item)? {
+        match context.covers.library.items.get(item)? {
             Item::Book(index) => Some(*index as usize),
             Item::Folder { .. } | Item::Group { .. } => None,
         }
     }
 
-    fn redraw(&mut self) -> Outcome {
-        Outcome::Redraw(Refresh::Partial)
+    fn redraw(&mut self) -> ScreenRequest {
+        ScreenRequest::Redraw(Refresh::Partial)
     }
 }

@@ -23,15 +23,15 @@ fn symlink_loops_end() {
         ..Options::default()
     };
     let listing = list(&root, &flat).unwrap();
-    let count = |name: &str| listing.entries.iter().filter(|e| *e.name == *name).count();
+    let count = |name: &str| listing.items.iter().filter(|e| *e.name == *name).count();
     // Each file once directly and once through the link to its folder.
     assert_eq!((count("one.epub"), count("two.epub")), (2, 2));
-    assert_eq!(listing.entries.len(), 4);
+    assert_eq!(listing.items.len(), 4);
 }
 
 #[test]
 fn missing_and_empty_folders() {
     let root = scratch("empty");
-    assert!(list(&root, &Options::default()).unwrap().entries.is_empty());
+    assert!(list(&root, &Options::default()).unwrap().items.is_empty());
     assert!(list(&root.join("missing"), &Options::default()).is_err());
 }

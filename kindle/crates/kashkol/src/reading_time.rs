@@ -20,7 +20,7 @@ pub type Done = Task<Result<(), String>, ()>;
 
 /// What names a book, as KOReader names it.
 #[derive(Clone, Debug, Default)]
-pub struct Details {
+pub struct BookDetails {
     pub title: Option<String>,
     /// One on each line.
     pub authors: Option<String>,
@@ -31,7 +31,7 @@ pub struct Details {
     pub before: Vec<String>,
 }
 
-fn stats_book(path: &Path, details: Details) -> std::io::Result<Book> {
+fn stats_book(path: &Path, details: BookDetails) -> std::io::Result<Book> {
     let stem = || path.file_stem().map(|n| n.to_string_lossy().into_owned());
     Ok(Book {
         title: details
@@ -85,7 +85,7 @@ pub fn merge_duplicates(lane: &Lane<Recording>, data: PathBuf) -> Done {
 pub fn open(
     lane: &Lane<Recording>,
     path: PathBuf,
-    details: Details,
+    details: BookDetails,
     pages: u32,
     page: u32,
     now: i64,
@@ -117,7 +117,7 @@ pub fn open(
 pub fn replay(
     lane: &Lane<Recording>,
     path: PathBuf,
-    details: Details,
+    details: BookDetails,
     pages: u32,
     log: Vec<(i64, Seen)>,
     file: Option<PathBuf>,

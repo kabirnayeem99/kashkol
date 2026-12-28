@@ -2,6 +2,8 @@
 
 Run the commands in the repository's root.
 
+The words the code and the screens use are listed in [the word list](../kindle/glossary.md).
+
 ## Check the code
 
     ./check.sh

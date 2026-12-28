@@ -8,12 +8,12 @@ use std::path::PathBuf;
 
 use common::{fonts_folder, zip};
 use kashkol::canvas::Canvas;
+use kashkol::cover_cache::CoverCache;
 use kashkol::desktop::write_png;
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::picture;
-use kashkol::screens::reading::Reading;
-use kashkol::screens::{Book, Context, Screen, Shared, Sources, Stats, sleep};
+use kashkol::screens::reading::OpenBook;
+use kashkol::screens::{Context, Screen, Shared, ShownBook, Sources, TestPageFacts, sleep};
 use kashkol::text::Fonts;
 use reading_data::SleepScreen;
 
@@ -65,18 +65,18 @@ fn the_page_stays_where_a_picture_is_clear() {
     };
     let path = root.join("tides.epub");
     fs::write(&path, book()).unwrap();
-    let layout = Layout::compute(Key::PW4);
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
     let mut shared = Shared::new(sources.clone());
-    let mut reading = Reading::open(&path, &sources, &shared.settings, &layout).unwrap();
+    let mut reading = OpenBook::open(&path, &sources, &shared.settings, &metrics).unwrap();
     let mut fonts = Fonts::open(&fonts_folder()).unwrap();
-    let mut library = Library::empty();
-    let stats = Stats::default();
+    let mut covers = CoverCache::empty();
+    let facts = TestPageFacts::default();
     let mut canvas = Canvas::new(1072, 1448);
     let mut context = Context {
         fonts: &mut fonts,
-        library: &mut library,
-        stats: &stats,
-        layout,
+        covers: &mut covers,
+        facts: &facts,
+        metrics,
         shared: &mut shared,
         book: None,
     };
@@ -85,7 +85,7 @@ fn the_page_stays_where_a_picture_is_clear() {
     reading.go_to(1);
     reading.draw(&mut canvas, &mut context);
     let area = reading.page_area();
-    let mut page = vec![reading.look().paper; SCREEN];
+    let mut page = vec![reading.style().paper; SCREEN];
     let length = WIDTH * area.h as usize;
     let document = reading.document().unwrap();
     document
@@ -122,7 +122,7 @@ fn the_page_stays_where_a_picture_is_clear() {
             fs::write(&to, &data).unwrap();
             context.shared.settings.sleep_picture = to.to_str().unwrap().to_owned();
             // Made ready and kept, then slept on; and again.
-            context.shared.sleep_wish(1072, 1448).prepare();
+            context.shared.sleep_request(1072, 1448).prepare();
             let kept = fs::read(root.join("cache/sleep-next.sheet")).unwrap();
             assert!(kept.len() > 2 * SCREEN, "greys and alphas are kept");
             for round in 0..2 {

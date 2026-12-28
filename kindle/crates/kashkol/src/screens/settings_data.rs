@@ -7,30 +7,30 @@ use std::process::Command;
 
 use reading_data::{AppSettings, HighlightStyle, LibraryView, SleepScreen, TextAlignment};
 use ui::data::{Action, Key, Shows, Value};
-use ui::screens::{Page, SLEEP_SCREENS};
+use ui::screens::{SLEEP_SCREENS, ScreenId};
 
-use crate::reading_look::{FONTS, Language, face, set_face};
+use crate::appearance::{FONTS, Language, face, set_face};
 
 /// What does not work yet and so is not shown. A row appears when its line
 /// here goes; a test then asks who reads its setting.
 const NOT_YET: &[Shows] = &[
     // Pages whose work is not in the app.
-    Shows::Group(Page::Ssh),
-    Shows::Group(Page::Usb),
+    Shows::Group(ScreenId::Ssh),
+    Shows::Group(ScreenId::Usb),
     // The books folder is shown but not chosen, and unread books are not
     // listed yet.
     Shows::Action(Action::ChooseFolder),
-    Shows::Group(Page::Unreadable),
-    Shows::Group(Page::Dictionaries),
-    Shows::Group(Page::Keyboard),
+    Shows::Group(ScreenId::Unreadable),
+    Shows::Group(ScreenId::Dictionaries),
+    Shows::Group(ScreenId::Keyboard),
     Shows::Setting(Key::EdgeSwipeLight),
     Shows::Setting(Key::CloseButton),
     // Never: the Kindle always sleeps with its cover and sets its own clock,
     // "Use fonts from books" does what "my look" did, and no page needs its
     // own rule for pictures.
     Shows::Setting(Key::SleepOnCover),
-    Shows::Group(Page::TimeSync),
-    Shows::Setting(Key::OwnLook),
+    Shows::Group(ScreenId::TimeSync),
+    Shows::Setting(Key::OwnAppearance),
     Shows::Setting(Key::RefreshPictures),
     // Gestures; the first has no switch and 1, swiping, works.
     Shows::Gesture(2),
@@ -151,7 +151,7 @@ fn switch(settings: &mut AppSettings, key: Key) -> Option<&mut bool> {
         Key::RefreshAtChapter => &mut settings.refresh_at_chapter,
         Key::RefreshPictures => &mut settings.refresh_picture_pages,
         Key::EdgeSwipeLight => &mut settings.swipe_left_edge_light,
-        Key::OwnLook => &mut settings.ignore_publisher_style,
+        Key::OwnAppearance => &mut settings.ignore_publisher_style,
         Key::CloseButton => &mut settings.show_close_button,
         Key::Hyphenation => &mut settings.hyphenation,
         Key::ShowClock => &mut settings.status_clock,
@@ -207,7 +207,7 @@ fn font_words(settings: &AppSettings) -> [String; 3] {
 pub(crate) fn language_of(language: ui::data::Language) -> Language {
     match language {
         ui::data::Language::English => Language::English,
-        ui::data::Language::Bengali => Language::Bangla,
+        ui::data::Language::Bangla => Language::Bangla,
         ui::data::Language::Urdu => Language::Urdu,
     }
 }
@@ -264,9 +264,9 @@ impl SettingsData {
                 reading_data::FullRefresh::Every12Pages => 1,
                 reading_data::FullRefresh::ChapterOnly => 2,
             }),
-            Key::EnglishLook => Value::Text(&self.looks[0]),
-            Key::BengaliLook => Value::Text(&self.looks[1]),
-            Key::UrduLook => Value::Text(&self.looks[2]),
+            Key::EnglishAppearance => Value::Text(&self.looks[0]),
+            Key::BanglaAppearance => Value::Text(&self.looks[1]),
+            Key::UrduAppearance => Value::Text(&self.looks[2]),
             Key::HighlightStyle => Value::Text(highlight_name(s.highlight_style)),
             Key::SleepScreen => choice(
                 SLEEP_SCREENS
@@ -341,7 +341,7 @@ impl SettingsData {
                     set_face(
                         &mut self.settings,
                         language,
-                        crate::reading_look::Face { font, ..face },
+                        crate::appearance::Face { font, ..face },
                     );
                     self.fonts = font_words(&self.settings);
                     self.looks = looks(&self.settings);
@@ -410,7 +410,7 @@ mod tests {
             Key::RefreshAtChapter,
             Key::RefreshPictures,
             Key::EdgeSwipeLight,
-            Key::OwnLook,
+            Key::OwnAppearance,
             Key::CloseButton,
             Key::Hyphenation,
             Key::ShowClock,
@@ -457,18 +457,18 @@ mod tests {
         assert_eq!(data.get(Key::WifiOn), None);
         assert!(!data.set(Key::WifiOn, Value::Bool(true)));
         assert_eq!(
-            data.get(Key::EnglishLook),
+            data.get(Key::EnglishAppearance),
             Some(Value::Text("Mutala 28 · 100%"))
         );
         assert_eq!(
-            data.get(Key::UrduLook),
+            data.get(Key::UrduAppearance),
             Some(Value::Text("Noto Nastaliq 28 · 140%"))
         );
     }
 
     #[test]
     fn fonts_of_books_and_of_each_language() {
-        use ui::data::Language::{Bengali, Urdu};
+        use ui::data::Language::{Bangla, Urdu};
         let mut data = data();
         assert_eq!(data.get(Key::BookFonts), Some(Value::Bool(true)));
         assert!(data.set(Key::BookFonts, Value::Bool(false)));
@@ -477,10 +477,10 @@ mod tests {
             data.get(Key::Font(Urdu)),
             Some(Value::Text("Default · Noto Nastaliq"))
         );
-        assert!(data.set(Key::FontChosen(Bengali), Value::Int(1)));
-        assert_eq!(data.get(Key::FontChosen(Bengali)), Some(Value::Int(1)));
+        assert!(data.set(Key::FontChosen(Bangla), Value::Int(1)));
+        assert_eq!(data.get(Key::FontChosen(Bangla)), Some(Value::Int(1)));
         assert_eq!(
-            data.get(Key::Font(Bengali)),
+            data.get(Key::Font(Bangla)),
             Some(Value::Text("Noto Nastaliq"))
         );
         for (key, steps) in [(Key::Boldness, 5), (Key::Alignment, 2)] {

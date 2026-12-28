@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use luadata::{Limits, Value};
 use reading_data::AppSettings;
 
-use crate::library::hash;
+use crate::cover_cache::hash;
 use crate::picture::{self, Failure, Grey, Layers};
 
 const KINDS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
@@ -303,10 +303,10 @@ pub fn parts(sheet: &[u8], pixels: usize) -> (&[u8], &[u8]) {
 
 /// Lays `greys`, `wide` pixels a line, onto `screen` of `across` pixels a line
 /// at `at`, each as much as its alpha says, or all of it with no `alphas`.
-/// What reaches past the screen is left out. With `night` the panel shows
+/// What reaches past the screen is left out. With `night` the display shows
 /// everything inverted, so the picture is turned round first and looks as it
 /// was drawn.
-pub fn lay(
+pub fn paste(
     screen: &mut [u8],
     across: usize,
     (greys, alphas): (&[u8], &[u8]),
@@ -360,7 +360,7 @@ pub fn on_ground(sheet: Vec<u8>, width: usize, height: usize) -> Vec<u8> {
     }
     let mut shown = ground(width, height, width / 20);
     let all = parts(&sheet, width * height);
-    lay(&mut shown, width, all, width, (0, 0), false);
+    paste(&mut shown, width, all, width, (0, 0), false);
     shown
 }
 
@@ -474,9 +474,9 @@ struct Ready {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct Next(Arc<Mutex<Option<Ready>>>);
+pub struct PreparedSleepPicture(Arc<Mutex<Option<Ready>>>);
 
-impl Next {
+impl PreparedSleepPicture {
     fn lock(&self) -> MutexGuard<'_, Option<Ready>> {
         // What a thread that stopped left is whole or nothing.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -485,25 +485,25 @@ impl Next {
 
 /// What a sleep picture is made after.
 #[derive(Clone, Debug)]
-pub struct Wish {
+pub struct SleepPictureRequest {
     setting: String,
     change: bool,
     whole: bool,
     own: Option<PathBuf>,
     cache: Option<PathBuf>,
     size: (usize, usize),
-    next: Next,
+    next: PreparedSleepPicture,
 }
 
-impl Wish {
+impl SleepPictureRequest {
     pub fn new(
         settings: &AppSettings,
         settings_file: Option<&Path>,
         cache: Option<PathBuf>,
         size: (usize, usize),
-        next: Next,
-    ) -> Wish {
-        Wish {
+        next: PreparedSleepPicture,
+    ) -> SleepPictureRequest {
+        SleepPictureRequest {
             setting: settings.sleep_picture.clone(),
             change: settings.change_picture_each_time,
             whole: settings.show_whole_picture,

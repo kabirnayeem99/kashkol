@@ -1,7 +1,7 @@
-//! General book categories and the ways tags name them. Names are written as
+//! General book subjects and the ways tags name them. Names are written as
 //! [`crate::text::key`] makes them ("and", lower case).
 
-pub(crate) const CATEGORIES: &[(&str, &[&str])] = &[
+pub(crate) const SUBJECTS: &[(&str, &[&str])] = &[
     (
         "Adventure",
         &[
@@ -238,7 +238,7 @@ pub(crate) const CATEGORIES: &[(&str, &[&str])] = &[
     ("Young Adult", &["young adult", "teen", "teenage"]),
 ];
 
-/// Names that stand for two categories
+/// Names that stand for two subjects
 pub(crate) const PAIRS: &[(&str, [&str; 2])] = &[
     (
         "science fiction and fantasy",

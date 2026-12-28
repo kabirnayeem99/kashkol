@@ -56,12 +56,16 @@ fn line_of(lines: &[Range<usize>], cursor: usize) -> usize {
 
 impl Build<'_> {
     pub(super) fn note_entry(&mut self, state: &State) {
-        let bar = Rect::new(0, 0, self.w(), self.s(80));
+        let bar = Rect::new(0, 0, self.screen_width(), self.scaled(80));
         self.head_status(bar);
-        let button = |x, wide: i32, y| Rect::new(x, y, wide, self.s(106));
-        let (side, high) = (self.s(40), self.s(92));
-        let cancel = button(side, self.s(260), high);
-        let save = button(self.w() - side - self.s(260), self.s(260), high);
+        let button = |x, wide: i32, y| Rect::new(x, y, wide, self.scaled(106));
+        let (side, high) = (self.scaled(40), self.scaled(92));
+        let cancel = button(side, self.scaled(260), high);
+        let save = button(
+            self.screen_width() - side - self.scaled(260),
+            self.scaled(260),
+            high,
+        );
         for (area, label, filled, act) in [
             (cancel, "Cancel", false, Action::NoteCancel),
             (save, "Save", true, Action::Entered(Purpose::Note)),
@@ -72,7 +76,7 @@ impl Build<'_> {
                 icon: None,
             };
             let node = Node::new(area, kind).act(Act::Do(act));
-            self.layout.fixed.push(node);
+            self.built.fixed.push(node);
         }
         let title = Rect::new(cancel.right(), high, save.x - cancel.right(), cancel.h);
         let words = |text: &str, px, bold, centred, lines| Kind::Text {
@@ -83,33 +87,38 @@ impl Build<'_> {
             lines,
         };
         let name = words("Note", 46, true, true, 1);
-        self.layout.fixed.push(Node::new(title, name));
+        self.built.fixed.push(Node::new(title, name));
         let about = self.data.get(Key::ActionName).text();
         let quote = Rect::new(
-            side + self.s(20),
-            self.s(212),
-            self.w() - self.s(120),
-            self.s(96),
+            side + self.scaled(20),
+            self.scaled(212),
+            self.screen_width() - self.scaled(120),
+            self.scaled(96),
         );
         let about = words(about, 34, false, false, 2);
-        self.layout.fixed.push(Node::new(quote, about));
+        self.built.fixed.push(Node::new(quote, about));
         let above = if state.hidden {
-            self.look.height
+            self.screen_size.height
         } else {
             self.keyboard(state.board, "New line", Purpose::Note)
         };
-        let top = self.s(320);
+        let top = self.scaled(320);
         // Clear of the tab that puts the keyboard away.
-        let bottom = above - self.s(12);
-        let boxed = Rect::new(side, top, self.w() - 2 * side, (bottom - top).max(0));
-        let frame = Kind::Panel {
-            radius: self.s(24),
-            border: self.s(4).max(1),
+        let bottom = above - self.scaled(12);
+        let boxed = Rect::new(
+            side,
+            top,
+            self.screen_width() - 2 * side,
+            (bottom - top).max(0),
+        );
+        let frame = Kind::Box {
+            radius: self.scaled(24),
+            border: self.scaled(4).max(1),
             ink: BLACK,
         };
-        self.layout.fixed.push(Node::new(boxed, frame));
+        self.built.fixed.push(Node::new(boxed, frame));
         self.note_lines(boxed, state);
-        self.layout.body = Rect::default();
+        self.built.body = Rect::default();
     }
 
     fn note_lines(&mut self, boxed: Rect, state: &State) {
@@ -119,10 +128,10 @@ impl Build<'_> {
             .rev()
             .find(|&i| text.is_char_boundary(i))
             .unwrap_or(0);
-        let style = self.look.text(40);
+        let style = self.screen_size.text(40);
         // Room at the right for the scroll bar.
-        let (left, width) = (boxed.x + self.s(28), boxed.w - self.s(28 + 80));
-        let edge = self.s(4).max(1);
+        let (left, width) = (boxed.x + self.scaled(28), boxed.w - self.scaled(28 + 80));
+        let edge = self.scaled(4).max(1);
         let fonts = &mut *self.fonts;
         let room = (width - 2 * edge) as f32;
         let mut widths = state.widths.borrow_mut();
@@ -136,8 +145,8 @@ impl Build<'_> {
         });
         // Nastaliq hangs far below its line.
         let urdu = text.chars().any(|c| ('\u{600}'..='\u{6ff}').contains(&c));
-        let high = self.s(if urdu { 92 } else { 66 });
-        let inner = boxed.inset(self.s(14));
+        let high = self.scaled(if urdu { 92 } else { 66 });
+        let inner = boxed.inset(self.scaled(14));
         let view = (inner.h / high).max(1) as usize;
         let at = line_of(&lines, cursor);
         let mut top = state.note_top.get().min(lines.len().saturating_sub(view));
@@ -176,9 +185,7 @@ impl Build<'_> {
                     .map(|s| (start + s.0.round() as i32, range.start + s.1))
                     .collect(),
             };
-            self.layout
-                .fixed
-                .push(Node::new(row, kind).act(Act::Cursor));
+            self.built.fixed.push(Node::new(row, kind).act(Act::Cursor));
         }
         // Under the text, a tap goes to its end.
         let used = lines.len().saturating_sub(top).min(view) as i32 * high;
@@ -190,15 +197,20 @@ impl Build<'_> {
                 cursor: NO_CURSOR,
                 stops: vec![(0, text.len())],
             };
-            self.layout
+            self.built
                 .fixed
                 .push(Node::new(rest, kind).act(Act::Cursor));
         }
         if lines.len() > view {
-            let column = Rect::new(boxed.right() - self.s(90), inner.y, self.s(100), inner.h);
+            let column = Rect::new(
+                boxed.right() - self.scaled(90),
+                inner.y,
+                self.scaled(100),
+                inner.h,
+            );
             let steps = vec![1; lines.len()];
-            let bar = crate::scroll::nodes(self.look, column, &steps, view as i32, top);
-            self.layout.fixed.extend(bar);
+            let bar = crate::scroll::nodes(self.screen_size, column, &steps, view as i32, top);
+            self.built.fixed.extend(bar);
         }
     }
 }

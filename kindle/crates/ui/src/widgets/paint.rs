@@ -2,7 +2,7 @@
 
 use super::figures::scroll_bar;
 use super::{Kind, Node};
-use super::{Look, height_of, line_height};
+use super::{ScreenSize, height_of, line_height};
 use crate::canvas::{BLACK, Canvas, Rect};
 use crate::data::Data;
 use crate::icons::{Icon, Painter};
@@ -20,14 +20,14 @@ pub(super) fn centre(a: Rect) -> (i32, i32) {
 
 /// Everything needed to measure and draw nodes.
 pub struct Painting<'a> {
-    pub look: Look,
+    pub screen_size: ScreenSize,
     pub fonts: &'a mut Fonts,
     pub icons: &'a mut Painter,
 }
 
 impl Painting<'_> {
     pub(super) fn s(&self, v: i32) -> i32 {
-        self.look.s(v)
+        self.screen_size.s(v)
     }
 
     /// One line, at most `width` wide, its middle at height `y`.
@@ -84,7 +84,7 @@ impl Painting<'_> {
         match &node.kind {
             Kind::Hit => {}
             Kind::Fill(grey) => canvas.fill(a, *grey),
-            Kind::Panel {
+            Kind::Box {
                 radius,
                 border,
                 ink,
@@ -149,8 +149,8 @@ impl Painting<'_> {
             Kind::Tab => self.tab(canvas, a),
             Kind::Chip(label) => self.chip(canvas, a, label),
             Kind::Chosen(label) => self.chosen(canvas, a, label),
-            Kind::Mark(mark) => crate::marks::draw(canvas, self.look, a, *mark),
-            Kind::Stack => crate::marks::folder(canvas, self.look, a),
+            Kind::CoverBadge(badge) => crate::badges::draw(canvas, self.screen_size, a, *badge),
+            Kind::Stack => crate::badges::folder(canvas, self.screen_size, a),
             Kind::Stars(halves) => self.stars(canvas, a, *halves),
             Kind::Key {
                 label,

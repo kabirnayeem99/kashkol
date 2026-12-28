@@ -2,11 +2,11 @@
 //!
 //! The app drives it from its event loop:
 //!
-//! - [`Card::open`] starts the dictionary lookup. Nothing goes on the network.
-//! - [`Card::nodes`] is what to draw; the first node fills [`Card::area`] in
+//! - [`WordCard::open`] starts the dictionary lookup. Nothing goes on the network.
+//! - [`WordCard::nodes`] is what to draw; the first node fills [`WordCard::area`] in
 //!   white.
-//! - [`Card::tap`] and [`Card::swipe`] say what the app has to do.
-//! - [`Card::poll`], after a wake or in idle time, says whether to draw again.
+//! - [`WordCard::tap`] and [`WordCard::swipe`] say what the app has to do.
+//! - [`WordCard::poll`], after a wake or in idle time, says whether to draw again.
 //! - Dropping the card stops what is running and returns once it has ended.
 //!
 //! Wikipedia is asked only after a tap.
@@ -25,7 +25,7 @@ use ui::data::Action;
 use ui::icons::{self, Icon};
 use ui::rich::{self, Paragraph};
 use ui::text::Fonts;
-use ui::widgets::{Act, Kind, Look, Node, Row};
+use ui::widgets::{Act, Kind, Node, Row, ScreenSize};
 
 /// The height of the card in the design's measure, and of its parts.
 pub const HEIGHT: i32 = 751;
@@ -46,12 +46,12 @@ pub struct Context {
 
 /// What a tap or swipe led to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
+pub enum CardRequest {
     Nothing,
-    /// Draw [`Card::nodes`] again. [`Card::area`] may have changed.
+    /// Draw [`WordCard::nodes`] again. [`WordCard::area`] may have changed.
     Redraw,
     Close,
-    /// Turn Wi-Fi on, then call [`Card::wifi_on`].
+    /// Turn Wi-Fi on, then call [`WordCard::wifi_on`].
     TurnOnWifi,
 }
 
@@ -122,7 +122,7 @@ struct Scrolled {
     top: usize,
 }
 
-pub struct Card {
+pub struct WordCard {
     word: String,
     language: String,
     tab: Tab,
@@ -131,7 +131,7 @@ pub struct Card {
     text: Scrolled,
     /// As last returned by `nodes`, for taps.
     nodes: Vec<Node>,
-    look: Look,
+    screen_size: ScreenSize,
 }
 
 /// A centred line of words.
@@ -160,9 +160,9 @@ fn icon(area: Rect, icon: &'static icons::Shape, side: i32) -> Node {
 }
 
 /// The cross at the top right, with `side` pixels to touch.
-fn cross(look: Look, right: i32, y: i32, side: i32) -> Node {
+fn cross(screen_size: ScreenSize, right: i32, y: i32, side: i32) -> Node {
     let area = Rect::new(right - side, y, side, side);
-    icon(area, &icons::CLOSE, look.s(56)).act(does(tapped::CLOSE))
+    icon(area, &icons::CLOSE, screen_size.s(56)).act(does(tapped::CLOSE))
 }
 
 fn language_name(code: &str) -> &str {
@@ -174,9 +174,9 @@ fn language_name(code: &str) -> &str {
     }
 }
 
-impl Card {
+impl WordCard {
     /// Opens on the Dictionary tab and starts the lookup.
-    pub fn open(source: &dyn Source, look: Look, context: Context) -> Self {
+    pub fn open(source: &dyn Source, screen_size: ScreenSize, context: Context) -> Self {
         let language = Language::from_tag(&context.language);
         let job = Job::new(source.lookup(context.word.clone(), language));
         Self {
@@ -187,23 +187,23 @@ impl Card {
             wikipedia: Wikipedia::NotAsked,
             text: Scrolled::default(),
             nodes: Vec::new(),
-            look,
+            screen_size,
         }
     }
 
     /// What the card covers: the bottom of the screen, or all of it while an
     /// article is read.
     pub fn area(&self) -> Rect {
-        let look = self.look;
+        let screen_size = self.screen_size;
         if self.reading() {
-            return Rect::new(0, 0, look.width, look.height);
+            return Rect::new(0, 0, screen_size.width, screen_size.height);
         }
-        let high = look.s(HEIGHT).min(look.height);
-        Rect::new(0, look.height - high, look.width, high)
+        let high = screen_size.s(HEIGHT).min(screen_size.height);
+        Rect::new(0, screen_size.height - high, screen_size.width, high)
     }
 
     /// Back to the dictionary, as its tab does.
-    pub fn dictionary(&mut self, source: &dyn Source) -> Outcome {
+    pub fn dictionary(&mut self, source: &dyn Source) -> CardRequest {
         self.act(source, tapped::DICTIONARY)
     }
 
@@ -321,9 +321,9 @@ impl Card {
     }
 
     /// The system's "back": out of an article, else close.
-    pub fn back(&mut self) -> Outcome {
+    pub fn back(&mut self) -> CardRequest {
         if !self.reading() {
-            return Outcome::Close;
+            return CardRequest::Close;
         }
         if let Wikipedia::Article(_, summary) =
             std::mem::replace(&mut self.wikipedia, Wikipedia::NotAsked)
@@ -331,11 +331,11 @@ impl Card {
             self.wikipedia = Wikipedia::Summary(summary);
         }
         self.show();
-        Outcome::Redraw
+        CardRequest::Redraw
     }
 
     /// A swipe up (`forward`) or down over the card moves its text.
-    pub fn swipe(&mut self, forward: bool) -> Outcome {
+    pub fn swipe(&mut self, forward: bool) -> CardRequest {
         let top = self.text.top;
         let to = self.nodes.iter().find_map(|node| match node.act {
             Some(Act::Scroll { to, .. }) if to != top && (to > top) == forward => Some(to),
@@ -344,15 +344,15 @@ impl Card {
         match to {
             Some(to) => {
                 self.text.top = to;
-                Outcome::Redraw
+                CardRequest::Redraw
             }
-            None => Outcome::Nothing,
+            None => CardRequest::Nothing,
         }
     }
 
-    pub fn tap(&mut self, source: &dyn Source, x: i32, y: i32) -> Outcome {
+    pub fn tap(&mut self, source: &dyn Source, x: i32, y: i32) -> CardRequest {
         if !self.area().contains(x, y) {
-            return Outcome::Close;
+            return CardRequest::Close;
         }
         let act = self
             .nodes
@@ -362,21 +362,21 @@ impl Card {
             .find_map(|node| node.act);
         match act {
             Some(Act::Back) => self.back(),
-            Some(Act::Do(Action::OpenFound(tapped::CLOSE))) => Outcome::Close,
+            Some(Act::Do(Action::OpenFound(tapped::CLOSE))) => CardRequest::Close,
             Some(Act::Scroll { to, .. }) => {
                 self.text.top = to;
-                Outcome::Redraw
+                CardRequest::Redraw
             }
             Some(Act::Do(Action::OpenFound(what))) => self.act(source, what),
-            _ => Outcome::Nothing,
+            _ => CardRequest::Nothing,
         }
     }
 
-    fn act(&mut self, source: &dyn Source, what: usize) -> Outcome {
+    fn act(&mut self, source: &dyn Source, what: usize) -> CardRequest {
         match what {
             tapped::DICTIONARY => {
                 if self.tab == Tab::Dictionary {
-                    return Outcome::Nothing;
+                    return CardRequest::Nothing;
                 }
                 // What is on its way is not waited for behind another tab
                 if matches!(
@@ -391,7 +391,7 @@ impl Card {
             }
             tapped::WIKIPEDIA | tapped::SEARCH => {
                 if self.tab == Tab::Wikipedia && what == tapped::WIKIPEDIA {
-                    return Outcome::Nothing;
+                    return CardRequest::Nothing;
                 }
                 self.tab = Tab::Wikipedia;
                 let ask = matches!(self.wikipedia, Wikipedia::NotAsked)
@@ -402,7 +402,7 @@ impl Card {
             }
             tapped::PREVIOUS | tapped::NEXT => {
                 let Dictionary::Found { meanings, at } = &mut self.dictionary else {
-                    return Outcome::Nothing;
+                    return CardRequest::Nothing;
                 };
                 let last = meanings.entries.len().saturating_sub(1);
                 *at = if what == tapped::NEXT {
@@ -411,26 +411,26 @@ impl Card {
                     at.saturating_sub(1)
                 };
             }
-            tapped::WIFI => return Outcome::TurnOnWifi,
+            tapped::WIFI => return CardRequest::TurnOnWifi,
             tapped::READ_MORE => {
                 let Wikipedia::Summary(summary) = &self.wikipedia else {
-                    return Outcome::Nothing;
+                    return CardRequest::Nothing;
                 };
                 let request = Request::Article(summary.clone());
                 self.wikipedia = self.ask(source, request);
             }
             tapped::AGAIN => {
                 let Wikipedia::Failed(_, request) = &self.wikipedia else {
-                    return Outcome::Nothing;
+                    return CardRequest::Nothing;
                 };
                 self.wikipedia = self.ask(source, request.clone());
             }
             _ => {
                 let Wikipedia::Matches(search) = &self.wikipedia else {
-                    return Outcome::Nothing;
+                    return CardRequest::Nothing;
                 };
                 let Some(chosen) = search.matches.get(what.saturating_sub(tapped::MATCH)) else {
-                    return Outcome::Nothing;
+                    return CardRequest::Nothing;
                 };
                 let request = Request::Summary {
                     language: search.language.clone(),
@@ -440,11 +440,11 @@ impl Card {
             }
         }
         self.show();
-        Outcome::Redraw
+        CardRequest::Redraw
     }
 
     /// What the card looks like now. Draw these, and only these, in
-    /// [`Card::area`].
+    /// [`WordCard::area`].
     pub fn nodes(&mut self, fonts: &mut Fonts) -> Vec<Node> {
         let mut nodes = vec![Node::new(self.area(), Kind::Fill(WHITE))];
         if self.reading() {
@@ -463,12 +463,12 @@ impl Card {
         } else {
             rich::window_large
         };
-        let look = self.look;
+        let screen_size = self.screen_size;
         let text = &mut self.text;
         // Room at the right for the scroll bar
-        let (x, width) = (look.s(60), look.width - look.s(160));
+        let (x, width) = (screen_size.s(60), screen_size.width - screen_size.s(160));
         let (blocks, _) = window(
-            look,
+            screen_size,
             fonts,
             &text.paragraphs,
             x,
@@ -477,19 +477,19 @@ impl Card {
             text.top,
             body.h,
         );
-        ui::scroll::lay(look, body, blocks, &mut text.top, nodes);
+        ui::scroll::lay(screen_size, body, blocks, &mut text.top, nodes);
     }
 
     fn article_nodes(&mut self, fonts: &mut Fonts, nodes: &mut Vec<Node>) {
-        let look = self.look;
+        let screen_size = self.screen_size;
         let Wikipedia::Article(article, _) = &self.wikipedia else {
             return;
         };
-        let side = look.s(106);
+        let side = screen_size.s(106);
         // Below the status bar, which the app draws.
-        let back = Rect::new(look.s(18), look.s(STATUS + 16), side, side);
-        nodes.push(icon(back, &icons::PREVP, look.s(64)).act(Act::Back));
-        let x = back.right() + look.s(10);
+        let back = Rect::new(screen_size.s(18), screen_size.s(STATUS + 16), side, side);
+        nodes.push(icon(back, &icons::PREVP, screen_size.s(64)).act(Act::Back));
+        let x = back.right() + screen_size.s(10);
         let title = Kind::Text {
             text: article.title.clone(),
             px: 48,
@@ -498,19 +498,19 @@ impl Card {
             lines: 1,
         };
         // The title is cut short before the cross.
-        let right = look.width - look.s(18);
-        let room = right - side - look.s(10) - x;
+        let right = screen_size.width - screen_size.s(18);
+        let room = right - side - screen_size.s(10) - x;
         nodes.push(Node::new(Rect::new(x, back.y, room, side), title));
-        nodes.push(cross(look, right, back.y, side));
+        nodes.push(cross(screen_size, right, back.y, side));
         let source = format!(
             "Wikipedia · {} · CC BY-SA",
             language_name(&article.language)
         );
         let line = Rect::new(
-            look.s(60),
-            look.s(STATUS + 130),
-            look.width - look.s(120),
-            look.s(60),
+            screen_size.s(60),
+            screen_size.s(STATUS + 130),
+            screen_size.width - screen_size.s(120),
+            screen_size.s(60),
         );
         let kind = Kind::Text {
             text: source,
@@ -520,21 +520,26 @@ impl Card {
             lines: 1,
         };
         nodes.push(Node::new(line, kind));
-        let top = look.s(ARTICLE_TOP);
-        let body = Rect::new(0, top, look.width, look.height - top - look.s(40));
+        let top = screen_size.s(ARTICLE_TOP);
+        let body = Rect::new(
+            0,
+            top,
+            screen_size.width,
+            screen_size.height - top - screen_size.s(40),
+        );
         self.scrolled(fonts, body, nodes);
     }
 
     fn card_nodes(&mut self, fonts: &mut Fonts, nodes: &mut Vec<Node>) {
-        let look = self.look;
+        let screen_size = self.screen_size;
         let area = self.area();
-        let (border, tabs) = (look.s(BORDER).max(1), look.s(TABS));
+        let (border, tabs) = (screen_size.s(BORDER).max(1), screen_size.s(TABS));
         nodes.push(Node::new(
             Rect::new(0, area.y, area.w, border),
             Kind::Fill(BLACK),
         ));
         let head = Rect::new(0, area.y + border, area.w, tabs);
-        nodes.push(cross(look, area.w, head.y, tabs));
+        nodes.push(cross(screen_size, area.w, head.y, tabs));
         for (i, (label, tab, what)) in [
             ("Dictionary", Tab::Dictionary, tapped::DICTIONARY),
             ("Wikipedia", Tab::Wikipedia, tapped::WIKIPEDIA),
@@ -547,7 +552,7 @@ impl Card {
             let chosen = self.tab == tab;
             nodes.push(words(half, label, 40, chosen));
             if chosen {
-                let mark = look.s(10);
+                let mark = screen_size.s(10);
                 let under = Rect::new(half.x, half.bottom() - mark, half.w, mark);
                 nodes.push(Node::new(under, Kind::Fill(BLACK)));
             }
@@ -574,24 +579,24 @@ impl Card {
         action: Option<(&str, usize)>,
         nodes: &mut Vec<Node>,
     ) {
-        let look = self.look;
-        let side = look.s(128);
-        let middle = Rect::new((rest.w - side) / 2, rest.y + look.s(90), side, side);
+        let screen_size = self.screen_size;
+        let side = screen_size.s(128);
+        let middle = Rect::new((rest.w - side) / 2, rest.y + screen_size.s(90), side, side);
         nodes.push(icon(middle, art, side));
         let text = Rect::new(
-            look.s(60),
-            middle.bottom() + look.s(36),
-            rest.w - look.s(120),
-            look.s(90),
+            screen_size.s(60),
+            middle.bottom() + screen_size.s(36),
+            rest.w - screen_size.s(120),
+            screen_size.s(90),
         );
         nodes.push(words(text, line, 48, true));
         if let Some((label, what)) = action {
-            let width = look.s(560);
+            let width = screen_size.s(560);
             let place = Rect::new(
                 (rest.w - width) / 2,
-                text.bottom() + look.s(36),
+                text.bottom() + screen_size.s(36),
                 width,
-                look.s(106),
+                screen_size.s(106),
             );
             nodes.push(button(place, label, true, what));
         }
@@ -599,24 +604,24 @@ impl Card {
 
     /// The text above a footer, and the footer's rule.
     fn above_foot(&mut self, fonts: &mut Fonts, rest: Rect, nodes: &mut Vec<Node>) -> Rect {
-        let look = self.look;
-        let foot = look.s(FOOT);
+        let screen_size = self.screen_size;
+        let foot = screen_size.s(FOOT);
         let body = Rect::new(0, rest.y, rest.w, rest.h - foot);
-        let pad = look.s(18);
+        let pad = screen_size.s(18);
         let text = Rect::new(0, body.y + pad, body.w, body.h - pad);
         self.scrolled(fonts, text, nodes);
         let rule = Rect::new(
-            look.s(36),
+            screen_size.s(36),
             body.bottom(),
-            rest.w - look.s(72),
-            look.s(BORDER).max(1),
+            rest.w - screen_size.s(72),
+            screen_size.s(BORDER).max(1),
         );
         nodes.push(Node::new(rule, Kind::Fill(PALE)));
         Rect::new(0, rule.bottom(), rest.w, rest.bottom() - rule.bottom())
     }
 
     fn dictionary_nodes(&mut self, fonts: &mut Fonts, rest: Rect, nodes: &mut Vec<Node>) {
-        let look = self.look;
+        let screen_size = self.screen_size;
         match &self.dictionary {
             Dictionary::Looking(_) => {
                 // The word at once; its meaning takes this place.
@@ -637,14 +642,14 @@ impl Card {
                     .get(at)
                     .map_or_else(String::new, |e| e.dictionary.clone());
                 let foot = self.above_foot(fonts, rest, nodes);
-                let side = look.s(100);
-                let book = Rect::new(look.s(36), foot.y, side, foot.h);
-                nodes.push(icon(book, &icons::DICTYES, look.s(56)));
-                let pages = if count > 1 { look.s(340) } else { 0 };
+                let side = screen_size.s(100);
+                let book = Rect::new(screen_size.s(36), foot.y, side, foot.h);
+                nodes.push(icon(book, &icons::DICTYES, screen_size.s(56)));
+                let pages = if count > 1 { screen_size.s(340) } else { 0 };
                 let label = Rect::new(
-                    book.right() + look.s(12),
+                    book.right() + screen_size.s(12),
                     foot.y,
-                    foot.w - book.right() - pages - look.s(48),
+                    foot.w - book.right() - pages - screen_size.s(48),
                     foot.h,
                 );
                 let kind = Kind::Text {
@@ -656,22 +661,25 @@ impl Card {
                 };
                 nodes.push(Node::new(label, kind));
                 if count > 1 {
-                    let previous = Rect::new(foot.w - pages - look.s(18), foot.y, side, foot.h);
-                    let next = Rect::new(foot.w - side - look.s(18), foot.y, side, foot.h);
+                    let previous =
+                        Rect::new(foot.w - pages - screen_size.s(18), foot.y, side, foot.h);
+                    let next = Rect::new(foot.w - side - screen_size.s(18), foot.y, side, foot.h);
                     let number =
                         Rect::new(previous.right(), foot.y, next.x - previous.right(), foot.h);
                     nodes.push(
-                        icon(previous, &icons::PREVP, look.s(48)).act(does(tapped::PREVIOUS)),
+                        icon(previous, &icons::PREVP, screen_size.s(48))
+                            .act(does(tapped::PREVIOUS)),
                     );
                     nodes.push(words(number, &format!("{}/{count}", at + 1), 32, false));
-                    nodes.push(icon(next, &icons::NEXTP, look.s(48)).act(does(tapped::NEXT)));
+                    nodes
+                        .push(icon(next, &icons::NEXTP, screen_size.s(48)).act(does(tapped::NEXT)));
                 }
             }
         }
     }
 
     fn wikipedia_nodes(&mut self, fonts: &mut Fonts, rest: Rect, nodes: &mut Vec<Node>) {
-        let look = self.look;
+        let screen_size = self.screen_size;
         let search = Some(("Search Wikipedia", tapped::SEARCH));
         match &self.wikipedia {
             // Not reached: the tab's tap asks
@@ -704,7 +712,7 @@ impl Card {
                 self.state(rest, &icons::NONET, &line, again, nodes);
             }
             Wikipedia::Matches(found) => {
-                let high = look.s(190);
+                let high = screen_size.s(190);
                 let fit = (rest.h / high).max(1) as usize;
                 for (i, found) in found.matches.iter().take(fit).enumerate() {
                     let mut row = Row::new(&found.title);
@@ -714,9 +722,9 @@ impl Card {
                     row.one_line = true;
                     row.rule = i + 1 < fit;
                     let place = Rect::new(
-                        look.s(60),
+                        screen_size.s(60),
                         rest.y + i as i32 * high,
-                        rest.w - look.s(120),
+                        rest.w - screen_size.s(120),
                         high,
                     );
                     nodes.push(Node::new(place, Kind::Row(row)).act(does(tapped::MATCH + i)));
@@ -725,7 +733,7 @@ impl Card {
             Wikipedia::Summary(summary) => {
                 let language = language_name(&summary.language).to_owned();
                 let foot = self.above_foot(fonts, rest, nodes);
-                let label = Rect::new(look.s(60), foot.y, look.s(300), foot.h);
+                let label = Rect::new(screen_size.s(60), foot.y, screen_size.s(300), foot.h);
                 let kind = Kind::Text {
                     text: language,
                     px: 36,
@@ -734,12 +742,12 @@ impl Card {
                     lines: 1,
                 };
                 nodes.push(Node::new(label, kind));
-                let width = look.s(320);
+                let width = screen_size.s(320);
                 let place = Rect::new(
-                    foot.w - width - look.s(36),
-                    foot.y + (foot.h - look.s(96)) / 2,
+                    foot.w - width - screen_size.s(36),
+                    foot.y + (foot.h - screen_size.s(96)) / 2,
                     width,
-                    look.s(96),
+                    screen_size.s(96),
                 );
                 nodes.push(button(place, "Read more", false, tapped::READ_MORE));
             }

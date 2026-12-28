@@ -37,7 +37,10 @@ impl Painting<'_> {
         if !first {
             canvas.fill(Rect::new(a.x, a.y, self.s(3).max(1), a.h), BLACK);
         }
-        let style = self.look.text(38).ink(if selected { WHITE } else { BLACK });
+        let style = self
+            .screen_size
+            .text(38)
+            .ink(if selected { WHITE } else { BLACK });
         let width = self.width_of(label, style).min(a.w - 2 * border);
         self.line(canvas, label, style, cx - width / 2, cy, width + 1);
         canvas.set_clip(before);
@@ -56,7 +59,10 @@ impl Painting<'_> {
         let radius = self.s(24);
         canvas.round(a, radius, if filled { BLACK } else { WHITE });
         canvas.round_frame(a, radius, border, BLACK);
-        let style = self.look.text(42).ink(if filled { WHITE } else { BLACK });
+        let style = self
+            .screen_size
+            .text(42)
+            .ink(if filled { WHITE } else { BLACK });
         let side = if icon.is_some() { self.s(48) } else { 0 };
         let gap = if icon.is_some() { self.s(10) } else { 0 };
         let width = self
@@ -82,7 +88,7 @@ impl Painting<'_> {
         let radius = self.s(24);
         canvas.round(a, radius, if filled { BLACK } else { WHITE });
         canvas.round_frame(a, radius, border, BLACK);
-        let style = self.look.text(px).bold();
+        let style = self.screen_size.text(px).bold();
         let style = style.ink(if filled { WHITE } else { BLACK });
         let width = self.width_of(label, style).min(a.w - 2 * border);
         self.line(canvas, label, style, cx - width / 2, cy, width + 1);
@@ -90,7 +96,7 @@ impl Painting<'_> {
 
     pub(super) fn link(&mut self, canvas: &mut Canvas, a: Rect, label: &str) {
         let (cx, cy) = centre(a);
-        let style = self.look.text(32);
+        let style = self.screen_size.text(32);
         let width = self.width_of(label, style).min(a.w);
         let x = cx - width / 2;
         let line = self.fonts.single(label, style);
@@ -110,11 +116,11 @@ impl Painting<'_> {
         width: i32,
     ) {
         let (cx, cy) = centre(a);
-        let shape = row_button_box(self.look, a, width);
+        let shape = row_button_box(self.screen_size, a, width);
         let radius = self.s(12);
         canvas.round(shape, radius, WHITE);
         canvas.round_frame(shape, radius, self.s(2).max(1), BLACK);
-        let style = self.look.text(32);
+        let style = self.screen_size.text(32);
         let side = if icon.is_some() { self.s(40) } else { 0 };
         let gap = if icon.is_some() { self.s(10) } else { 0 };
         let words = self.width_of(label, style).min(a.w - side - gap);
@@ -134,7 +140,7 @@ impl Painting<'_> {
         centred: bool,
     ) {
         let (cx, cy) = centre(a);
-        let mut style = self.look.text(if centred { 44 } else { 40 });
+        let mut style = self.screen_size.text(if centred { 44 } else { 40 });
         if bold {
             style = style.bold();
         }
@@ -168,7 +174,7 @@ impl Painting<'_> {
         };
         self.icons
             .draw_in(canvas, icon, cx - side / 2, middle - side / 2, side, ink);
-        let mut style = self.look.text(32);
+        let mut style = self.screen_size.text(32);
         if on {
             style = style.bold();
         }
@@ -182,7 +188,7 @@ impl Painting<'_> {
         let border = self.s(4).max(1);
         let pill = Rect::new(a.x, a.y + self.s(12), a.w, a.h - self.s(24));
         canvas.round_frame(pill, pill.h / 2, border, BLACK);
-        let style = self.look.text(34);
+        let style = self.screen_size.text(34);
         // A long label is cut, with room left beside it.
         let width = self.width_of(label, style).min(a.w - 2 * self.s(17));
         self.line(canvas, label, style, cx - width / 2, cy, width + 1);
@@ -193,7 +199,7 @@ impl Painting<'_> {
         let border = self.s(4).max(1);
         let pill = Rect::new(a.x, a.y + self.s(12), a.w, a.h - self.s(24));
         canvas.round(pill, pill.h / 2, BLACK);
-        let style = self.look.text(34).bold().ink(WHITE);
+        let style = self.screen_size.text(34).bold().ink(WHITE);
         let width = self.width_of(label, style).min(a.w - 2 * border);
         self.line(canvas, label, style, cx - width / 2, cy, width + 1);
     }
@@ -232,7 +238,7 @@ impl Painting<'_> {
         canvas.round(a, radius, if dark { BLACK } else { WHITE });
         canvas.round_frame(a, radius, self.s(2).max(1), BLACK);
         let ink = if dark { WHITE } else { BLACK };
-        let mut style = self.look.text(if small { 34 } else { 44 }).ink(ink);
+        let mut style = self.screen_size.text(if small { 34 } else { 44 }).ink(ink);
         if dark {
             style = style.bold();
         }
@@ -274,7 +280,7 @@ impl Painting<'_> {
         let cy = a.y + a.h / 2;
         // Black and white only, so that typing can use the fast mode.
         canvas.set_hard(true);
-        let style = self.look.text(40);
+        let style = self.screen_size.text(40);
         let line = self.fonts.single(text, style);
         let base = Fonts::middle(&line, cy as f32, style);
         self.fonts

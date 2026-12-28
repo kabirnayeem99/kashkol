@@ -25,7 +25,7 @@ pub enum Variation {
     Ink,
 }
 
-struct Look {
+struct CoverStyle {
     ground: u8,
     field: u8,
     corner: u8,
@@ -44,8 +44,8 @@ impl Variation {
         Variation::Ink,
     ];
 
-    fn look(self) -> Look {
-        let l = |ground, field, corner, line, fine, text, lobed| Look {
+    fn style(self) -> CoverStyle {
+        let l = |ground, field, corner, line, fine, text, lobed| CoverStyle {
             ground,
             field,
             corner,
@@ -65,7 +65,7 @@ impl Variation {
 
     /// The grey for the title and author.
     pub fn text_grey(self) -> u8 {
-        self.look().text
+        self.style().text
     }
 }
 
@@ -275,9 +275,9 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
         return;
     }
     let buf = &mut buf[..width * height];
-    let look = variation.look();
+    let style = variation.style();
     let level = detail(width);
-    buf.fill(look.ground);
+    buf.fill(style.ground);
 
     let (half_w, half_h) = (width as f64 / 2.0, height as f64 / 2.0);
     let s = (width as f64).min(height as f64 / 1.5);
@@ -302,22 +302,22 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
     if level > Detail::Border {
         let a = half_w.min(s * 0.5) * 0.815;
         let b = half_h.min(s * 0.75) * 0.63;
-        let outline = closed(&medallion(a, b, look.lobed), 0.0);
+        let outline = closed(&medallion(a, b, style.lobed), 0.0);
 
         if level >= Detail::Simple {
             // Corner pieces.
             let size = s * 0.215;
-            let edge = corner_edge(fu, fv, size, look.lobed);
+            let edge = corner_edge(fu, fv, size, style.lobed);
             let mut area = edge.clone();
             area.push(pt(fu, fv));
             let mut q = new();
             q.fill(&area);
-            paint(buf, &q, look.corner);
+            paint(buf, &q, style.corner);
             let mut q = new();
             q.stroke(&edge, bold, false);
-            paint(buf, &q, look.line);
+            paint(buf, &q, style.line);
             if level == Detail::Full {
-                let inset = corner_edge(fu, fv, size - s * 0.030, look.lobed);
+                let inset = corner_edge(fu, fv, size - s * 0.030, style.lobed);
                 let mut q = new();
                 q.stroke(&inset, thin, false);
                 // A pointed leaf on the diagonal between two curling stems.
@@ -334,22 +334,22 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
                 }
                 q.dot(at(0.11, 0.11), bold * 1.2);
                 let dark_fill = variation == Variation::Ink;
-                paint(buf, &q, if dark_fill { 238 } else { look.fine });
+                paint(buf, &q, if dark_fill { 238 } else { style.fine });
             }
         }
 
         // The medallion.
         let mut q = new();
         q.fill(&outline);
-        paint(buf, &q, look.field);
+        paint(buf, &q, style.field);
         let mut q = new();
         q.stroke(&outline, bold, true);
-        paint(buf, &q, look.line);
+        paint(buf, &q, style.line);
         if level == Detail::Full {
-            let inset = closed(&medallion(a - s * 0.028, b - s * 0.040, look.lobed), 0.0);
+            let inset = closed(&medallion(a - s * 0.028, b - s * 0.040, style.lobed), 0.0);
             let mut q = new();
             q.stroke(&inset, thin, true);
-            paint(buf, &q, look.fine);
+            paint(buf, &q, style.fine);
         }
 
         if level >= Detail::Simple {
@@ -360,11 +360,11 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
                 let mut q = new();
                 q.stroke(&pendant(pa, pb, pv), bold.min(pa / 3.0), true);
                 q.dot(pt(0.0, pv + pb + s * 0.022), s * 0.009);
-                paint(buf, &q, look.line);
+                paint(buf, &q, style.line);
                 if level == Detail::Full {
                     let mut q = new();
                     q.fill(&pendant(pa * 0.38, pb * 0.45, pv));
-                    paint(buf, &q, look.fine);
+                    paint(buf, &q, style.fine);
                 }
             }
         }
@@ -386,7 +386,7 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
             q.stroke(&scroll, thin, false);
             q.dot(p(3.9, 0.6), thin);
             q.fill(&leaf(p(2.6, -0.62), p(3.7, 0.25), 0.22));
-            paint(buf, &q, look.line);
+            paint(buf, &q, style.line);
         }
     }
 
@@ -401,7 +401,7 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
         s.rect(cx - u, cy + v - thick, cx + u, cy + v);
         s.append_to(&mut q.shape);
     }
-    paint(buf, &q, look.line);
+    paint(buf, &q, style.line);
 
     mirror(buf, width, height);
 }

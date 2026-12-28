@@ -1,6 +1,6 @@
 //! With made-up data.
 
-use kashkol_services::{Config, Notice, Services, calibre, stats};
+use kashkol_services::{Config, TransferEvent, Workers, calibre, stats};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -12,17 +12,17 @@ use std::time::Duration;
 
 type Covers = Arc<Mutex<Vec<(PathBuf, u32, u32)>>>;
 
-fn services(dir: &Path) -> (Services, Arc<AtomicUsize>, Covers) {
+fn workers(dir: &Path) -> (Workers, Arc<AtomicUsize>, Covers) {
     let woken = Arc::new(AtomicUsize::new(0));
     let covers = Covers::default();
     let (count, seen) = (Arc::clone(&woken), Arc::clone(&covers));
-    let services = Services::new(Config {
+    let workers = Workers::new(Config {
         dictionaries: dir.join("dict"),
         statistics: dir.join("statistics.sqlite3"),
         statistics_settings: stats::Settings::default(),
         data: dir.join("data"),
         app_version: "1".to_owned(),
-        category_overrides: Vec::new(),
+        subject_overrides: Vec::new(),
         covers: Arc::new(move |book, width, height, _| {
             seen.lock().unwrap().push((book.to_owned(), width, height));
         }),
@@ -30,7 +30,7 @@ fn services(dir: &Path) -> (Services, Arc<AtomicUsize>, Covers) {
             count.fetch_add(1, Ordering::SeqCst);
         }),
     });
-    (services, woken, covers)
+    (workers, woken, covers)
 }
 
 fn made_up_book() -> stats::Book {
@@ -52,21 +52,21 @@ fn entries(dir: &Path) -> usize {
 #[test]
 fn creating_releasing_and_closing_unused_services_touch_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let (services, _, _) = services(dir.path());
-    assert!(services.release().is_empty());
-    assert!(services.close().is_empty());
+    let (workers, _, _) = workers(dir.path());
+    assert!(workers.release().is_empty());
+    assert!(workers.close().is_empty());
     assert_eq!(entries(dir.path()), 0);
 }
 
 #[test]
 fn a_cancelled_job_that_has_not_started_never_runs() {
     let dir = tempfile::tempdir().unwrap();
-    let (services, woken, _) = services(dir.path());
+    let (workers, woken, _) = workers(dir.path());
     let (go, held) = channel::<()>();
-    let first = services.categories.run(move |_, ()| held.recv().is_ok());
+    let first = workers.subjects.run(move |_, ()| held.recv().is_ok());
     let ran = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&ran);
-    let second = services.categories.run(move |_, ()| {
+    let second = workers.subjects.run(move |_, ()| {
         count.fetch_add(1, Ordering::SeqCst);
     });
     second.cancel();
@@ -75,42 +75,42 @@ fn a_cancelled_job_that_has_not_started_never_runs() {
     assert_eq!(first.wait(), Some(true));
     assert_eq!(second.wait(), None);
     assert_eq!(ran.load(Ordering::SeqCst), 0);
-    services.close();
+    workers.close();
     assert!(woken.load(Ordering::SeqCst) >= 2);
 }
 
 #[test]
-fn release_stops_lookups_and_empties_the_shelf() {
+fn release_stops_lookups_and_empties_the_subject_index() {
     let dir = tempfile::tempdir().unwrap();
-    let (services, _, _) = services(dir.path());
-    let lookup = services.dictionary.run(|_, cancel| {
+    let (workers, _, _) = workers(dir.path());
+    let lookup = workers.dictionary.run(|_, cancel| {
         while !cancel.is_cancelled() {
             std::thread::sleep(Duration::from_millis(1));
         }
     });
-    services
-        .categories
-        .run(|shelf, ()| {
-            shelf.categories.set_book(1, b"Poetry");
-            shelf.filled = true;
+    workers
+        .subjects
+        .run(|index, ()| {
+            index.subjects.set_book(1, b"Poetry");
+            index.filled = true;
         })
         .wait()
         .unwrap();
-    assert!(services.release().is_empty());
+    assert!(workers.release().is_empty());
     // Ended by the release, or never started
     let _ = lookup.wait();
-    let filled = services.categories.run(|shelf, ()| shelf.filled);
+    let filled = workers.subjects.run(|index, ()| index.filled);
     assert_eq!(filled.wait(), Some(false));
 }
 
 #[test]
 fn dictionaries_and_wikipedia_answer_without_a_network() {
     let dir = tempfile::tempdir().unwrap();
-    let (services, _, _) = services(dir.path());
-    let names = services.dictionary.run(|d, _| d.names());
+    let (workers, _, _) = workers(dir.path());
+    let names = workers.dictionary.run(|d, _| d.names());
     assert_eq!(names.wait(), Some(Vec::new()));
     // An empty word is found nowhere, and nothing is asked
-    let search = services
+    let search = workers
         .wikipedia
         .run(|w, cancel| w.search("", "en", cancel).is_err());
     assert_eq!(search.wait(), Some(true));
@@ -118,8 +118,8 @@ fn dictionaries_and_wikipedia_answer_without_a_network() {
 
 /// What a second set of services finds written
 fn books_recorded(dir: &Path) -> bool {
-    let (services, _, _) = services(dir);
-    services
+    let (workers, _, _) = workers(dir);
+    workers
         .statistics
         .run(|recording, ()| {
             let book = recording.statistics.books().unwrap();
@@ -133,9 +133,9 @@ fn books_recorded(dir: &Path) -> bool {
 fn reading_time_is_written_on_release_and_at_exit() {
     for release in [true, false] {
         let dir = tempfile::tempdir().unwrap();
-        let (services, _, _) = services(dir.path());
+        let (workers, _, _) = workers(dir.path());
         let now = 1_700_000_000;
-        services
+        workers
             .statistics
             .run(move |recording, ()| {
                 recording.enter(made_up_book(), 100, now).unwrap();
@@ -146,15 +146,15 @@ fn reading_time_is_written_on_release_and_at_exit() {
             .wait()
             .unwrap();
         if release {
-            assert!(services.release().is_empty());
+            assert!(workers.release().is_empty());
             // The book is still open
-            let open = services
+            let open = workers
                 .statistics
                 .run(|recording, ()| recording.session().is_some());
             assert_eq!(open.wait(), Some(true));
             assert!(books_recorded(dir.path()));
         }
-        drop(services);
+        drop(workers);
         assert!(books_recorded(dir.path()));
         assert_eq!(entries(dir.path()), 1, "no journal is left");
     }
@@ -166,11 +166,11 @@ fn reading_data_is_saved_at_exit() {
     let book = dir.path().join("a.epub");
     fs::write(&book, "made up").unwrap();
     let path = book.to_str().unwrap().to_owned();
-    let (services, _, _) = services(dir.path());
-    services
-        .reading
+    let (workers, _, _) = workers(dir.path());
+    workers
+        .records
         .run(move |reading, ()| {
-            let book = reading.book(&path).unwrap();
+            let book = reading.record(&path).unwrap();
             book.set_status(
                 kashkol_services::reading_data::ReadingStatus::Finished,
                 "2026-01-02",
@@ -180,8 +180,8 @@ fn reading_data_is_saved_at_exit() {
         .wait()
         .unwrap();
     assert!(!dir.path().join("a.sdr").exists());
-    assert!(services.close().is_empty());
-    let own = kashkol_services::reading_data::Locations::own(&dir.path().join("data"));
+    assert!(workers.close().is_empty());
+    let own = kashkol_services::reading_data::RecordFolders::own(&dir.path().join("data"));
     let book = dir.path().join("a.epub");
     let folder = own.own_folder(book.to_str().unwrap()).unwrap();
     let written = fs::read_to_string(folder.join("metadata.epub.lua")).unwrap();
@@ -226,7 +226,7 @@ fn calibre_tells_little_and_deletes_only_with_a_yes() {
 fn calibre_session(user: User) {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("books");
-    let (services, _, covers) = services(dir.path());
+    let (workers, _, covers) = workers(dir.path());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let calibre = std::thread::spawn(move || {
@@ -271,15 +271,15 @@ fn calibre_session(user: User) {
         host: "127.0.0.1".to_owned(),
         port,
     };
-    let connection = services.calibre.connect(config.clone(), server.clone());
+    let connection = workers.calibre.connect(config.clone(), server.clone());
     let connection = connection.unwrap();
-    assert!(services.calibre.connect(config, server).is_none());
+    assert!(workers.calibre.connect(config, server).is_none());
 
     let (mut progress, mut deleted, mut done) = (0, 0, false);
     while let Some(notice) = connection.wait() {
         match notice {
-            Notice::Progress { .. } => progress += 1,
-            Notice::ConfirmDelete(request) => {
+            TransferEvent::Progress { .. } => progress += 1,
+            TransferEvent::ConfirmDelete(request) => {
                 assert_eq!(request.titles, ["Made Up"]);
                 assert!(folder.join("a.epub").exists());
                 match user {
@@ -289,8 +289,8 @@ fn calibre_session(user: User) {
                     User::Leaves => connection.disconnect(),
                 }
             }
-            Notice::Deleted { .. } => deleted += 1,
-            Notice::Done(result) => {
+            TransferEvent::Deleted { .. } => deleted += 1,
+            TransferEvent::Done(result) => {
                 result.unwrap();
                 done = true;
             }

@@ -9,17 +9,18 @@ use std::path::Path;
 use common::{fonts_folder, zip};
 use kashkol::app::{App, Device, Event, Limits};
 use kashkol::canvas::Canvas;
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
-use kashkol::screens::reading::Reading;
+use kashkol::screens::ScreenRequest::Update;
+use kashkol::screens::reading::OpenBook;
 use kashkol::screens::words::overlay;
 use kashkol::screens::{
-    Book, Context, Outcome, Refresh, Screen, Shared, Sources, Stats, highlights,
+    Context, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts, highlights,
 };
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
-use kashkol_services::{Config, Services};
+use kashkol_services::{Config, Workers};
 use reading_data::AppSettings;
 
 fn book(sentence: &str, language: &str) -> Vec<u8> {
@@ -41,9 +42,9 @@ fn book(sentence: &str, language: &str) -> Vec<u8> {
 
 struct Desk {
     fonts: Fonts,
-    library: Library,
-    stats: Stats,
-    layout: Layout,
+    covers: CoverCache,
+    facts: TestPageFacts,
+    metrics: ScreenMetrics,
     canvas: Canvas,
     shared: Shared,
 }
@@ -52,16 +53,16 @@ impl Desk {
     fn with<T>(&mut self, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: None,
         };
         f(&mut self.canvas, &mut context)
     }
 
-    fn draw(&mut self, screen: &mut Reading) -> Vec<u8> {
+    fn draw(&mut self, screen: &mut OpenBook) -> Vec<u8> {
         self.with(|canvas, context| {
             canvas.clear();
             screen.draw(canvas, context);
@@ -69,17 +70,17 @@ impl Desk {
         self.canvas.pixels.clone()
     }
 
-    fn hold(&mut self, screen: &mut Reading, at: (i32, i32)) -> Outcome {
+    fn hold(&mut self, screen: &mut OpenBook, at: (i32, i32)) -> ScreenRequest {
         self.with(|_, context| screen.hold(at.0, at.1, context))
     }
 
-    fn tap(&mut self, screen: &mut Reading, at: (i32, i32)) -> Outcome {
+    fn tap(&mut self, screen: &mut OpenBook, at: (i32, i32)) -> ScreenRequest {
         self.with(|_, context| screen.tap(at.0, at.1, context))
     }
 }
 
 /// The middle of a word on the line at about `y`.
-fn word(screen: &Reading, y: i32) -> (i32, i32) {
+fn word(screen: &OpenBook, y: i32) -> (i32, i32) {
     let document = screen.document().expect("a book");
     (200..900)
         .step_by(20)
@@ -104,7 +105,7 @@ fn word(screen: &Reading, y: i32) -> (i32, i32) {
 fn words_are_selected_highlighted_and_removed() {
     let root = std::env::temp_dir().join(format!("kashkol-words-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
-    let layout = Layout::compute(Key::PW4);
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
     let sources = Sources {
         fonts: fonts_folder(),
         cache: Some(root.join("cache")),
@@ -121,9 +122,9 @@ fn words_are_selected_highlighted_and_removed() {
     import.run(&mut |_, _| {}).unwrap();
     let mut desk = Desk {
         fonts: Fonts::open(&fonts_folder()).unwrap(),
-        library: Library::empty(),
-        stats: Stats::default(),
-        layout,
+        covers: CoverCache::empty(),
+        facts: TestPageFacts::default(),
+        metrics,
         canvas: Canvas::new(1072, 1448),
         shared: Shared::new(sources.clone()),
     };
@@ -143,11 +144,11 @@ fn words_are_selected_highlighted_and_removed() {
 fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, sentence: &str) {
     let path = root.join(format!("{language}.epub"));
     fs::write(&path, book(sentence, language)).unwrap();
-    let own = reading_data::Locations::own(&root.join("data"))
+    let own = reading_data::RecordFolders::own(&root.join("data"))
         .own_folder(path.to_str().unwrap())
         .unwrap();
     let kept = || fs::read_to_string(own.join("metadata.epub.lua")).unwrap_or_default();
-    let mut screen = Reading::open(&path, sources, &AppSettings::default(), &desk.layout)
+    let mut screen = OpenBook::open(&path, sources, &AppSettings::default(), &desk.metrics)
         .unwrap_or_else(|why| panic!("{why}"));
     let plain = desk.draw(&mut screen);
     let pages = screen.pages();
@@ -155,28 +156,25 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     // Held, dragged two lines down, lifted.
     let from = word(&screen, 400);
     let to = word(&screen, from.1 + 130);
-    assert_eq!(desk.hold(&mut screen, from), Outcome::Update(Refresh::Fast));
+    assert_eq!(desk.hold(&mut screen, from), Update(Refresh::Fast));
     assert_ne!(desk.draw(&mut screen), plain, "{language}");
     let dragged = desk.with(|_, context| screen.drag(to.0, to.1, context));
-    assert_eq!(dragged, Outcome::Update(Refresh::Fast), "{language}");
+    assert_eq!(dragged, Update(Refresh::Fast), "{language}");
     let lifted = desk.with(|_, context| screen.lift(to.0, to.1, context));
-    assert_eq!(lifted, Outcome::Update(Refresh::Partial), "{language}");
+    assert_eq!(lifted, Update(Refresh::Partial), "{language}");
     desk.draw(&mut screen);
 
     // The first choice of the bar marks them.
     let area = screen.page_area();
-    let bar = overlay::bar(&desk.layout, area, &[], false);
+    let bar = overlay::bar(&desk.metrics, area, &[], false);
     let highlight = (bar.x + bar.w / 8, bar.y + bar.h / 2);
-    assert_eq!(
-        desk.tap(&mut screen, highlight),
-        Outcome::Update(Refresh::Partial)
-    );
+    assert_eq!(desk.tap(&mut screen, highlight), Update(Refresh::Partial));
     // A note is offered, and its cross takes the offer away.
     desk.draw(&mut screen);
-    let cross = overlay::offer(&desk.layout, bar).1;
+    let cross = overlay::offer(&desk.metrics, bar).1;
     assert_eq!(
         desk.tap(&mut screen, (cross.x + 20, cross.y + 20)),
-        Outcome::Update(Refresh::Partial)
+        Update(Refresh::Partial)
     );
     assert!(kept().contains("underscore"), "{language}: {}", kept());
     let marked_at = kept();
@@ -192,7 +190,7 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
 
     // Shown again when the book is opened again.
     drop(screen);
-    let mut screen = Reading::open(&path, sources, &AppSettings::default(), &desk.layout)
+    let mut screen = OpenBook::open(&path, sources, &AppSettings::default(), &desk.metrics)
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(desk.draw(&mut screen), marked, "{language}");
 
@@ -202,14 +200,14 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     let mut list = desk
         .with(|_, context| highlights::open(context))
         .expect("the list");
-    let row = (500, desk.layout.scale(300));
-    let mut over = |screen: &mut Reading, desk: &mut Desk, at: (i32, i32), held: bool| {
+    let row = (500, desk.metrics.scale(300));
+    let mut over = |screen: &mut OpenBook, desk: &mut Desk, at: (i32, i32), held: bool| {
         desk.with(|canvas, context| {
             let mut context = Context {
                 fonts: &mut *context.fonts,
-                library: &mut *context.library,
-                stats: context.stats,
-                layout: context.layout,
+                covers: &mut *context.covers,
+                facts: context.facts,
+                metrics: context.metrics,
                 shared: &mut *context.shared,
                 book: Some(screen),
             };
@@ -222,7 +220,7 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
             }
         })
     };
-    assert_eq!(over(&mut screen, desk, row, false), Outcome::Back);
+    assert_eq!(over(&mut screen, desk, row, false), ScreenRequest::Back);
     assert_eq!(screen.page(), 0, "{language}");
     assert_eq!(desk.draw(&mut screen), marked);
 
@@ -230,18 +228,15 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     // marked from end to end: `from` may be in the half of a word's last letter
     // where a drag leaves that word out.
     let on = (500, from.1 + 90);
-    assert_eq!(desk.tap(&mut screen, on), Outcome::Update(Refresh::Partial));
+    assert_eq!(desk.tap(&mut screen, on), Update(Refresh::Partial));
     desk.draw(&mut screen);
-    let bar = overlay::bar(&desk.layout, area, &[], true);
+    let bar = overlay::bar(&desk.metrics, area, &[], true);
     let remove = (bar.x + bar.w / 4, bar.y + bar.h / 4);
     // Not after all: one tap, and nothing lies over the page.
     desk.tap(&mut screen, remove);
-    let delete = overlay::delete_button(&desk.layout, area);
-    let cancel = (area.x + desk.layout.scale(140) + 20, delete.y + 20);
-    assert_eq!(
-        desk.tap(&mut screen, cancel),
-        Outcome::Update(Refresh::Partial)
-    );
+    let delete = overlay::delete_button(&desk.metrics, area);
+    let cancel = (area.x + desk.metrics.scale(140) + 20, delete.y + 20);
+    assert_eq!(desk.tap(&mut screen, cancel), Update(Refresh::Partial));
     assert_eq!(desk.draw(&mut screen), marked, "{language}: cancel");
     // Copy, and a tap beside the bar and the words, leave as much.
     let fourth = (bar.x + bar.w * 5 / 6, bar.y + bar.h * 3 / 4);
@@ -255,7 +250,7 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     desk.draw(&mut screen);
     desk.tap(&mut screen, remove);
     assert!(kept().contains("underscore"), "not before the answer");
-    let delete = overlay::delete_button(&desk.layout, area);
+    let delete = overlay::delete_button(&desk.metrics, area);
     desk.tap(&mut screen, (delete.x + 20, delete.y + 20));
     assert!(!kept().contains("underscore"), "{language}: {}", kept());
     assert_eq!(desk.draw(&mut screen), plain, "{language}");
@@ -263,12 +258,12 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     // The same from the list, after holding its row.
     desk.hold(&mut screen, from);
     desk.with(|_, context| screen.lift(from.0, from.1, context));
-    let bar = overlay::bar(&desk.layout, area, &[], false);
+    let bar = overlay::bar(&desk.metrics, area, &[], false);
     desk.tap(&mut screen, (bar.x + bar.w / 8, bar.y + bar.h / 2));
     assert!(kept().contains("underscore"), "one word: {}", kept());
     over(&mut screen, desk, row, true);
     let whole = kashkol::canvas::Rect::new(0, 0, 1072, 1448);
-    let [.., delete] = overlay::three_buttons(&desk.layout, whole);
+    let [.., delete] = overlay::three_buttons(&desk.metrics, whole);
     over(&mut screen, desk, (delete.x + 20, delete.y + 20), false);
     assert!(!kept().contains("underscore"), "{language}: {}", kept());
     // KOReader's place for it stays empty.
@@ -280,7 +275,7 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
 /// page is turned.
 fn look_at_a_highlight(desk: &mut Desk, sources: &Sources, path: &Path, marked_at: String) {
     let open = |desk: &Desk, sources: &Sources| {
-        Reading::open(path, sources, &AppSettings::default(), &desk.layout)
+        OpenBook::open(path, sources, &AppSettings::default(), &desk.metrics)
             .unwrap_or_else(|why| panic!("{why}"))
     };
     let next = (900, 700);
@@ -291,7 +286,7 @@ fn look_at_a_highlight(desk: &mut Desk, sources: &Sources, path: &Path, marked_a
     desk.tap(&mut screen, next);
     let left = screen.page();
     assert_eq!(left, was + 2);
-    screen.pause();
+    screen.save_now();
     drop(screen);
     let there = Sources {
         at: Some(marked_at),
@@ -300,13 +295,13 @@ fn look_at_a_highlight(desk: &mut Desk, sources: &Sources, path: &Path, marked_a
     let mut peek = open(desk, &there);
     assert_eq!(peek.page(), 0);
     desk.draw(&mut peek);
-    peek.pause();
+    peek.save_now();
     drop(peek);
     assert_eq!(open(desk, sources).page(), left);
     let mut peek = open(desk, &there);
     desk.draw(&mut peek);
     desk.tap(&mut peek, next);
-    peek.pause();
+    peek.save_now();
     drop(peek);
     assert_eq!(open(desk, sources).page(), 1);
 }
@@ -323,25 +318,25 @@ fn the_bars_words_are_whole_on_every_screen() {
         (600, 800, 167),
         (758, 1024, 212),
     ] {
-        let layout = Layout::compute(Key {
+        let metrics = ScreenMetrics::compute(ScreenShape {
             width,
             height,
             dpi,
-            ..Key::PW4
+            ..ScreenShape::PW4
         });
-        let area = kashkol::canvas::Rect::new(0, 0, width, height - layout.scale(56));
-        let bar = overlay::bar(&layout, area, &[], false);
+        let area = kashkol::canvas::Rect::new(0, 0, width, height - metrics.scale(56));
+        let bar = overlay::bar(&metrics, area, &[], false);
         assert!(
-            overlay::touch(&layout, bar).h >= layout.scale(148),
+            overlay::touch(&metrics, bar).h >= metrics.scale(148),
             "{width}"
         );
-        let style = ui::widgets::Look::new(width, height, dpi)
+        let style = ui::widgets::ScreenSize::new(width, height, dpi)
             .text(overlay::LABEL_PX)
             .bold();
         for (highlighted, note) in [(false, false), (true, false), (true, true)] {
-            let bar = overlay::bar(&layout, area, &[], highlighted);
+            let bar = overlay::bar(&metrics, area, &[], highlighted);
             for (choice, label, cell) in overlay::cells(bar, highlighted, note) {
-                let room = cell.w - layout.scale(8);
+                let room = cell.w - metrics.scale(8);
                 let wide = fonts.single(label, style).width;
                 assert!(wide <= room as f32, "{label} at {width}: {wide} in {room}");
                 let middle = (cell.x + cell.w / 2, cell.y + cell.h / 2);
@@ -406,7 +401,7 @@ fn driven(app: &mut App, gestures: Vec<Gesture>) -> Vec<Vec<Vec<u8>>> {
 fn one_tap_closes_the_dictionary_and_what_is_under_it() {
     let root = std::env::temp_dir().join(format!("kashkol-close-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
-    let layout = Layout::compute(Key::PW4);
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
     let path = root.join("en.epub");
     fs::write(&path, book("The keeper counted the ships again. ", "en")).unwrap();
     let sources = Sources {
@@ -420,23 +415,23 @@ fn one_tap_closes_the_dictionary_and_what_is_under_it() {
     for (what, close) in [("cross", cross), ("outside", above)] {
         let mut app = App::new(
             Fonts::open(&fonts_folder()).unwrap(),
-            Library::empty(),
-            Stats::default(),
+            CoverCache::empty(),
+            TestPageFacts::default(),
             Log::default(),
-            layout,
+            metrics,
         );
         app.shared.sources = sources.clone();
-        app.shared.services = Some(Services::new(Config {
+        app.shared.workers = Some(Workers::new(Config {
             dictionaries: root.join("dict"),
             statistics: root.join(format!("{what}.sqlite3")),
             statistics_settings: Default::default(),
             data: root.join("data"),
             app_version: "0".into(),
-            category_overrides: Vec::new(),
+            subject_overrides: Vec::new(),
             covers: std::sync::Arc::new(|_, _, _, _| {}),
             wake: std::sync::Arc::new(|| {}),
         }));
-        let screen = Reading::open(&path, &sources, &app.shared.settings, &layout)
+        let screen = OpenBook::open(&path, &sources, &app.shared.settings, &metrics)
             .unwrap_or_else(|why| panic!("{why}"));
         let at = word(&screen, 400);
         // The height of the card.
@@ -473,7 +468,7 @@ fn one_tap_closes_the_dictionary_and_what_is_under_it() {
 fn a_drag_keeps_the_word_it_started_on() {
     let root = std::env::temp_dir().join(format!("kashkol-drag-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
-    let layout = Layout::compute(Key::PW4);
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
     let sources = Sources {
         data: Some(root.join("data")),
         fonts: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts"),
@@ -486,7 +481,7 @@ fn a_drag_keeps_the_word_it_started_on() {
     ] {
         let path = root.join(format!("{language}.epub"));
         fs::write(&path, book(sentence, language)).unwrap();
-        let screen = Reading::open(&path, &sources, &AppSettings::default(), &layout)
+        let screen = OpenBook::open(&path, &sources, &AppSettings::default(), &metrics)
             .unwrap_or_else(|why| panic!("{why}"));
         let at = word(&screen, 600);
         let document = screen.document().expect("a book");

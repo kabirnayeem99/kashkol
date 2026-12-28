@@ -9,11 +9,13 @@ use std::time::Duration;
 
 use common::{fonts_folder, zip};
 use kashkol::canvas::Canvas;
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::screens::preparing::Prepared;
-use kashkol::screens::reading::Reading;
-use kashkol::screens::{Book, Context, Outcome, Refresh, Screen, Shared, Sources, Stats};
+use kashkol::screens::reading::OpenBook;
+use kashkol::screens::{
+    Context, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
+};
 use kashkol::text::Fonts;
 use kashkol_engine::{Link, Target};
 use reading_data::AppSettings;
@@ -58,9 +60,9 @@ fn book() -> Vec<u8> {
 
 struct Desk {
     fonts: Fonts,
-    library: Library,
-    stats: Stats,
-    layout: Layout,
+    covers: CoverCache,
+    facts: TestPageFacts,
+    metrics: ScreenMetrics,
     canvas: Canvas,
     shared: Shared,
     root: PathBuf,
@@ -70,9 +72,9 @@ impl Desk {
     fn with<T>(&mut self, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: None,
         };
@@ -80,18 +82,18 @@ impl Desk {
     }
 
     /// A book of its own, so that no layout of it is saved yet.
-    fn open(&mut self, name: &str, preparer: Option<&Path>) -> Reading {
+    fn open(&mut self, name: &str, preparer: Option<&Path>) -> OpenBook {
         let path = self.root.join(format!("{name}.epub"));
         fs::write(&path, book()).unwrap();
         self.shared.sources.preparer = preparer.map(Path::to_owned);
         let sources = self.shared.sources.clone();
-        let screen = Reading::open(&path, &sources, &self.shared.settings, &self.layout);
+        let screen = OpenBook::open(&path, &sources, &self.shared.settings, &self.metrics);
         let mut screen = screen.unwrap_or_else(|why| panic!("{why}"));
         self.draw(&mut screen);
         screen
     }
 
-    fn draw(&mut self, screen: &mut Reading) -> Vec<u8> {
+    fn draw(&mut self, screen: &mut OpenBook) -> Vec<u8> {
         self.with(|canvas, context| {
             canvas.clear();
             screen.draw(canvas, context);
@@ -99,22 +101,22 @@ impl Desk {
         self.canvas.pixels.clone()
     }
 
-    fn tap(&mut self, screen: &mut Reading, at: (i32, i32)) -> Outcome {
-        let outcome = self.with(|_, context| screen.tap(at.0, at.1, context));
+    fn tap(&mut self, screen: &mut OpenBook, at: (i32, i32)) -> ScreenRequest {
+        let request = self.with(|_, context| screen.tap(at.0, at.1, context));
         self.draw(screen);
-        outcome
+        request
     }
 
     /// Waits for the second process, then does the idle work.
-    fn finish(&mut self, screen: &mut Reading) {
+    fn finish(&mut self, screen: &mut OpenBook) {
         for _ in 0..600 {
             self.with(|_, context| screen.event(&Prepared, context));
             if screen.preparing_process().is_none() {
                 for _ in 0..10 {
-                    if !screen.busy() {
+                    if !screen.has_idle_work() {
                         break;
                     }
-                    self.with(|canvas, context| screen.work(canvas, context));
+                    self.with(|canvas, context| screen.do_idle_work(canvas, context));
                 }
                 return;
             }
@@ -125,7 +127,7 @@ impl Desk {
 }
 
 /// The link of the page shown whose target ends so, and its middle.
-fn mark(screen: &Reading, ends: &str) -> (Link, (i32, i32)) {
+fn mark(screen: &OpenBook, ends: &str) -> (Link, (i32, i32)) {
     let links = screen.document().unwrap().links(screen.page());
     let link = links
         .into_iter()
@@ -137,7 +139,7 @@ fn mark(screen: &Reading, ends: &str) -> (Link, (i32, i32)) {
 }
 
 /// The note a link of the page shown leads to.
-fn note(screen: &Reading, ends: &str) -> Option<String> {
+fn note(screen: &OpenBook, ends: &str) -> Option<String> {
     match screen.document().unwrap().follow(&mark(screen, ends).0) {
         Some(Target::Found { note, .. }) => note,
         other => panic!("{ends}: {other:?}"),
@@ -147,8 +149,8 @@ fn note(screen: &Reading, ends: &str) -> Option<String> {
 const BACK: (i32, i32) = (90, 1420);
 const FORGET: (i32, i32) = (350, 1420);
 const BUTTON: (i32, i32) = (536, 1368);
-const PAGE: Outcome = Outcome::Redraw(Refresh::Page);
-const CARD: Outcome = Outcome::Update(Refresh::Partial);
+const PAGE: ScreenRequest = ScreenRequest::Redraw(Refresh::Page);
+const CARD: ScreenRequest = ScreenRequest::Update(Refresh::Partial);
 
 #[test]
 fn links_lead_to_notes_and_back() {
@@ -162,7 +164,7 @@ fn links_lead_to_notes_and_back() {
     }
     .run(&mut |_, _| {})
     .unwrap();
-    let layout = Layout::compute(Key::PW4);
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
     let sources = Sources {
         fonts: fonts_folder(),
         cache: Some(root.join("cache")),
@@ -171,9 +173,9 @@ fn links_lead_to_notes_and_back() {
     };
     let mut desk = Desk {
         fonts: Fonts::open(&fonts_folder()).unwrap(),
-        library: Library::empty(),
-        stats: Stats::default(),
-        layout,
+        covers: CoverCache::empty(),
+        facts: TestPageFacts::default(),
+        metrics,
         canvas: Canvas::new(1072, 1448),
         shared: Shared::new(sources),
         root: root.clone(),
@@ -245,7 +247,7 @@ fn whole(desk: &mut Desk) {
     let (_, broken) = mark(&screen, "nowhere");
     assert_eq!(
         desk.tap(&mut screen, broken),
-        Outcome::Redraw(Refresh::Partial)
+        ScreenRequest::Redraw(Refresh::Partial)
     );
     assert_eq!(screen.page(), 0);
     desk.tap(&mut screen, (500, 100));
@@ -263,8 +265,8 @@ fn chapter(desk: &mut Desk) {
     let mut screen = desk.open("fails", Some(fails));
     assert!(screen.preparing().is_some(), "a chapter alone");
     for _ in 0..600 {
-        if screen.busy() {
-            desk.with(|canvas, context| screen.work(canvas, context));
+        if screen.has_idle_work() {
+            desk.with(|canvas, context| screen.do_idle_work(canvas, context));
         }
         desk.with(|_, context| screen.event(&Prepared, context));
         if screen.preparing_process().is_none() {
@@ -285,7 +287,7 @@ fn chapter(desk: &mut Desk) {
     let real = PathBuf::from(env!("CARGO_BIN_EXE_kashkol"));
     let mut screen = desk.open("comes", Some(&real));
     assert_eq!(note(&screen, "n1").unwrap(), "1. A note on the same file.");
-    desk.with(|canvas, context| screen.work(canvas, context));
+    desk.with(|canvas, context| screen.do_idle_work(canvas, context));
     let (_, at) = mark(&screen, "n2");
     assert_eq!(desk.tap(&mut screen, at), CARD);
     assert_eq!(screen.card_text().unwrap(), "Looking for the note…");

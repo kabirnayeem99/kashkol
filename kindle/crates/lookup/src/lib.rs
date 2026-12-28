@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use kashkol_sdcv_engine::library::{Hit, Library};
+use kashkol_sdcv_engine::dictionary_set::{DictionarySet, Hit};
 use kashkol_sdcv_engine::{Host, base_forms};
 
 pub use clean::clean;
@@ -26,7 +26,7 @@ const MAX_PROBLEMS: usize = 100;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
     English,
-    Bengali,
+    Bangla,
     Urdu,
     Other,
 }
@@ -37,7 +37,7 @@ impl Language {
         let first = tag.split(['-', '_']).next().unwrap_or_default();
         match first.to_ascii_lowercase().as_str() {
             "en" | "eng" | "english" => Self::English,
-            "bn" | "ben" | "bengali" => Self::Bengali,
+            "bn" | "ben" | "bengali" => Self::Bangla,
             "ur" | "urd" | "urdu" => Self::Urdu,
             _ => Self::Other,
         }
@@ -49,9 +49,9 @@ impl Language {
         let name = name.to_lowercase();
         [
             ("english", Self::English),
-            ("bengali", Self::Bengali),
-            ("bangla", Self::Bengali),
-            ("বাংলা", Self::Bengali),
+            ("bengali", Self::Bangla),
+            ("bangla", Self::Bangla),
+            ("বাংলা", Self::Bangla),
             ("urdu", Self::Urdu),
             ("اردو", Self::Urdu),
         ]
@@ -62,15 +62,15 @@ impl Language {
     }
 }
 
-/// One dictionary's article.
+/// One dictionary's article for a word.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
+pub struct Article {
     pub headword: String,
     pub dictionary: String,
     pub blocks: Vec<Block>,
 }
 
-/// How the entries of a lookup were found.
+/// How the articles of a lookup were found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum How {
     /// The word itself, a synonym, or another case or English ending of it.
@@ -83,7 +83,7 @@ pub enum How {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Outcome {
+pub struct LookupResult {
     /// What was looked up, after cleaning.
     pub word: String,
     pub how: How,
@@ -141,13 +141,13 @@ impl Host for App {
 pub struct Dictionaries {
     folder: PathBuf,
     /// The dictionaries found, with what has been opened of them.
-    library: Option<Library>,
+    set: Option<DictionarySet>,
     app: Arc<App>,
     used: Option<Instant>,
 }
 
-fn name(library: &Library, at: usize) -> String {
-    String::from_utf8_lossy(library.name(at)).into_owned()
+fn name(set: &DictionarySet, at: usize) -> String {
+    String::from_utf8_lossy(set.name(at)).into_owned()
 }
 
 impl Dictionaries {
@@ -155,25 +155,25 @@ impl Dictionaries {
     pub fn new(folder: &Path) -> Self {
         Self {
             folder: folder.to_owned(),
-            library: None,
+            set: None,
             app: Arc::new(App::default()),
             used: None,
         }
     }
 
-    fn take_library(&mut self) -> Library {
-        self.library.take().unwrap_or_else(|| {
+    fn take_set(&mut self) -> DictionarySet {
+        self.set.take().unwrap_or_else(|| {
             let host: Arc<dyn Host> = self.app.clone();
-            Library::plan(&self.folder, None, true, host)
+            DictionarySet::plan(&self.folder, None, true, host)
         })
     }
 
     /// The names of the dictionaries, from their `.ifo` files.
     pub fn names(&mut self) -> Vec<String> {
         *locked(&self.app.cancel) = Cancel::default();
-        let library = self.take_library();
-        let names = (0..library.len()).map(|at| name(&library, at)).collect();
-        self.library = Some(library);
+        let set = self.take_set();
+        let names = (0..set.len()).map(|at| name(&set, at)).collect();
+        self.set = Some(set);
         names
     }
 
@@ -185,7 +185,7 @@ impl Dictionaries {
     /// Closes every file and frees every index and buffer, for when memory is
     /// low. The next lookup reads them again.
     pub fn release(&mut self) {
-        self.library = None;
+        self.set = None;
         self.used = None;
     }
 
@@ -198,7 +198,7 @@ impl Dictionaries {
         release
     }
 
-    /// Looks up the selected text, passing each entry to `found` as soon as it
+    /// Looks up the selected text, passing each article to `found` as soon as it
     /// is read: the book language's dictionaries first. If nothing is found,
     /// Urdu base forms are tried, and then, only if `close_words`, the closest
     /// headwords (which reads every index through).
@@ -208,39 +208,39 @@ impl Dictionaries {
         language: Language,
         close_words: bool,
         cancel: &Cancel,
-        mut found: impl FnMut(Entry),
-    ) -> Result<Outcome, Cancelled> {
+        mut found: impl FnMut(Article),
+    ) -> Result<LookupResult, Cancelled> {
         *locked(&self.app.cancel) = cancel.clone();
         let word = clean(selected);
-        let mut library = self.take_library();
-        let mut order: Vec<usize> = (0..library.len()).collect();
-        order.sort_by_key(|&at| Language::of_dictionary(&name(&library, at)) != language);
+        let mut set = self.take_set();
+        let mut order: Vec<usize> = (0..set.len()).collect();
+        order.sort_by_key(|&at| Language::of_dictionary(&name(&set, at)) != language);
         let how = if word.is_empty() {
             How::Nothing
         } else {
-            search(&mut library, &word, &order, close_words, cancel, &mut found)
+            search(&mut set, &word, &order, close_words, cancel, &mut found)
         };
-        self.library = Some(library);
+        self.set = Some(set);
         self.used = Some(Instant::now());
         if cancel.is_cancelled() {
             return Err(Cancelled);
         }
-        Ok(Outcome { word, how })
+        Ok(LookupResult { word, how })
     }
 }
 
 fn search(
-    library: &mut Library,
+    set: &mut DictionarySet,
     word: &str,
     order: &[usize],
     close_words: bool,
     cancel: &Cancel,
-    found: &mut impl FnMut(Entry),
+    found: &mut impl FnMut(Article),
 ) -> How {
     let mut any = false;
     for &at in order {
-        let hits = library.find_in(at, word.as_bytes());
-        any |= emit(library, hits, cancel, found);
+        let hits = set.find_in(at, word.as_bytes());
+        any |= emit(set, hits, cancel, found);
     }
     if any {
         return How::Direct;
@@ -248,8 +248,8 @@ fn search(
     if base_forms::has_arabic(word.as_bytes()) {
         for guess in base_forms::guesses(word.as_bytes()) {
             for &at in order {
-                let hits = library.find_in(at, &guess);
-                any |= emit(library, hits, cancel, found);
+                let hits = set.find_in(at, &guess);
+                any |= emit(set, hits, cancel, found);
             }
             if any {
                 return How::BaseForm(String::from_utf8_lossy(&guess).into_owned());
@@ -257,8 +257,8 @@ fn search(
         }
     }
     if close_words && !cancel.is_cancelled() {
-        let hits = library.close_words_in(word.as_bytes(), order);
-        if emit(library, hits, cancel, found) {
+        let hits = set.close_words_in(word.as_bytes(), order);
+        if emit(set, hits, cancel, found) {
             return How::Close;
         }
     }
@@ -267,23 +267,23 @@ fn search(
 
 /// Reads and passes on the articles; says whether there was any.
 fn emit(
-    library: &mut Library,
+    set: &mut DictionarySet,
     hits: Vec<Hit>,
     cancel: &Cancel,
-    found: &mut impl FnMut(Entry),
+    found: &mut impl FnMut(Article),
 ) -> bool {
     let mut any = false;
     for hit in hits {
         if cancel.is_cancelled() {
             break;
         }
-        let Some((headword, fields)) = library.article(hit) else {
+        let Some((headword, fields)) = set.article(hit) else {
             continue;
         };
         let fields = fields.iter().map(|(kind, text)| (*kind, text.as_slice()));
-        found(Entry {
+        found(Article {
             headword: String::from_utf8_lossy(&headword).into_owned(),
-            dictionary: name(library, hit.0),
+            dictionary: name(set, hit.0),
             blocks: blocks(fields),
         });
         any = true;

@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use ui::data::{Key, Value};
 
-use crate::catalog::Control;
+use crate::catalogue::Control;
+use crate::library::LibraryScanned;
 use crate::screens::Context;
-use crate::shelf::Checked;
 use crate::view::books_count;
 
 /// Time to show how far the check is.
@@ -55,14 +55,17 @@ impl LibraryUpdate {
     /// book again and makes every cover anew; nothing about reading is
     /// touched.
     pub(super) fn start(&mut self, rebuild: bool, context: &mut Context) {
-        context.library.shelf.cancel();
+        context.covers.library.cancel();
         if rebuild {
-            context.library.clear_cache();
+            context.covers.clear_cache();
         }
-        context.library.shelf.check(rebuild);
+        context.covers.library.check(rebuild);
         let post = context.shared.post.clone();
-        context.library.shelf.start(move || post.send(Checked));
-        let Some(control) = context.library.shelf.control() else {
+        context
+            .covers
+            .library
+            .start(move || post.send(LibraryScanned));
+        let Some(control) = context.covers.library.control() else {
             return;
         };
         let alive = Arc::new(());
@@ -86,7 +89,7 @@ impl LibraryUpdate {
     /// Stops it and keeps the list as it was.
     pub(super) fn cancel(&mut self, context: &mut Context) {
         if self.running.take().is_some() {
-            context.library.shelf.cancel();
+            context.covers.library.cancel();
         }
     }
 
@@ -96,16 +99,16 @@ impl LibraryUpdate {
             return false;
         }
         // The library screen, which is below, may not have taken it.
-        context.library.take_check();
-        if context.library.shelf.control().is_some() {
+        context.covers.take_check();
+        if context.covers.library.control().is_some() {
             return false;
         }
         self.running = None;
-        let shelf = &context.library.shelf;
-        self.note = if shelf.unavailable {
+        let library = &context.covers.library;
+        self.note = if library.unavailable {
             "The books folder cannot be read.".into()
         } else {
-            books_count(shelf.catalog.books.len())
+            books_count(library.catalogue.books.len())
         };
         true
     }

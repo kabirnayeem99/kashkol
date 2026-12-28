@@ -7,7 +7,7 @@ use crate::reading::Figure;
 
 impl Painting<'_> {
     pub(super) fn status(&mut self, canvas: &mut Canvas, a: Rect, status: &StatusBar) {
-        let style = self.look.text(32);
+        let style = self.screen_size.text(32);
         let cy = a.y + a.h / 2;
         let pad = self.s(if status.date.is_some() { 50 } else { 40 });
         match &status.date {
@@ -67,7 +67,7 @@ impl Painting<'_> {
     /// Icons and values only: the share read at the right end, the rest from the
     /// left, over a full-width bar.
     pub(super) fn reading_line(&mut self, canvas: &mut Canvas, a: Rect, line: &ReadingLine) {
-        let plain = self.look.text(22);
+        let plain = self.screen_size.text(22);
         let mut parts: Vec<Figure> = Vec::new();
         let mut put = |icon, text, style| parts.push(Figure { icon, text, style });
         if let Some(clock) = &line.clock {

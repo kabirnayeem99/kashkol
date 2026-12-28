@@ -12,16 +12,16 @@ use std::time::{Duration, Instant};
 use kashkol_services::calibre::{
     Config, DISCOVERY_PORT, EXTENSIONS, End, Error, Result as Ended, Server,
 };
-use kashkol_services::{Connection, DeleteRequest, Notice};
+use kashkol_services::{Connection, DeleteRequest, TransferEvent};
 use ui::canvas::{Rect as Area, WHITE};
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
-use ui::widgets::{Kind, Look, Node};
+use ui::widgets::{Kind, Node, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 use crate::screens::nodes::{self, Build};
-use crate::screens::{Context, Outcome, Place, Refresh, Screen, ServicesChanged};
+use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, WorkerAnswered};
 
 /// Progress is drawn no more often than this.
 const PACE: Duration = Duration::from_secs(1);
@@ -168,15 +168,17 @@ fn counted(n: u32, what: &str) -> String {
 }
 
 impl Calibre {
-    fn build(&self, layout: Layout, wifi: bool) -> Build<Tap> {
-        let key = layout.key;
-        let look = Look::new(key.width, key.height, key.dpi);
-        let mut b = Build::new(look, 0);
-        let white = Area::new(0, 0, key.width, key.height);
+    fn build(&self, metrics: ScreenMetrics, wifi: bool) -> Build<Tap> {
+        let shape = metrics.screen;
+        let screen = ScreenSize::new(shape.width, shape.height, shape.dpi);
+        let mut b = Build::new(screen, 0);
+        let white = Area::new(0, 0, shape.width, shape.height);
         b.nodes.push(Node::new(white, Kind::Fill(WHITE)));
         let back = b.area(12, 30, 120, 110);
-        b.nodes
-            .push(Node::new(back, Kind::Icon(Icon(&icons::PREVP), look.s(64))));
+        b.nodes.push(Node::new(
+            back,
+            Kind::Icon(Icon(&icons::PREVP), screen.s(64)),
+        ));
         b.taps.push((back, Tap::Back));
         b.text(
             "Get books from calibre",
@@ -236,22 +238,22 @@ impl Calibre {
     }
 
     fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
-        let built = self.build(context.layout, context.shared.wifi);
+        let built = self.build(context.metrics, context.shared.wifi);
         self.taps = built.taps;
         self.drawn = Instant::now();
         nodes::render(
             &mut self.screen,
             canvas,
             context.fonts,
-            built.look,
+            built.screen,
             built.nodes,
         )
     }
 
     fn connect(&mut self, context: &mut Context) {
         context.shared.network_in_use();
-        let folder = context.library.shelf.folder();
-        let Some(services) = &context.shared.services else {
+        let folder = context.covers.library.folder();
+        let Some(workers) = &context.shared.workers else {
             self.state = State::Ended("calibre cannot be used at this start of Kashkol.");
             return;
         };
@@ -260,7 +262,7 @@ impl Calibre {
             password: None,
             device_model: "Kindle Paperwhite 4".into(),
             app_version: env!("CARGO_PKG_VERSION").into(),
-            cover_height: context.layout.scale(450).max(1) as u32,
+            cover_height: context.metrics.scale(450).max(1) as u32,
             extensions: EXTENSIONS.iter().map(|&e| e.to_owned()).collect(),
             may_delete: None,
         };
@@ -268,7 +270,7 @@ impl Calibre {
         self.received = 0;
         self.removed = 0;
         self.refused = None;
-        match services.calibre.connect(config, self.server.clone()) {
+        match workers.calibre.connect(config, self.server.clone()) {
             Some(connection) => {
                 self.connection = Some((connection, firewall));
                 self.state = State::Searching;
@@ -295,43 +297,43 @@ impl Calibre {
         while let Some(notice) = self.connection.as_ref().and_then(|c| c.0.try_next()) {
             context.shared.network_in_use();
             match notice {
-                Notice::Searching => {
+                TransferEvent::Searching => {
                     self.state = State::Searching;
                     now = true;
                 }
-                Notice::Connected => {
+                TransferEvent::Connected => {
                     self.state = State::Connected;
                     now = true;
                 }
-                Notice::Progress { title, done, size } => {
+                TransferEvent::Progress { title, done, size } => {
                     self.arriving = Some((plain(&title), done, size));
                     self.moved = Some(Instant::now());
                     later = true;
                 }
-                Notice::Received { .. } => {
+                TransferEvent::Received { .. } => {
                     self.received += 1;
                     self.moved = Some(Instant::now());
                     self.arriving = None;
-                    context.library.shelf.check(false);
+                    context.covers.library.check(false);
                     later = true;
                 }
-                Notice::Refused { title, reason } => {
+                TransferEvent::Refused { title, reason } => {
                     self.refused = Some((plain(&title), reason));
                     later = true;
                 }
-                Notice::ConfirmDelete(mut ask) => {
+                TransferEvent::ConfirmDelete(mut ask) => {
                     ask.titles.iter_mut().for_each(|t| *t = plain(t));
                     self.ask = Some(ask);
                     now = true;
                 }
-                Notice::Deleted { .. } => {
+                TransferEvent::Deleted { .. } => {
                     self.removed += 1;
                     self.moved = Some(Instant::now());
-                    context.library.shelf.check(false);
+                    context.covers.library.check(false);
                     later = true;
                 }
-                Notice::Done(end) => {
-                    context.library.shelf.check(false);
+                TransferEvent::Done(end) => {
+                    context.covers.library.check(false);
                     self.close(words(&end));
                     now = true;
                 }
@@ -401,46 +403,46 @@ impl Screen for Calibre {
         self.render(canvas, context)
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         let tap = self.taps.iter().rev().find(|(area, _)| area.contains(x, y));
         let Some(&(_, tap)) = tap else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
         match tap {
             Tap::Back => {
                 self.close("Disconnected.");
-                return Outcome::Back;
+                return ScreenRequest::Back;
             }
             Tap::Connect if context.shared.wifi => self.connect(context),
             Tap::Connect => {}
             Tap::Disconnect => {
                 // What was done so far is still looked for in the library.
-                context.library.shelf.check(false);
+                context.covers.library.check(false);
                 self.close("Disconnected.");
             }
-            Tap::Panel => return Outcome::Open(Place::QuickPanel),
+            Tap::Panel => return ScreenRequest::Open(ScreenName::QuickPanel),
             Tap::Answer(delete) => {
                 if let Some(ask) = self.ask.take() {
                     ask.answer(delete);
                 }
             }
         }
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 
-    fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
-        if event.is::<ServicesChanged>() && self.listen(context) {
-            Outcome::Update(Refresh::Partial)
+    fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
+        if event.is::<WorkerAnswered>() && self.listen(context) {
+            ScreenRequest::Update(Refresh::Partial)
         } else {
-            Outcome::Nothing
+            ScreenRequest::Nothing
         }
     }
 
-    fn pause(&mut self) {
+    fn save_now(&mut self) {
         self.close("Disconnected, as the Kindle went to sleep.");
     }
 
-    fn release(&mut self) {
+    fn free_memory(&mut self) {
         self.screen.forget();
     }
 }
@@ -500,9 +502,13 @@ mod tests {
 
     #[test]
     fn a_removal_is_asked_about_by_name() {
-        let layout = Layout::compute(crate::layout::Key::PW4);
-        let look = Look::new(layout.key.width, layout.key.height, layout.key.dpi);
-        let mut b = Build::new(look, 0);
+        let metrics = ScreenMetrics::compute(crate::layout::ScreenShape::PW4);
+        let screen = ScreenSize::new(
+            metrics.screen.width,
+            metrics.screen.height,
+            metrics.screen.dpi,
+        );
+        let mut b = Build::new(screen, 0);
         removal(&mut b, &vec!["A book".to_owned(); 9]);
         let taps: Vec<Tap> = b.taps.iter().map(|t| t.1).collect();
         assert_eq!(taps, [Tap::Answer(false), Tap::Answer(true)]);

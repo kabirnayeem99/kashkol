@@ -3,8 +3,8 @@
 
 use kashkol_engine::Selection;
 
-use super::Pages;
-use super::marks::shade;
+use super::PageText;
+use super::highlights::shade;
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
 
 /// The handles, in pixels of the screen.
@@ -55,7 +55,7 @@ fn differences(old: &[Rect], new: &[Rect]) -> Vec<Rect> {
 
 impl Selecting {
     /// The word held. `None` where there is none.
-    pub fn hold(pages: &dyn Pages, page: u32, x: i32, y: i32, sizes: Sizes) -> Option<Self> {
+    pub fn hold(pages: &dyn PageText, page: u32, x: i32, y: i32, sizes: Sizes) -> Option<Self> {
         let selection = pages.select(page, (x, y), (x, y))?;
         let boxes = pages.boxes(page, &selection.start, &selection.end);
         Some(Self {
@@ -70,7 +70,7 @@ impl Selecting {
 
     /// A selection that is already known, such as a highlight tapped. `None`
     /// if none of it is on the page.
-    pub fn of(pages: &dyn Pages, page: u32, selection: Selection, sizes: Sizes) -> Option<Self> {
+    pub fn of(pages: &dyn PageText, page: u32, selection: Selection, sizes: Sizes) -> Option<Self> {
         let boxes = pages.boxes(page, &selection.start, &selection.end);
         (!boxes.is_empty()).then_some(Self {
             page,
@@ -142,7 +142,7 @@ impl Selecting {
 
     /// The finger moved. Returns the areas to draw again; none if nothing
     /// changed.
-    pub fn drag(&mut self, pages: &dyn Pages, x: i32, y: i32) -> Vec<Rect> {
+    pub fn drag(&mut self, pages: &dyn PageText, x: i32, y: i32) -> Vec<Rect> {
         let to = (x + self.offset.0, y + self.offset.1);
         let Some(selection) = pages.select(self.page, self.anchor, to) else {
             return Vec::new();

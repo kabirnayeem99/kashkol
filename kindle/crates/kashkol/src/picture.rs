@@ -181,7 +181,7 @@ fn png(data: &[u8]) -> Result<Layers, Failure> {
 }
 
 /// Fills `width` x `height`, cutting the long side equally at both ends, and
-/// dithers to the panel's 16 greys.
+/// dithers to the display's 16 greys.
 pub fn cover(source: &Grey, width: usize, height: usize) -> Vec<u8> {
     let mut out = shrink(source, width, height);
     dither(&mut out, width);

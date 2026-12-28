@@ -7,12 +7,12 @@ use kashkol_services::stats::Seen;
 use kashkol_services::{Lane, Recording, Task};
 use reading_data::Place as Saved;
 
-use super::{Reading, status_height};
+use super::{OpenBook, reading_line_height};
 use crate::canvas::{Canvas, Rect};
-use crate::chapter_log::Entry;
 use crate::reading_time;
 use crate::screens::Context;
 use crate::screens::settings::now;
+use crate::section_log::LogEntry;
 
 /// An answer from the statistics later than this is not waited for.
 const ANSWER_WAIT: Duration = Duration::from_secs(2);
@@ -26,19 +26,19 @@ pub(super) struct Timed {
     pub(super) paused: bool,
 }
 
-impl Reading {
+impl OpenBook {
     /// Puts the chapter's title beside the place, for the library.
     pub(super) fn note_chapter(&mut self) {
         if self.peek {
             return;
         }
-        // A chapter alone has no list of chapters: the saved title stays
+        // A section alone has no list of chapters: the saved title stays
         // until the whole book is there.
-        if self.part.is_some() {
+        if self.section_only.is_some() {
             return;
         }
         let chapter = self.chapter(self.page);
-        if let Some(place) = &mut self.place {
+        if let Some(place) = &mut self.record {
             place.set_chapter_title(chapter.map_or("", |c| &self.chapters[c].1));
             place.set_pages(self.pages);
         }
@@ -56,7 +56,7 @@ impl Reading {
             .iter()
             .map(|(at, entry)| {
                 let seen = match entry {
-                    Entry::Shown(place) => match document.page_of_place(place) {
+                    LogEntry::Shown(place) => match document.page_of_place(place) {
                         Some(page) => {
                             unended = Some((page, false));
                             Seen::Page(page + 1)
@@ -66,13 +66,13 @@ impl Reading {
                             Seen::Unknown
                         }
                     },
-                    Entry::Hidden => {
+                    LogEntry::Hidden => {
                         if let Some((_, paused)) = &mut unended {
                             *paused = true;
                         }
                         Seen::Hidden
                     }
-                    Entry::Opened => {
+                    LogEntry::Opened => {
                         unended = None;
                         Seen::Opened
                     }
@@ -99,7 +99,7 @@ impl Reading {
     }
 
     /// Marks the place as changed. It is written later, in idle time.
-    pub(super) fn note_place(&mut self) {
+    pub(super) fn mark_place_unsaved(&mut self) {
         self.peek = false;
         if let Some(data) = self.again.take()
             && let Some(path) = self.path.to_str()
@@ -108,14 +108,14 @@ impl Reading {
             let _ = reading_data::set_read_again(&data, path, true);
         }
         self.note_chapter();
-        if let (Some(fixed), Some(place)) = (&self.fixed, &mut self.place) {
+        if let (Some(fixed), Some(place)) = (&self.fixed, &mut self.record) {
             let read = f64::from(self.page + 1) / f64::from(self.pages.max(1));
-            place.set_position(&Saved::Page(self.page + 1), read);
+            place.set_place(&Saved::Page(self.page + 1), read);
             fixed.keep(place);
             self.unsaved = true;
             return;
         }
-        let (Some(place), Some(document)) = (&mut self.place, &self.document) else {
+        let (Some(place), Some(document)) = (&mut self.record, &self.document) else {
             return;
         };
         let Ok(xpointer) = document.place(self.page) else {
@@ -128,19 +128,19 @@ impl Reading {
             xpointer,
             dom_version: document.dom_version(),
         };
-        // Of a chapter alone no share of the book is known: the old one stays.
-        let read = match self.part {
+        // Of a section alone no share of the book is known: the old one stays.
+        let read = match self.section_only {
             Some(_) => f64::NAN,
             None => f64::from(self.page + 1) / f64::from(self.pages.max(1)),
         };
-        place.set_position(&at, read);
+        place.set_place(&at, read);
         self.unsaved = true;
     }
 
     /// Asks how long the rest will take, after the page shown has been told
     /// to the statistics.
     pub(super) fn ask_time_left(&mut self, context: &Context) {
-        let Some(services) = &context.shared.services else {
+        let Some(services) = &context.shared.workers else {
             return;
         };
         let next = self.chapters.iter().map(|c| c.0).find(|&p| p > self.page);
@@ -175,17 +175,17 @@ impl Reading {
         }
         let settings = &context.shared.settings;
         let told = settings.status_chapter_left || settings.status_book_left;
-        let covered = self.toolbar || self.found.is_some() || self.notice.is_some();
+        let covered = self.toolbar || self.found.is_some() || self.toast.is_some();
         if !first || !told || covered || self.words.is_over() {
             return None;
         }
-        self.draw_status(canvas, context);
-        let layout = context.layout;
-        let height = status_height(&layout);
+        self.draw_reading_line(canvas, context);
+        let metrics = context.metrics;
+        let height = reading_line_height(&metrics);
         Some(Rect::new(
             0,
-            layout.key.height - height,
-            layout.key.width,
+            metrics.screen.height - height,
+            metrics.screen.width,
             height,
         ))
     }

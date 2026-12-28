@@ -10,27 +10,27 @@ mod common;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 const WIDTH: usize = 1072;
 
 use common::{fonts_folder, zip};
 use kashkol::canvas::Canvas;
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::reading_time;
 use kashkol::screens::Fixed;
 use kashkol::screens::preparing::Prepared;
-use kashkol::screens::reading::Reading;
+use kashkol::screens::reading::OpenBook;
 use kashkol::screens::sleep;
 use kashkol::screens::{
-    Book, Context, Outcome, Place, Preparation, Refresh, Screen, Shared, Sources, Stats, registry,
+    Context, LayoutState, Refresh, Screen, ScreenName, ScreenRequest, Shared, ShownBook, Sources,
+    TestPageFacts, registry,
 };
 use kashkol::statistics;
 use kashkol::text::Fonts;
-use kashkol_services::{Config, Services};
-use reading_data::{Locations, SleepScreen};
+use kashkol_services::{Config, Workers};
+use reading_data::{RecordFolders, SleepScreen};
 
 fn book(chapters: u32) -> Vec<u8> {
     let chapter = |n: u32| {
@@ -76,9 +76,9 @@ fn book(chapters: u32) -> Vec<u8> {
 
 struct Desk {
     fonts: Fonts,
-    library: Library,
-    stats: Stats,
-    layout: Layout,
+    covers: CoverCache,
+    facts: TestPageFacts,
+    metrics: ScreenMetrics,
     canvas: Canvas,
     shared: Shared,
     root: PathBuf,
@@ -88,9 +88,9 @@ impl Desk {
     fn with<T>(&mut self, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: None,
         };
@@ -98,12 +98,16 @@ impl Desk {
     }
 
     /// As a screen over the open book is run.
-    fn over<T>(&mut self, book: &mut Reading, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
+    fn over<T>(
+        &mut self,
+        book: &mut OpenBook,
+        f: impl FnOnce(&mut Canvas, &mut Context) -> T,
+    ) -> T {
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: Some(book),
         };
@@ -111,20 +115,20 @@ impl Desk {
     }
 
     /// A book of its own, so that no layout of it is saved yet.
-    fn open(&mut self, name: &str, program: &Path) -> (PathBuf, Reading) {
+    fn open(&mut self, name: &str, program: &Path) -> (PathBuf, OpenBook) {
         let path = self.root.join(format!("{name}.epub"));
         if !path.exists() {
             fs::write(&path, book(3)).unwrap();
         }
         self.shared.sources.preparer = Some(program.to_owned());
         let sources = self.shared.sources.clone();
-        let screen = Reading::open(&path, &sources, &self.shared.settings, &self.layout);
+        let screen = OpenBook::open(&path, &sources, &self.shared.settings, &self.metrics);
         let mut screen = screen.unwrap_or_else(|why| panic!("{why}"));
         self.draw(&mut screen);
         (path, screen)
     }
 
-    fn draw(&mut self, screen: &mut Reading) {
+    fn draw(&mut self, screen: &mut OpenBook) {
         self.with(|canvas, context| {
             canvas.clear();
             screen.draw(canvas, context);
@@ -132,21 +136,21 @@ impl Desk {
     }
 
     /// The idle work, to its end; the parts of the screen it changed.
-    fn work(&mut self, screen: &mut Reading) -> usize {
+    fn work(&mut self, screen: &mut OpenBook) -> usize {
         let mut changed = 0;
         for _ in 0..10 {
-            if !screen.busy() {
+            if !screen.has_idle_work() {
                 return changed;
             }
             changed += self
-                .with(|canvas, context| screen.work(canvas, context))
+                .with(|canvas, context| screen.do_idle_work(canvas, context))
                 .len();
         }
         panic!("the reading screen never rests");
     }
 
     /// Waits for the second process, then does what follows.
-    fn finish(&mut self, screen: &mut Reading) -> usize {
+    fn finish(&mut self, screen: &mut OpenBook) -> usize {
         for _ in 0..600 {
             self.with(|_, context| screen.event(&Prepared, context));
             if screen.preparing_process().is_none() {
@@ -159,10 +163,10 @@ impl Desk {
         panic!("the second process never ends");
     }
 
-    fn turn(&mut self, screen: &mut Reading, x: i32) -> Outcome {
-        let outcome = self.with(|_, context| screen.tap(x, 700, context));
+    fn turn(&mut self, screen: &mut OpenBook, x: i32) -> ScreenRequest {
+        let request = self.with(|_, context| screen.tap(x, 700, context));
         self.draw(screen);
-        outcome
+        request
     }
 
     /// The folders of second processes that are still there.
@@ -170,12 +174,12 @@ impl Desk {
         fs::read_dir(self.root.join("cache/preparing")).map_or(0, |d| d.count())
     }
 
-    fn read(&self, screen: &mut Reading) -> Option<f64> {
-        screen.sidecar().unwrap().position().fraction
+    fn read(&self, screen: &mut OpenBook) -> Option<f64> {
+        screen.record().unwrap().saved_place().fraction
     }
 }
 
-fn place(screen: &Reading) -> String {
+fn place(screen: &OpenBook) -> String {
     screen.document().unwrap().place(screen.page()).unwrap()
 }
 
@@ -211,13 +215,13 @@ fn a_first_opening() {
     }
     .run(&mut |_, _| {})
     .unwrap();
-    let key = Key {
+    let shape = ScreenShape {
         width: 1072,
         height: 1448,
         dpi: 300,
         rotation: 0,
     };
-    let layout = Layout::load(None, key).0;
+    let metrics = ScreenMetrics::load(None, shape).0;
     let shared = Shared::new(Sources {
         at: None,
         fonts: fonts_folder(),
@@ -228,9 +232,9 @@ fn a_first_opening() {
     });
     let mut desk = Desk {
         fonts: Fonts::open(&fonts_folder()).unwrap(),
-        library: Library::empty(),
-        stats: Stats::default(),
-        layout,
+        covers: CoverCache::empty(),
+        facts: TestPageFacts::default(),
+        metrics,
         canvas: Canvas::new(1072, 1448),
         shared,
         root: root.clone(),
@@ -261,34 +265,34 @@ fn shows_a_new_look_chapter_first(desk: &mut Desk, real: &Path) {
     let (_, mut screen) = desk.open("looked", real);
     desk.work(&mut screen);
     desk.finish(&mut screen);
-    assert!(screen.document().unwrap().chapter().is_none());
+    assert!(screen.document().unwrap().section().is_none());
     desk.turn(&mut screen, 900);
     let at = place(&screen);
 
     // Contrast only draws anew
-    let mut look = screen.look().clone();
-    look.gamma = 36;
-    assert!(screen.set_look(look.clone()));
+    let mut style = screen.style().clone();
+    style.gamma = 36;
+    assert!(screen.set_style(style.clone()));
     assert_eq!(screen.preparing(), None);
 
-    look.font_size += 4;
-    assert!(screen.set_look(look));
-    assert_eq!(screen.preparing(), Some(Preparation::Running));
+    style.font_size += 4;
+    assert!(screen.set_style(style));
+    assert_eq!(screen.preparing(), Some(LayoutState::Running));
     let document = screen.document().unwrap();
-    assert!(document.chapter().is_some());
+    assert!(document.section().is_some());
     assert_eq!(document.page_of_place(&at), Some(screen.page()));
     desk.draw(&mut screen);
     desk.work(&mut screen);
     desk.finish(&mut screen);
     let document = screen.document().unwrap();
-    assert!(document.chapter().is_none());
+    assert!(document.section().is_none());
     assert_eq!(document.page_of_place(&at), Some(screen.page()));
     assert_eq!(screen.preparing(), None);
     assert_eq!(desk.left(), 0);
 }
 
 /// A book laid out whole before, read with `program` as its second process.
-fn whole(desk: &mut Desk, name: &str, real: &Path, program: &Path) -> (PathBuf, Reading) {
+fn whole(desk: &mut Desk, name: &str, real: &Path, program: &Path) -> (PathBuf, OpenBook) {
     let (_, mut screen) = desk.open(name, real);
     desk.work(&mut screen);
     desk.finish(&mut screen);
@@ -298,14 +302,14 @@ fn whole(desk: &mut Desk, name: &str, real: &Path, program: &Path) -> (PathBuf, 
     (path, screen)
 }
 
-fn resize(screen: &mut Reading, by: i32) {
-    let mut look = screen.look().clone();
-    look.font_size = look.font_size.saturating_add_signed(by);
-    assert!(screen.set_look(look));
+fn resize(screen: &mut OpenBook, by: i32) {
+    let mut style = screen.style().clone();
+    style.font_size = style.font_size.saturating_add_signed(by);
+    assert!(screen.set_style(style));
 }
 
 /// A second process for the new look, which is running.
-fn running(desk: &mut Desk, screen: &mut Reading) -> u32 {
+fn running(desk: &mut Desk, screen: &mut OpenBook) -> u32 {
     desk.work(screen);
     let process = screen.preparing_process().unwrap();
     assert!(alive(process));
@@ -319,9 +323,9 @@ fn changes_the_look_again(desk: &mut Desk, real: &Path, slow: &Path) {
     let (_, mut screen) = whole(desk, "again", real, slow);
     desk.turn(&mut screen, 900);
     let at = place(&screen);
-    let shows = |screen: &Reading| {
+    let shows = |screen: &OpenBook| {
         let document = screen.document().unwrap();
-        assert!(document.chapter().is_some());
+        assert!(document.section().is_some());
         assert_eq!(document.page_of_place(&at), Some(screen.page()));
     };
 
@@ -331,11 +335,11 @@ fn changes_the_look_again(desk: &mut Desk, real: &Path, slow: &Path) {
     resize(&mut screen, 4);
     assert!(!alive(first));
     assert_eq!(desk.left(), 0);
-    assert_eq!(screen.preparing(), Some(Preparation::Running));
+    assert_eq!(screen.preparing(), Some(LayoutState::Running));
     shows(&screen);
 
     let second = running(desk, &mut screen);
-    screen.release();
+    screen.free_memory();
     assert!(!alive(second));
     assert_eq!(desk.left(), 0);
 
@@ -361,7 +365,7 @@ fn undoes_a_new_look(desk: &mut Desk, real: &Path, slow: &Path) {
     assert_eq!(screen.preparing(), None);
     assert_eq!(screen.pages(), pages);
     let document = screen.document().unwrap();
-    assert!(document.chapter().is_none());
+    assert!(document.section().is_none());
     assert_eq!(document.page_of_place(&at), Some(screen.page()));
     assert_eq!(desk.left(), 0);
 }
@@ -373,12 +377,12 @@ fn fails_after_a_new_look(desk: &mut Desk, real: &Path, fails: &Path) {
     let at = place(&screen);
     for by in [4, 2] {
         resize(&mut screen, by);
-        assert_eq!(screen.preparing(), Some(Preparation::Running));
+        assert_eq!(screen.preparing(), Some(LayoutState::Running));
         desk.work(&mut screen);
         desk.finish(&mut screen);
-        assert_eq!(screen.preparing(), Some(Preparation::Failed));
+        assert_eq!(screen.preparing(), Some(LayoutState::Failed));
         let document = screen.document().unwrap();
-        assert!(document.chapter().is_some());
+        assert!(document.section().is_some());
         assert_eq!(document.page_of_place(&at), Some(screen.page()));
         assert_eq!(desk.left(), 0);
     }
@@ -389,14 +393,14 @@ fn fails_after_a_new_look(desk: &mut Desk, real: &Path, fails: &Path) {
 fn counts_across_a_new_look(desk: &mut Desk, real: &Path) {
     counts(desk, "relaid");
     let (path, mut screen) = desk.open("relaid", real);
-    let seen = |desk: &mut Desk, screen: &mut Reading, visible| {
-        desk.with(|_, context| screen.seen(visible, context));
+    let seen = |desk: &mut Desk, screen: &mut OpenBook, visible| {
+        desk.with(|_, context| screen.set_visible(visible, context));
     };
-    let read = |desk: &mut Desk, screen: &mut Reading| {
-        desk.with(|_, context| screen.seen(true, context));
+    let read = |desk: &mut Desk, screen: &mut OpenBook| {
+        desk.with(|_, context| screen.set_visible(true, context));
         std::thread::sleep(Duration::from_secs(6));
         desk.turn(screen, 900);
-        desk.with(|_, context| screen.seen(true, context));
+        desk.with(|_, context| screen.set_visible(true, context));
     };
     read(desk, &mut screen);
     desk.work(&mut screen);
@@ -406,8 +410,8 @@ fn counts_across_a_new_look(desk: &mut Desk, real: &Path) {
     seen(desk, &mut screen, false);
     resize(&mut screen, 4);
     read(desk, &mut screen);
-    screen.pause();
-    let file = Locations::own(&desk.root.join("data"))
+    screen.save_now();
+    let file = RecordFolders::own(&desk.root.join("data"))
         .own_folder(path.to_str().unwrap())
         .unwrap()
         .join("chapter-first.log");
@@ -426,7 +430,7 @@ fn counts_across_a_new_look(desk: &mut Desk, real: &Path) {
 fn hides_results_over_a_chapter(desk: &mut Desk, real: &Path, slow: &Path) {
     let (_, mut screen) = whole(desk, "found", real, slow);
     let mut search = desk.over(&mut screen, |_, context| {
-        registry::open(Place::BookSearch, context).unwrap()
+        registry::open(ScreenName::BookSearch, context).unwrap()
     });
     desk.over(&mut screen, |canvas, context| {
         search.draw(canvas, context);
@@ -436,14 +440,14 @@ fn hides_results_over_a_chapter(desk: &mut Desk, real: &Path, slow: &Path) {
         }
         search.tap(954, 1375, context);
         search.draw(canvas, context);
-        while search.busy() {
-            search.work(canvas, context);
+        while search.has_idle_work() {
+            search.do_idle_work(canvas, context);
         }
-        assert_eq!(search.tap(500, 395, context), Outcome::Back);
+        assert_eq!(search.tap(500, 395, context), ScreenRequest::Back);
     });
     drop(search);
     // The rows of the page, where the bar may lie, are as the book has them.
-    let bare = |desk: &mut Desk, screen: &mut Reading| {
+    let bare = |desk: &mut Desk, screen: &mut OpenBook| {
         desk.draw(screen);
         let mut page = vec![255; WIDTH * 1448];
         let length = WIDTH * screen.page_area().h as usize;
@@ -455,11 +459,11 @@ fn hides_results_over_a_chapter(desk: &mut Desk, real: &Path, slow: &Path) {
     };
     assert!(!bare(desk, &mut screen), "no bar");
     resize(&mut screen, 4);
-    assert!(screen.document().unwrap().chapter().is_some());
+    assert!(screen.document().unwrap().section().is_some());
     assert!(bare(desk, &mut screen));
     resize(&mut screen, -4);
     desk.finish(&mut screen);
-    assert!(screen.document().unwrap().chapter().is_none());
+    assert!(screen.document().unwrap().section().is_none());
     assert!(!bare(desk, &mut screen), "the bar is back");
 }
 
@@ -470,13 +474,13 @@ fn sleeps_over_a_chapter(desk: &mut Desk, slow: &Path) {
     let (path, mut screen) = desk.open("night", slow);
     // Something read before: with no figures at all there is no box.
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
-    let lane = &desk.shared.services.as_ref().unwrap().statistics;
+    let lane = &desk.shared.workers.as_ref().unwrap().statistics;
     reading_time::open(lane, path, Default::default(), 100, 0, now - 300);
     for page in 1..=4 {
         reading_time::turn(lane, page, now - 300 + i64::from(page) * 60);
     }
     reading_time::close(lane, now).wait();
-    assert!(screen.document().unwrap().chapter().is_some());
+    assert!(screen.document().unwrap().section().is_some());
     desk.turn(&mut screen, 900);
     let before = desk.canvas.pixels.clone();
     assert!(desk.over(&mut screen, sleep::picture));
@@ -494,18 +498,18 @@ fn sleeps_over_a_chapter(desk: &mut Desk, slow: &Path) {
     assert!(rows(&desk.canvas.pixels, 360, 984) != rows(&page, 360, 984));
     desk.draw(&mut screen);
     assert!(rows(&desk.canvas.pixels, 0, 1300) == rows(&before, 0, 1300));
-    desk.shared.services = None;
+    desk.shared.workers = None;
 }
 
 /// Statistics of its own for what follows.
 fn counts(desk: &mut Desk, name: &str) {
-    desk.shared.services = Some(Services::new(Config {
+    desk.shared.workers = Some(Workers::new(Config {
         dictionaries: desk.root.join("dict"),
         statistics: desk.root.join(format!("{name}.sqlite3")),
         statistics_settings: Default::default(),
         data: desk.root.join("data"),
         app_version: "0".into(),
-        category_overrides: Vec::new(),
+        subject_overrides: Vec::new(),
         covers: Arc::new(|_, _, _, _| {}),
         wake: Arc::new(|| {}),
     }));
@@ -513,11 +517,11 @@ fn counts(desk: &mut Desk, name: &str) {
 
 /// Pages and seconds of today, after the book is closed; the statistics go.
 fn today(desk: &mut Desk) -> (u64, u64) {
-    let services = desk.shared.services.take().unwrap();
+    let workers = desk.shared.workers.take().unwrap();
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
-    let done = reading_time::close(&services.statistics, now);
+    let done = reading_time::close(&workers.statistics, now);
     done.wait().unwrap().unwrap();
-    let today = services
+    let today = workers
         .statistics
         .run(move |r, _| {
             let today = statistics::overview(&r.statistics, now).unwrap().today;
@@ -526,7 +530,7 @@ fn today(desk: &mut Desk) -> (u64, u64) {
         })
         .wait()
         .unwrap();
-    assert!(services.close().is_empty());
+    assert!(workers.close().is_empty());
     (today.pages, today.seconds)
 }
 
@@ -534,12 +538,12 @@ fn today(desk: &mut Desk) -> (u64, u64) {
 /// is opened again, and once only, also if the app died in between.
 fn closed_early(desk: &mut Desk, real: &Path) {
     let (path, mut screen) = desk.open("early", real);
-    desk.with(|_, context| screen.seen(true, context));
+    desk.with(|_, context| screen.set_visible(true, context));
     std::thread::sleep(Duration::from_secs(6));
     desk.turn(&mut screen, 900);
-    desk.with(|_, context| screen.seen(true, context));
+    desk.with(|_, context| screen.set_visible(true, context));
     drop(screen);
-    let file = Locations::own(&desk.root.join("data"))
+    let file = RecordFolders::own(&desk.root.join("data"))
         .own_folder(path.to_str().unwrap())
         .unwrap()
         .join("chapter-first.log");
@@ -555,7 +559,7 @@ fn closed_early(desk: &mut Desk, real: &Path) {
         let (_, mut screen) = desk.open("early", real);
         desk.work(&mut screen);
         desk.finish(&mut screen);
-        desk.with(|_, context| screen.seen(true, context));
+        desk.with(|_, context| screen.set_visible(true, context));
         drop(screen);
         told.push(today(desk));
         assert!(!file.exists());
@@ -575,7 +579,7 @@ fn cannot_be_opened(desk: &mut Desk, real: &Path, slow: &Path) {
     desk.work(&mut screen);
     screen.fail_next_whole();
     desk.finish(&mut screen);
-    assert_eq!(screen.preparing(), Some(Preparation::Failed));
+    assert_eq!(screen.preparing(), Some(LayoutState::Failed));
     assert_eq!((screen.page(), place(&screen)), kept);
 
     let (path, mut screen) = desk.open("gone", slow);
@@ -583,18 +587,18 @@ fn cannot_be_opened(desk: &mut Desk, real: &Path, slow: &Path) {
         desk.turn(&mut screen, 900);
     }
     fs::remove_file(path).unwrap();
-    let outcome = desk.turn(&mut screen, 900);
-    assert!(matches!(outcome, Outcome::Replace(_)), "{outcome:?}");
+    let request = desk.turn(&mut screen, 900);
+    assert!(matches!(request, ScreenRequest::Replace(_)), "{request:?}");
 }
 
 /// A book whose second process keeps being lost is opened whole.
 fn is_given_up(desk: &mut Desk, slow: &Path, killed: &Path) {
     let (_, mut screen) = desk.open("slept", slow);
     for _ in 0..3 {
-        assert_eq!(screen.preparing(), Some(Preparation::Running));
+        assert_eq!(screen.preparing(), Some(LayoutState::Running));
         desk.work(&mut screen);
         assert!(screen.preparing_process().is_some());
-        screen.release();
+        screen.free_memory();
     }
     drop(screen);
     let (_, screen) = desk.open("slept", slow);
@@ -617,12 +621,12 @@ fn what_was_known_is_kept(desk: &mut Desk, real: &Path) {
         battery: Some((80, false)),
     });
     let (_, mut screen) = desk.open("kept", real);
-    screen.sidecar().unwrap().set_chapter_title("Saved before");
-    let seen = |desk: &mut Desk, screen: &mut Reading| {
-        desk.with(|_, context| screen.seen(true, context));
+    screen.record().unwrap().set_chapter_title("Saved before");
+    let seen = |desk: &mut Desk, screen: &mut OpenBook| {
+        desk.with(|_, context| screen.set_visible(true, context));
     };
     // Six seconds on a page are counted; less than five are not.
-    let read = |desk: &mut Desk, screen: &mut Reading| {
+    let read = |desk: &mut Desk, screen: &mut OpenBook| {
         seen(desk, screen);
         std::thread::sleep(Duration::from_secs(6));
         desk.turn(screen, 900);
@@ -631,7 +635,7 @@ fn what_was_known_is_kept(desk: &mut Desk, real: &Path) {
     read(desk, &mut screen);
 
     // The line under the page and the toolbar say the same on any page of it.
-    let under = |desk: &mut Desk, screen: &mut Reading| {
+    let under = |desk: &mut Desk, screen: &mut OpenBook| {
         let line = desk.canvas.pixels[1380 * WIDTH..].to_vec();
         desk.with(|canvas, context| {
             screen.tap(536, 724, context);
@@ -647,20 +651,20 @@ fn what_was_known_is_kept(desk: &mut Desk, real: &Path) {
     seen(desk, &mut screen);
     assert!(under(desk, &mut screen) == first, "a page figure is shown");
 
-    screen.pause();
-    let title = |screen: &mut Reading| {
-        let table = screen.sidecar().unwrap().table();
+    screen.save_now();
+    let title = |screen: &mut OpenBook| {
+        let table = screen.record().unwrap().table();
         table.str("chapter_title").unwrap_or_default().to_string()
     };
     assert_eq!(title(&mut screen), "Saved before");
-    let kept = screen.sidecar().unwrap().position().xpointer;
+    let kept = screen.record().unwrap().saved_place().xpointer;
     assert!(kept.is_some());
     assert_eq!(desk.read(&mut screen), None);
 
     desk.work(&mut screen);
     desk.finish(&mut screen);
     assert_eq!(screen.preparing(), None);
-    assert_eq!(screen.sidecar().unwrap().position().xpointer, kept);
+    assert_eq!(screen.record().unwrap().saved_place().xpointer, kept);
     assert!(desk.read(&mut screen).is_some());
     assert_eq!(title(&mut screen), "Part 1");
     assert!(under(desk, &mut screen) != first, "the figures are back");
@@ -676,7 +680,7 @@ fn what_was_known_is_kept(desk: &mut Desk, real: &Path) {
 /// Chapter ends are crossed both ways, and the place stays over the switch.
 fn succeeds(desk: &mut Desk, real: &Path) {
     let (path, mut screen) = desk.open("succeeds", real);
-    assert_eq!(screen.preparing(), Some(Preparation::Running));
+    assert_eq!(screen.preparing(), Some(LayoutState::Running));
     let first = screen.pages();
     assert!(first > 1);
     while screen.page() + 1 < screen.pages() {
@@ -686,7 +690,7 @@ fn succeeds(desk: &mut Desk, real: &Path) {
     let crossed = desk.turn(&mut screen, 900);
     assert_eq!(
         (screen.page(), crossed),
-        (0, Outcome::Redraw(Refresh::Full))
+        (0, ScreenRequest::Redraw(Refresh::Full))
     );
     assert!(
         place(&screen).contains("DocFragment[2]"),
@@ -724,20 +728,20 @@ fn fails_and_offers_the_whole(desk: &mut Desk, name: &str, program: &Path) {
     let (path, mut screen) = desk.open(name, program);
     desk.work(&mut screen);
     desk.finish(&mut screen);
-    assert_eq!(screen.preparing(), Some(Preparation::Failed), "{name}");
+    assert_eq!(screen.preparing(), Some(LayoutState::Failed), "{name}");
     assert_eq!(desk.left(), 0);
-    for wanted in [Place::Contents, Place::BookSearch] {
+    for wanted in [ScreenName::Contents, ScreenName::BookSearch] {
         let mut offer = desk.over(&mut screen, |_, context| {
             registry::open(wanted, context).unwrap()
         });
-        let button = kashkol::screens::busy::close_area(&desk.layout);
+        let button = kashkol::screens::busy::close_area(&desk.metrics);
         let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
         let tapped = desk.with(|canvas, context| {
             canvas.clear();
             offer.draw(canvas, context);
             offer.tap(x, y, context)
         });
-        assert_eq!(tapped, Outcome::ReadWhole(path.clone()));
+        assert_eq!(tapped, ScreenRequest::ReadWhole(path.clone()));
     }
     // Still read a chapter at a time.
     while screen.page() + 1 < screen.pages() {
@@ -750,7 +754,7 @@ fn fails_and_offers_the_whole(desk: &mut Desk, name: &str, program: &Path) {
 /// Back, a change of look, sleep and being killed, with one process at most.
 fn is_stopped(desk: &mut Desk, slow: &Path) {
     let (_, mut screen) = desk.open("stopped", slow);
-    let start = |desk: &mut Desk, screen: &mut Reading| {
+    let start = |desk: &mut Desk, screen: &mut OpenBook| {
         desk.work(screen);
         let process = screen.preparing_process().unwrap();
         assert!(alive(process));
@@ -761,18 +765,18 @@ fn is_stopped(desk: &mut Desk, slow: &Path) {
     let process = start(desk, &mut screen);
     // While it runs, nothing of the whole book is listed.
     desk.over(&mut screen, |_, context| {
-        let mut still = registry::open(Place::Contents, context).unwrap();
-        assert_eq!(still.tap(0, 700, context), Outcome::Nothing);
+        let mut still = registry::open(ScreenName::Contents, context).unwrap();
+        assert_eq!(still.tap(0, 700, context), ScreenRequest::Nothing);
     });
-    let mut look = screen.look().clone();
-    look.font_size += 4;
-    assert!(screen.set_look(look));
+    let mut style = screen.style().clone();
+    style.font_size += 4;
+    assert!(screen.set_style(style));
     assert!(!alive(process));
     assert_eq!(desk.left(), 0);
     desk.draw(&mut screen);
 
     let process = start(desk, &mut screen);
-    screen.release();
+    screen.free_memory();
     assert!(!alive(process));
     assert_eq!(desk.left(), 0);
 
@@ -783,7 +787,7 @@ fn is_stopped(desk: &mut Desk, slow: &Path) {
         .status();
     assert!(killed.unwrap().success());
     desk.finish(&mut screen);
-    assert_eq!(screen.preparing(), Some(Preparation::Failed));
+    assert_eq!(screen.preparing(), Some(LayoutState::Failed));
     assert_eq!(desk.left(), 0);
     drop(screen);
 

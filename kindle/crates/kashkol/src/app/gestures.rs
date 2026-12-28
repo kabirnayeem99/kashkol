@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::run::Run;
 use super::{App, Device, Ended, Event};
-use crate::screens::{Outcome, Place, Refresh};
+use crate::screens::{Refresh, ScreenName, ScreenRequest};
 use crate::touch::Gesture;
 
 pub(super) struct Press {
@@ -39,8 +39,8 @@ impl App {
                 return match &mut self.press {
                     Some(press) if press.held => {
                         press.at = (x, y);
-                        let outcome = self.with_screen(|s, _, context| s.drag(x, y, context));
-                        self.apply(outcome, device)
+                        let request = self.with_screen(|s, _, context| s.drag(x, y, context));
+                        self.apply(request, device)
                     }
                     // It moved before it was held: a swipe, perhaps.
                     _ => {
@@ -57,18 +57,18 @@ impl App {
                 Gesture::Lift { x, y } if (x, y) != (0, 0) => (x, y),
                 _ => press.at,
             };
-            let outcome = self.with_screen(|s, _, context| s.lift(x, y, context));
-            return self.apply(outcome, device);
+            let request = self.with_screen(|s, _, context| s.lift(x, y, context));
+            return self.apply(request, device);
         }
         let started = Instant::now();
         // From the top edge downwards, anywhere: the quick panel.
         if let Gesture::Swipe { y, dy, .. } = gesture
             && dy > 0
-            && y < self.layout.key.height * 8 / 100
+            && y < self.metrics.screen.height * 8 / 100
             && self.loading.is_none()
             && !self.stack.last().is_some_and(|l| l.screen.is_quick_panel())
         {
-            let ended = self.open_place(Place::QuickPanel, device)?;
+            let ended = self.open_screen(ScreenName::QuickPanel, device)?;
             let light = self.shared.light.map_or("not known", |_| "known");
             self.log.line(&format!(
                 "quick panel shown {} ms after the swipe, light {light}",
@@ -83,27 +83,29 @@ impl App {
             _ => None,
         };
         if let Some((from, to)) = travel
-            && let Some(outcome) = self.with_screen(|s, _, context| s.slide(from, to, context))
+            && let Some(request) = self.with_screen(|s, _, context| s.slide(from, to, context))
         {
-            return self.apply(outcome, device);
+            return self.apply(request, device);
         }
-        let outcome = match gesture {
+        let request = match gesture {
             Gesture::Tap { x, y } => {
-                self.stats.touch = Some((x, y));
-                let layout = self.layout;
+                self.facts.touch = Some((x, y));
+                let metrics = self.metrics;
                 let outside = self
                     .stack
                     .last()
-                    .and_then(|top| top.screen.area(&layout))
+                    .and_then(|top| top.screen.area(&metrics))
                     .is_some_and(|area| !area.contains(x, y));
                 match self.with_screen(|s, _, context| s.tap(x, y, context)) {
                     // Every screen over another can be left this way.
-                    Outcome::Nothing if outside => Outcome::Back,
-                    outcome => outcome,
+                    ScreenRequest::Nothing if outside => ScreenRequest::Back,
+                    request => request,
                 }
             }
             Gesture::Swipe { dy, .. } => self.with_screen(|s, _, context| s.swipe(dy, context)),
-            Gesture::Side { dx, .. } => self.with_screen(|s, _, context| s.side(dx, context)),
+            Gesture::Side { dx, .. } => {
+                self.with_screen(|s, _, context| s.swipe_sideways(dx, context))
+            }
             // Lifted before the app saw that it was held.
             Gesture::Hold { x, y } => {
                 let held = self.with_screen(|s, _, context| s.hold(x, y, context));
@@ -112,14 +114,16 @@ impl App {
                 }
                 self.with_screen(|s, _, context| s.lift(x, y, context))
             }
-            Gesture::Press { .. } | Gesture::Move { .. } | Gesture::Lift { .. } => Outcome::Nothing,
+            Gesture::Press { .. } | Gesture::Move { .. } | Gesture::Lift { .. } => {
+                ScreenRequest::Nothing
+            }
         };
         let scrolled = matches!(gesture, Gesture::Swipe { .. })
-            && matches!(outcome, Outcome::Redraw(Refresh::Partial));
-        let ended = self.apply(outcome, device)?;
+            && matches!(request, ScreenRequest::Redraw(Refresh::Partial));
+        let ended = self.apply(request, device)?;
         if scrolled {
             let took = started.elapsed().as_millis() as u64;
-            self.stats.scroll_ms = Some(took);
+            self.facts.scroll_ms = Some(took);
             self.log.line(&format!("scroll {took} ms"));
         }
         Ok(ended)
@@ -135,8 +139,8 @@ impl App {
         }
         press.held = true;
         let (x, y) = press.at;
-        let outcome = self.with_screen(|s, _, context| s.hold(x, y, context));
-        self.apply(outcome, device)
+        let request = self.with_screen(|s, _, context| s.hold(x, y, context));
+        self.apply(request, device)
     }
 
     /// After a book has appeared: a second tap made while it was opening is

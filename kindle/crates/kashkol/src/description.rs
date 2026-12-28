@@ -3,7 +3,7 @@
 
 use ui::rich::{BOLD, ITALIC, Paragraph, Run, SUBSCRIPT, SUPERSCRIPT, Sort, UNDERLINE};
 
-use crate::library::decode_entity;
+use crate::cover_cache::decode_entity;
 
 /// The most letters kept.
 const MAX: usize = 6000;

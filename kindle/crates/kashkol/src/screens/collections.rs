@@ -1,17 +1,19 @@
-//! "Sort and filter": the categories, how far a book is, its language and the
+//! "Sort and filter": the subjects, how far a book is, its language and the
 //! order of the grid. Each choice takes effect at once.
 
 use ui::icons::{self, Icon};
 use ui::widgets::{Kind, Node};
 
 use crate::canvas::{Canvas, Rect};
-use crate::screens::{Context, Outcome, Place, Refresh, STATUS, Screen, components, draw_status};
-use crate::view::{Category, Language, SORTS, Show, Sort};
+use crate::screens::{
+    Context, Refresh, STATUS, Screen, ScreenName, ScreenRequest, components, draw_status_bar,
+};
+use crate::view::{Language, SORTS, Show, Sort, SubjectFilter};
 
-/// Rows of category chips on one page: more would push the rest off.
+/// Rows of subject chips on one page: more would push the rest off.
 const CHIP_ROWS: i32 = 5;
 /// From the foot of a group to the next heading's box, which is 40 px of air to
-/// the eye; and from a heading's box to its choices. The category chips are
+/// the eye; and from a heading's box to its choices. The subject chips are
 /// drawn a little lower in their places than the other choices.
 const AIR: i32 = 27;
 const HEAD: i32 = 58;
@@ -19,8 +21,8 @@ const CHIP_DROP: i32 = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Choice {
-    Category(Category),
-    /// The categories that did not fit.
+    Subject(SubjectFilter),
+    /// The subjects that did not fit.
     Further(usize),
     Show(Show),
     Language(Language),
@@ -29,7 +31,7 @@ enum Choice {
 
 #[derive(Default)]
 struct SortFilter {
-    /// The first category on this page.
+    /// The first subject on this page.
     first: usize,
     taps: Vec<(Rect, Choice)>,
 }
@@ -43,8 +45,8 @@ fn theirs(a: Rect) -> ui::canvas::Rect {
 }
 
 fn close_area(context: &Context) -> Rect {
-    let s = |v| context.layout.scale(v);
-    let width = context.layout.key.width;
+    let s = |v| context.metrics.scale(v);
+    let width = context.metrics.screen.width;
     Rect::new(width - s(18 + 106), s(STATUS + 3), s(106), s(106))
 }
 
@@ -60,21 +62,21 @@ fn words(text: &str, px: i32, bold: bool) -> Kind {
 
 impl SortFilter {
     /// The chips from `y` on; returns where they end.
-    fn categories(&mut self, context: &mut Context, y: i32, nodes: &mut Vec<Node>) -> i32 {
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
-        let shelf = &context.library.shelf;
-        let now = shelf.filter.category.clone();
-        let mut list = vec![("All".to_owned(), Category::All)];
-        for c in shelf.categories.categories() {
+    fn subjects(&mut self, context: &mut Context, y: i32, nodes: &mut Vec<Node>) -> i32 {
+        let metrics = context.metrics;
+        let s = |v| metrics.scale(v);
+        let library = &context.covers.library;
+        let now = library.filter.subject.clone();
+        let mut list = vec![("All".to_owned(), SubjectFilter::All)];
+        for c in library.subjects.subjects() {
             let label = format!("{} · {}", c.name, c.books.len());
-            list.push((label, Category::Named(c.name)));
+            list.push((label, SubjectFilter::Named(c.name)));
         }
-        let without = shelf.categories.without_category().len();
+        let without = library.subjects.without_subject().len();
         if without > 0 {
-            list.push((format!("No category · {without}"), Category::Without));
+            list.push((format!("No subject · {without}"), SubjectFilter::Without));
         }
-        let (left, right) = (layout.margin(), layout.key.width - layout.margin());
+        let (left, right) = (metrics.margin(), metrics.screen.width - metrics.margin());
         let (pitch, between) = (s(93), s(16));
         let more = "More ›";
         let mut wide = |text: &str| {
@@ -89,7 +91,7 @@ impl SortFilter {
             0
         };
         let (mut x, mut row) = (left, 0);
-        for (at, (label, category)) in list.iter().enumerate().skip(first) {
+        for (at, (label, subject)) in list.iter().enumerate().skip(first) {
             let w = wide(label);
             // The last row keeps room for the way to the rest.
             let last = row == CHIP_ROWS - 1 && at + 1 < list.len();
@@ -101,13 +103,13 @@ impl SortFilter {
                 (x, row) = (left, row + 1);
             }
             let area = Rect::new(x, y + row * pitch - s(5), w, s(104));
-            let kind = if *category == now {
+            let kind = if *subject == now {
                 Kind::Chosen(label.clone())
             } else {
                 Kind::Chip(label.clone())
             };
             nodes.push(Node::new(theirs(area), kind));
-            self.taps.push((area, Choice::Category(category.clone())));
+            self.taps.push((area, Choice::Subject(subject.clone())));
             x += w + between;
         }
         let shown = self.taps.len();
@@ -133,12 +135,12 @@ impl SortFilter {
         title: Option<&str>,
         choices: &[(&str, Choice, bool)],
     ) -> i32 {
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
-        let mut x = layout.margin();
+        let metrics = context.metrics;
+        let s = |v| metrics.scale(v);
+        let mut x = metrics.margin();
         let mut y = y;
         if let Some(title) = title {
-            let head = Rect::new(x, y, layout.key.width - 2 * x, s(56));
+            let head = Rect::new(x, y, metrics.screen.width - 2 * x, s(56));
             nodes.push(Node::new(theirs(head), words(title, 36, false)));
             y += s(HEAD);
         }
@@ -162,9 +164,9 @@ impl SortFilter {
 
 impl Screen for SortFilter {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
-        draw_status(canvas, context);
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
+        draw_status_bar(canvas, context);
+        let metrics = context.metrics;
+        let s = |v| metrics.scale(v);
         self.taps.clear();
         let title = Rect::new(s(60), s(STATUS), s(800), s(112));
         let close = Kind::Icon(Icon(&icons::CLOSE), s(56));
@@ -174,17 +176,17 @@ impl Screen for SortFilter {
         ];
         let y = s(STATUS + 105);
         let head = Rect::new(s(60), y, s(400), s(56));
-        nodes.push(Node::new(theirs(head), words("Category", 36, false)));
-        let y = self.categories(context, y + s(HEAD - CHIP_DROP), &mut nodes);
+        nodes.push(Node::new(theirs(head), words("Subject", 36, false)));
+        let y = self.subjects(context, y + s(HEAD - CHIP_DROP), &mut nodes);
         let y = y + s(AIR + CHIP_DROP);
 
-        let shelf = &context.library.shelf;
-        let (show, language, sort) = (shelf.filter.show, shelf.filter.language, shelf.sort);
+        let library = &context.covers.library;
+        let (show, language, sort) = (library.filter.show, library.filter.language, library.sort);
         let choices = [
             ("All", Show::All),
             ("Unread", Show::Unread),
             ("Reading", Show::Reading),
-            ("Read", Show::Read),
+            ("Finished", Show::Finished),
         ]
         .map(|(label, v)| (label, Choice::Show(v), v == show));
         let y = self.segments(context, y, &mut nodes, Some("Show"), &choices) + s(AIR);
@@ -206,33 +208,33 @@ impl Screen for SortFilter {
         components(canvas, context, nodes);
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         if close_area(context).contains(x, y) {
-            return Outcome::Back;
+            return ScreenRequest::Back;
         }
-        if y < context.layout.scale(STATUS) {
-            return Outcome::Open(Place::QuickPanel);
+        if y < context.metrics.scale(STATUS) {
+            return ScreenRequest::Open(ScreenName::QuickPanel);
         }
         let choice = self.taps.iter().find(|t| t.0.contains(x, y));
         let Some((_, choice)) = choice else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
-        let shelf = &mut context.library.shelf;
+        let library = &mut context.covers.library;
         match choice.clone() {
-            Choice::Category(category) => {
+            Choice::Subject(subject) => {
                 // An author or series picked elsewhere gives way.
-                (shelf.filter.author, shelf.filter.series) = (None, None);
-                shelf.filter.category = category;
+                (library.filter.author, library.filter.series) = (None, None);
+                library.filter.subject = subject;
             }
             Choice::Further(first) => {
                 self.first = first;
-                return Outcome::Redraw(Refresh::Partial);
+                return ScreenRequest::Redraw(Refresh::Partial);
             }
-            Choice::Show(show) => shelf.filter.show = show,
-            Choice::Language(language) => shelf.filter.language = language,
-            Choice::Sort(sort) => shelf.set_sort(sort),
+            Choice::Show(show) => library.filter.show = show,
+            Choice::Language(language) => library.filter.language = language,
+            Choice::Sort(sort) => library.set_sort(sort),
         }
-        shelf.arrange();
-        Outcome::Redraw(Refresh::Partial)
+        library.arrange();
+        ScreenRequest::Redraw(Refresh::Partial)
     }
 }

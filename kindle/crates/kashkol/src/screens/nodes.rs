@@ -3,11 +3,11 @@
 
 use ui::canvas::{Rect as Area, WHITE};
 use ui::data::{Data, Key, Value};
-use ui::widgets::{Kind, Look, Node, Row};
+use ui::widgets::{Kind, Node, Row, ScreenSize};
 
 use crate::canvas::Canvas;
 use crate::canvas::Rect;
-use crate::screens::with_ui;
+use crate::screens::draw_with_ui;
 use crate::text::Fonts;
 use ui::draw::{Refresh, Retained};
 
@@ -35,16 +35,16 @@ impl Data for NoData {
 /// The nodes of a screen and what a tap on each does, laid out in pixels for
 /// 300 ppi from `top`.
 pub(super) struct Build<T> {
-    pub(super) look: Look,
+    pub(super) screen: ScreenSize,
     pub(super) top: i32,
     pub(super) nodes: Vec<Node>,
     pub(super) taps: Vec<(Area, T)>,
 }
 
 impl<T: Copy> Build<T> {
-    pub(super) fn new(look: Look, top: i32) -> Build<T> {
+    pub(super) fn new(screen: ScreenSize, top: i32) -> Build<T> {
         Build {
-            look,
+            screen,
             top,
             nodes: Vec::new(),
             taps: Vec::new(),
@@ -52,7 +52,7 @@ impl<T: Copy> Build<T> {
     }
 
     pub(super) fn area(&self, x: i32, y: i32, w: i32, h: i32) -> Area {
-        let s = |v| self.look.s(v);
+        let s = |v| self.screen.s(v);
         Area::new(s(x), self.top + s(y), s(w), s(h))
     }
 
@@ -91,8 +91,8 @@ impl<T: Copy> Build<T> {
             _ => self.area(x, y, w, h),
         };
         // A border as wide as the box fills it.
-        let kind = Kind::Panel {
-            radius: self.look.s(r),
+        let kind = Kind::Box {
+            radius: self.screen.s(r),
             border: area.w.max(area.h),
             ink: grey,
         };
@@ -184,12 +184,12 @@ pub(super) fn render(
     screen: &mut Retained,
     canvas: &mut Canvas,
     fonts: &mut Fonts,
-    look: Look,
+    size: ScreenSize,
     nodes: Vec<Node>,
 ) -> Vec<Rect> {
-    with_ui(canvas, fonts, |c, fonts| {
+    draw_with_ui(canvas, fonts, |c, fonts| {
         fonts.start_screen();
-        let damage = screen.render(look, c, fonts, &NoData, nodes, Refresh::Normal);
+        let damage = screen.render(size, c, fonts, &NoData, nodes, Refresh::Normal);
         fonts.end_screen();
         damage
             .iter()
@@ -206,7 +206,7 @@ mod tests {
 
     /// The grey at a point after drawing one box on white, at 300 ppi.
     fn drawn(box_: (i32, i32, i32, i32), flat: Flat) -> impl Fn(i32, i32) -> u8 {
-        let mut b: Build<()> = Build::new(Look::PW4, 0);
+        let mut b: Build<()> = Build::new(ScreenSize::PW4, 0);
         b.rounded(box_, 10, BLACK, flat);
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
         let mut fonts = Fonts::open(&folder).expect("the fonts");
@@ -215,7 +215,7 @@ mod tests {
             &mut Retained::default(),
             &mut canvas,
             &mut fonts,
-            b.look,
+            b.screen,
             b.nodes,
         );
         move |x, y| canvas.pixels[(y * 200 + x) as usize]

@@ -3,9 +3,9 @@
 //! layout. Fields this app does not know stay as they are.
 
 use kashkol_engine::Selection;
-use reading_data::{Annotation, AnnotationId, Book, HighlightStyle, NewHighlight};
+use reading_data::{Annotation, AnnotationId, HighlightStyle, NewHighlight, ReadingRecord};
 
-use super::Pages;
+use super::PageText;
 use crate::canvas::{BLACK, Canvas, Rect};
 
 /// How a new highlight looks, and when it was made.
@@ -19,7 +19,7 @@ pub struct Stamp<'a> {
 
 /// One highlight of a book laid out from places (not of a PDF).
 #[derive(Clone, Debug)]
-pub struct Mark {
+pub struct DrawnHighlight {
     pub id: AnnotationId,
     pub start: String,
     pub end: String,
@@ -32,9 +32,9 @@ pub struct Mark {
 }
 
 #[derive(Default)]
-pub struct Marks {
+pub struct DrawnHighlights {
     /// In the order of the book
-    list: Vec<Mark>,
+    list: Vec<DrawnHighlight>,
 }
 
 fn words(annotation: &Annotation, name: &str) -> Option<String> {
@@ -42,11 +42,11 @@ fn words(annotation: &Annotation, name: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.into_owned())
 }
 
-fn mark(annotation: &Annotation) -> Option<Mark> {
+fn drawn(annotation: &Annotation) -> Option<DrawnHighlight> {
     if !annotation.is_highlight() {
         return None;
     }
-    Some(Mark {
+    Some(DrawnHighlight {
         id: annotation.id(),
         start: words(annotation, "pos0")?,
         end: words(annotation, "pos1")?,
@@ -58,69 +58,69 @@ fn mark(annotation: &Annotation) -> Option<Mark> {
     })
 }
 
-impl Marks {
-    pub fn read(book: &Book) -> Self {
+impl DrawnHighlights {
+    pub fn read(book: &ReadingRecord) -> Self {
         Self {
-            list: book.annotations().iter().filter_map(mark).collect(),
+            list: book.annotations().iter().filter_map(drawn).collect(),
         }
     }
 
     /// Read again, keeping the pages already known.
-    pub fn refresh(&mut self, book: &Book) {
+    pub fn refresh(&mut self, book: &ReadingRecord) {
         let old = std::mem::take(&mut self.list);
         *self = Self::read(book);
-        for mark in &mut self.list {
-            mark.pages = old
+        for highlight in &mut self.list {
+            highlight.pages = old
                 .iter()
-                .find(|o| o.start == mark.start && o.end == mark.end)
+                .find(|o| o.start == highlight.start && o.end == highlight.end)
                 .and_then(|o| o.pages);
         }
     }
 
-    pub fn list(&self) -> &[Mark] {
+    pub fn list(&self) -> &[DrawnHighlight] {
         &self.list
     }
 
     /// The page a highlight begins on, to jump to.
-    pub fn page_of(&self, pages: &dyn Pages, index: usize) -> Option<u32> {
+    pub fn page_of(&self, pages: &dyn PageText, index: usize) -> Option<u32> {
         pages.page_of_place(&self.list.get(index)?.start)
     }
 
     /// After the book was laid out again.
     pub fn relaid(&mut self) {
-        for mark in &mut self.list {
-            mark.pages = None;
+        for highlight in &mut self.list {
+            highlight.pages = None;
         }
     }
 
     /// The boxes on `page` of each highlight that reaches it.
     fn on<'a>(
         &'a mut self,
-        pages: &'a dyn Pages,
+        pages: &'a dyn PageText,
         page: u32,
-    ) -> impl Iterator<Item = (usize, &'a Mark, Vec<Rect>)> {
+    ) -> impl Iterator<Item = (usize, &'a DrawnHighlight, Vec<Rect>)> {
         self.list
             .iter_mut()
             .enumerate()
-            .filter_map(move |(i, mark)| {
-                if mark.pages.is_none() {
-                    let first = pages.page_of_place(&mark.start)?;
-                    let last = pages.page_of_place(&mark.end)?;
-                    mark.pages = Some((first, last));
+            .filter_map(move |(i, highlight)| {
+                if highlight.pages.is_none() {
+                    let first = pages.page_of_place(&highlight.start)?;
+                    let last = pages.page_of_place(&highlight.end)?;
+                    highlight.pages = Some((first, last));
                 }
-                let (first, last) = mark.pages?;
+                let (first, last) = highlight.pages?;
                 (first..=last).contains(&page).then(|| {
-                    let boxes = pages.boxes(page, &mark.start, &mark.end);
-                    (i, &*mark, boxes)
+                    let boxes = pages.boxes(page, &highlight.start, &highlight.end);
+                    (i, &*highlight, boxes)
                 })
             })
     }
 
     /// Over the page just drawn. `thick` is the width of a line.
-    pub fn draw(&mut self, canvas: &mut Canvas, pages: &dyn Pages, page: u32, thick: i32) {
-        for (_, mark, boxes) in self.on(pages, page) {
+    pub fn draw(&mut self, canvas: &mut Canvas, pages: &dyn PageText, page: u32, thick: i32) {
+        for (_, highlight, boxes) in self.on(pages, page) {
             for area in boxes {
-                paint(canvas, area, &mark.drawer, thick);
+                paint(canvas, area, &highlight.drawer, thick);
             }
         }
     }
@@ -130,17 +130,17 @@ impl Marks {
     pub fn draw_notes(
         &mut self,
         canvas: &mut Canvas,
-        pages: &dyn Pages,
+        pages: &dyn PageText,
         page: u32,
         margin: i32,
         side: i32,
     ) {
         let side = side.min(margin - side / 4).max(8);
         let x = canvas.width - margin / 2 - side / 2;
-        for (_, mark, boxes) in self.on(pages, page) {
-            let begins = mark.pages.is_some_and(|(first, _)| first == page);
+        for (_, highlight, boxes) in self.on(pages, page) {
+            let begins = highlight.pages.is_some_and(|(first, _)| first == page);
             if let Some(line) = boxes.first()
-                && mark.note.is_some()
+                && highlight.note.is_some()
                 && begins
             {
                 note_mark(canvas, x, line.y + (line.h - side) / 2, side);
@@ -149,7 +149,7 @@ impl Marks {
     }
 
     /// The highlight under a finger; of several, the last made.
-    pub fn at(&mut self, pages: &dyn Pages, page: u32, x: i32, y: i32) -> Option<usize> {
+    pub fn at(&mut self, pages: &dyn PageText, page: u32, x: i32, y: i32) -> Option<usize> {
         self.on(pages, page)
             .filter(|(_, _, boxes)| boxes.iter().any(|b| b.contains(x, y)))
             .map(|(i, ..)| i)
@@ -196,7 +196,7 @@ fn paint(canvas: &mut Canvas, area: Rect, drawer: &str, thick: i32) {
 
 /// Marks the selection. One already there is left as it is, with its note.
 pub fn highlight(
-    book: &mut Book,
+    book: &mut ReadingRecord,
     selection: &Selection,
     chapter: Option<&str>,
     page: Option<u32>,
@@ -225,7 +225,7 @@ pub fn highlight(
     id
 }
 
-pub fn delete(book: &mut Book, id: &AnnotationId) {
+pub fn delete(book: &mut ReadingRecord, id: &AnnotationId) {
     book.remove_annotation(id);
 }
 
@@ -234,7 +234,7 @@ mod tests {
     use super::super::made_up::{LINE, Made, place};
     use super::*;
     use crate::canvas::WHITE;
-    use reading_data::Locations;
+    use reading_data::RecordFolders;
 
     const STAMP: Stamp = Stamp {
         style: HighlightStyle::Underline,
@@ -251,7 +251,7 @@ mod tests {
     }
 
     /// A book with a sidecar that has things this app knows nothing of
-    fn book(dir: &std::path::Path) -> (Book, std::path::PathBuf) {
+    fn book(dir: &std::path::Path) -> (ReadingRecord, std::path::PathBuf) {
         let path = dir.join("made-up.epub");
         std::fs::write(&path, "made up").expect("a book");
         let sidecar = dir.join("made-up.sdr");
@@ -262,7 +262,7 @@ mod tests {
             "return { [\"something_new\"] = { [\"kept\"] = 7 }, [\"annotations\"] = {} }\n",
         )
         .expect("a sidecar");
-        let book = Locations::default()
+        let book = RecordFolders::default()
             .open(path.to_str().expect("a name"))
             .expect("the book");
         (book, file)
@@ -284,12 +284,12 @@ mod tests {
         for kept in ["something_new", "underscore", "a note", "pageno"] {
             assert!(text.contains(kept), "{kept} in {text}");
         }
-        let marks = Marks::read(&book);
-        assert_eq!(marks.list().len(), 1);
-        assert_eq!(marks.list()[0].note.as_deref(), Some("a note"));
+        let highlights = DrawnHighlights::read(&book);
+        assert_eq!(highlights.list().len(), 1);
+        assert_eq!(highlights.list()[0].note.as_deref(), Some("a note"));
         delete(&mut book, &id);
         book.save().expect("saved");
-        assert!(Marks::read(&book).list().is_empty());
+        assert!(DrawnHighlights::read(&book).list().is_empty());
         let text = std::fs::read_to_string(&file).expect("the sidecar");
         assert!(text.contains("something_new"), "{text}");
     }
@@ -312,7 +312,7 @@ mod tests {
             let chosen = selection(place(0, 1, 1), place(0, 2, 0));
             highlight(&mut book, &chosen, None, Some(0), Stamp { style, ..STAMP });
             let mut canvas = Canvas::new(500, 240);
-            Marks::read(&book).draw(&mut canvas, &pages, 0, 4);
+            DrawnHighlights::read(&book).draw(&mut canvas, &pages, 0, 4);
             assert!(!seen.contains(&canvas.pixels), "{style:?}");
             seen.push(canvas.pixels);
         }
@@ -327,10 +327,10 @@ mod tests {
         highlight(&mut book, &long, None, Some(0), STAMP);
         for urdu in [false, true] {
             let pages = Made { urdu };
-            let mut marks = Marks::read(&book);
+            let mut highlights = DrawnHighlights::read(&book);
             for (page, lines) in [(0, 1), (1, 4), (2, 1), (3, 0)] {
                 let mut canvas = Canvas::new(500, 240);
-                marks.draw(&mut canvas, &pages, page, 4);
+                highlights.draw(&mut canvas, &pages, page, 4);
                 let marked = (0..4)
                     .filter(|line| {
                         let row = ((line + 1) * LINE - 1) * 500;
@@ -342,10 +342,10 @@ mod tests {
                 assert_eq!(canvas.pixels[0], WHITE);
             }
             let (x, y) = pages.point(3, 4);
-            assert_eq!(marks.at(&pages, 0, x, y), Some(0));
+            assert_eq!(highlights.at(&pages, 0, x, y), Some(0));
             let (x, y) = pages.point(3, 0);
-            assert_eq!(marks.at(&pages, 0, x, y), None);
-            assert_eq!(marks.page_of(&pages, 0), Some(0));
+            assert_eq!(highlights.at(&pages, 0, x, y), None);
+            assert_eq!(highlights.page_of(&pages, 0), Some(0));
         }
     }
 }

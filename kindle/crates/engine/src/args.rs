@@ -1,11 +1,11 @@
-//! `Look` and `Setup` as arguments of a program, for the second process that
+//! `PageStyle` and `Setup` as arguments of a program, for the second process that
 //! runs `lay_out`
 
-use crate::{Align, Look, Setup};
+use crate::{Align, PageStyle, Setup};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-impl Look {
+impl PageStyle {
     /// The numbers, then the font and the fallbacks
     pub fn to_args(&self) -> Vec<OsString> {
         let numbers = [
@@ -41,7 +41,7 @@ impl Look {
             .collect()
     }
 
-    pub fn from_args(args: &[OsString]) -> Option<Look> {
+    pub fn from_args(args: &[OsString]) -> Option<PageStyle> {
         let mut words = args.iter().map(|a| a.to_str().map(str::to_owned));
         let numbers = words
             .next()??
@@ -50,7 +50,7 @@ impl Look {
             .collect::<Option<Vec<u32>>>()?;
         let [width, height, margin_x, margin_y, margin_bottom, font_size, line_spacing, space_width, min_space, two, dpi, styles, fonts, font_weight, align, hyphenation, paper, ink, dither, kerning, gamma, hinting, word_expansion] =
             <[u32; 23]>::try_from(numbers).ok()?;
-        Some(Look {
+        Some(PageStyle {
             width,
             height,
             margin_x,
@@ -113,13 +113,13 @@ mod tests {
 
     #[test]
     fn there_and_back() {
-        let look = Look {
+        let style = PageStyle {
             align: Align::Justified,
             font_size: 46,
             dither: true,
-            ..Look::default()
+            ..PageStyle::default()
         };
-        assert_eq!(Look::from_args(&look.to_args()), Some(look));
+        assert_eq!(PageStyle::from_args(&style.to_args()), Some(style));
         let setup = Setup {
             fonts: vec!["a b.ttf".into()],
             hyphenation_folder: None,

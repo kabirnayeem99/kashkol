@@ -2,10 +2,11 @@
 //! Kindle Paperwhite 4.
 
 pub mod app;
+pub mod appearance;
 pub mod backlight;
 pub mod canvas;
-pub mod catalog;
-pub mod chapter_log;
+pub mod catalogue;
+pub mod cover_cache;
 pub mod decorations;
 pub mod description;
 pub mod desktop;
@@ -18,14 +19,13 @@ pub mod loading;
 pub mod log;
 pub mod model;
 pub mod picture;
-pub mod reading_look;
 pub mod reading_time;
 pub mod refresh;
 pub mod screen_info;
 pub mod screens;
 pub mod search;
+pub mod section_log;
 pub mod settings;
-pub mod shelf;
 pub mod sleep_pictures;
 pub mod statistics;
 pub mod text;

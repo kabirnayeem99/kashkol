@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::canvas::{Canvas, Rect, WHITE};
-use crate::library;
+use crate::cover_cache;
 use crate::picture::{self, Grey};
 use crate::text::{Fonts, Placing, Style};
 
@@ -111,7 +111,7 @@ pub fn title_cover_art(
     title: &str,
     (width, height): (usize, usize),
 ) -> Vec<u8> {
-    let hash = library::hash(&[title.as_bytes()]);
+    let hash = cover_cache::hash(&[title.as_bytes()]);
     let name = format!("art-{hash:016x}-{width}x{height}.grey");
     kept(folder, &name, width * height, || {
         // Drawn large and made small: drawn small, little but the frame is left.
@@ -141,7 +141,7 @@ pub fn title_cover(
 }
 
 fn title_cover_name(title: &str, author: &str, size: (usize, usize)) -> String {
-    let hash = library::hash(&[title.as_bytes(), author.as_bytes()]);
+    let hash = cover_cache::hash(&[title.as_bytes(), author.as_bytes()]);
     format!("cover-{hash:016x}-{}x{}.grey", size.0, size.1)
 }
 

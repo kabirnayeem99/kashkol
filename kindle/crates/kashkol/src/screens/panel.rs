@@ -8,14 +8,16 @@ use std::time::{Duration, Instant};
 
 use ui::draw::{Refresh as Ink, Retained};
 use ui::quick::{self, Light, Panel, Tap, Toggle, Wifi};
-use ui::widgets::{Look, Node};
+use ui::widgets::{Node, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 pub use crate::screens::hardware::Tools;
 use crate::screens::hardware::{CONNECTED, POWERD, Report, WIFID};
 use crate::screens::settings::{battery, clock_and_date, now};
-use crate::screens::{Context, Outcome, Place, Post, Refresh, Screen, Shared, registry, with_ui};
+use crate::screens::{
+    Context, Post, Refresh, Screen, ScreenName, ScreenRequest, Shared, draw_with_ui, registry,
+};
 
 /// The brightest the Paperwhite 4's light goes.
 const LIGHT_MAX: u8 = 24;
@@ -86,7 +88,7 @@ fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post, changes: u32) {
 
 pub struct QuickPanel {
     panel: Panel,
-    look: Look,
+    screen: ScreenSize,
     drawn: Retained,
     nodes: Vec<Node>,
     commands: Option<Sender<Order>>,
@@ -100,7 +102,7 @@ pub fn open(context: &mut Context) -> QuickPanel {
 }
 
 pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
-    let key = context.layout.key;
+    let shape = context.metrics.screen;
     let settings = &context.shared.settings;
     let (at, charge) = match context.shared.fixed {
         Some(fixed) => (fixed.time, fixed.battery),
@@ -141,7 +143,7 @@ pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
             },
             ..Panel::default()
         },
-        look: Look::new(key.width, key.height, key.dpi),
+        screen: ScreenSize::new(shape.width, shape.height, shape.dpi),
         drawn: Retained::default(),
         nodes: Vec::new(),
         commands: started.is_ok().then_some(commands),
@@ -151,10 +153,10 @@ pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
 
 impl QuickPanel {
     fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
-        let (panel, look, drawn) = (&self.panel, self.look, &mut self.drawn);
-        let (nodes, damage) = with_ui(canvas, context.fonts, |canvas, fonts| {
-            let nodes = quick::panel(look, fonts, panel);
-            let damage = drawn.render(look, canvas, fonts, &(), nodes.clone(), Ink::Normal);
+        let (panel, screen, drawn) = (&self.panel, self.screen, &mut self.drawn);
+        let (nodes, damage) = draw_with_ui(canvas, context.fonts, |canvas, fonts| {
+            let nodes = quick::panel(screen, fonts, panel);
+            let damage = drawn.render(screen, canvas, fonts, &(), nodes.clone(), Ink::Normal);
             (nodes, damage)
         });
         self.nodes = nodes;
@@ -171,26 +173,26 @@ impl QuickPanel {
         }
     }
 
-    fn set_light(&mut self, level: i32, shared: &mut Shared) -> Outcome {
+    fn set_light(&mut self, level: i32, shared: &mut Shared) -> ScreenRequest {
         let level = level.clamp(0, i32::from(LIGHT_MAX)) as u8;
         if self.panel.light.level == Some(level) {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         self.panel.light.level = Some(level);
         shared.light_set(level);
         self.tell(Order::Light(level));
-        Outcome::Update(Refresh::Fast)
+        ScreenRequest::Update(Refresh::Fast)
     }
 
-    fn act(&mut self, tap: Tap, context: &mut Context) -> Outcome {
+    fn act(&mut self, tap: Tap, context: &mut Context) -> ScreenRequest {
         match tap {
-            Tap::Close => Outcome::Back,
+            Tap::Close => ScreenRequest::Back,
             Tap::Wifi => {
                 let on = match self.panel.wifi {
                     Wifi::Off | Wifi::NoKnownNetwork | Wifi::Failed => true,
                     Wifi::Connected { .. } | Wifi::Connecting | Wifi::TurningOn => false,
                     // Not known yet, or already stopping.
-                    Wifi::Unknown | Wifi::TurningOff => return Outcome::Nothing,
+                    Wifi::Unknown | Wifi::TurningOff => return ScreenRequest::Nothing,
                 };
                 context.shared.wifi_chosen(on, self.panel.wifi);
                 self.panel.wifi = if on {
@@ -200,14 +202,14 @@ impl QuickPanel {
                 };
                 context.shared.changes += 1;
                 self.tell(Order::Wifi(on));
-                Outcome::Update(Refresh::Fast)
+                ScreenRequest::Update(Refresh::Fast)
             }
             Tap::Night => {
                 let on = !context.shared.settings.night_mode;
                 context.shared.settings.night_mode = on;
                 context.shared.save_settings();
                 self.panel.night = if on { Toggle::On } else { Toggle::Off };
-                Outcome::Redraw(Refresh::Full)
+                ScreenRequest::Redraw(Refresh::Full)
             }
             Tap::Light(level) => self.set_light(i32::from(level), context.shared),
             Tap::LightStep(step) => match self.panel.light.level {
@@ -215,17 +217,16 @@ impl QuickPanel {
                     let level = i32::from(level) + i32::from(step);
                     self.set_light(level, context.shared)
                 }
-                None => Outcome::Nothing,
+                None => ScreenRequest::Nothing,
             },
             Tap::Sleep => {
                 self.tell(Order::Sleep);
                 // It stays on the screen until the sleep picture covers it.
                 context.shared.sleep_asked = true;
-                Outcome::Nothing
+                ScreenRequest::Nothing
             }
-            Tap::Settings => {
-                registry::open(Place::Settings, context).map_or(Outcome::Nothing, Outcome::Replace)
-            }
+            Tap::Settings => registry::open(ScreenName::Settings, context)
+                .map_or(ScreenRequest::Nothing, ScreenRequest::Replace),
             // Not shown, or nothing to do.
             Tap::Warm(_)
             | Tap::WarmStep(_)
@@ -233,19 +234,18 @@ impl QuickPanel {
             | Tap::Usb
             | Tap::ClearNotice(_)
             | Tap::ClearAll
-            | Tap::Inside => Outcome::Nothing,
+            | Tap::Inside => ScreenRequest::Nothing,
         }
     }
 }
 
 impl Screen for QuickPanel {
     /// A held finger on Wi-Fi opens its page.
-    fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         match quick::hit(&self.nodes, x, y) {
-            Some(Tap::Wifi) => {
-                registry::open(Place::Wifi, context).map_or(Outcome::Nothing, Outcome::Replace)
-            }
-            _ => Outcome::Nothing,
+            Some(Tap::Wifi) => registry::open(ScreenName::Wifi, context)
+                .map_or(ScreenRequest::Nothing, ScreenRequest::Replace),
+            _ => ScreenRequest::Nothing,
         }
     }
 
@@ -255,9 +255,9 @@ impl Screen for QuickPanel {
         self.render(canvas, context);
     }
 
-    fn area(&self, _: &Layout) -> Option<Rect> {
-        let height = quick::height(self.look, &self.panel);
-        Some(Rect::new(0, 0, self.look.width, height))
+    fn area(&self, _: &ScreenMetrics) -> Option<Rect> {
+        let height = quick::height(self.screen, &self.panel);
+        Some(Rect::new(0, 0, self.screen.width, height))
     }
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
@@ -278,10 +278,10 @@ impl Screen for QuickPanel {
             .collect()
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         match quick::hit(&self.nodes, x, y) {
             Some(tap) => self.act(tap, context),
-            None => Outcome::Back,
+            None => ScreenRequest::Back,
         }
     }
 
@@ -291,28 +291,28 @@ impl Screen for QuickPanel {
         from: (i32, i32),
         to: (i32, i32),
         context: &mut Context,
-    ) -> Option<Outcome> {
+    ) -> Option<ScreenRequest> {
         match quick::hit(&self.nodes, from.0, from.1) {
             Some(Tap::Light(_)) => Some(self.tap(to.0, from.1, context)),
             _ => None,
         }
     }
 
-    fn swipe(&mut self, dy: i32, _: &mut Context) -> Outcome {
+    fn swipe(&mut self, dy: i32, _: &mut Context) -> ScreenRequest {
         if dy < 0 {
-            Outcome::Back
+            ScreenRequest::Back
         } else {
-            Outcome::Nothing
+            ScreenRequest::Nothing
         }
     }
 
-    fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
+    fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
         let Some(report) = event.downcast_ref::<Report>() else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
         // Asked before something was chosen here: it is old news.
         if !context.shared.accepts(report) {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         if let Some(wifi) = report.wifi {
             self.panel.wifi = wifi;
@@ -321,7 +321,7 @@ impl Screen for QuickPanel {
             self.panel.light.level = Some(level.min(LIGHT_MAX));
         }
         self.late = true;
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 
     fn is_quick_panel(&self) -> bool {

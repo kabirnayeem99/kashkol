@@ -12,11 +12,11 @@ use std::ops::Range;
 
 use crate::data::{Action, Data, Key, List, Value};
 pub use crate::draw::{Damage, Refresh, Retained};
-use crate::keyboard::{self, Layout as Script, Press, Shift};
-use crate::screens::{Layout, Page, State, build, language_on, starting_language};
+use crate::keyboard::{self, KeyboardLanguage as Script, Press, Shift};
+use crate::screens::{PageNodes, ScreenId, State, build, language_on, starting_language};
 use crate::scroll;
 use crate::text::Fonts;
-use crate::widgets::{Act, Kind, Look, Node};
+use crate::widgets::{Act, Kind, Node, ScreenSize};
 
 /// What a tap led to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub enum Reply {
 }
 
 pub struct Ui {
-    look: Look,
+    size: ScreenSize,
     pages: Vec<State>,
     screen: Retained,
     /// Where in the nodes the page on top begins; what is before lies under it.
@@ -47,9 +47,9 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn new(look: Look) -> Self {
+    pub fn new(screen_size: ScreenSize) -> Self {
         Ui {
-            look,
+            size: screen_size,
             pages: Vec::new(),
             screen: Retained::default(),
             floor: 0,
@@ -59,16 +59,16 @@ impl Ui {
         }
     }
 
-    pub fn look(&self) -> Look {
-        self.look
+    pub fn screen_size(&self) -> ScreenSize {
+        self.size
     }
 
     /// The page on top, if the interface is showing anything.
-    pub fn page(&self) -> Option<Page> {
+    pub fn page(&self) -> Option<ScreenId> {
         self.pages.last().map(|s| s.page)
     }
 
-    pub fn open(&mut self, page: Page) {
+    pub fn open(&mut self, page: ScreenId) {
         self.pages.push(State::new(page));
         self.refresh = Refresh::Normal;
     }
@@ -96,15 +96,15 @@ impl Ui {
     }
 
     fn layout(&mut self, at: usize, fonts: &mut Fonts, data: &dyn Data, nodes: &mut Vec<Node>) {
-        let look = self.look;
+        let size = self.size;
         let state = &mut self.pages[at];
-        if let Page::TextEntry(purpose) = state.page
+        if let ScreenId::TextEntry(purpose) = state.page
             && !state.ready
         {
-            state.board.layout = starting_language(data, purpose);
+            state.board.language = starting_language(data, purpose);
             state.ready = true;
         }
-        let Layout {
+        let PageNodes {
             fixed,
             blocks,
             body,
@@ -112,7 +112,7 @@ impl Ui {
             wanted,
             measured,
             counts,
-        } = build(look, fonts, data, state);
+        } = build(size, fonts, data, state);
         for (i, height) in measured {
             if state.heights.len() <= i {
                 state.heights.resize(i + 1, 0);
@@ -124,7 +124,7 @@ impl Ui {
         }
         state.counts = counts;
         nodes.extend(fixed);
-        scroll::lay(look, body, blocks, &mut state.top, nodes);
+        scroll::lay(size, body, blocks, &mut state.top, nodes);
         nodes.extend(over);
     }
 
@@ -162,7 +162,7 @@ impl Ui {
         }
         self.damage = self
             .screen
-            .render(self.look, canvas, fonts, data, nodes, self.refresh);
+            .render(self.size, canvas, fonts, data, nodes, self.refresh);
         fonts.end_screen();
         self.refresh = Refresh::Normal;
         &self.damage
@@ -180,19 +180,19 @@ impl Ui {
         if text.is_empty() {
             return;
         }
-        let look = self.look;
-        let width = fonts.single(text, look.text(40)).width.ceil() as i32;
-        let wide = (width + 2 * look.s(60)).min(look.width - 2 * look.s(30));
-        let tall = look.s(if busy { 160 } else { 110 });
+        let size = self.size;
+        let width = fonts.single(text, size.text(40)).width.ceil() as i32;
+        let wide = (width + 2 * size.s(60)).min(size.width - 2 * size.s(30));
+        let tall = size.s(if busy { 160 } else { 110 });
         let y = if busy {
-            (look.height - tall) / 2
+            (size.height - tall) / 2
         } else {
-            look.height - tall - look.s(30)
+            size.height - tall - size.s(30)
         };
-        let area = Rect::new((look.width - wide) / 2, y, wide, tall);
-        let frame = Kind::Panel {
-            radius: look.s(36),
-            border: look.s(4).max(1),
+        let area = Rect::new((size.width - wide) / 2, y, wide, tall);
+        let frame = Kind::Box {
+            radius: size.s(36),
+            border: size.s(4).max(1),
             ink: 0,
         };
         nodes.push(Node::new(area, frame));
@@ -203,7 +203,7 @@ impl Ui {
             centred: true,
             lines: 2,
         };
-        nodes.push(Node::new(area.inset(look.s(20)), words));
+        nodes.push(Node::new(area.inset(size.s(20)), words));
     }
 
     /// The topmost thing that can be tapped at (`x`, `y`). The gaps of the
@@ -223,7 +223,7 @@ impl Ui {
                 .filter(|n| matches!(n.kind, Kind::Key { .. }))
         };
         let top = keys().map(|n| n.area.y).min()?;
-        if y < top - self.look.s(12) {
+        if y < top - self.size.s(12) {
             return None;
         }
         keys().min_by_key(|n| {
@@ -251,7 +251,7 @@ impl Ui {
         match self.target(x, y).and_then(|n| n.act) {
             Some(Act::Key(Press::Backspace)) => self.delete(data, keyboard::word_before),
             Some(Act::Key(Press::Language)) => {
-                self.open(Page::Languages);
+                self.open(ScreenId::Languages);
                 Reply::Redraw
             }
             _ => Reply::Nothing,
@@ -266,18 +266,18 @@ impl Ui {
             .filter(|n| !matches!(n.kind, Kind::Hit | Kind::Field { .. }))?;
         // A row button's area is taller than what shows of it.
         if let Kind::RowButton { width, .. } = area.kind {
-            let (tap, shape) = (area.area, row_button_box(self.look, area.area, width));
+            let (tap, shape) = (area.area, row_button_box(self.size, area.area, width));
             return self.screen.press(canvas, tap, shape);
         }
         let (area, key) = (area.area, matches!(area.kind, Kind::Key { .. }));
         // Rows are too large to flash.
-        if area.w > self.look.width / 2 {
+        if area.w > self.size.width / 2 {
             return None;
         }
         // A key turns over whole; its corners stay white.
         let inset = if key { 2 } else { 6 };
         self.screen
-            .press(canvas, area, area.inset(self.look.s(inset)))
+            .press(canvas, area, area.inset(self.size.s(inset)))
     }
 
     pub fn tap(&mut self, x: i32, y: i32, data: &mut dyn Data) -> Reply {
@@ -287,11 +287,11 @@ impl Ui {
         let act = node.act.expect("a target");
         let node_area = node.area;
         // The whole-screen "outside" node lies under a dialog's box.
-        if act == Act::Back && node.area.w == self.look.width && node.area.h == self.look.height {
+        if act == Act::Back && node.area.w == self.size.width && node.area.h == self.size.height {
             let inside = self
                 .nodes()
                 .iter()
-                .any(|n| matches!(n.kind, Kind::Panel { .. }) && n.area.contains(x, y));
+                .any(|n| matches!(n.kind, Kind::Box { .. }) && n.area.contains(x, y));
             if inside {
                 return Reply::Nothing;
             }
@@ -307,12 +307,12 @@ impl Ui {
         match act {
             Act::Back => self.back(),
             Act::Open(page) => {
-                if matches!(page, Page::TextEntry(_)) {
+                if matches!(page, ScreenId::TextEntry(_)) {
                     data.set(Key::Entry, Value::Text(""));
                 }
                 // What is on top gives way to what it leads to.
                 let mut replaced = None;
-                if self.page().is_some_and(Page::is_overlay) {
+                if self.page().is_some_and(ScreenId::is_overlay) {
                     if self.pages.len() == 1 && page.is_overlay() {
                         replaced = Some(self.covered());
                         self.forget();
@@ -421,7 +421,7 @@ impl Ui {
     /// Takes the keyboard to `language` and remembers it.
     fn speak(&mut self, language: Script, data: &mut dyn Data) {
         if let Some(state) = self.pages.last_mut() {
-            state.board.layout = language;
+            state.board.language = language;
             state.board.shift = Shift::Off;
             state.board.symbols = false;
         }
@@ -472,7 +472,7 @@ impl Ui {
         self.refresh = Refresh::Fast;
         match press {
             Press::Char(shown) => {
-                let most = if state.page == Page::TextEntry(crate::data::Purpose::Note) {
+                let most = if state.page == ScreenId::TextEntry(crate::data::Purpose::Note) {
                     crate::screens::NOTE_MOST
                 } else {
                     200
@@ -500,7 +500,7 @@ impl Ui {
                 Reply::Redraw
             }
             Press::Language => {
-                let now = state.board.layout.number();
+                let now = state.board.language.number();
                 let all = Script::ALL.len();
                 let next = (1..=all)
                     .map(|i| Script::ALL[(now + i) % all])
@@ -529,7 +529,7 @@ impl Ui {
     /// finger's travel, negative upwards, and `y` where it began. The panel is
     /// closed by swiping it up.
     pub fn swipe(&mut self, _y: i32, dy: i32) -> Reply {
-        if self.page() == Some(Page::Panel) {
+        if self.page() == Some(ScreenId::Panel) {
             return if dy < 0 { self.back() } else { Reply::Nothing };
         }
         let to = self.nodes().iter().find_map(|n| match (&n.kind, n.act) {

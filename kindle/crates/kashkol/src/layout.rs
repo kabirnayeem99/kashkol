@@ -18,16 +18,16 @@ const CAPTION: i32 = 100;
 
 /// The screen a layout is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Key {
+pub struct ScreenShape {
     pub width: i32,
     pub height: i32,
     pub dpi: i32,
     pub rotation: i32,
 }
 
-impl Key {
+impl ScreenShape {
     /// The Paperwhite 4.
-    pub const PW4: Key = Key {
+    pub const PW4: ScreenShape = ScreenShape {
         width: 1072,
         height: 1448,
         dpi: 300,
@@ -41,25 +41,25 @@ impl Key {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Layout {
-    pub key: Key,
+pub struct ScreenMetrics {
+    pub screen: ScreenShape,
     pub columns: i32,
     pub rows: i32,
     pub cover_width: i32,
     pub cover_height: i32,
 }
 
-impl Layout {
-    pub fn compute(key: Key) -> Layout {
-        let (margin, gap) = (key.scale(MARGIN), key.scale(GAP));
-        let room = key.width - 2 * margin;
-        let columns = ((room + gap) / (key.scale(MIN_COVER) + gap).max(1)).max(MIN_COLUMNS);
+impl ScreenMetrics {
+    pub fn compute(screen: ScreenShape) -> ScreenMetrics {
+        let (margin, gap) = (screen.scale(MARGIN), screen.scale(GAP));
+        let room = screen.width - 2 * margin;
+        let columns = ((room + gap) / (screen.scale(MIN_COVER) + gap).max(1)).max(MIN_COLUMNS);
         let cover_width = (room - (columns - 1) * gap) / columns;
         let cover_height = cover_width * 3 / 2;
-        let below_header = key.height - key.scale(HEADER);
-        let rows = (below_header / (cover_height + key.scale(CAPTION))).max(1);
-        Layout {
-            key,
+        let below_header = screen.height - screen.scale(HEADER);
+        let rows = (below_header / (cover_height + screen.scale(CAPTION))).max(1);
+        ScreenMetrics {
+            screen,
             columns,
             rows,
             cover_width,
@@ -68,7 +68,7 @@ impl Layout {
     }
 
     pub fn scale(&self, v: i32) -> i32 {
-        self.key.scale(v)
+        self.screen.scale(v)
     }
 
     /// The cover of the library's grid: a little smaller than the columns
@@ -91,7 +91,7 @@ impl Layout {
     }
 
     pub fn row_height(&self) -> i32 {
-        (self.key.height - self.header()) / self.rows
+        (self.screen.height - self.header()) / self.rows
     }
 
     pub fn books_per_screen(&self) -> usize {
@@ -102,10 +102,10 @@ impl Layout {
         format!(
             "kashkol-layout {VERSION}\nwidth={}\nheight={}\ndpi={}\nrotation={}\n\
              columns={}\nrows={}\ncover_width={}\ncover_height={}\nend\n",
-            self.key.width,
-            self.key.height,
-            self.key.dpi,
-            self.key.rotation,
+            self.screen.width,
+            self.screen.height,
+            self.screen.dpi,
+            self.screen.rotation,
             self.columns,
             self.rows,
             self.cover_width,
@@ -114,7 +114,7 @@ impl Layout {
     }
 
     /// The kept layout, if the file is whole, for this screen and sensible.
-    fn decode(text: &str, key: Key) -> Option<Layout> {
+    fn decode(text: &str, shape: ScreenShape) -> Option<ScreenMetrics> {
         let body = text
             .strip_prefix(&format!("kashkol-layout {VERSION}\n"))?
             .strip_suffix("end\n")?;
@@ -124,49 +124,49 @@ impl Layout {
                 .parse()
                 .ok()
         };
-        let kept = Key {
+        let kept = ScreenShape {
             width: value("width")?,
             height: value("height")?,
             dpi: value("dpi")?,
             rotation: value("rotation")?,
         };
-        let layout = Layout {
-            key: kept,
+        let metrics = ScreenMetrics {
+            screen: kept,
             columns: value("columns")?,
             rows: value("rows")?,
             cover_width: value("cover_width")?,
             cover_height: value("cover_height")?,
         };
-        let sensible = (1..=40).contains(&layout.columns)
-            && (1..=40).contains(&layout.rows)
-            && (8..=key.width).contains(&layout.cover_width)
-            && layout.cover_width * layout.columns <= key.width
-            && layout.cover_height == layout.cover_width * 3 / 2
-            && layout.cover_height * layout.rows <= key.height;
-        (kept == key && sensible).then_some(layout)
+        let sensible = (1..=40).contains(&metrics.columns)
+            && (1..=40).contains(&metrics.rows)
+            && (8..=shape.width).contains(&metrics.cover_width)
+            && metrics.cover_width * metrics.columns <= shape.width
+            && metrics.cover_height == metrics.cover_width * 3 / 2
+            && metrics.cover_height * metrics.rows <= shape.height;
+        (kept == shape && sensible).then_some(metrics)
     }
 
     /// Reads the layout kept in `file`, or works it out and keeps it. The second
     /// value is `true` when it was worked out, so kept covers may be the wrong size.
-    pub fn load(file: Option<&Path>, key: Key) -> (Layout, bool) {
+    pub fn load(file: Option<&Path>, shape: ScreenShape) -> (ScreenMetrics, bool) {
         let kept = file
             .and_then(|f| fs::read_to_string(f).ok())
-            .and_then(|text| Layout::decode(&text, key));
-        if let Some(layout) = kept {
-            return (layout, false);
+            .and_then(|text| ScreenMetrics::decode(&text, shape));
+        if let Some(metrics) = kept {
+            return (metrics, false);
         }
-        let layout = Layout::compute(key);
+        let metrics = ScreenMetrics::compute(shape);
         if let Some(file) = file {
             // If it cannot be written the value in memory serves.
             let temporary = file.with_extension("tmp");
-            if fs::write(&temporary, layout.encode())
+            if fs::write(&temporary, metrics.encode())
                 .and_then(|()| fs::rename(&temporary, file))
                 .is_err()
             {
                 let _ = fs::remove_file(temporary);
             }
         }
-        (layout, true)
+        (metrics, true)
     }
 }
 
@@ -174,8 +174,8 @@ impl Layout {
 mod tests {
     use super::*;
 
-    fn key(width: i32, height: i32, dpi: i32) -> Key {
-        Key {
+    fn key(width: i32, height: i32, dpi: i32) -> ScreenShape {
+        ScreenShape {
             width,
             height,
             dpi,
@@ -192,7 +192,7 @@ mod tests {
             (key(1860, 2480, 300), 7, 5, (221, 331)),
             (key(600, 800, 167), 4, 3, (120, 180)),
         ] {
-            let l = Layout::compute(screen);
+            let l = ScreenMetrics::compute(screen);
             assert_eq!(
                 (l.columns, l.rows, (l.cover_width, l.cover_height)),
                 (columns, rows, cover),
@@ -202,7 +202,7 @@ mod tests {
                 2 * l.margin() + l.columns * l.cover_width + (l.columns - 1) * l.gap()
                     <= screen.width
             );
-            assert_eq!(Layout::decode(&l.encode(), screen), Some(l));
+            assert_eq!(ScreenMetrics::decode(&l.encode(), screen), Some(l));
         }
     }
 
@@ -211,9 +211,15 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("kashkol-layout-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let file = folder.join("layout");
-        let good = Layout::compute(Key::PW4);
-        assert_eq!(Layout::load(Some(&file), Key::PW4), (good, true));
-        assert_eq!(Layout::load(Some(&file), Key::PW4), (good, false));
+        let good = ScreenMetrics::compute(ScreenShape::PW4);
+        assert_eq!(
+            ScreenMetrics::load(Some(&file), ScreenShape::PW4),
+            (good, true)
+        );
+        assert_eq!(
+            ScreenMetrics::load(Some(&file), ScreenShape::PW4),
+            (good, false)
+        );
         let text = good.encode();
         for bad in [
             "",
@@ -224,19 +230,26 @@ mod tests {
             &text.replace("kashkol-layout 1", "kashkol-layout 0"),
         ] {
             fs::write(&file, bad).unwrap();
-            assert_eq!(Layout::load(Some(&file), Key::PW4), (good, true), "{bad}");
+            assert_eq!(
+                ScreenMetrics::load(Some(&file), ScreenShape::PW4),
+                (good, true),
+                "{bad}"
+            );
             assert_eq!(fs::read_to_string(&file).unwrap(), text);
         }
         // Another screen replaces it.
         let other = key(600, 800, 167);
-        assert!(Layout::load(Some(&file), other).1);
+        assert!(ScreenMetrics::load(Some(&file), other).1);
         assert_eq!(
-            Layout::load(Some(&file), other),
-            (Layout::compute(other), false)
+            ScreenMetrics::load(Some(&file), other),
+            (ScreenMetrics::compute(other), false)
         );
         // Nowhere to write.
         let nowhere = folder.join("no/such/layout");
-        assert_eq!(Layout::load(Some(&nowhere), Key::PW4), (good, true));
+        assert_eq!(
+            ScreenMetrics::load(Some(&nowhere), ScreenShape::PW4),
+            (good, true)
+        );
         fs::remove_dir_all(folder).unwrap();
     }
 }

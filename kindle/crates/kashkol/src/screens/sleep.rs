@@ -10,7 +10,7 @@ use kashkol_services::stats::Totals;
 use reading_data::SleepScreen;
 use ui::canvas::{BLACK, DARK, WHITE as PAPER};
 use ui::draw::Retained;
-use ui::widgets::Look;
+use ui::widgets::ScreenSize;
 
 use crate::canvas::{Canvas, WHITE};
 use crate::decorations;
@@ -20,7 +20,7 @@ use crate::screens::logo::{self, ornament_line};
 use crate::screens::nodes::{self, Build, Flat};
 use crate::screens::settings::now;
 use crate::screens::statistics::WEEKDAYS;
-use crate::sleep_pictures::{lay, parts};
+use crate::sleep_pictures::{parts, paste};
 use crate::statistics::{Overview, overview, weekday};
 
 /// How long sleep waits for the figures.
@@ -100,7 +100,7 @@ fn open_book(context: &mut Context, cache: Option<&Path>) -> Option<PathBuf> {
 
 fn pattern(canvas: &mut Canvas, context: &Context, index: usize, cache: Option<&Path>) {
     let (width, height) = (canvas.width as usize, canvas.height as usize);
-    let dpi = context.layout.key.dpi as u32;
+    let dpi = context.metrics.screen.dpi as u32;
     let name = format!("sleep-pattern-{index}-{width}x{height}.grey");
     canvas.pixels = decorations::kept(cache, &name, width * height, || {
         let mut pixels = vec![WHITE; width * height];
@@ -109,14 +109,14 @@ fn pattern(canvas: &mut Canvas, context: &Context, index: usize, cache: Option<&
     });
 }
 
-fn screen_look(context: &Context) -> Look {
-    let key = context.layout.key;
-    Look::new(key.width, key.height, key.dpi)
+fn screen_size(context: &Context) -> ScreenSize {
+    let shape = context.metrics.screen;
+    ScreenSize::new(shape.width, shape.height, shape.dpi)
 }
 
 /// Kashkol's drawing in the middle of the screen.
 fn drawing(canvas: &mut Canvas, context: &mut Context) -> bool {
-    logo::draw(canvas, context.fonts, context.layout.key)
+    logo::draw(canvas, context.fonts, context.metrics.screen)
 }
 
 /// The page of the open book without anything over it, else as it was when the
@@ -127,7 +127,7 @@ fn last_page(canvas: &mut Canvas, context: &mut Context, cache: Option<&Path>) -
     if let Some(book) = context.book.as_ref() {
         let area = book.page_area();
         let length = width * (area.h.clamp(0, canvas.height) as usize);
-        let mut pixels = vec![book.look().paper; width * height];
+        let mut pixels = vec![book.style().paper; width * height];
         let drawn = book
             .document()
             .is_some_and(|d| d.draw_into(book.page(), &mut pixels[..length]).is_ok());
@@ -148,7 +148,7 @@ fn last_page(canvas: &mut Canvas, context: &mut Context, cache: Option<&Path>) -
 
 fn cover(canvas: &mut Canvas, context: &mut Context, book: &Path) -> bool {
     let size = (canvas.width as usize, canvas.height as usize);
-    let (info, pixels) = context.library.details_of(book, size);
+    let (info, pixels) = context.covers.details_of(book, size);
     canvas.pixels = pixels
         .unwrap_or_else(|| decorations::cover(context.fonts, &info.title, &info.authors, size));
     true
@@ -166,7 +166,7 @@ fn beneath(canvas: &mut Canvas, context: &mut Context) {
 fn own_picture(canvas: &mut Canvas, context: &mut Context) -> bool {
     let Some(sheet) = context
         .shared
-        .sleep_wish(canvas.width, canvas.height)
+        .sleep_request(canvas.width, canvas.height)
         .take()
     else {
         return false;
@@ -178,7 +178,7 @@ fn own_picture(canvas: &mut Canvas, context: &mut Context) -> bool {
     }
     canvas.pixels.resize(screen, WHITE);
     let night = context.shared.settings.night_mode;
-    lay(
+    paste(
         &mut canvas.pixels,
         width,
         parts(&sheet, screen),
@@ -216,19 +216,19 @@ fn sticker(canvas: &mut Canvas, context: &mut Context) -> bool {
     canvas.pixels.resize(width * height, WHITE);
     let night = context.shared.settings.night_mode;
     let at = ((width - w) / 2, (height - h) / 2);
-    lay(&mut canvas.pixels, width, (&greys, &alphas), w, at, night);
+    paste(&mut canvas.pixels, width, (&greys, &alphas), w, at, night);
     true
 }
 
 /// The overview's figures, if they come in time and there is something in them.
 fn figures(context: &Context) -> Option<Overview> {
-    let services = context.shared.services.as_ref()?;
+    let workers = context.shared.workers.as_ref()?;
     let now = now();
     // By a clock that was never set the figures would be another day's.
     if now < 1_700_000_000 {
         return None;
     }
-    let task = services.statistics.run(move |recording, _| {
+    let task = workers.statistics.run(move |recording, _| {
         let found = overview(&recording.statistics, now);
         recording.statistics.release();
         found
@@ -278,12 +278,12 @@ fn statistics(canvas: &mut Canvas, context: &mut Context) -> bool {
     let Some(found) = figures(context) else {
         return false;
     };
-    let info = context.library.details_of(&book, (1, 1)).0;
+    let info = context.covers.details_of(&book, (1, 1)).0;
     let cache = context.shared.sources.cache.clone();
     if !last_page(canvas, context, cache.as_deref()) {
         canvas.clear();
     }
-    let mut b: Build<()> = Build::new(screen_look(context), 0);
+    let mut b: Build<()> = Build::new(screen_size(context), 0);
     boxed(&mut b, (108, 360, 856, 624), 36);
     b.text(&info.title, (156, 408, 760, 84), 60, true, true);
     b.text(&info.authors, (156, 498, 760, 56), 40, false, true);
@@ -305,7 +305,7 @@ fn statistics(canvas: &mut Canvas, context: &mut Context) -> bool {
     }
     b.fill(326, 884, 420, 3, BLACK);
     let mut once = Retained::default();
-    nodes::render(&mut once, canvas, context.fonts, b.look, b.nodes);
+    nodes::render(&mut once, canvas, context.fonts, b.screen, b.nodes);
     true
 }
 
@@ -314,8 +314,8 @@ fn card(canvas: &mut Canvas, context: &mut Context, book: Option<&Path>) {
     let Some(found) = figures(context) else {
         return;
     };
-    let title = book.map(|b| context.library.details_of(b, (1, 1)).0.title);
-    let mut b: Build<()> = Build::new(screen_look(context), 0);
+    let title = book.map(|b| context.covers.details_of(b, (1, 1)).0.title);
+    let mut b: Build<()> = Build::new(screen_size(context), 0);
     boxed(&mut b, (60, 1203, 952, 185), 24);
     let line = format!(
         "{} today · {} this week",
@@ -329,5 +329,5 @@ fn card(canvas: &mut Canvas, context: &mut Context, book: Option<&Path>) {
         b.text(&line, (100, 1267, 872, 60), 40, false, true);
     }
     let mut once = Retained::default();
-    nodes::render(&mut once, canvas, context.fonts, b.look, b.nodes);
+    nodes::render(&mut once, canvas, context.fonts, b.screen, b.nodes);
 }

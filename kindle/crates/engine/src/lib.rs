@@ -1,23 +1,19 @@
-//! Reads EPUB books with CREngine, the engine of KOReader, so that places in a
-//! book mean the same on both. Pages are grey pictures, one byte for each
-//! pixel. Books are only read, never changed.
+//! Reads EPUB books with CREngine, the engine of KOReader, so that places in a book mean the same
+//! on both. Pages are grey pictures, one byte for each pixel. Books are only read, never changed.
 
 mod args;
-mod chapter;
 mod engine;
+mod section;
 
 pub use kashkol_mupdf::{cover_grey, grey_alpha, pdf_page_grey};
 
 use engine::{c, c_path, entries, lock, take, Engine, KkDoc, KkLook, KkRect};
 use std::cell::{RefCell, RefMut};
-use std::ffi::CString;
-use std::ffi::OsStr;
+use std::ffi::{CString, OsStr};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::Range;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
+use std::{ops::Range, os::unix::ffi::OsStrExt};
 
 pub const FIRST_STABLE_DOM_VERSION: u32 = 20200223;
 
@@ -67,7 +63,7 @@ pub struct Setup {
 
 /// How pages look. Sizes are in pixels of the screen.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Look {
+pub struct PageStyle {
     pub font: String,
     pub fallback_fonts: Vec<String>,
     pub width: u32,
@@ -84,8 +80,7 @@ pub struct Look {
     pub space_width: u32,
     pub min_space: u32,
     pub two_columns: bool,
-    /// KOReader's 0 (none) to 3 (HarfBuzz). Bangla and Arabic are fully
-    /// shaped whatever it says
+    /// KOReader's 0 (none) to 3 (HarfBuzz). Bangla and Arabic are fully shaped whatever it says
     pub kerning: u32,
     /// The index of a gamma step for the letters' edges; 15 is none
     pub gamma: u32,
@@ -96,10 +91,9 @@ pub struct Look {
     /// For sizes the book gives, 96 is one screen pixel for one CSS pixel
     pub dpi: u32,
     pub book_styles: bool,
-    /// The fonts that come in the book. When off their files are not read,
-    /// except in a book whose text is unreadable without them, see
-    /// `Document::book_fonts_forced`. Off by default, as some Bangla books bring a font that puts vowel signs
-    /// in the wrong place
+    /// The fonts that come in the book. When off their files are not read, except in a book whose
+    /// text is unreadable without them, see `Document::book_fonts_forced`. Off by default, as some
+    /// Bangla books bring a font that puts vowel signs in the wrong place
     pub book_fonts: bool,
     /// CSS weight of normal text: 400, or heavier or lighter as KOReader does
     pub font_weight: u32,
@@ -113,18 +107,18 @@ pub struct Look {
     pub dither: bool,
 }
 
-/// The chapter to open alone
+/// The section to open alone
 #[derive(Debug, Clone, Copy)]
-pub enum Which<'a> {
+pub enum WhichSection<'a> {
     /// Counted from 1
     Number(usize),
     /// The one a place is in, the first for an empty place
     Place(&'a str),
 }
 
-/// What a document from `open_chapter` holds
+/// What a document from `open_section` holds
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OneChapter {
+pub struct OneSection {
     /// Counted from 1, of `count`
     pub number: usize,
     pub count: usize,
@@ -143,10 +137,10 @@ pub enum Align {
     Justified,
 }
 
-impl Default for Look {
+impl Default for PageStyle {
     /// For a Kindle Paperwhite 4
-    fn default() -> Look {
-        Look {
+    fn default() -> PageStyle {
+        PageStyle {
             font: "Mutala".into(),
             // Each covers letters the other lacks
             fallback_fonts: vec!["Noto Nastaliq Urdu".into(), "Mutala".into()],
@@ -177,7 +171,7 @@ impl Default for Look {
     }
 }
 
-impl Look {
+impl PageStyle {
     fn size(&self) -> (u32, u32) {
         (self.width.clamp(100, 4_000), self.height.clamp(100, 4_000))
     }
@@ -232,15 +226,15 @@ pub struct Selection {
     pub text: String,
 }
 
-/// The number of the chapter a place or a link in the book is in, from 1.
-pub fn chapter_of(place: &str) -> Option<usize> {
+/// The number of the section a place or a link in the book is in, from 1.
+pub fn section_of(place: &str) -> Option<usize> {
     match place.strip_prefix("#_doc_fragment_") {
         Some(rest) => {
             let end = rest.find(|c: char| !c.is_ascii_digit());
             let number: usize = rest[..end.unwrap_or(rest.len())].parse().ok()?;
             Some(number + 1)
         }
-        None => chapter::of_place(place),
+        None => section::of_place(place),
     }
 }
 
@@ -338,8 +332,7 @@ pub fn set_up(setup: &Setup) -> Result<()> {
     } else {
         1.0
     };
-    // SAFETY: the lock is held, the decoder is static, and the strings live
-    // until the calls return
+    // SAFETY: the lock is held, the decoder is static, and the strings live until the calls return
     let fonts = unsafe {
         engine::kk_set_image_decoder(&engine::DECODER);
         engine::kk_init(
@@ -373,7 +366,7 @@ pub fn set_up(setup: &Setup) -> Result<()> {
 /// Adds a font after the start (TTF, OTF or TTC), such as one for a script a book turns out to
 /// need. Books that are open are laid out again when next used, so their page
 /// numbers can change: keep the place with `place`. Name the font among the
-/// fallback fonts of the look from the start
+/// fallback fonts of the style from the start
 pub fn add_font(path: &Path) -> Result<()> {
     let engine = lock();
     if !engine.ready {
@@ -400,15 +393,15 @@ pub fn end_process(status: u8) -> ! {
 }
 
 /// Lays out a whole book and saves the layout, for a second process to run
-/// while this one shows a chapter: it takes all the memory and time of an
+/// while this one shows a section: it takes all the memory and time of an
 /// opening. Set that process up with an empty folder of its own as the cache,
 /// and give the folder to `adopt` once the process has ended well. To cancel,
 /// kill the process
-pub fn lay_out(path: &Path, look: &Look, language: &str, dom_version: Option<u32>) -> Result<()> {
+pub fn lay_out(path: &Path, style: &PageStyle, language: &str, dom: Option<u32>) -> Result<()> {
     let folder = lock().cache.as_ref().map(|(f, _)| f.clone());
     let folder = folder.ok_or(Error::NotSetUp)?;
     let folder = PathBuf::from(folder.to_string_lossy().into_owned());
-    let doc = Document::open(path, look, language, dom_version)?;
+    let doc = Document::open(path, style, language, dom)?;
     // SAFETY: run holds the lock, and raw is a live document
     let saved = doc.run(|raw, _| unsafe { engine::kk_save(raw) } != 0)?;
     drop(doc);
@@ -416,19 +409,19 @@ pub fn lay_out(path: &Path, look: &Look, language: &str, dom_version: Option<u32
     if !saved || saved_layout(&folder).is_none() {
         return Err(Error::Engine);
     }
-    note_layout(&folder, path, look);
+    note_layout(&folder, path, style);
     Ok(())
 }
 
-/// Whether the cache holds a layout of this file in this look, so that opening
+/// Whether the cache holds a layout of this file in this style, so that opening
 /// it is quick. To be wrong only costs time: the engine checks what it loads
-pub fn has_layout(path: &Path, look: &Look) -> bool {
+pub fn has_layout(path: &Path, style: &PageStyle) -> bool {
     let engine = lock();
     let Some((folder, _)) = &engine.cache else {
         return false;
     };
     let folder = PathBuf::from(folder.to_string_lossy().into_owned());
-    match (note_name(path), note(path, look)) {
+    match (note_name(path), note(path, style)) {
         (Some(name), Some(note)) => {
             std::fs::read(folder.join(name)).is_ok_and(|n| n == note.as_bytes())
         }
@@ -443,20 +436,22 @@ fn note_name(book: &Path) -> Option<String> {
     Some(format!("{:016x}.layout", hasher.finish()))
 }
 
-/// What the note says: the file as it is now, and what of the look the layout
+/// What the note says: the file as it is now, and what of the style the layout
 /// depends on
-fn note(book: &Path, look: &Look) -> Option<String> {
+fn note(book: &Path, style: &PageStyle) -> Option<String> {
     let file = std::fs::metadata(book).ok()?;
     let changed = file.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
-    let mut look = look.clone();
-    (look.paper, look.ink, look.dither) = (255, 0, false);
+    let mut style = style.clone();
+    (style.paper, style.ink, style.dither) = (255, 0, false);
     // How the letters' edges are drawn, which breaks no line differently
-    (look.gamma, look.hinting) = (15, 2);
-    Some(format!("{} {:?} {look:?}", file.len(), changed.ok()?))
+    (style.gamma, style.hinting) = (15, 2);
+    // The note has always called this `Look`: a saved one must still match
+    let style = format!("{style:?}").replacen("PageStyle", "Look", 1);
+    Some(format!("{} {:?} {style}", file.len(), changed.ok()?))
 }
 
-fn note_layout(folder: &Path, book: &Path, look: &Look) {
-    if let (Some(name), Some(note)) = (note_name(book), note(book, look)) {
+fn note_layout(folder: &Path, book: &Path, style: &PageStyle) {
+    if let (Some(name), Some(note)) = (note_name(book), note(book, style)) {
         let _ = std::fs::write(folder.join(name), note);
     }
 }
@@ -525,8 +520,8 @@ pub fn latest_dom_version() -> u32 {
     unsafe { engine::kk_latest_dom_version() as u32 }
 }
 
-fn set_picture_page(look: &Look) {
-    let (width, height) = look.size();
+fn set_picture_page(style: &PageStyle) {
+    let (width, height) = style.size();
     // SAFETY: stores two numbers, only called under the engine's lock
     unsafe { kashkol_mupdf::raw::kk_picture_page(width, height) };
 }
@@ -545,7 +540,7 @@ pub enum Stage {
 /// engine's lock. Clones are of the same opening; use a new one for each.
 ///
 /// The engine looks for `cancel` whenever it reports progress: between the parts
-/// of a chapter while reading and between blocks of text in layout. It cannot
+/// of a section while reading and between blocks of text in layout. It cannot
 /// stop while the list of the archive's files is read, nor inside one
 /// paragraph, picture or font.
 #[derive(Debug, Clone, Default)]
@@ -596,33 +591,38 @@ struct Source {
     css: &'static str,
     language: CString,
     dom_version: u32,
-    /// The book with one chapter in it, instead of the file
+    /// The book with one section in it, instead of the file
     memory: Option<Vec<u8>>,
 }
 
 impl Source {
-    fn open(&self, engine: &Engine, look: &Look, watch: Option<&Opening>) -> Result<*mut KkDoc> {
+    fn open(
+        &self,
+        engine: &Engine,
+        style: &PageStyle,
+        watch: Option<&Opening>,
+    ) -> Result<*mut KkDoc> {
         let watch = watch.map_or(std::ptr::null(), |w| Arc::as_ptr(&w.0));
         let css = c(self.css);
         let mut error = 0;
         // SAFETY: the caller holds the lock, and the strings and error live
         // until the call returns
-        set_picture_page(look);
+        set_picture_page(style);
         let (data, size) = self
             .memory
             .as_ref()
             .map_or((std::ptr::null(), 0), |m| (m.as_ptr(), m.len()));
-        // Nothing of one chapter is saved, nor taken for the whole book
+        // Nothing of one section is saved, nor taken for the whole book
         if self.memory.is_some() {
             use_cache(engine, false);
         }
-        let raw = look.with(|look| unsafe {
+        let raw = style.with(|style| unsafe {
             engine::kk_open(
                 self.path.as_ptr(),
                 css.as_ptr(),
                 self.dom_version as i32,
                 self.language.as_ptr(),
-                look,
+                style,
                 &mut error,
                 watch,
                 data,
@@ -646,13 +646,13 @@ impl Source {
     fn open_safely(
         &self,
         engine: &Engine,
-        look: &Look,
+        style: &PageStyle,
         watch: Option<&Opening>,
     ) -> Result<*mut KkDoc> {
-        match self.open(engine, look, watch) {
+        match self.open(engine, style, watch) {
             Err(Error::Engine) if engine.cache.is_some() => {
                 use_cache(engine, false);
-                let ans = self.open(engine, look, watch);
+                let ans = self.open(engine, style, watch);
                 if ans.is_ok() {
                     // The cache was at fault, what is in it is thrown away
                     drop_cache_files(engine);
@@ -687,7 +687,7 @@ fn drop_cache_files(engine: &Engine) {
 struct State {
     /// Null if the engine failed and the book could not be opened again
     raw: *mut KkDoc,
-    look: Look,
+    style: PageStyle,
     /// The book is unreadable without its own fonts, so they are used
     forced: bool,
 }
@@ -709,8 +709,8 @@ struct State {
 pub struct Document {
     state: RefCell<State>,
     source: Source,
-    /// The number of the only chapter there is, and of how many
-    chapter: Option<(usize, usize)>,
+    /// The number of the only section there is, and of how many
+    section: Option<(usize, usize)>,
 }
 
 // SAFETY: every use of the pointer is under the engine's lock, so the document
@@ -720,85 +720,85 @@ unsafe impl Send for Document {}
 impl Document {
     pub fn open(
         path: &Path,
-        look: &Look,
+        style: &PageStyle,
         language: &str,
         dom_version: Option<u32>,
     ) -> Result<Document> {
-        Document::start(path, look, language, dom_version, None, None)
+        Document::start(path, style, language, dom_version, None, None)
     }
 
     /// As `open`, followed and stopped through `opening`
     pub fn open_watched(
         path: &Path,
-        look: &Look,
+        style: &PageStyle,
         language: &str,
         dom_version: Option<u32>,
         opening: &Opening,
     ) -> Result<Document> {
-        Document::start(path, look, language, dom_version, Some(opening), None)
+        Document::start(path, style, language, dom_version, Some(opening), None)
     }
 
-    /// Only one chapter of the book, ready in a moment however large the book
+    /// Only one section of the book, ready in a moment however large the book
     /// is, for the first opening, before the whole of it has been laid out and
     /// saved. Its pages look as they do in the whole book, and places in it are
-    /// places in the whole book. None for books that have one chapter or are
+    /// places in the whole book. None for books that have one section or are
     /// not plain EPUBs, and for very small and very large files: open them whole.
     ///
-    /// `chapter()` says which pages are the chapter's; the others are empty.
+    /// `section()` says which pages are the section's; the others are empty.
     /// `turn` stops at its first and last page: open the next or the previous
-    /// chapter there. Page numbers are not the whole book's, contents and search
-    /// know only this chapter, and footnotes kept in other files are missing.
-    pub fn open_chapter(
+    /// section there. Page numbers are not the whole book's, contents and search
+    /// know only this section, and footnotes kept in other files are missing.
+    pub fn open_section(
         path: &Path,
-        look: &Look,
+        style: &PageStyle,
         language: &str,
         dom_version: Option<u32>,
-        which: Which,
+        which: WhichSection,
     ) -> Result<Option<Document>> {
-        let Some(book) = chapter::Book::read(path) else {
+        let Some(book) = section::Book::read(path) else {
             return Ok(None);
         };
         let number = match which {
-            Which::Number(number) => number,
-            Which::Place("") => 1,
-            Which::Place(place) => chapter::of_place(place).ok_or(Error::CannotOpen)?,
+            WhichSection::Number(number) => number,
+            WhichSection::Place("") => 1,
+            WhichSection::Place(place) => section::of_place(place).ok_or(Error::CannotOpen)?,
         };
-        let count = book.chapters();
+        let count = book.sections();
         let Some(bytes) = number.checked_sub(1).and_then(|n| book.only(n)) else {
             return Ok(None);
         };
         let mut doc = Self::start(
             path,
-            look,
+            style,
             language,
             dom_version,
             None,
             Some((number, bytes)),
         )?;
-        doc.chapter = Some((number, count));
+        doc.section = Some((number, count));
         Ok(Some(doc))
     }
 
-    /// The chapter of a document from `open_chapter`, and its pages in the
-    /// current look
-    pub fn chapter(&self) -> Option<OneChapter> {
-        let (number, count) = self.chapter?;
+    /// The section of a document from `open_section`, and its pages in the
+    /// current style
+    pub fn section(&self) -> Option<OneSection> {
+        let (number, count) = self.section?;
         let pages = self.page_count().ok()?;
-        // The empty chapters before it take no page of their own, those after
+        // The empty sections before it take no page of their own, those after
         // it one each
         let mut end = pages;
         if number < count {
             let mut low = 1;
             while low < end {
                 let middle = (low + end) / 2;
-                let at = chapter::of_place(&self.raw_place(middle).ok()?);
+                let at = section::of_place(&self.raw_place(middle).ok()?);
                 match at.is_some_and(|n| n > number) {
                     true => end = middle,
                     false => low = middle + 1,
                 }
             }
         }
-        Some(OneChapter {
+        Some(OneSection {
             number,
             count,
             first_page: 0,
@@ -806,11 +806,11 @@ impl Document {
         })
     }
 
-    /// In a single chapter, the top of its first page is in an empty chapter
-    /// before it: the start of the chapter itself is given instead
+    /// In a single section, the top of its first page is in an empty section
+    /// before it: the start of the section itself is given instead
     fn own_place(&self, place: String) -> String {
-        match self.chapter {
-            Some((number, _)) if chapter::of_place(&place).is_some_and(|n| n < number) => {
+        match self.section {
+            Some((number, _)) if section::of_place(&place).is_some_and(|n| n < number) => {
                 // In the form the book's other places have
                 match place.starts_with("/body[1]") {
                     true => format!("/body[1]/DocFragment[{number}]/body[1].0"),
@@ -823,11 +823,11 @@ impl Document {
 
     fn start(
         path: &Path,
-        look: &Look,
+        style: &PageStyle,
         language: &str,
         dom_version: Option<u32>,
         watch: Option<&Opening>,
-        chapter: Option<(usize, Vec<u8>)>,
+        section: Option<(usize, Vec<u8>)>,
     ) -> Result<Document> {
         let mut engine = lock();
         if !engine.ready {
@@ -845,10 +845,10 @@ impl Document {
             css: if is_fb2 { FB2_CSS } else { EPUB_CSS },
             language: c(language),
             dom_version: dom_version.unwrap_or_else(latest_dom_version),
-            memory: chapter.map(|(_, bytes)| bytes),
+            memory: section.map(|(_, bytes)| bytes),
         };
         let before = watch.map(|_| cache_files(&engine));
-        let raw = source.open_safely(&engine, look, watch);
+        let raw = source.open_safely(&engine, style, watch);
         // Whatever a stopped opening began to save
         if let (Some(before), Err(Error::Cancelled)) = (&before, &raw) {
             for file in cache_files(&engine) {
@@ -858,29 +858,29 @@ impl Document {
             }
         }
         let mut raw = raw?;
-        let mut look = look.clone();
+        let mut style = style.clone();
         let mut forced = false;
-        if !look.book_fonts {
+        if !style.book_fonts {
             // SAFETY: the lock is held and raw is a live document
             forced = unsafe { engine::kk_needs_book_fonts(raw) } != 0;
             if forced && !failed() {
                 // SAFETY: as above, and raw is not used again
                 unsafe { engine::kk_close(raw) };
-                look.book_fonts = true;
-                raw = source.open_safely(&engine, &look, watch)?;
+                style.book_fonts = true;
+                raw = source.open_safely(&engine, &style, watch)?;
             }
         }
         // An opening with the whole book laid out is saved as it is closed
         if source.memory.is_none() {
             if let Some((folder, _)) = &engine.cache {
-                note_layout(Path::new(&*folder.to_string_lossy()), path, &look);
+                note_layout(Path::new(&*folder.to_string_lossy()), path, &style);
             }
         }
         engine.open += 1;
         Ok(Document {
-            state: RefCell::new(State { raw, look, forced }),
+            state: RefCell::new(State { raw, style, forced }),
             source,
-            chapter: None,
+            section: None,
         })
     }
 
@@ -891,15 +891,15 @@ impl Document {
     /// Runs one call of the engine. If it fails, which a damaged or full cache
     /// can cause, the book is opened again without the cache and the call is
     /// repeated. The failed document is never touched again
-    fn run<T>(&self, mut f: impl FnMut(*mut KkDoc, &Look) -> T) -> Result<T> {
+    fn run<T>(&self, mut f: impl FnMut(*mut KkDoc, &PageStyle) -> T) -> Result<T> {
         let engine = lock();
         let mut state = self.state();
         for attempt in 0..2 {
             if state.raw.is_null() {
                 break;
             }
-            set_picture_page(&state.look);
-            let ans = f(state.raw, &state.look);
+            set_picture_page(&state.style);
+            let ans = f(state.raw, &state.style);
             if !failed() {
                 return Ok(ans);
             }
@@ -909,7 +909,7 @@ impl Document {
                 drop_cache_files(&engine);
                 state.raw = self
                     .source
-                    .open(&engine, &state.look, None)
+                    .open(&engine, &state.style, None)
                     .unwrap_or(std::ptr::null_mut());
             }
         }
@@ -917,8 +917,8 @@ impl Document {
     }
 
     /// As run, with the page shown first
-    fn at<T>(&self, page: u32, mut f: impl FnMut(*mut KkDoc, &Look) -> T) -> Result<T> {
-        self.run(|raw, look| {
+    fn at<T>(&self, page: u32, mut f: impl FnMut(*mut KkDoc, &PageStyle) -> T) -> Result<T> {
+        self.run(|raw, style| {
             // SAFETY: run holds the lock and raw is a live document
             unsafe {
                 let last = engine::kk_page_count(raw).max(1) - 1;
@@ -927,7 +927,7 @@ impl Document {
                     engine::kk_go_to_page(raw, page);
                 }
             }
-            f(raw, look)
+            f(raw, style)
         })
     }
 
@@ -935,74 +935,74 @@ impl Document {
         self.source.dom_version
     }
 
-    /// Lays the book out again if the look changed. Page numbers change then:
+    /// Lays the book out again if the style changed. Page numbers change then:
     /// take `place` before, and find the page with `page_of_place` after
-    pub fn set_look(&self, look: &Look) -> Result<()> {
-        let mut look = look.clone();
+    pub fn set_style(&self, style: &PageStyle) -> Result<()> {
+        let mut style = style.clone();
         // Turning the book's fonts off: it may need them to be read
-        if !look.book_fonts && !self.state().forced {
+        if !style.book_fonts && !self.state().forced {
             // SAFETY: run holds the lock, and raw is a live document
             let needed = self.run(|raw, _| unsafe { engine::kk_needs_book_fonts(raw) } != 0)?;
             self.state().forced = needed;
         }
         let (had_fonts, raw) = {
             let state = self.state();
-            look.book_fonts |= state.forced;
-            (state.look.book_fonts, state.raw)
+            style.book_fonts |= state.forced;
+            (state.style.book_fonts, state.raw)
         };
         // The book's fonts are read as it is opened, so it is opened again
-        if look.book_fonts != had_fonts && !raw.is_null() {
+        if style.book_fonts != had_fonts && !raw.is_null() {
             let engine = lock();
             let mut state = self.state();
             // SAFETY: the lock is held, and the pointer is replaced at once
             unsafe { engine::kk_close(state.raw) };
             state.raw = std::ptr::null_mut();
             failed();
-            state.raw = self.source.open_safely(&engine, &look, None)?;
-            state.look = look;
+            state.raw = self.source.open_safely(&engine, &style, None)?;
+            state.style = style;
             return Ok(());
         }
         // SAFETY (here and in the calls below): run holds the lock, raw is a
         // live document, and the strings live until the call returns
-        self.run(|raw, _| look.with(|look| unsafe { engine::kk_set_look(raw, look) }))?;
-        self.state().look = look;
+        self.run(|raw, _| style.with(|style| unsafe { engine::kk_set_look(raw, style) }))?;
+        self.state().style = style;
         Ok(())
     }
 
-    /// Whether the book's own fonts are used although the look turns them off,
+    /// Whether the book's own fonts are used although the style turns them off,
     /// because its text is in a legacy Bangla encoding (Bijoy, SutonnyMJ) that
     /// no other font can read. For the program to say so
     pub fn book_fonts_forced(&self) -> bool {
         self.state().forced
     }
 
-    /// Takes a new look and lays out each chapter only when it is drawn, so that
+    /// Takes a new style and lays out each section only when it is drawn, so that
     /// the current page is there at once. False if this book cannot do that (it
-    /// has one chapter or no layout cache, or `book_fonts` changes) and nothing
+    /// has one section or no layout cache, or `book_fonts` changes) and nothing
     /// was done: use `set_look`.
     ///
     /// While `is_partial`, page numbers, `page_count`, `contents` and `search`
     /// are not to be trusted: draw with `draw_place` and `turn`. `set_look`, or
     /// opening the book again, lays out all of it. Footnotes that the whole
     /// layout puts at the foot of a page may be missing until then.
-    pub fn set_look_quick(&self, look: &Look) -> Result<bool> {
-        // Saving it to lay out parts would put one chapter in the cache
-        if self.chapter.is_some() {
+    pub fn set_style_quick(&self, style: &PageStyle) -> Result<bool> {
+        // Saving it to lay out parts would put one section in the cache
+        if self.section.is_some() {
             return Ok(false);
         }
-        let mut look = look.clone();
+        let mut style = style.clone();
         {
             let state = self.state();
-            look.book_fonts |= state.forced;
-            if look.book_fonts != state.look.book_fonts {
+            style.book_fonts |= state.forced;
+            if style.book_fonts != state.style.book_fonts {
                 return Ok(false);
             }
         }
         // SAFETY: see set_look
-        let done =
-            self.run(|raw, _| look.with(|look| unsafe { engine::kk_set_look_quick(raw, look) }))?;
+        let done = self
+            .run(|raw, _| style.with(|style| unsafe { engine::kk_set_look_quick(raw, style) }))?;
         if done != 0 {
-            self.state().look = look;
+            self.state().style = style;
         }
         Ok(done != 0)
     }
@@ -1018,8 +1018,8 @@ impl Document {
         let pixels = self.pixels(buffer)?;
         let place = c(place);
         // SAFETY: see set_look, and pixels has width * height bytes
-        let page = self.run(|raw, look| unsafe {
-            engine::kk_draw_place(raw, place.as_ptr(), pixels, look.dither.into())
+        let page = self.run(|raw, style| unsafe {
+            engine::kk_draw_place(raw, place.as_ptr(), pixels, style.dither.into())
         })?;
         u32::try_from(page).map_err(|_| Error::CannotOpen)
     }
@@ -1032,29 +1032,29 @@ impl Document {
         let pixels = self.pixels(buffer)?;
         let place = c(place);
         // SAFETY: see draw_place
-        let turned = self.run(|raw, look| {
+        let turned = self.run(|raw, style| {
             take(unsafe {
                 engine::kk_turn(
                     raw,
                     place.as_ptr(),
                     forward.into(),
                     pixels,
-                    look.dither.into(),
+                    style.dither.into(),
                 )
             })
         })?;
-        let Some((number, _)) = self.chapter else {
+        let Some((number, _)) = self.section else {
             return Ok(turned);
         };
         match turned.map(|place| self.own_place(place)) {
-            Some(place) if chapter::of_place(&place) == Some(number) => Ok(Some(place)),
+            Some(place) if section::of_place(&place) == Some(number) => Ok(Some(place)),
             _ => Ok(None),
         }
     }
 
     /// The start of a buffer that holds a page
     fn pixels(&self, buffer: &mut [u8]) -> Result<*mut u8> {
-        let (width, height) = self.state().look.size();
+        let (width, height) = self.state().style.size();
         let length = width as usize * height as usize;
         Ok(buffer.get_mut(..length).ok_or(Error::Buffer)?.as_mut_ptr())
     }
@@ -1065,17 +1065,17 @@ impl Document {
     }
 
     /// Draws a page into the caller's buffer, one byte of grey for each pixel,
-    /// width * height of the look in all. No page buffer is allocated
+    /// width * height of the style in all. No page buffer is allocated
     pub fn draw_into(&self, page: u32, buffer: &mut [u8]) -> Result<()> {
-        let (width, height) = self.state().look.size();
+        let (width, height) = self.state().style.size();
         let length = width as usize * height as usize;
         let buffer = buffer.get_mut(..length).ok_or(Error::Buffer)?;
         let pixels = buffer.as_mut_ptr();
-        self.at(page, |raw, look| {
-            // The look may have changed in another thread since the size was read
-            if look.size() == (width, height) {
+        self.at(page, |raw, style| {
+            // The style may have changed in another thread since the size was read
+            if style.size() == (width, height) {
                 // SAFETY: see set_look, and pixels has width * height bytes
-                unsafe { engine::kk_draw(raw, pixels, look.dither.into()) };
+                unsafe { engine::kk_draw(raw, pixels, style.dither.into()) };
                 true
             } else {
                 false
@@ -1085,7 +1085,7 @@ impl Document {
     }
 
     pub fn draw(&self, page: u32) -> Result<Picture> {
-        let (width, height) = self.state().look.size();
+        let (width, height) = self.state().style.size();
         let mut pixels = vec![255; width as usize * height as usize];
         self.draw_into(page, &mut pixels)?;
         Ok(Picture {
@@ -1126,7 +1126,7 @@ impl Document {
     /// Whether all of the book is laid out, so that page numbers, the contents
     /// and searching are of the whole book
     pub fn is_whole(&self) -> bool {
-        self.chapter.is_none() && !self.is_partial()
+        self.section.is_none() && !self.is_partial()
     }
 
     pub fn contents(&self) -> Result<Vec<Chapter>> {
@@ -1290,14 +1290,14 @@ impl Drop for Document {
         let mut engine = lock();
         engine.open -= 1;
         let raw = self.state().raw;
-        // What is saved now is in the look it has now
+        // What is saved now is in the style it has now
         if !raw.is_null() && self.source.memory.is_none() {
             if let Some((folder, _)) = &engine.cache {
                 let book = Path::new(OsStr::from_bytes(self.source.path.as_bytes()));
                 note_layout(
                     Path::new(&*folder.to_string_lossy()),
                     book,
-                    &self.state().look,
+                    &self.state().style,
                 );
             }
         }

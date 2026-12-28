@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 book-library = { path = "../book-library" }
 book-meta = { path = "../book-meta" }
-cards = { package = "kashkol-cards", path = "../cards" }
+word-card = { package = "kashkol-word-card", path = "../word-card" }
 kashkol-engine = { path = "../engine" }
 kashkol-fixed = { path = "../fixed" }
 kashkol-services = { path = "../services" }

@@ -3,7 +3,7 @@
 
 use crate::error::{IoContext, Result};
 use crate::safe::{self, Existing};
-use crate::{Book, Highlight, Locations};
+use crate::{Highlight, ReadingRecord, RecordFolders};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
@@ -53,7 +53,7 @@ pub fn file_name(title: &str, format: Format) -> String {
 }
 
 /// Title and authors, from what KOReader saved or else the file name
-pub fn title_and_authors(book: &Book) -> (String, String) {
+pub fn title_and_authors(book: &ReadingRecord) -> (String, String) {
     let props = book.table().table("doc_props");
     let prop = |name| {
         props
@@ -70,7 +70,7 @@ pub fn title_and_authors(book: &Book) -> (String, String) {
 }
 
 /// Nothing is written for a book without highlights. Returns how many.
-pub fn write_book(book: &Book, format: Format, out: &mut impl Write) -> io::Result<usize> {
+pub fn write_book(book: &ReadingRecord, format: Format, out: &mut impl Write) -> io::Result<usize> {
     let highlights = book.highlights();
     if highlights.is_empty() {
         return Ok(0);
@@ -150,7 +150,7 @@ fn escape(text: &str) -> String {
 }
 
 /// One file for one book. Nothing is made if it has no highlights.
-pub fn book_to_file(book: &Book, format: Format, path: &Path) -> Result<usize> {
+pub fn book_to_file(book: &ReadingRecord, format: Format, path: &Path) -> Result<usize> {
     let count = book.highlights().len();
     if count > 0 {
         to_file(path, |out| write_book(book, format, out).map(drop))?;
@@ -160,7 +160,7 @@ pub fn book_to_file(book: &Book, format: Format, path: &Path) -> Result<usize> {
 
 /// One file for all the books at these paths
 pub fn all_to_file<'a>(
-    locations: &Locations,
+    folders: &RecordFolders,
     books: impl IntoIterator<Item = &'a str>,
     format: Format,
     path: &Path,
@@ -168,7 +168,7 @@ pub fn all_to_file<'a>(
     let mut done = Exported::default();
     to_file(path, |out| {
         for book in books {
-            match locations.open(book) {
+            match folders.open(book) {
                 Ok(book) => {
                     let count = write_book(&book, format, out)?;
                     done.books += usize::from(count > 0);

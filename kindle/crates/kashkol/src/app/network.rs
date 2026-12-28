@@ -37,9 +37,9 @@ impl App {
         if self.pending.is_some() || self.loading.is_some() {
             return Ok(());
         }
-        let height = self.layout.scale(crate::screens::STATUS);
-        let line = Rect::new(0, 0, self.layout.key.width, height);
-        let length = (self.layout.key.width * height) as usize;
+        let height = self.metrics.scale(crate::screens::STATUS);
+        let line = Rect::new(0, 0, self.metrics.screen.width, height);
+        let length = (self.metrics.screen.width * height) as usize;
         let before = self.canvas.pixels[..length].to_vec();
         self.compose();
         if self.canvas.pixels[..length] != before {
@@ -140,8 +140,8 @@ impl App {
     /// Asks the Kindle for what screens show of it, off the event loop: after
     /// the first screen and after waking.
     pub(super) fn ask_kindle(&self) {
-        let key = self.layout.key;
-        self.shared.prepare_sleep(key.width, key.height);
+        let shape = self.metrics.screen;
+        self.shared.prepare_sleep(shape.width, shape.height);
         let Some(tools) = self.shared.tools.clone() else {
             return;
         };

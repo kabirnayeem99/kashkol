@@ -2,28 +2,28 @@
 //! sheets behind a folder.
 //!
 //! A screen that draws its covers itself calls [`draw`] and [`folder`] after
-//! them; one made of nodes has [`Kind::Mark`](crate::widgets::Kind) and
+//! them; one made of nodes has [`Kind::CoverBadge`](crate::widgets::Kind) and
 //! [`Kind::Stack`](crate::widgets::Kind) with the cover's area.
 
 use crate::canvas::{BLACK, Canvas, PALE, Rect, WHITE};
 use crate::icons;
-use crate::widgets::Look;
+use crate::widgets::ScreenSize;
 
-/// How far a book is. A new one has no mark.
+/// How far a book is. A new one has no badge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mark {
+pub enum CoverBadge {
     /// Started: a slim bar, 0 to 1000.
     Read(u16),
     /// A check mark in the corner.
     Finished,
 }
 
-/// Draws `mark` over the picture of a cover that lies in `cover`.
-pub fn draw(canvas: &mut Canvas, look: Look, cover: Rect, mark: Mark) {
-    let s = |v| look.s(v);
+/// Draws `badge` over the picture of a cover that lies in `cover`.
+pub fn draw(canvas: &mut Canvas, screen_size: ScreenSize, cover: Rect, badge: CoverBadge) {
+    let s = |v| screen_size.s(v);
     let inset = s(11);
-    match mark {
-        Mark::Finished => {
+    match badge {
+        CoverBadge::Finished => {
             let radius = s(23);
             let cx = cover.right() - inset - radius;
             let cy = cover.bottom() - inset - radius;
@@ -33,7 +33,7 @@ pub fn draw(canvas: &mut Canvas, look: Look, cover: Rect, mark: Mark) {
             let tick = [at(-10, 1), at(-3, 8), at(10, -7)];
             icons::Painter::default().line_in(canvas, &tick, s(5) as f32, WHITE);
         }
-        Mark::Read(permille) => {
+        CoverBadge::Read(permille) => {
             let (edge, tall) = (s(3).max(1), s(8).max(2));
             let outer = Rect::new(
                 cover.x + inset,
@@ -53,19 +53,19 @@ pub fn draw(canvas: &mut Canvas, look: Look, cover: Rect, mark: Mark) {
 }
 
 /// The front sheet of a folder that takes `area`: its covers or name go inside.
-pub fn front(look: Look, area: Rect) -> Rect {
-    let off = look.s(14);
+pub fn front(screen_size: ScreenSize, area: Rect) -> Rect {
+    let off = screen_size.s(14);
     Rect::new(area.x, area.y + off, area.w - off, area.h - off)
 }
 
 /// The two sheets of a folder. The front one is filled white, so draw what it
 /// holds afterwards, inside [`front`].
-pub fn folder(canvas: &mut Canvas, look: Look, area: Rect) {
-    let off = look.s(14);
-    let (radius, border) = (look.s(10), look.s(4).max(1));
+pub fn folder(canvas: &mut Canvas, screen_size: ScreenSize, area: Rect) {
+    let off = screen_size.s(14);
+    let (radius, border) = (screen_size.s(10), screen_size.s(4).max(1));
     let back = Rect::new(area.x + off, area.y, area.w - off, area.h - off);
     canvas.round_frame(back, radius, border, BLACK);
-    let front = front(look, area);
+    let front = front(screen_size, area);
     canvas.round(front, radius, WHITE);
     canvas.round_frame(front, radius, border, BLACK);
 }

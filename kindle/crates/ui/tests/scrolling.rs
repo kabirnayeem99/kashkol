@@ -6,10 +6,10 @@ mod common;
 use common::{Sample, fonts, show};
 use ui::canvas::Canvas;
 use ui::data::{Key, Purpose, Value};
-use ui::screens::Page;
+use ui::screens::ScreenId;
 use ui::text::Fonts;
 use ui::ui::{Damage, Reply, Ui};
-use ui::widgets::{Kind, Look, Node};
+use ui::widgets::{Kind, Node, ScreenSize};
 
 /// The triangle, and whether there is more in its direction.
 fn arrow(ui: &Ui, up: bool) -> Option<(Node, bool)> {
@@ -57,7 +57,7 @@ fn on(ui: &Ui) -> (bool, bool) {
 fn first_middle_and_last() {
     let mut fonts = fonts();
     let mut data = networks(25);
-    let (mut ui, mut canvas) = show(Look::PW4, Page::Wifi, &data, &mut fonts);
+    let (mut ui, mut canvas) = show(ScreenSize::PW4, ScreenId::Wifi, &data, &mut fonts);
     assert_eq!(on(&ui), (false, true));
     // Nothing happens above the start.
     assert_eq!(tap(&mut ui, true, &mut data), Reply::Nothing);
@@ -88,13 +88,13 @@ fn one_row_too_many_and_one_that_fits() {
     let mut fonts = fonts();
     let fits = (0..40)
         .take_while(|&n| {
-            let (ui, _) = show(Look::PW4, Page::Wifi, &networks(n), &mut fonts);
+            let (ui, _) = show(ScreenSize::PW4, ScreenId::Wifi, &networks(n), &mut fonts);
             arrow(&ui, true).is_none()
         })
         .last()
         .expect("some fit");
     let mut data = networks(fits + 1);
-    let (mut ui, mut canvas) = show(Look::PW4, Page::Wifi, &data, &mut fonts);
+    let (mut ui, mut canvas) = show(ScreenSize::PW4, ScreenId::Wifi, &data, &mut fonts);
     assert_eq!(on(&ui), (false, true));
     tap(&mut ui, false, &mut data);
     draw(&mut ui, &mut canvas, &mut fonts, &data);
@@ -111,8 +111,8 @@ fn a_very_long_list_with_rows_of_different_heights() {
         data.put(Key::FoundTitle(i), Value::Text(&format!("{i}")));
         data.put(Key::FoundNote(i), Value::Text(sub));
     }
-    let search = Page::TextEntry(Purpose::Search);
-    let (mut ui, mut canvas) = show(Look::PW4, search, &data, &mut fonts);
+    let search = ScreenId::TextEntry(Purpose::Search);
+    let (mut ui, mut canvas) = show(ScreenSize::PW4, search, &data, &mut fonts);
     let mut seen = 0;
     loop {
         let numbers: Vec<usize> = titles(&ui).iter().map(|t| t.parse().expect("i")).collect();

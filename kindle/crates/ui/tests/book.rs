@@ -12,7 +12,7 @@ use ui::rich::{BOLD, ITALIC, Paragraph, Run, SUBSCRIPT, SUPERSCRIPT, Sort, UNDER
 use ui::screens::Block;
 use ui::scroll;
 use ui::text::Fonts;
-use ui::widgets::{Act, Look, Node};
+use ui::widgets::{Act, Node, ScreenSize};
 
 fn p(sort: Sort, runs: &[(&str, u8)]) -> Paragraph {
     let runs = runs.iter().map(|&(text, style)| Run {
@@ -183,40 +183,62 @@ const CHIPS: [&str; 6] = [
     "Nineteenth century",
 ];
 
-fn page(look: Look, fonts: &mut Fonts, about: &[Paragraph], open: bool, all: bool) -> Vec<Block> {
-    let (x, width) = (look.s(50), look.width - look.s(50 + 110));
+fn page(
+    screen_size: ScreenSize,
+    fonts: &mut Fonts,
+    about: &[Paragraph],
+    open: bool,
+    all: bool,
+) -> Vec<Block> {
+    let (x, width) = (
+        screen_size.s(50),
+        screen_size.width - screen_size.s(50 + 110),
+    );
     let more = Act::Back;
-    let mut blocks = vec![book::rating(look, 7, x)];
-    blocks.extend(book::description(look, fonts, about, x, width, open, more));
-    blocks.push(book::chips(look, fonts, &CHIPS, x, width, all, more));
+    let mut blocks = vec![book::rating(screen_size, 7, x)];
+    blocks.extend(book::description(
+        screen_size,
+        fonts,
+        about,
+        x,
+        width,
+        open,
+        more,
+    ));
+    blocks.push(book::chips(screen_size, fonts, &CHIPS, x, width, all, more));
     for (label, value) in [
         ("Language", "English"),
         ("Added", "25 June"),
         ("File", "EPUB · 1.2 MB"),
     ] {
-        blocks.push(book::fact(look, fonts, label, value, x, width));
+        blocks.push(book::fact(screen_size, fonts, label, value, x, width));
     }
     blocks
 }
 
 fn draw(
-    look: Look,
+    screen_size: ScreenSize,
     fonts: &mut Fonts,
     about: &[Paragraph],
     open: bool,
     top: &mut usize,
 ) -> (Canvas, Vec<Node>) {
-    let mut canvas = Canvas::new(look.width as u32, look.height as u32);
+    let mut canvas = Canvas::new(screen_size.width as u32, screen_size.height as u32);
     let mut nodes = Vec::new();
     let backdrop = ui::widgets::Kind::Fill(ui::canvas::WHITE);
     nodes.push(Node::new(canvas.bounds(), backdrop));
-    let body = Rect::new(0, look.s(40), look.width, look.height - look.s(40));
-    let blocks = page(look, fonts, about, open, open);
-    scroll::lay(look, body, blocks, top, &mut nodes);
+    let body = Rect::new(
+        0,
+        screen_size.s(40),
+        screen_size.width,
+        screen_size.height - screen_size.s(40),
+    );
+    let blocks = page(screen_size, fonts, about, open, open);
+    scroll::lay(screen_size, body, blocks, top, &mut nodes);
     let mut screen = Retained::default();
     let data = Sample::new();
     screen.render(
-        look,
+        screen_size,
         &mut canvas,
         fonts,
         &data,
@@ -237,7 +259,7 @@ fn a_details_page() {
         ("book-urdu", urdu(), true),
         ("book-mixed", mixed(), true),
     ] {
-        let (canvas, _) = draw(Look::PW4, &mut fonts, &about, open, &mut 0);
+        let (canvas, _) = draw(ScreenSize::PW4, &mut fonts, &about, open, &mut 0);
         let path = folder.join(format!("{name}.png"));
         if std::env::var_os("KASHKOL_BLESS").is_some() {
             save(&path, &canvas);
@@ -252,14 +274,14 @@ fn a_details_page() {
 fn everything_stays_on_the_screen_and_can_be_reached() {
     let mut fonts = fonts();
     let all = [english(), bangla(), urdu(), mixed()].concat();
-    for look in [
-        Look::PW4,
-        Look::new(600, 800, 167),
-        Look::new(1860, 2480, 300),
+    for screen_size in [
+        ScreenSize::PW4,
+        ScreenSize::new(600, 800, 167),
+        ScreenSize::new(1860, 2480, 300),
     ] {
         let mut top = 0;
         loop {
-            let (canvas, nodes) = draw(look, &mut fonts, &all, true, &mut top);
+            let (canvas, nodes) = draw(screen_size, &mut fonts, &all, true, &mut top);
             for node in &nodes {
                 assert_eq!(node.area.intersect(canvas.bounds()), node.area, "{node:?}");
             }
@@ -278,9 +300,9 @@ fn everything_stays_on_the_screen_and_can_be_reached() {
 #[test]
 fn a_closed_description_cuts_at_a_line_with_the_way_to_the_rest() {
     let mut fonts = fonts();
-    let look = Look::PW4;
+    let screen_size = ScreenSize::PW4;
     let mut lines = |text: &[Paragraph], open| {
-        book::description(look, &mut fonts, text, 0, 900, open, Act::Back).len()
+        book::description(screen_size, &mut fonts, text, 0, 900, open, Act::Back).len()
     };
     assert_eq!(lines(&english(), false), 7);
     assert!(lines(&english(), true) > 7);

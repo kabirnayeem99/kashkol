@@ -9,15 +9,15 @@ use kashkol_services::stats::{Date, Totals};
 use ui::canvas::{BLACK, DARK, PALE, WHITE};
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
-use ui::widgets::{Kind, Look, Node, Row};
+use ui::widgets::{Kind, Node, Row, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
+use crate::cover_cache::CachedCover;
 use crate::decorations;
-use crate::layout::Layout;
-use crate::library::Kept;
+use crate::layout::ScreenMetrics;
 use crate::screens::nodes::{self, Build, Flat};
 use crate::screens::settings::now;
-use crate::screens::{Context, Outcome, Refresh, Screen, Shared, with_ui};
+use crate::screens::{Context, Refresh, Screen, ScreenRequest, Shared, draw_with_ui};
 use crate::statistics::{
     self, BookPage, BookRow, Books, Calendar, Day, Overview, Times, after, weekday,
 };
@@ -137,13 +137,13 @@ struct Page {
 /// Has the figures for `view` worked out and posted.
 fn ask(view: View, shared: &Shared) {
     let post = shared.post.clone();
-    let Some(services) = &shared.services else {
+    let Some(workers) = &shared.workers else {
         post.send(Found(view, Cell::new(Some(Figures::Failed))));
         return;
     };
     let now = now();
     // The answer comes by the post, so the task itself is not needed.
-    drop(services.statistics.run(move |recording, _| {
+    drop(workers.statistics.run(move |recording, _| {
         let s = &recording.statistics;
         let found = match view {
             View::Overview => statistics::overview(s, now).map(Figures::Overview),
@@ -239,8 +239,8 @@ fn rows_of(view: View, books: usize) -> Rows {
     }
 }
 
-fn cover_size(layout: &Layout, rows: Rows) -> (usize, usize) {
-    let side = |v| layout.scale(v).max(1) as usize;
+fn cover_size(metrics: &ScreenMetrics, rows: Rows) -> (usize, usize) {
+    let side = |v| metrics.scale(v).max(1) as usize;
     (side(rows.cover.0), side(rows.cover.1))
 }
 
@@ -369,7 +369,7 @@ impl Page {
 
     fn head(&self, b: &mut Sheet) {
         let back = b.area(12, 80, 120, 110);
-        let arrow = Kind::Icon(Icon(&icons::PREVP), b.look.s(64));
+        let arrow = Kind::Icon(Icon(&icons::PREVP), b.screen.s(64));
         b.nodes.push(Node::new(back, arrow));
         b.taps.push((back, Tap::Back));
         let title = match (self.view, &self.figures) {
@@ -400,7 +400,7 @@ impl Page {
     fn overview(&self, b: &mut Sheet, o: &Overview) {
         if o.empty {
             let area = b.area(472, 520, 128, 128);
-            let book = Kind::Icon(Icon(&icons::BOOK), b.look.s(128));
+            let book = Kind::Icon(Icon(&icons::BOOK), b.screen.s(128));
             b.nodes.push(Node::new(area, book));
             words(b, "No reading yet", 690, 48, true, true);
             words(
@@ -562,8 +562,8 @@ impl Page {
     /// Finds the covers of the rows shown among those kept. A book not yet
     /// looked into waits for idle time; one without a cover has a pattern.
     fn load_covers(&mut self, context: &Context) {
-        let layout = context.layout;
-        let size = cover_size(&layout, rows_of(self.view, self.listed().len()));
+        let metrics = context.metrics;
+        let size = cover_size(&metrics, rows_of(self.view, self.listed().len()));
         if self.covers.len() == self.listed().len() {
             return;
         }
@@ -573,13 +573,13 @@ impl Page {
         self.covers = (self.listed().iter().enumerate())
             .map(|(row, book)| {
                 let path = data.and_then(|data| reading_data::book_of_fingerprint(data, &book.md5));
-                let kept = path.as_ref().map_or(Kept::NoCover, |path| {
-                    context.library.kept_cover(path, &layout, size)
+                let kept = path.as_ref().map_or(CachedCover::NoCover, |path| {
+                    context.covers.cached_cover(path, &metrics, size)
                 });
                 match kept {
-                    Kept::Cover(pixels) => pixels,
-                    Kept::NoCover => decorations::title_cover_art(cache, &book.title, size),
-                    Kept::Unknown => {
+                    CachedCover::Cover(pixels) => pixels,
+                    CachedCover::NoCover => decorations::title_cover_art(cache, &book.title, size),
+                    CachedCover::Unknown => {
                         unread.extend(path.map(|path| (row, path)));
                         Vec::new()
                     }
@@ -594,8 +594,8 @@ impl Page {
         let Some((row, path)) = self.unread.pop() else {
             return;
         };
-        let size = cover_size(&context.layout, rows_of(self.view, self.listed().len()));
-        let read = context.library.cover_job(&path, size).run();
+        let size = cover_size(&context.metrics, rows_of(self.view, self.listed().len()));
+        let read = context.covers.cover_job(&path, size).run();
         let cache = context.shared.sources.cache.as_deref();
         let cover = read.or_else(|| {
             let book = self.listed().get(row)?;
@@ -714,7 +714,7 @@ impl Page {
         ] {
             if there {
                 let area = b.area(x, 300, 106, 106);
-                let arrow = Kind::Icon(Icon(icon), b.look.s(56));
+                let arrow = Kind::Icon(Icon(icon), b.screen.s(56));
                 b.nodes.push(Node::new(area, arrow));
                 b.taps.push((area, Tap::Month(by)));
             }
@@ -739,7 +739,7 @@ impl Page {
             if day.finished {
                 b.rounded((x + 77, y + 62, 46, 46), SOFT, WHITE, Flat::Nothing);
                 let area = b.area(x + 80, y + 65, 40, 40);
-                let star = Kind::Icon(Icon(&icons::STAR8), b.look.s(40));
+                let star = Kind::Icon(Icon(&icons::STAR8), b.screen.s(40));
                 b.nodes.push(Node::new(area, star));
             }
             if day.seconds > 0 {
@@ -765,7 +765,7 @@ impl Page {
         }
         if finished {
             let area = b.area(848, 1225, 40, 40);
-            let star = Kind::Icon(Icon(&icons::STAR8), b.look.s(40));
+            let star = Kind::Icon(Icon(&icons::STAR8), b.screen.s(40));
             b.nodes.push(Node::new(area, star));
             b.text("finished", (894, 1222, 150, 46), 32, false, false);
         }
@@ -847,13 +847,13 @@ impl Page {
         }
     }
 
-    fn build(&self, layout: Layout) -> Sheet {
-        let key = layout.key;
-        let mut b = Build::new(Look::new(key.width, key.height, key.dpi), 0);
-        let white = ui::canvas::Rect::new(0, 0, key.width, key.height);
+    fn build(&self, metrics: ScreenMetrics) -> Sheet {
+        let shape = metrics.screen;
+        let mut b = Build::new(ScreenSize::new(shape.width, shape.height, shape.dpi), 0);
+        let white = ui::canvas::Rect::new(0, 0, shape.width, shape.height);
         b.nodes.push(Node::new(white, Kind::Fill(WHITE)));
         // Everything is laid out below a status bar these pages do not have.
-        b.top = -b.look.s(HEADROOM);
+        b.top = -b.screen.s(HEADROOM);
         self.head(&mut b);
         match &self.figures {
             None => {}
@@ -878,48 +878,48 @@ impl Page {
     }
 
     fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
-        let built = self.build(context.layout);
+        let built = self.build(context.metrics);
         self.taps = built.taps;
-        let look = built.look;
+        let screen = built.screen;
         // Covers, day numbers and labels are drawn over the nodes, which know
         // nothing of them: all is painted again, and what differs is shown.
         let old = canvas.pixels.clone();
         self.screen.forget();
-        nodes::render(&mut self.screen, canvas, context.fonts, look, built.nodes);
+        nodes::render(&mut self.screen, canvas, context.fonts, screen, built.nodes);
         let rows = rows_of(self.view, self.covers.len());
-        let (width, height) = cover_size(&context.layout, rows);
+        let (width, height) = cover_size(&context.metrics, rows);
         for (i, cover) in self.covers.iter().enumerate() {
             let y = rows.top + rows.pitch * i as i32 + 5 - HEADROOM;
             // Only the size the cover was made at.
             if cover.len() == width * height {
-                canvas.image(look.s(COVER_X), look.s(y), width as u32, cover);
+                canvas.image(screen.s(COVER_X), screen.s(y), width as u32, cover);
             }
         }
-        self.draw_day_numbers(canvas, look, context);
-        self.draw_margin_labels(canvas, look, context);
+        self.draw_day_numbers(canvas, screen, context);
+        self.draw_margin_labels(canvas, screen, context);
         changed(&old, canvas).into_iter().collect()
     }
 
     /// The days of the month over their squares: white where the square is
     /// dark.
-    fn draw_day_numbers(&self, canvas: &mut Canvas, look: Look, context: &mut Context) {
+    fn draw_day_numbers(&self, canvas: &mut Canvas, screen: ScreenSize, context: &mut Context) {
         let Some(Figures::Calendar(month)) = &self.figures else {
             return;
         };
-        with_ui(canvas, context.fonts, |canvas, fonts| {
+        draw_with_ui(canvas, context.fonts, |canvas, fonts| {
             for (i, day) in month.days.iter().enumerate() {
                 let (x, y) = square_at(month.blanks + i);
                 let ink = if day.shade >= 2 { WHITE } else { BLACK };
-                let style = look.text(32).ink(ink);
+                let style = screen.text(32).ink(ink);
                 let line = fonts.single(&(i + 1).to_string(), style);
-                let baseline = look.s(y + 46 - HEADROOM) as f32;
-                fonts.draw(canvas, &line, look.s(x + 14) as f32, baseline, style);
+                let baseline = screen.s(y + 46 - HEADROOM) as f32;
+                fonts.draw(canvas, &line, screen.s(x + 14) as f32, baseline, style);
             }
         });
     }
 
     /// What stands at the right of a heading ends at the margin.
-    fn draw_margin_labels(&self, canvas: &mut Canvas, look: Look, context: &mut Context) {
+    fn draw_margin_labels(&self, canvas: &mut Canvas, screen: ScreenSize, context: &mut Context) {
         let labels = match &self.figures {
             Some(Figures::Time(t)) => vec![
                 (format!("Minutes by hour, {}", month_name(t.month)), 325),
@@ -934,12 +934,12 @@ impl Page {
             }
             _ => return,
         };
-        with_ui(canvas, context.fonts, |canvas, fonts| {
-            let style = look.text(32);
+        draw_with_ui(canvas, context.fonts, |canvas, fonts| {
+            let style = screen.text(32);
             for (text, top) in labels {
                 let line = fonts.single(&text, style);
-                let x = look.s(1012) as f32 - line.width;
-                let middle = look.s(top + 25 - HEADROOM) as f32;
+                let x = screen.s(1012) as f32 - line.width;
+                let middle = screen.s(top + 25 - HEADROOM) as f32;
                 let baseline = ui::text::Fonts::middle(&line, middle, style);
                 fonts.draw(canvas, &line, x, baseline, style);
             }
@@ -947,9 +947,9 @@ impl Page {
     }
 
     /// Shows another tab or month, its figures to come.
-    fn show(&mut self, view: View, context: &mut Context) -> Outcome {
+    fn show(&mut self, view: View, context: &mut Context) -> ScreenRequest {
         if view == self.view {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         // The month keeps its place until the next one is there.
         let kept = self.seen.iter().find(|s| s.0 == view);
@@ -962,7 +962,7 @@ impl Page {
         self.unread = Vec::new();
         self.view = view;
         ask(view, context.shared);
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 }
 
@@ -986,50 +986,50 @@ impl Screen for Page {
         self.render(canvas, context)
     }
 
-    fn busy(&self) -> bool {
+    fn has_idle_work(&self) -> bool {
         !self.unread.is_empty()
     }
 
-    fn work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+    fn do_idle_work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         self.read_cover(context);
         self.render(canvas, context)
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         let tap = self.taps.iter().rev().find(|(area, _)| area.contains(x, y));
         let Some(&(_, tap)) = tap else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
         match tap {
-            Tap::Back => Outcome::Back,
+            Tap::Back => ScreenRequest::Back,
             Tap::Tab(view) => self.show(view, context),
             Tap::Minutes(minutes) => {
                 self.minutes = minutes;
-                Outcome::Update(Refresh::Partial)
+                ScreenRequest::Update(Refresh::Partial)
             }
             Tap::Month(by) => match self.view {
                 View::Calendar(back) => {
                     let back = back.saturating_add_signed(by);
                     self.show(View::Calendar(back), context)
                 }
-                _ => Outcome::Nothing,
+                _ => ScreenRequest::Nothing,
             },
             Tap::Day(number) => match &self.figures {
                 Some(Figures::Calendar(c)) => {
                     let date = after(c.month, i64::from(number) - 1);
                     ask(View::Day(date), context.shared);
-                    Outcome::Push(Box::new(Page::new(View::Day(date))))
+                    ScreenRequest::Push(Box::new(Page::new(View::Day(date))))
                 }
-                _ => Outcome::Nothing,
+                _ => ScreenRequest::Nothing,
             },
             Tap::Book(id) => {
                 ask(View::Book(id), context.shared);
-                Outcome::Push(Box::new(Page::new(View::Book(id))))
+                ScreenRequest::Push(Box::new(Page::new(View::Book(id))))
             }
         }
     }
 
-    fn event(&mut self, event: &dyn Any, _context: &mut Context) -> Outcome {
+    fn event(&mut self, event: &dyn Any, _context: &mut Context) -> ScreenRequest {
         match event.downcast_ref::<Found>() {
             Some(Found(view, figures)) if *view == self.view => match figures.take() {
                 Some(figures) => {
@@ -1038,15 +1038,15 @@ impl Screen for Page {
                     self.figures = Some(figures);
                     self.covers = Vec::new();
                     self.unread = Vec::new();
-                    Outcome::Update(Refresh::Partial)
+                    ScreenRequest::Update(Refresh::Partial)
                 }
-                None => Outcome::Nothing,
+                None => ScreenRequest::Nothing,
             },
-            _ => Outcome::Nothing,
+            _ => ScreenRequest::Nothing,
         }
     }
 
-    fn release(&mut self) {
+    fn free_memory(&mut self) {
         self.screen.forget();
         self.seen = Vec::new();
         self.covers = Vec::new();

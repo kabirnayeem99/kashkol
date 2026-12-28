@@ -7,10 +7,10 @@ use common::{PAGES, Sample, centre, fonts, show};
 use ui::canvas::{Canvas, WHITE};
 use ui::data::{Action, Data, Key, Shows, Value};
 use ui::keyboard::Press;
-use ui::screens::Page;
+use ui::screens::ScreenId;
 use ui::text::Fonts;
 use ui::ui::{Damage, Refresh, Reply, Ui};
-use ui::widgets::{Act, Kind, Look};
+use ui::widgets::{Act, Kind, ScreenSize};
 
 /// Draws the changes, then checks them against a picture drawn from nothing.
 fn render(ui: &mut Ui, canvas: &mut Canvas, fonts: &mut Fonts, data: &Sample) -> Vec<Damage> {
@@ -37,16 +37,16 @@ fn render(ui: &mut Ui, canvas: &mut Canvas, fonts: &mut Fonts, data: &Sample) ->
     damage
 }
 
-fn tap_every_control(look: Look) {
+fn tap_every_control(screen_size: ScreenSize) {
     let mut fonts = fonts();
     let sample = Sample::new();
     for (name, page) in PAGES {
-        let (first, _) = show(look, page, &sample, &mut fonts);
+        let (first, _) = show(screen_size, page, &sample, &mut fonts);
         let acts: Vec<Act> = first.nodes().iter().filter_map(|n| n.act).collect();
         assert!(!acts.is_empty(), "{name} has nothing to tap");
         for act in acts {
             let mut data = sample.clone();
-            let (mut ui, mut canvas) = show(look, page, &data, &mut fonts);
+            let (mut ui, mut canvas) = show(screen_size, page, &data, &mut fonts);
             let (x, y) = centre(&ui, act);
             let reply = ui.tap(x, y, &mut data);
             let what = format!("{name}: {act:?} gave {reply:?}");
@@ -91,19 +91,19 @@ fn tap_every_control(look: Look) {
 
 #[test]
 fn every_control_does_its_work() {
-    tap_every_control(Look::PW4);
+    tap_every_control(ScreenSize::PW4);
 }
 
 #[test]
 fn every_control_does_its_work_on_a_small_screen() {
-    tap_every_control(Look::new(600, 800, 167));
+    tap_every_control(ScreenSize::new(600, 800, 167));
 }
 
 #[test]
 fn only_what_changed_is_drawn_again() {
     let mut fonts = fonts();
     let mut data = Sample::new();
-    let (mut ui, mut canvas) = show(Look::PW4, Page::Wifi, &data, &mut fonts);
+    let (mut ui, mut canvas) = show(ScreenSize::PW4, ScreenId::Wifi, &data, &mut fonts);
     assert_eq!(ui.render(&mut canvas, &mut fonts, &data), []);
 
     data.put(Key::Clock, Value::Text("10:43"));
@@ -135,7 +135,7 @@ fn only_what_changed_is_drawn_again() {
 fn a_pressed_button_shows_at_once_and_goes_back() {
     let mut fonts = fonts();
     let data = Sample::new();
-    let (mut ui, mut canvas) = show(Look::PW4, Page::Panel, &data, &mut fonts);
+    let (mut ui, mut canvas) = show(ScreenSize::PW4, ScreenId::Panel, &data, &mut fonts);
     let clean = canvas.pixels.clone();
     let (x, y) = centre(&ui, Act::Toggle(Key::NightMode));
     let pressed = ui.press(&mut canvas, x, y).expect("a button");
@@ -149,22 +149,22 @@ fn a_pressed_button_shows_at_once_and_goes_back() {
 fn the_panel_leads_on_and_closes() {
     let mut fonts = fonts();
     let mut data = Sample::new();
-    let mut ui = Ui::new(Look::PW4);
+    let mut ui = Ui::new(ScreenSize::PW4);
     let mut canvas = Canvas::new(1072, 1448);
     // Over the app's own screen: what is below the panel stays.
     canvas.pixels.fill(0x55);
-    ui.open(Page::Panel);
+    ui.open(ScreenId::Panel);
     ui.render(&mut canvas, &mut fonts, &data);
     assert_eq!(*canvas.pixels.last().expect("pixels"), 0x55);
     assert_eq!(ui.tap(20, 300, &mut data), Reply::Nothing, "bare panel");
-    let (x, y) = centre(&ui, Act::Open(Page::Settings));
+    let (x, y) = centre(&ui, Act::Open(ScreenId::Settings));
     ui.tap(x, y, &mut data);
     ui.render(&mut canvas, &mut fonts, &data);
-    assert_eq!(ui.page(), Some(Page::Settings));
+    assert_eq!(ui.page(), Some(ScreenId::Settings));
     assert!(canvas.pixels[canvas.pixels.len() - 1] == WHITE);
     assert!(matches!(ui.back(), Reply::Closed(_)));
 
-    ui.open(Page::Panel);
+    ui.open(ScreenId::Panel);
     ui.render(&mut canvas, &mut fonts, &data);
     assert!(matches!(ui.swipe(600, -300), Reply::Closed(_)));
 }
@@ -173,9 +173,9 @@ fn the_panel_leads_on_and_closes() {
 fn a_dialog_over_a_page_gives_the_page_back() {
     let mut fonts = fonts();
     let mut data = Sample::new();
-    let (mut ui, mut canvas) = show(Look::PW4, Page::Settings, &data, &mut fonts);
+    let (mut ui, mut canvas) = show(ScreenSize::PW4, ScreenId::Settings, &data, &mut fonts);
     let page = canvas.pixels.clone();
-    ui.open(Page::Exit);
+    ui.open(ScreenId::Exit);
     ui.render(&mut canvas, &mut fonts, &data);
     let (x, y) = centre(&ui, Act::Do(Action::Restart));
     assert_eq!(ui.tap(x, y, &mut data), Reply::Do(Action::Restart));
@@ -189,8 +189,8 @@ fn typing_in_three_scripts() {
     let mut fonts = fonts();
     let mut data = Sample::new();
     data.put(Key::Entry, Value::Text(""));
-    let search = Page::TextEntry(ui::data::Purpose::Search);
-    let (mut ui, mut canvas) = show(Look::PW4, search, &data, &mut fonts);
+    let search = ScreenId::TextEntry(ui::data::Purpose::Search);
+    let (mut ui, mut canvas) = show(ScreenSize::PW4, search, &data, &mut fonts);
     let mut press = |ui: &mut Ui, data: &mut Sample, press| {
         let (x, y) = centre(ui, Act::Key(press));
         ui.tap(x, y, data);
@@ -247,13 +247,13 @@ fn copy_of(canvas: &Canvas) -> Canvas {
 fn damage_is_exact_after_every_control() {
     let mut fonts = fonts();
     let sample = Sample::new();
-    let look = Look::PW4;
+    let screen_size = ScreenSize::PW4;
     for (name, page) in PAGES {
-        let (first, _) = show(look, page, &sample, &mut fonts);
+        let (first, _) = show(screen_size, page, &sample, &mut fonts);
         let acts: Vec<Act> = first.nodes().iter().filter_map(|n| n.act).collect();
         for act in acts.into_iter().filter(|&a| a != Act::Back) {
             let mut data = sample.clone();
-            let (mut ui, mut canvas) = show(look, page, &data, &mut fonts);
+            let (mut ui, mut canvas) = show(screen_size, page, &data, &mut fonts);
             let (x, y) = centre(&ui, act);
             ui.tap(x, y, &mut data);
             let before = copy_of(&canvas);
@@ -278,8 +278,13 @@ fn menus_and_dialogs_give_their_area_back() {
     let mut data = Sample::new();
     // Over the app's own screen, here plain grey.
     let app = |canvas: &mut Canvas| canvas.pixels.fill(0x55);
-    for page in [Page::Menu, Page::Exit, Page::Panel, Page::Rebuild] {
-        let mut ui = Ui::new(Look::PW4);
+    for page in [
+        ScreenId::Menu,
+        ScreenId::Exit,
+        ScreenId::Panel,
+        ScreenId::Rebuild,
+    ] {
+        let mut ui = Ui::new(ScreenSize::PW4);
         let mut canvas = Canvas::new(1072, 1448);
         app(&mut canvas);
         ui.open(page);
@@ -296,16 +301,21 @@ fn menus_and_dialogs_give_their_area_back() {
         assert!(damage.iter().all(|d| area.union(d.area) == area));
     }
     // A menu that leads to a dialog.
-    let mut ui = Ui::new(Look::PW4);
+    let mut ui = Ui::new(ScreenSize::PW4);
     let mut canvas = Canvas::new(1072, 1448);
-    ui.open(Page::Menu);
+    ui.open(ScreenId::Menu);
     ui.render(&mut canvas, &mut fonts, &data);
-    let (x, y) = centre(&ui, Act::Open(Page::Exit));
+    let (x, y) = centre(&ui, Act::Open(ScreenId::Exit));
     assert!(matches!(ui.tap(x, y, &mut data), Reply::Replaced(area) if area.contains(x, y)));
 
     // Over one of our pages, closing puts the page back by itself.
-    for page in [Page::Menu, Page::Exit, Page::Panel, Page::Rebuild] {
-        let (mut ui, mut canvas) = show(Look::PW4, Page::Wifi, &data, &mut fonts);
+    for page in [
+        ScreenId::Menu,
+        ScreenId::Exit,
+        ScreenId::Panel,
+        ScreenId::Rebuild,
+    ] {
+        let (mut ui, mut canvas) = show(ScreenSize::PW4, ScreenId::Wifi, &data, &mut fonts);
         let clean = copy_of(&canvas);
         ui.open(page);
         render(&mut ui, &mut canvas, &mut fonts, &data);
@@ -320,8 +330,8 @@ fn menus_and_dialogs_give_their_area_back() {
 fn a_long_page_moves_by_whole_screens_and_back() {
     let mut fonts = fonts();
     let data = Sample::new();
-    let look = Look::new(600, 640, 167);
-    let (mut ui, mut canvas) = show(look, Page::Gestures, &data, &mut fonts);
+    let screen_size = ScreenSize::new(600, 640, 167);
+    let (mut ui, mut canvas) = show(screen_size, ScreenId::Gestures, &data, &mut fonts);
     let first = copy_of(&canvas);
     assert_eq!(ui.swipe(400, 100), Reply::Nothing);
     assert_eq!(ui.swipe(400, -100), Reply::Redraw);
@@ -345,8 +355,8 @@ impl Typing {
         let mut fonts = fonts();
         let mut data = Sample::new();
         data.put(Key::Entry, Value::Text(entry));
-        let page = Page::TextEntry(purpose);
-        let (ui, canvas) = show(Look::PW4, page, &data, &mut fonts);
+        let page = ScreenId::TextEntry(purpose);
+        let (ui, canvas) = show(ScreenSize::PW4, page, &data, &mut fonts);
         Typing {
             ui,
             canvas,
@@ -465,16 +475,16 @@ fn the_language_key_goes_through_those_switched_on_and_is_remembered() {
     assert_eq!(t.data.get(Key::KeyboardLanguage).int(), 2);
     // The next field starts there, but a password starts in English.
     for (purpose, first) in [(Purpose::Search, 'ا'), (Purpose::Password, 'q')] {
-        let page = Page::TextEntry(purpose);
-        let (ui, _) = show(Look::PW4, page, &t.data, &mut t.fonts);
+        let page = ScreenId::TextEntry(purpose);
+        let (ui, _) = show(ScreenSize::PW4, page, &t.data, &mut t.fonts);
         centre(&ui, Act::Key(Press::Char(first)));
     }
     // With one left the key is gone.
     let mut one = t.data.clone();
     one.put(Key::KeyboardLanguageOn(2), Value::Bool(false));
     let (ui, _) = show(
-        Look::PW4,
-        Page::TextEntry(Purpose::Search),
+        ScreenSize::PW4,
+        ScreenId::TextEntry(Purpose::Search),
         &one,
         &mut t.fonts,
     );
@@ -484,8 +494,11 @@ fn the_language_key_goes_through_those_switched_on_and_is_remembered() {
     let (x, y) = t.at(Press::Language);
     assert_eq!(t.ui.long_press(x, y, &mut t.data), Reply::Redraw);
     t.draw();
-    assert_eq!(t.ui.page(), Some(Page::Languages));
-    let (x, y) = centre(&t.ui, Act::Language(ui::keyboard::Layout::English));
+    assert_eq!(t.ui.page(), Some(ScreenId::Languages));
+    let (x, y) = centre(
+        &t.ui,
+        Act::Language(ui::keyboard::KeyboardLanguage::English),
+    );
     t.ui.tap(x, y, &mut t.data);
     t.draw();
     assert_eq!(t.data.get(Key::KeyboardLanguage).int(), 0);
@@ -533,14 +546,17 @@ fn hide_clear_and_show() {
 fn the_library_while_it_reads() {
     let mut fonts = fonts();
     let mut data = Sample::new();
-    let (mut ui, mut canvas) = show(Look::PW4, Page::Library, &data, &mut fonts);
+    let (mut ui, mut canvas) = show(ScreenSize::PW4, ScreenId::Library, &data, &mut fonts);
     data.put(Key::Scanning, Value::Int(1));
     data.put(Key::ScanDone, Value::Int(37));
     data.put(Key::ScanTotal, Value::Int(216));
     render(&mut ui, &mut canvas, &mut fonts, &data);
     let acts: Vec<Act> = ui.nodes().iter().filter_map(|n| n.act).collect();
     assert!(acts.contains(&Act::Do(Action::CancelScan)));
-    assert!(!acts.contains(&Act::Open(Page::Rebuild)), "one at a time");
+    assert!(
+        !acts.contains(&Act::Open(ScreenId::Rebuild)),
+        "one at a time"
+    );
     assert!(!acts.contains(&Act::Do(Action::UpdateLibrary)));
 }
 
@@ -549,12 +565,12 @@ fn the_warmth_row_is_only_there_with_a_warm_light() {
     let mut fonts = fonts();
     let mut data = Sample::new();
     let warm = Act::Step(Key::Warmth, 1);
-    let (ui, _) = show(Look::PW4, Page::Panel, &data, &mut fonts);
+    let (ui, _) = show(ScreenSize::PW4, ScreenId::Panel, &data, &mut fonts);
     assert!(ui.nodes().iter().all(|n| n.act != Some(warm)));
     data.put(Key::Warmth, Value::Int(24));
     data.put(Key::WarmthMax, Value::Int(24));
-    for look in [Look::PW4, Look::new(600, 800, 167)] {
-        let (mut ui, mut canvas) = show(look, Page::Panel, &data, &mut fonts);
+    for screen_size in [ScreenSize::PW4, ScreenSize::new(600, 800, 167)] {
+        let (mut ui, mut canvas) = show(screen_size, ScreenId::Panel, &data, &mut fonts);
         let (x, y) = centre(&ui, warm);
         assert_eq!(ui.tap(x, y, &mut data), Reply::Nothing, "at the top step");
         let (x, y) = centre(&ui, Act::Step(Key::Warmth, -1));
@@ -579,7 +595,7 @@ impl Data for Fewer {
     fn shows(&self, what: Shows) -> bool {
         !matches!(
             what,
-            Shows::Group(Page::Ssh | Page::Usb | Page::Gestures)
+            Shows::Group(ScreenId::Ssh | ScreenId::Usb | ScreenId::Gestures)
                 | Shows::Setting(Key::RefreshEvery)
         )
     }
@@ -590,14 +606,14 @@ fn what_the_app_leaves_out_leaves_no_gap() {
     let mut fonts = fonts();
     let data = Fewer(Sample::new());
     let gone = [
-        Act::Open(Page::Ssh),
-        Act::Open(Page::Usb),
-        Act::Open(Page::Gestures),
+        Act::Open(ScreenId::Ssh),
+        Act::Open(ScreenId::Usb),
+        Act::Open(ScreenId::Gestures),
         Act::Toggle(Key::Ssh),
         Act::Choose(Key::RefreshEvery, 0),
     ];
-    for page in [Page::Settings, Page::Panel, Page::Display] {
-        let (ui, _) = show(Look::PW4, page, &data, &mut fonts);
+    for page in [ScreenId::Settings, ScreenId::Panel, ScreenId::Display] {
+        let (ui, _) = show(ScreenSize::PW4, page, &data, &mut fonts);
         assert!(
             ui.nodes()
                 .iter()
@@ -605,10 +621,10 @@ fn what_the_app_leaves_out_leaves_no_gap() {
         );
     }
     // The row after a left-out one moves up into its place.
-    let (all, _) = show(Look::PW4, Page::Settings, &data.0, &mut fonts);
-    let (few, _) = show(Look::PW4, Page::Settings, &data, &mut fonts);
-    let was = centre(&all, Act::Open(Page::Ssh));
-    assert_eq!(centre(&few, Act::Open(Page::Library)), was);
+    let (all, _) = show(ScreenSize::PW4, ScreenId::Settings, &data.0, &mut fonts);
+    let (few, _) = show(ScreenSize::PW4, ScreenId::Settings, &data, &mut fonts);
+    let was = centre(&all, Act::Open(ScreenId::Ssh));
+    assert_eq!(centre(&few, Act::Open(ScreenId::Library)), was);
 }
 
 #[test]
@@ -616,8 +632,8 @@ fn an_unknown_battery_is_not_shown() {
     let mut fonts = fonts();
     let mut data = Sample::new();
     data.put(Key::Battery, Value::None);
-    for page in [Page::Settings, Page::Panel, Page::About] {
-        let (ui, _) = show(Look::PW4, page, &data, &mut fonts);
+    for page in [ScreenId::Settings, ScreenId::Panel, ScreenId::About] {
+        let (ui, _) = show(ScreenSize::PW4, page, &data, &mut fonts);
         for node in ui.nodes() {
             match &node.kind {
                 Kind::Status(bar) => assert!(bar.battery.is_empty(), "{page:?}"),

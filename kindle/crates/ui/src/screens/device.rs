@@ -1,7 +1,7 @@
 //! The list of settings, and the pages of sleep, time and the USB cable.
 
 use super::parts::wifi_icon;
-use super::{Build, Page, SLEEP_SCREENS};
+use super::{Build, SLEEP_SCREENS, ScreenId};
 use crate::canvas::Rect;
 use crate::data::{Action, Key, Shows};
 use crate::icons::{self, Icon};
@@ -15,33 +15,38 @@ impl Build<'_> {
         let battery = icons::battery(d.get(Key::Battery).int(), false);
         let light = icons::light(d.get(Key::Light).int(), d.get(Key::LightMax).int());
         let folder = d.get(Key::BooksFolder).text();
-        let groups: [(&str, Icon, &str, Page); 11] = [
+        let groups: [(&str, Icon, &str, ScreenId); 11] = [
             (
                 "Wi-Fi",
                 wifi_icon(d),
                 on(d.get(Key::WifiOn).on()),
-                Page::Wifi,
+                ScreenId::Wifi,
             ),
             (
                 "SSH",
                 ssh_icon(d.get(Key::Ssh).on()),
                 on(d.get(Key::Ssh).on()),
-                Page::Ssh,
+                ScreenId::Ssh,
             ),
-            ("Library", Icon(&icons::BOOKS), folder, Page::Library),
-            ("Display", light, "", Page::Display),
+            ("Library", Icon(&icons::BOOKS), folder, ScreenId::Library),
+            ("Display", light, "", ScreenId::Display),
             (
                 "Reading defaults",
                 Icon(&icons::TEXTSIZE),
                 "",
-                Page::ReadingDefaults,
+                ScreenId::ReadingDefaults,
             ),
-            ("Dictionaries", Icon(&icons::BOOK), "", Page::Dictionaries),
-            ("Gestures", Icon(&icons::TOUCH), "", Page::Gestures),
-            ("Keyboard", Icon(&icons::GLOBE), "", Page::Keyboard),
-            ("Sleep and battery", battery, "", Page::Sleep),
-            ("Time sync", Icon(&icons::CLOCK), "", Page::TimeSync),
-            ("About", Icon(&icons::INFO), "", Page::About),
+            (
+                "Dictionaries",
+                Icon(&icons::BOOK),
+                "",
+                ScreenId::Dictionaries,
+            ),
+            ("Gestures", Icon(&icons::TOUCH), "", ScreenId::Gestures),
+            ("Keyboard", Icon(&icons::GLOBE), "", ScreenId::Keyboard),
+            ("Sleep and battery", battery, "", ScreenId::Sleep),
+            ("Time sync", Icon(&icons::CLOCK), "", ScreenId::TimeSync),
+            ("About", Icon(&icons::INFO), "", ScreenId::About),
         ];
         for (title, icon, value, page) in groups {
             if !d.shows(Shows::Group(page)) {
@@ -65,7 +70,7 @@ impl Build<'_> {
         if d.get(Key::SystemSleepScreen).on() {
             self.heading("This Kindle shows its own sleep screen, with ads");
         } else if self.has(Key::SleepScreen) {
-            let act = Act::Open(Page::SleepPicture);
+            let act = Act::Open(ScreenId::SleepPicture);
             self.open("Sleep screen", SLEEP_SCREENS[chosen], act);
         }
         if self.has(Key::SleepAfter) {
@@ -132,10 +137,10 @@ impl Build<'_> {
 
     pub(super) fn usb(&mut self) {
         self.head("Connect to computer", true);
-        let side = self.s(150);
-        let area = Rect::new((self.wide - side) / 2, self.s(60), side, side);
+        let side = self.scaled(150);
+        let area = Rect::new((self.wide - side) / 2, self.scaled(60), side, side);
         let icon = Node::new(area, Kind::Icon(Icon(&icons::USB), side));
-        self.push(area.bottom() + self.s(40), vec![icon]);
+        self.push(area.bottom() + self.scaled(40), vec![icon]);
         self.para("USB is paused while Kashkol is open.", 40, true, 0, 0);
         self.para(
             "Kashkol will first close your book and save your place. Then you can use the USB cable.",

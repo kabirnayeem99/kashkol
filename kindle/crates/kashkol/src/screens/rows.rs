@@ -1,15 +1,15 @@
-//! How a book looks in the library: a framed cover with its marks in the grid,
+//! How a book looks in the library: a framed cover with its badge in the grid,
 //! and a row of the list.
 
 use ui::icons;
 use ui::text::{Line, Style};
 
 use crate::canvas::{BLACK, Canvas, LIGHT, Rect, WHITE};
-use crate::catalog::{Book, Progress};
-use crate::layout::Layout;
-use crate::library::Card;
+use crate::catalogue::{Book, ReadingStatus};
+use crate::cover_cache::BookPreview;
+use crate::layout::ScreenMetrics;
 use crate::screens::library::{put_cover, rounded, theirs};
-use crate::screens::{Context, with_ui};
+use crate::screens::{Context, draw_with_ui};
 use crate::view::counted;
 
 /// The flat shadow of a cover in the grid.
@@ -18,28 +18,28 @@ const SHADOW: u8 = 0x99;
 const RULE: u8 = 0xaa;
 
 /// From one row of the grid to the next, whatever is above the grid.
-pub(super) fn grid_row(layout: &Layout) -> i32 {
-    layout.scale(386)
+pub(super) fn grid_row(metrics: &ScreenMetrics) -> i32 {
+    metrics.scale(386)
 }
 
 /// Above the covers of a row.
-pub(super) fn grid_pad(layout: &Layout) -> i32 {
-    layout.scale(8)
+pub(super) fn grid_pad(metrics: &ScreenMetrics) -> i32 {
+    metrics.scale(8)
 }
 
 /// How much less than a row the last one takes: the room under its title.
-pub(super) fn grid_slack(layout: &Layout) -> i32 {
-    grid_row(layout) - grid_pad(layout) - layout.grid_cover().1 - layout.scale(56)
+pub(super) fn grid_slack(metrics: &ScreenMetrics) -> i32 {
+    grid_row(metrics) - grid_pad(metrics) - metrics.grid_cover().1 - metrics.scale(56)
 }
 
 /// The least height of a row of the list.
-pub(super) fn list_row(layout: &Layout) -> i32 {
-    layout.scale(180)
+pub(super) fn list_row(metrics: &ScreenMetrics) -> i32 {
+    metrics.scale(180)
 }
 
 /// The size of a cover in the list.
-pub(super) fn list_cover_size(layout: &Layout) -> (usize, usize) {
-    (layout.scale(100) as usize, layout.scale(150) as usize)
+pub(super) fn list_cover_size(metrics: &ScreenMetrics) -> (usize, usize) {
+    (metrics.scale(100) as usize, metrics.scale(150) as usize)
 }
 
 /// Whether `(x, y)` is in the shape of `area` with corners of `radius`.
@@ -64,16 +64,16 @@ fn framed(
     area: Rect,
     radius: i32,
     shadow: bool,
-    card: &Card,
+    preview: &BookPreview,
     make: bool,
 ) -> bool {
-    let layout = context.layout;
-    let drop = layout.scale(10);
+    let metrics = context.metrics;
+    let drop = metrics.scale(10);
     let under = Rect::new(area.x + drop, area.y + drop, area.w, area.h);
     if shadow {
         rounded(canvas, context, under, radius, SHADOW);
     }
-    let done = put_cover(canvas, context, area, card, make);
+    let done = put_cover(canvas, context, area, preview, make);
     // What the picture has outside the corners.
     for dy in 0..radius {
         for dx in 0..radius {
@@ -92,8 +92,8 @@ fn framed(
             }
         }
     }
-    let edge = layout.scale(3).max(1);
-    with_ui(canvas, context.fonts, |c, _| {
+    let edge = metrics.scale(3).max(1);
+    draw_with_ui(canvas, context.fonts, |c, _| {
         c.round_frame(theirs(area), radius, edge, BLACK);
     });
     done
@@ -106,9 +106,9 @@ const BADGE_WIDE: i32 = 58;
 const BADGE_INSET: i32 = 12;
 
 fn badge(canvas: &mut Canvas, context: &mut Context, area: Rect) {
-    let layout = context.layout;
-    let (radius, edge) = (layout.scale(10), layout.scale(3).max(1));
-    with_ui(canvas, context.fonts, |c, _| {
+    let metrics = context.metrics;
+    let (radius, edge) = (metrics.scale(10), metrics.scale(3).max(1));
+    draw_with_ui(canvas, context.fonts, |c, _| {
         c.round(theirs(area), radius, WHITE);
         c.round_frame(theirs(area), radius, edge, BLACK);
     });
@@ -123,15 +123,15 @@ fn tick(canvas: &mut Canvas, context: &mut Context, x: i32, y: i32, side: i32) {
         (x + side * 0.92, y + side * 0.2),
     ];
     let wide = (side * 0.16).max(2.0);
-    with_ui(canvas, context.fonts, |c, _| {
+    draw_with_ui(canvas, context.fonts, |c, _| {
         icons::Painter::default().line_in(c, &points, wide, BLACK);
     });
 }
 
 /// The badge with a tick of a finished book, in the top left corner.
 fn finished(canvas: &mut Canvas, context: &mut Context, cover: Rect) {
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
+    let metrics = context.metrics;
+    let s = |v| metrics.scale(v);
     let area = Rect::new(
         cover.x + s(BADGE_INSET),
         cover.y + s(BADGE_INSET),
@@ -147,8 +147,8 @@ fn finished(canvas: &mut Canvas, context: &mut Context, cover: Rect) {
 /// How far the read part of a book is, along the foot of its cover: a slim bar
 /// with a white rim, to be seen on any cover.
 fn progress_bar(canvas: &mut Canvas, context: &mut Context, cover: Rect, permille: u16) {
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
+    let metrics = context.metrics;
+    let s = |v| metrics.scale(v);
     let (inset, tall, rim) = (s(BADGE_INSET), s(10).max(5), s(2).max(1));
     let around = Rect::new(
         cover.x + inset,
@@ -179,11 +179,11 @@ fn number(book: &Book) -> Option<String> {
 
 /// The number on a white tag in the top right corner.
 pub(super) fn tag(canvas: &mut Canvas, context: &mut Context, cover: Rect, text: &str) {
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
+    let metrics = context.metrics;
+    let s = |v| metrics.scale(v);
     let style = Style::new(s(28) as f32).bold();
     let mut line = None;
-    with_ui(canvas, context.fonts, |_, fonts| {
+    draw_with_ui(canvas, context.fonts, |_, fonts| {
         line = Some(fonts.single(text, style));
     });
     let Some(line) = line else {
@@ -198,36 +198,38 @@ pub(super) fn tag(canvas: &mut Canvas, context: &mut Context, cover: Rect, text:
         s(BADGE_TALL),
     );
     badge(canvas, context, area);
-    with_ui(canvas, context.fonts, |c, fonts| {
+    draw_with_ui(canvas, context.fonts, |c, fonts| {
         let x = area.x as f32 + (area.w as f32 - line.width) / 2.0;
         let y = ui::text::Fonts::middle(&line, area.y as f32 + area.h as f32 / 2.0, style);
         fonts.draw(c, &line, x, y, style);
     });
 }
 
-/// The frame, cover and marks of a book in the grid.
+/// The frame, cover and badge of a book in the grid.
 pub(super) fn grid_cover(
     canvas: &mut Canvas,
     context: &mut Context,
     area: Rect,
     index: usize,
-    card: &Card,
+    preview: &BookPreview,
     make: bool,
 ) -> bool {
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
+    let metrics = context.metrics;
+    let s = |v| metrics.scale(v);
     let shadow = context.shared.settings.cover_shadow;
     let numbered = context.shared.settings.series_number;
-    let done = framed(canvas, context, area, s(14), shadow, card, make);
-    let Some(book) = context.library.shelf.catalog.books.get(index) else {
+    let done = framed(canvas, context, area, s(14), shadow, preview, make);
+    let Some(book) = context.covers.library.catalogue.books.get(index) else {
         return done;
     };
-    let (progress, permille) = (book.progress, book.permille);
+    let (status, permille) = (book.status, book.permille);
     let number = number(book).filter(|_| numbered);
-    match progress {
-        Progress::Unread => {}
-        Progress::Read => finished(canvas, context, area),
-        Progress::Reading | Progress::OnHold => progress_bar(canvas, context, area, permille),
+    match status {
+        ReadingStatus::Unread => {}
+        ReadingStatus::Finished => finished(canvas, context, area),
+        ReadingStatus::Reading | ReadingStatus::SetAside => {
+            progress_bar(canvas, context, area, permille)
+        }
     }
     if let Some(number) = number {
         tag(canvas, context, area, &number);
@@ -284,8 +286,8 @@ fn cut(fonts: &mut ui::text::Fonts, text: &str, style: Style, italic: bool, widt
 
 /// One line, centred in `area`.
 pub(super) fn centred(canvas: &mut Canvas, context: &mut Context, area: Rect, text: &str, px: i32) {
-    let style = Style::new(context.layout.scale(px) as f32);
-    with_ui(canvas, context.fonts, |c, fonts| {
+    let style = Style::new(context.metrics.scale(px) as f32);
+    draw_with_ui(canvas, context.fonts, |c, fonts| {
         let line = cut(fonts, text, style, false, area.w as f32);
         let x = area.x as f32 + (area.w as f32 - line.width) / 2.0;
         let y = ui::text::Fonts::middle(&line, area.y as f32 + area.h as f32 / 2.0, style);
@@ -295,7 +297,7 @@ pub(super) fn centred(canvas: &mut Canvas, context: &mut Context, area: Rect, te
 
 /// Where the cover of the row at `row` goes.
 pub(super) fn list_cover(context: &Context, row: Rect) -> Rect {
-    let (width, height) = list_cover_size(&context.layout);
+    let (width, height) = list_cover_size(&context.metrics);
     Rect::new(
         row.x,
         row.y + (row.h - height as i32) / 2,
@@ -339,18 +341,18 @@ struct Foot {
 fn foot(book: &Book) -> Foot {
     let pages = (book.pages > 0).then(|| counted(book.pages as usize, "page"));
     let percent = format!("{}%", ((book.permille + 5) / 10).max(1));
-    match book.progress {
-        Progress::Unread => Foot {
+    match book.status {
+        ReadingStatus::Unread => Foot {
             words: pages.unwrap_or_default(),
             ticked: false,
             bar: None,
         },
-        Progress::Read => Foot {
+        ReadingStatus::Finished => Foot {
             words: "Finished".to_owned(),
             ticked: true,
             bar: None,
         },
-        Progress::Reading | Progress::OnHold => {
+        ReadingStatus::Reading | ReadingStatus::SetAside => {
             // Fifty pages give the shortest bar, a thousand the longest; a
             // book of unknown length one in the middle.
             let length = match book.pages {
@@ -378,8 +380,8 @@ fn row_words(
     lines: &[Words],
     foot: Option<&Foot>,
 ) {
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
+    let metrics = context.metrics;
+    let s = |v| metrics.scale(v);
     let cover = list_cover(context, row);
     let x = cover.x + cover.w + s(32);
     let width = row.x + row.w - x;
@@ -387,7 +389,7 @@ fn row_words(
     let mut ticked = None;
     let height: i32 = lines.iter().map(|l| s(l.tall)).sum::<i32>() + foot.map_or(0, |_| s(36));
     let mut top = row.y + (row.h - height).max(0) / 2;
-    with_ui(canvas, context.fonts, |c, fonts| {
+    draw_with_ui(canvas, context.fonts, |c, fonts| {
         for words in lines {
             let style = Style::new(s(words.px) as f32);
             let style = if words.bold { style.bold() } else { style };
@@ -436,7 +438,7 @@ fn row_words(
 
 /// The line under a row.
 pub(super) fn rule(canvas: &mut Canvas, context: &Context, row: Rect) {
-    let thick = context.layout.scale(2).max(1);
+    let thick = context.metrics.scale(2).max(1);
     canvas.fill(Rect::new(row.x, row.y + row.h - thick, row.w, thick), RULE);
 }
 
@@ -446,16 +448,16 @@ pub(super) fn book_row(
     context: &mut Context,
     row: Rect,
     index: usize,
-    card: &Card,
+    preview: &BookPreview,
     make: bool,
 ) -> bool {
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
+    let metrics = context.metrics;
+    let s = |v| metrics.scale(v);
     canvas.fill(row, WHITE);
     let area = list_cover(context, row);
-    let done = framed(canvas, context, area, s(8), false, card, make);
+    let done = framed(canvas, context, area, s(8), false, preview, make);
     let described = context.shared.settings.list_description;
-    let Some(book) = context.library.shelf.catalog.books.get(index) else {
+    let Some(book) = context.covers.library.catalogue.books.get(index) else {
         rule(canvas, context, row);
         return done;
     };
@@ -493,7 +495,7 @@ pub(super) fn book_row(
     done
 }
 
-/// The row of a series or genre; its stack is drawn over the cover's place.
+/// The row of a series or subject; its stack is drawn over the cover's place.
 pub(super) fn group_row(
     canvas: &mut Canvas,
     context: &mut Context,
@@ -523,11 +525,15 @@ pub(super) fn folder_row(
     books: usize,
 ) {
     canvas.fill(row, WHITE);
-    let layout = context.layout;
+    let metrics = context.metrics;
     let area = list_cover(context, row);
-    let look = ui::widgets::Look::new(layout.key.width, layout.key.height, layout.key.dpi);
-    with_ui(canvas, context.fonts, |c, _| {
-        ui::marks::folder(c, look, theirs(area))
+    let screen = ui::widgets::ScreenSize::new(
+        metrics.screen.width,
+        metrics.screen.height,
+        metrics.screen.dpi,
+    );
+    draw_with_ui(canvas, context.fonts, |c, _| {
+        ui::badges::folder(c, screen, theirs(area))
     });
     let count = crate::view::books_count(books);
     let lines = [

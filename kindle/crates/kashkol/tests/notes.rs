@@ -8,11 +8,13 @@ use std::path::{Path, PathBuf};
 
 use common::{fonts_folder, zip};
 use kashkol::canvas::{Canvas, Rect};
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
-use kashkol::screens::reading::Reading;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
+use kashkol::screens::reading::OpenBook;
 use kashkol::screens::words::overlay;
-use kashkol::screens::{Book, Context, Outcome, Refresh, Screen, Shared, Sources, Stats};
+use kashkol::screens::{
+    Context, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
+};
 use kashkol::text::Fonts;
 use reading_data::AppSettings;
 
@@ -33,9 +35,9 @@ fn book() -> Vec<u8> {
 
 struct Desk {
     fonts: Fonts,
-    library: Library,
-    stats: Stats,
-    layout: Layout,
+    covers: CoverCache,
+    facts: TestPageFacts,
+    metrics: ScreenMetrics,
     canvas: Canvas,
     shared: Shared,
     root: PathBuf,
@@ -45,9 +47,9 @@ impl Desk {
     fn with<T>(&mut self, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: None,
         };
@@ -55,29 +57,33 @@ impl Desk {
     }
 
     /// As a screen over the open book is run.
-    fn over<T>(&mut self, book: &mut Reading, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
+    fn over<T>(
+        &mut self,
+        book: &mut OpenBook,
+        f: impl FnOnce(&mut Canvas, &mut Context) -> T,
+    ) -> T {
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: Some(book),
         };
         f(&mut self.canvas, &mut context)
     }
 
-    fn open(&mut self) -> Reading {
+    fn open(&mut self) -> OpenBook {
         let path = self.root.join("made.epub");
         if !path.exists() {
             fs::write(&path, book()).unwrap();
         }
         let sources = self.shared.sources.clone();
-        let screen = Reading::open(&path, &sources, &self.shared.settings, &self.layout);
+        let screen = OpenBook::open(&path, &sources, &self.shared.settings, &self.metrics);
         screen.unwrap_or_else(|why| panic!("{why}"))
     }
 
-    fn page(&mut self, screen: &mut Reading) -> Vec<u8> {
+    fn page(&mut self, screen: &mut OpenBook) -> Vec<u8> {
         self.with(|canvas, context| {
             canvas.clear();
             screen.draw(canvas, context);
@@ -85,16 +91,16 @@ impl Desk {
         self.canvas.pixels.clone()
     }
 
-    fn tap(&mut self, screen: &mut Reading, at: (i32, i32)) -> Outcome {
-        let outcome = self.with(|_, context| screen.tap(at.0, at.1, context));
+    fn tap(&mut self, screen: &mut OpenBook, at: (i32, i32)) -> ScreenRequest {
+        let request = self.with(|_, context| screen.tap(at.0, at.1, context));
         self.page(screen);
-        outcome
+        request
     }
 
     /// The editor a touch opened.
-    fn editor(&mut self, book: &mut Reading, outcome: Outcome) -> Box<dyn Screen> {
-        let Outcome::Push(mut editor) = outcome else {
-            panic!("no editor: {outcome:?}");
+    fn editor(&mut self, book: &mut OpenBook, request: ScreenRequest) -> Box<dyn Screen> {
+        let ScreenRequest::Push(mut editor) = request else {
+            panic!("no editor: {request:?}");
         };
         self.over(book, |canvas, context| {
             canvas.clear();
@@ -106,27 +112,27 @@ impl Desk {
     /// Taps in the editor, one after the other; what the last led to.
     fn type_on(
         &mut self,
-        book: &mut Reading,
+        book: &mut OpenBook,
         editor: &mut Box<dyn Screen>,
         taps: &[(i32, i32)],
-    ) -> Outcome {
-        let mut last = Outcome::Nothing;
+    ) -> ScreenRequest {
+        let mut last = ScreenRequest::Nothing;
         for &(x, y) in taps {
             last = self.over(book, |canvas, context| {
-                let outcome = editor.tap(x, y, context);
-                match outcome {
-                    Outcome::Update(_) => drop(editor.update(canvas, context)),
-                    Outcome::Redraw(_) => editor.draw(canvas, context),
+                let request = editor.tap(x, y, context);
+                match request {
+                    ScreenRequest::Update(_) => drop(editor.update(canvas, context)),
+                    ScreenRequest::Redraw(_) => editor.draw(canvas, context),
                     _ => {}
                 }
-                outcome
+                request
             });
         }
         last
     }
 
     /// The finger rests.
-    fn rest(&mut self, book: &mut Reading, editor: &mut Box<dyn Screen>) {
+    fn rest(&mut self, book: &mut OpenBook, editor: &mut Box<dyn Screen>) {
         assert!(editor.resting().is_some());
         self.over(book, |canvas, context| editor.rested(canvas, context));
         assert!(editor.resting().is_none());
@@ -142,7 +148,7 @@ impl Desk {
 
     fn kept(&self) -> String {
         let path = self.root.join("made.epub");
-        let own = reading_data::Locations::own(&self.root.join("data"))
+        let own = reading_data::RecordFolders::own(&self.root.join("data"))
             .own_folder(path.to_str().unwrap())
             .unwrap();
         fs::read_to_string(own.join("metadata.epub.lua")).unwrap_or_default()
@@ -178,7 +184,7 @@ fn a_note_is_typed_kept_changed_and_removed() {
     }
     .run(&mut |_, _| {})
     .unwrap();
-    let layout = Layout::compute(Key::PW4);
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
     let sources = Sources {
         fonts: fonts_folder(),
         cache: Some(root.join("cache")),
@@ -187,9 +193,9 @@ fn a_note_is_typed_kept_changed_and_removed() {
     };
     let mut desk = Desk {
         fonts: Fonts::open(&fonts_folder()).unwrap(),
-        library: Library::empty(),
-        stats: Stats::default(),
-        layout,
+        covers: CoverCache::empty(),
+        facts: TestPageFacts::default(),
+        metrics,
         canvas: Canvas::new(1072, 1448),
         shared: Shared::new(sources),
         root: root.clone(),
@@ -216,11 +222,11 @@ fn a_note_is_typed_kept_changed_and_removed() {
     desk.with(|_, context| screen.hold(word.0, word.1, context));
     desk.with(|_, context| screen.lift(word.0, word.1, context));
     let area: Rect = screen.page_area();
-    let bar = overlay::bar(&desk.layout, area, &[], false);
+    let bar = overlay::bar(&desk.metrics, area, &[], false);
     desk.tap(&mut screen, (bar.x + bar.w / 8, bar.y + bar.h / 2));
-    let chip = overlay::offer(&desk.layout, bar).0;
-    let outcome = desk.tap(&mut screen, (chip.x + 40, chip.y + 40));
-    let mut editor = desk.editor(&mut screen, outcome);
+    let chip = overlay::offer(&desk.metrics, bar).0;
+    let request = desk.tap(&mut screen, (chip.x + 40, chip.y + 40));
+    let mut editor = desk.editor(&mut screen, request);
 
     // Two lines, kept in a file while unsaved.
     desk.type_on(&mut screen, &mut editor, &[Q, Q, NEW_LINE, A]);
@@ -234,18 +240,18 @@ fn a_note_is_typed_kept_changed_and_removed() {
     let mut screen = desk.open();
     desk.page(&mut screen);
     let list = |highlighted| {
-        let bar = overlay::bar(&Layout::compute(Key::PW4), area, &[], highlighted);
+        let bar = overlay::bar(&metrics, area, &[], highlighted);
         (bar.x + bar.w * 3 / 4, bar.y + bar.h / 4)
     };
     assert_eq!(
         desk.tap(&mut screen, word),
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     );
-    let outcome = desk.tap(&mut screen, list(true));
-    let mut editor = desk.editor(&mut screen, outcome);
+    let request = desk.tap(&mut screen, list(true));
+    let mut editor = desk.editor(&mut screen, request);
     let saved = desk.type_on(&mut screen, &mut editor, &[SAVE]);
-    assert_eq!(saved, Outcome::Back);
-    editor.pause();
+    assert_eq!(saved, ScreenRequest::Back);
+    editor.save_now();
     assert!(desk.drafts().is_empty(), "{:?}", desk.drafts());
     assert!(
         desk.kept().contains(r#"["note"] = "qq\"#),
@@ -259,35 +265,34 @@ fn a_note_is_typed_kept_changed_and_removed() {
     // Changed, then cancelled: asked once, and the note stays.
     let kept = desk.kept();
     desk.tap(&mut screen, word);
-    let outcome = desk.tap(&mut screen, list(true));
-    let mut editor = desk.editor(&mut screen, outcome);
+    let request = desk.tap(&mut screen, list(true));
+    let mut editor = desk.editor(&mut screen, request);
     let asked = desk.type_on(&mut screen, &mut editor, &[BACKSPACE, CANCEL]);
-    assert_eq!(asked, Outcome::Redraw(Refresh::Partial));
-    let delete = overlay::delete_button(&desk.layout, Rect::new(0, 0, 1072, 1448));
+    assert_eq!(asked, ScreenRequest::Redraw(Refresh::Partial));
+    let delete = overlay::delete_button(&desk.metrics, Rect::new(0, 0, 1072, 1448));
     let discard = (delete.x + 20, delete.y + 20);
     let gone = desk.type_on(&mut screen, &mut editor, &[discard]);
-    assert_eq!(gone, Outcome::Back);
+    assert_eq!(gone, ScreenRequest::Back);
     assert_eq!(desk.kept(), kept);
     screen.take_changed();
 
     // Unchanged, one tap leaves.
     desk.page(&mut screen);
     desk.tap(&mut screen, word);
-    let outcome = desk.tap(&mut screen, list(true));
-    let mut editor = desk.editor(&mut screen, outcome);
-    assert_eq!(
-        desk.type_on(&mut screen, &mut editor, &[CANCEL]),
-        Outcome::Back
-    );
+    let request = desk.tap(&mut screen, list(true));
+    let mut editor = desk.editor(&mut screen, request);
+    let left = desk.type_on(&mut screen, &mut editor, &[CANCEL]);
+    assert_eq!(left, ScreenRequest::Back);
     screen.take_changed();
 
     // Emptied, the note goes and the highlight stays.
     desk.page(&mut screen);
     desk.tap(&mut screen, word);
-    let outcome = desk.tap(&mut screen, list(true));
-    let mut editor = desk.editor(&mut screen, outcome);
+    let request = desk.tap(&mut screen, list(true));
+    let mut editor = desk.editor(&mut screen, request);
     let taps = [BACKSPACE, BACKSPACE, BACKSPACE, BACKSPACE, SAVE];
-    assert_eq!(desk.type_on(&mut screen, &mut editor, &taps), Outcome::Back);
+    let typed = desk.type_on(&mut screen, &mut editor, &taps);
+    assert_eq!(typed, ScreenRequest::Back);
     screen.take_changed();
     assert!(!desk.kept().contains(r#"["note"]"#), "{}", desk.kept());
     assert!(desk.kept().contains("underscore"), "{}", desk.kept());
@@ -295,17 +300,17 @@ fn a_note_is_typed_kept_changed_and_removed() {
 
     // Unsaved words go with their highlight.
     desk.tap(&mut screen, word);
-    let outcome = desk.tap(&mut screen, list(true));
-    let mut editor = desk.editor(&mut screen, outcome);
+    let request = desk.tap(&mut screen, list(true));
+    let mut editor = desk.editor(&mut screen, request);
     desk.type_on(&mut screen, &mut editor, &[Q]);
     desk.rest(&mut screen, &mut editor);
     assert_eq!(desk.drafts(), ["q"]);
     drop(editor);
     desk.page(&mut screen);
     desk.tap(&mut screen, word);
-    let bar = overlay::bar(&desk.layout, area, &[], true);
+    let bar = overlay::bar(&desk.metrics, area, &[], true);
     desk.tap(&mut screen, (bar.x + bar.w / 4, bar.y + bar.h / 4));
-    let delete = overlay::delete_button(&desk.layout, area);
+    let delete = overlay::delete_button(&desk.metrics, area);
     desk.tap(&mut screen, (delete.x + 20, delete.y + 20));
     assert!(!desk.kept().contains("underscore"), "{}", desk.kept());
     assert!(desk.drafts().is_empty(), "{:?}", desk.drafts());

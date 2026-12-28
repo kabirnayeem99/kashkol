@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-use book_library::{Kind, MetadataFolder, Options, SortBy, Status};
+use book_library::{Kind, MetadataFolder, Options, ReadingStatus, SortBy};
 use common::{scratch, write};
 
 const SORTS: &[(&str, SortBy)] = &[
@@ -301,16 +301,16 @@ fn lua_spec(tree: &Tree, folder: &Path, data: &Path, sort: &str, options: &Optio
 fn ours(folder: &Path, options: &Options) -> (Vec<String>, bool) {
     let listing = book_library::list(folder, options).unwrap();
     let lines = listing
-        .entries
+        .items
         .iter()
         .map(|e| {
             let percent = e.percent.map_or_else(String::new, |p| format!("{p:.6}"));
             let status = match e.status {
-                Some(Status::New) => "new",
-                Some(Status::Reading) => "reading",
-                Some(Status::OnHold) => "abandoned",
-                Some(Status::Finished) => "complete",
-                Some(Status::Other) => "all",
+                Some(ReadingStatus::New) => "new",
+                Some(ReadingStatus::Reading) => "reading",
+                Some(ReadingStatus::SetAside) => "abandoned",
+                Some(ReadingStatus::Finished) => "complete",
+                Some(ReadingStatus::Other) => "all",
                 None => "",
             };
             let kind = match e.kind {
@@ -361,8 +361,13 @@ fn matches_koreader_lua() {
                     show_hidden: bits % 3 == 0,
                     show_unsupported: bits % 4 == 0,
                     case_insensitive: bits % 7 != 0,
-                    statuses: (bits % 6 == 0)
-                        .then(|| vec![Status::New, Status::Reading, Status::OnHold]),
+                    statuses: (bits % 6 == 0).then(|| {
+                        vec![
+                            ReadingStatus::New,
+                            ReadingStatus::Reading,
+                            ReadingStatus::SetAside,
+                        ]
+                    }),
                     metadata_folder: if bits % 8 < 5 {
                         MetadataFolder::BesideBook
                     } else {

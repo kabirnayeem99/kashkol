@@ -77,11 +77,11 @@ impl SortBy {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status {
+pub enum ReadingStatus {
     /// Never opened.
     New,
     Reading,
-    OnHold,
+    SetAside,
     Finished,
     /// A status KOReader knows but no filter offers.
     Other,
@@ -103,7 +103,7 @@ pub struct Options {
     /// Extensions the user associated with a document viewer.
     pub extra_extensions: Vec<String>,
     /// Only books with one of these statuses, when set.
-    pub statuses: Option<Vec<Status>>,
+    pub statuses: Option<Vec<ReadingStatus>>,
     pub metadata_folder: MetadataFolder,
     /// KOReader's data folder, needed for progress files kept away from books.
     pub data_dir: Option<PathBuf>,
@@ -141,29 +141,29 @@ pub enum Kind {
 
 /// Size in bytes and times in seconds since 1970.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Details {
+pub struct FileDates {
     pub size: u64,
     pub modified: i64,
     pub accessed: i64,
 }
 
 #[derive(Debug)]
-pub struct Entry {
+pub struct FolderItem {
     pub name: Box<OsStr>,
     folder: u32,
     pub kind: Kind,
     pub opened: bool,
     /// Present when the order or the options asked for it.
-    pub details: Option<Details>,
+    pub dates: Option<FileDates>,
     /// From 0 to 1, when progress was read and the book has it.
     pub percent: Option<f64>,
-    /// Present when progress was read, and always [`Status::New`] if unopened.
-    pub status: Option<Status>,
+    /// Present when progress was read, and always [`ReadingStatus::New`] if unopened.
+    pub status: Option<ReadingStatus>,
 }
 
 #[derive(Debug)]
 pub struct Listing {
-    pub entries: Vec<Entry>,
+    pub items: Vec<FolderItem>,
     folders: Vec<PathBuf>,
     /// Entries left out because the system could not describe them.
     pub skipped: usize,
@@ -172,7 +172,7 @@ pub struct Listing {
 }
 
 impl Listing {
-    pub fn path(&self, entry: &Entry) -> PathBuf {
+    pub fn path(&self, entry: &FolderItem) -> PathBuf {
         self.folders[entry.folder as usize].join(&*entry.name)
     }
 }
@@ -247,10 +247,10 @@ pub fn list_with(
         };
         subfolders.append(&mut books);
     }
-    let mut entries: Vec<Entry> = subfolders.into_iter().map(|found| found.entry).collect();
-    entries.shrink_to_fit();
+    let mut items: Vec<FolderItem> = subfolders.into_iter().map(|found| found.entry).collect();
+    items.shrink_to_fit();
     Ok(Listing {
-        entries,
+        items,
         folders,
         skipped,
         inconsistent_order: !consistent,
@@ -262,7 +262,7 @@ pub fn list_with(
 const _: () = assert!(size_of::<Found>() <= 88 && size_of::<Key>() <= 48);
 
 struct Found {
-    entry: Entry,
+    entry: FolderItem,
     rating: f64,
     properties: Option<Box<Properties>>,
 }
@@ -298,7 +298,7 @@ fn sort_key(found: &Found, sort: SortBy, case_insensitive: bool) -> Key {
             bytes.into()
         }
     };
-    let details = entry.details.unwrap_or(Details {
+    let dates = entry.dates.unwrap_or(FileDates {
         size: 0,
         modified: 0,
         accessed: 0,
@@ -326,9 +326,9 @@ fn sort_key(found: &Found, sort: SortBy, case_insensitive: bool) -> Key {
             key: natural_key(&text),
             text: text.into(),
         },
-        SortBy::LastRead => Key::Time(details.accessed),
-        SortBy::DateModified => Key::Time(details.modified),
-        SortBy::Size => Key::Size(details.size),
+        SortBy::LastRead => Key::Time(dates.accessed),
+        SortBy::DateModified => Key::Time(dates.modified),
+        SortBy::Size => Key::Size(dates.size),
         SortBy::Type => Key::Type {
             suffix: books::suffix(&text).into(),
             folded_suffix: fold(books::suffix(&text)),
@@ -342,8 +342,8 @@ fn sort_key(found: &Found, sort: SortBy, case_insensitive: bool) -> Key {
         },
         SortBy::PercentFinishedLast => Key::FinishedLast {
             percent: match entry.status {
-                Some(Status::Finished) => 1.0,
-                Some(Status::OnHold) => -0.01,
+                Some(ReadingStatus::Finished) => 1.0,
+                Some(ReadingStatus::SetAside) => -0.01,
                 _ => rounded(entry.percent.unwrap_or(-1.0)),
             },
             key: natural_key(&text),
@@ -470,10 +470,10 @@ impl Scan<'_> {
     }
 
     fn add_folder(&mut self, name: OsString, path: &Path, folder: u32, stat: Option<Stat>) {
-        let mut details = None;
+        let mut dates = None;
         if self.options.sort.needs_stat() && self.options.sort.includes_folders() {
             match stat.map_or_else(|| self.stat(path), Ok) {
-                Ok(stat) => details = Some(details_of(&stat)),
+                Ok(stat) => dates = Some(dates_of(&stat)),
                 Err(_) => {
                     self.skipped += 1;
                     return;
@@ -481,12 +481,12 @@ impl Scan<'_> {
             }
         }
         self.subfolders.push(Found {
-            entry: Entry {
+            entry: FolderItem {
                 name: name.into_boxed_os_str(),
                 folder,
                 kind: Kind::Folder,
                 opened: false,
-                details,
+                dates,
                 percent: None,
                 status: None,
             },
@@ -560,10 +560,10 @@ impl Scan<'_> {
             .and_then(|t| t.get("percent_finished"))
             .and_then(Value::as_number);
 
-        let mut details = None;
+        let mut dates = None;
         if wanted_stat {
             match stat.map_or_else(|| self.stat(path), Ok) {
-                Ok(stat) => details = Some(details_of(&stat)),
+                Ok(stat) => dates = Some(dates_of(&stat)),
                 // Gone since the folder was read, or unreadable.
                 Err(_) => {
                     self.skipped += 1;
@@ -575,12 +575,12 @@ impl Scan<'_> {
             .needs_properties()
             .then(|| Box::new(self.properties(folder, &book, table.as_ref())));
         self.books.push(Found {
-            entry: Entry {
+            entry: FolderItem {
                 name: name.into_boxed_os_str(),
                 folder: index,
                 kind: Kind::Book,
                 opened,
-                details,
+                dates,
                 percent,
                 status,
             },
@@ -668,24 +668,24 @@ fn split_series(mut properties: Properties) -> Properties {
     properties
 }
 
-fn status_of(opened: bool, summary: Option<&Table>) -> Status {
+fn status_of(opened: bool, summary: Option<&Table>) -> ReadingStatus {
     if !opened {
-        return Status::New;
+        return ReadingStatus::New;
     }
     match summary
         .and_then(|s| s.get("status"))
         .and_then(Value::as_bytes)
     {
-        Some(b"complete") => Status::Finished,
-        Some(b"abandoned") => Status::OnHold,
-        Some(b"new") => Status::New,
-        Some(b"all" | b"deleted") => Status::Other,
-        _ => Status::Reading,
+        Some(b"complete") => ReadingStatus::Finished,
+        Some(b"abandoned") => ReadingStatus::SetAside,
+        Some(b"new") => ReadingStatus::New,
+        Some(b"all" | b"deleted") => ReadingStatus::Other,
+        _ => ReadingStatus::Reading,
     }
 }
 
-fn details_of(stat: &Stat) -> Details {
-    Details {
+fn dates_of(stat: &Stat) -> FileDates {
+    FileDates {
         size: stat.size,
         modified: stat.modified,
         accessed: stat.accessed,

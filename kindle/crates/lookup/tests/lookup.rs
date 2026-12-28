@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use kashkol_lookup::{Cancel, Cancelled, Dictionaries, Entry, How, Language, Outcome};
+use kashkol_lookup::{Article, Cancel, Cancelled, Dictionaries, How, Language, LookupResult};
 
 struct Folder(PathBuf);
 
@@ -54,18 +54,18 @@ fn look(
     word: &str,
     language: Language,
     close: bool,
-) -> (Outcome, Vec<Entry>) {
-    let mut entries = Vec::new();
-    let outcome = dictionaries
+) -> (LookupResult, Vec<Article>) {
+    let mut articles = Vec::new();
+    let result = dictionaries
         .lookup(word, language, close, &Cancel::default(), |e| {
-            entries.push(e)
+            articles.push(e)
         })
         .unwrap();
-    (outcome, entries)
+    (result, articles)
 }
 
-fn headwords(entries: &[Entry]) -> Vec<(&str, &str)> {
-    entries
+fn headwords(articles: &[Article]) -> Vec<(&str, &str)> {
+    articles
         .iter()
         .map(|e| (e.dictionary.as_str(), e.headword.as_str()))
         .collect()
@@ -78,11 +78,8 @@ fn order_base_forms_and_close_words() {
     folder.add("b", "Urdu-English", &["run", "تکنا"]);
     let mut all = Dictionaries::new(folder.path());
 
-    let (outcome, found) = look(&mut all, "“Running,”", Language::Urdu, false);
-    assert_eq!(
-        (outcome.word.as_str(), outcome.how),
-        ("Running", How::Direct)
-    );
+    let (result, found) = look(&mut all, "“Running,”", Language::Urdu, false);
+    assert_eq!((result.word.as_str(), result.how), ("Running", How::Direct));
     assert_eq!(
         headwords(&found),
         [("Urdu-English", "run"), ("English", "run")]
@@ -94,17 +91,17 @@ fn order_base_forms_and_close_words() {
     );
     assert_eq!(found[0].blocks.len(), 2);
 
-    let (outcome, found) = look(&mut all, "تکتے۔", Language::Urdu, false);
-    assert_eq!(outcome.how, How::BaseForm("تکنا".into()));
+    let (result, found) = look(&mut all, "تکتے۔", Language::Urdu, false);
+    assert_eq!(result.how, How::BaseForm("تکنا".into()));
     assert_eq!(found.len(), 2);
 
-    let (outcome, found) = look(&mut all, "zebar", Language::English, false);
-    assert_eq!((outcome.how, found.len()), (How::Nothing, 0));
-    let (outcome, found) = look(&mut all, "zebar", Language::English, true);
-    assert_eq!(outcome.how, How::Close);
+    let (result, found) = look(&mut all, "zebar", Language::English, false);
+    assert_eq!((result.how, found.len()), (How::Nothing, 0));
+    let (result, found) = look(&mut all, "zebar", Language::English, true);
+    assert_eq!(result.how, How::Close);
     assert_eq!(headwords(&found), [("English", "zebra")]);
-    let (outcome, _) = look(&mut all, "?!", Language::English, true);
-    assert_eq!(outcome.how, How::Nothing);
+    let (result, _) = look(&mut all, "?!", Language::English, true);
+    assert_eq!(result.how, How::Nothing);
     assert!(all.problems().is_empty());
 }
 

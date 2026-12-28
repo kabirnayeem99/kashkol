@@ -38,7 +38,7 @@ impl Painting<'_> {
         centred: bool,
         lines: usize,
     ) {
-        let mut style = self.look.text(px);
+        let mut style = self.screen_size.text(px);
         if bold {
             style = style.bold();
         }
@@ -47,7 +47,7 @@ impl Painting<'_> {
     }
 
     pub(super) fn note(&mut self, canvas: &mut Canvas, a: Rect, text: &str, centred: bool) {
-        let style = self.look.text(32).ink(DARK);
+        let style = self.screen_size.text(32).ink(DARK);
         let shaped = self.fonts.wrap(text, style, a.w as f32, 3);
         self.block(canvas, &shaped, style, a, 1.35 * style.px, centred);
     }
@@ -62,7 +62,7 @@ impl Painting<'_> {
         rtl: bool,
     ) {
         let cy = a.y + a.h / 2;
-        let mut style = self.look.text(px);
+        let mut style = self.screen_size.text(px);
         if bold {
             style = style.bold();
         }
@@ -120,8 +120,8 @@ impl Painting<'_> {
 
     pub(super) fn arrow(&mut self, canvas: &mut Canvas, a: Rect, up: bool, on: bool) {
         let (cx, cy) = centre(a);
-        let look = self.look;
-        let unit = |v: f32| v * look.dpi as f32 / 300.0;
+        let screen_size = self.screen_size;
+        let unit = |v: f32| v * screen_size.dpi as f32 / 300.0;
         let (x, y) = (cx as f32, cy as f32);
         let (half, high) = (unit(13.0), unit(9.0));
         let (tip, base) = if up {

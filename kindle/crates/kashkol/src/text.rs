@@ -4,7 +4,7 @@
 pub use ui::text::{Fonts, Line, Style, Weight};
 
 use crate::canvas::Canvas;
-use crate::screens::with_ui;
+use crate::screens::draw_with_ui;
 
 /// Places text on the app's canvas.
 pub trait Placing {
@@ -44,7 +44,7 @@ pub trait Placing {
 
 impl Placing for Fonts {
     fn paint(&mut self, canvas: &mut Canvas, line: &Line, x: f32, baseline: f32, style: Style) {
-        with_ui(canvas, self, |canvas, fonts| {
+        draw_with_ui(canvas, self, |canvas, fonts| {
             fonts.draw(canvas, line, x, baseline, style);
         });
     }

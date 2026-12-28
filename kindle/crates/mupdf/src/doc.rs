@@ -104,7 +104,7 @@ impl Default for Stop {
 
 /// One line of the contents.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
+pub struct ContentsEntry {
     /// From 1.
     pub depth: u32,
     /// From 0.
@@ -188,7 +188,7 @@ impl Doc {
     }
 
     /// The contents, in order; empty if there are none or they cannot be read.
-    pub fn contents(&mut self) -> Vec<Entry> {
+    pub fn contents(&mut self) -> Vec<ContentsEntry> {
         let mut data = std::ptr::null_mut();
         let mut length = 0;
         // SAFETY: both are writable.
@@ -204,13 +204,13 @@ impl Doc {
     }
 }
 
-fn parse(mut rest: &[u8]) -> Vec<Entry> {
+fn parse(mut rest: &[u8]) -> Vec<ContentsEntry> {
     let mut entries = Vec::new();
     while let Some((&[depth, a, b, c, d], tail)) = rest.split_first_chunk::<5>() {
         let Some(end) = tail.iter().position(|&v| v == 0) else {
             break;
         };
-        entries.push(Entry {
+        entries.push(ContentsEntry {
             depth: depth.into(),
             page: u32::from_le_bytes([a, b, c, d]),
             title: String::from_utf8_lossy(&tail[..end]).trim().to_owned(),

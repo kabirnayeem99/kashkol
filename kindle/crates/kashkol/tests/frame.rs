@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use common::fonts_folder;
 use kashkol::app::{App, Device, Event, Limits};
 use kashkol::canvas::{BLACK, Canvas, Rect};
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
-use kashkol::screens::{Context, Outcome, Refresh, Screen, Stats};
+use kashkol::screens::{Context, Refresh, Screen, ScreenRequest, TestPageFacts};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
 
@@ -29,18 +29,18 @@ impl Screen for Base {
         canvas.fill(Rect::new(100, 100, 50, 50), BLACK);
     }
 
-    fn side(&mut self, _: i32, _: &mut Context) -> Outcome {
-        Outcome::Push(Box::new(Blank))
+    fn swipe_sideways(&mut self, _: i32, _: &mut Context) -> ScreenRequest {
+        ScreenRequest::Push(Box::new(Blank))
     }
 
-    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> ScreenRequest {
         self.0.lock().unwrap().push("base tapped".into());
-        Outcome::Nothing
+        ScreenRequest::Nothing
     }
 
-    fn hold(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
+    fn hold(&mut self, _: i32, _: i32, _: &mut Context) -> ScreenRequest {
         self.0.lock().unwrap().push("held".into());
-        Outcome::Push(Box::new(Panel(self.0.clone())))
+        ScreenRequest::Push(Box::new(Panel(self.0.clone())))
     }
 }
 
@@ -51,18 +51,18 @@ impl Screen for Panel {
         canvas.fill(PANEL, BLACK);
     }
 
-    fn area(&self, _: &Layout) -> Option<Rect> {
+    fn area(&self, _: &ScreenMetrics) -> Option<Rect> {
         Some(PANEL)
     }
 
-    fn lift(&mut self, x: i32, y: i32, _: &mut Context) -> Outcome {
+    fn lift(&mut self, x: i32, y: i32, _: &mut Context) -> ScreenRequest {
         self.0.lock().unwrap().push(format!("lifted at {x} {y}"));
-        Outcome::Nothing
+        ScreenRequest::Nothing
     }
 
     // Closed by the frame for a tap outside.
-    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
-        Outcome::Nothing
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> ScreenRequest {
+        ScreenRequest::Nothing
     }
 }
 
@@ -72,12 +72,12 @@ struct Blank;
 impl Screen for Blank {
     fn draw(&mut self, _: &mut Canvas, _: &mut Context) {}
 
-    fn area(&self, _: &Layout) -> Option<Rect> {
+    fn area(&self, _: &ScreenMetrics) -> Option<Rect> {
         Some(PANEL)
     }
 
-    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
-        Outcome::Nothing
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> ScreenRequest {
+        ScreenRequest::Nothing
     }
 }
 
@@ -97,9 +97,9 @@ impl Screen for Scattered {
             .collect()
     }
 
-    fn tap(&mut self, x: i32, _: i32, _: &mut Context) -> Outcome {
+    fn tap(&mut self, x: i32, _: i32, _: &mut Context) -> ScreenRequest {
         self.0 = x;
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 }
 
@@ -107,10 +107,10 @@ impl Screen for Scattered {
 fn many_changed_parts_are_shown_as_one() {
     let mut app = App::new(
         Fonts::open(&fonts_folder()).unwrap(),
-        Library::empty(),
-        Stats::default(),
+        CoverCache::empty(),
+        TestPageFacts::default(),
         Log::default(),
-        Layout::compute(Key::PW4),
+        ScreenMetrics::compute(ScreenShape::PW4),
     );
     app.start_with(Box::new(Scattered(0)));
     let (sender, events) = mpsc::channel();
@@ -155,15 +155,15 @@ impl Screen for Urdu {
         Vec::new()
     }
 
-    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
-        Outcome::Update(Refresh::Partial)
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> ScreenRequest {
+        ScreenRequest::Update(Refresh::Partial)
     }
 
-    fn busy(&self) -> bool {
+    fn has_idle_work(&self) -> bool {
         self.left > 0
     }
 
-    fn work(&mut self, _: &mut Canvas, _: &mut Context) -> Vec<Rect> {
+    fn do_idle_work(&mut self, _: &mut Canvas, _: &mut Context) -> Vec<Rect> {
         self.left -= 1;
         if self.left == 0 {
             let touch = Event::Touch(Gesture::Tap { x: 500, y: 700 });
@@ -183,10 +183,10 @@ fn the_urdu_font_goes_with_the_urdu_also_after_deferred_work() {
     }
     let mut app = App::new(
         fonts,
-        Library::empty(),
-        Stats::default(),
+        CoverCache::empty(),
+        TestPageFacts::default(),
         Log::default(),
-        Layout::compute(Key::PW4),
+        ScreenMetrics::compute(ScreenShape::PW4),
     );
     let (done, events) = mpsc::channel();
     app.start_with(Box::new(Urdu { left: 3, done }));
@@ -228,10 +228,10 @@ fn a_hold_opens_a_panel_and_a_tap_outside_it_puts_the_page_back() {
     let calls = Calls::default();
     let mut app = App::new(
         Fonts::open(&fonts_folder()).unwrap(),
-        Library::empty(),
-        Stats::default(),
+        CoverCache::empty(),
+        TestPageFacts::default(),
         Log::default(),
-        Layout::compute(Key::PW4),
+        ScreenMetrics::compute(ScreenShape::PW4),
     );
     app.start_with(Box::new(Base(calls.clone())));
     let (sender, events) = mpsc::channel();

@@ -9,10 +9,12 @@ use std::path::Path;
 
 use common::{fonts_folder, zip};
 use kashkol::canvas::Canvas;
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
-use kashkol::screens::reading::Reading;
-use kashkol::screens::{Context, Outcome, Screen, Shared, Sources, Stats, book_search, search};
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
+use kashkol::screens::reading::OpenBook;
+use kashkol::screens::{
+    Context, Screen, ScreenRequest, Shared, Sources, TestPageFacts, book_search, search,
+};
 use kashkol::text::Fonts;
 use reading_data::{Searches, keep_search, searches};
 
@@ -33,9 +35,9 @@ fn book() -> Vec<u8> {
 
 struct Desk {
     fonts: Fonts,
-    library: Library,
-    stats: Stats,
-    layout: Layout,
+    covers: CoverCache,
+    facts: TestPageFacts,
+    metrics: ScreenMetrics,
     canvas: Canvas,
     shared: Shared,
 }
@@ -43,21 +45,21 @@ struct Desk {
 impl Desk {
     fn with<T>(
         &mut self,
-        book: Option<&mut Reading>,
+        book: Option<&mut OpenBook>,
         f: impl FnOnce(&mut Canvas, &mut Context) -> T,
     ) -> T {
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
-            book: book.map(|b| b as &mut dyn kashkol::screens::Book),
+            book: book.map(|b| b as &mut dyn kashkol::screens::ShownBook),
         };
         f(&mut self.canvas, &mut context)
     }
 
-    fn draw(&mut self, book: Option<&mut Reading>, screen: &mut dyn Screen) {
+    fn draw(&mut self, book: Option<&mut OpenBook>, screen: &mut dyn Screen) {
         self.with(book, |canvas, context| {
             canvas.clear();
             screen.draw(canvas, context);
@@ -98,18 +100,18 @@ fn past_searches_are_shown_searched_and_forgotten() {
         settings: Some(root.join("settings.lua")),
         preparer: None,
     };
-    let key = Key {
+    let shape = ScreenShape {
         width: 1072,
         height: 1448,
         dpi: 300,
         rotation: 0,
     };
-    let layout = Layout::load(None, key).0;
+    let metrics = ScreenMetrics::load(None, shape).0;
     let mut desk = Desk {
         fonts: Fonts::open(&fonts_folder()).unwrap(),
-        library: Library::open(&books, Some(root.join("cache"))),
-        stats: Stats::default(),
-        layout,
+        covers: CoverCache::open(&books, Some(root.join("cache"))),
+        facts: TestPageFacts::default(),
+        metrics,
         canvas: Canvas::new(1072, 1448),
         shared: Shared::new(sources.clone()),
     };
@@ -137,8 +139,8 @@ fn past_searches_are_shown_searched_and_forgotten() {
     desk.draw(None, screen.as_mut());
     assert_ne!(desk.canvas.pixels, shown);
     let (chip, clear) = PAST;
-    let outcome = desk.with(None, |_, c| screen.tap(chip.0, chip.1, c));
-    assert!(matches!(outcome, Outcome::Update(_)), "{outcome:?}");
+    let request = desk.with(None, |_, c| screen.tap(chip.0, chip.1, c));
+    assert!(matches!(request, ScreenRequest::Update(_)), "{request:?}");
     assert_eq!(library()[0], "newer");
     let mut screen = desk.with(None, |_, c| search::open(c)).unwrap();
     desk.draw(None, screen.as_mut());
@@ -149,8 +151,8 @@ fn past_searches_are_shown_searched_and_forgotten() {
 
     // In a book: a chip searches at once.
     let settings = desk.shared.settings.clone();
-    let mut reading = Reading::open(&path, &sources, &settings, &layout).unwrap();
-    let open = |desk: &mut Desk, reading: &mut Reading| {
+    let mut reading = OpenBook::open(&path, &sources, &settings, &metrics).unwrap();
+    let open = |desk: &mut Desk, reading: &mut OpenBook| {
         let mut screen = desk
             .with(Some(reading), |_, c| book_search::open(c))
             .unwrap();
@@ -166,8 +168,8 @@ fn past_searches_are_shown_searched_and_forgotten() {
     let (chip, clear) = PAST;
     keep_search(&data, Searches::Books, "Bennet").unwrap();
     let mut again = open(&mut desk, &mut reading);
-    let outcome = desk.with(Some(&mut reading), |_, c| again.tap(chip.0, chip.1, c));
-    assert!(matches!(outcome, Outcome::Redraw(_)), "{outcome:?}");
+    let request = desk.with(Some(&mut reading), |_, c| again.tap(chip.0, chip.1, c));
+    assert!(matches!(request, ScreenRequest::Redraw(_)), "{request:?}");
     assert_eq!(in_books()[0], "Bennet");
 
     desk.with(Some(&mut reading), |_, c| screen.tap(clear.0, clear.1, c));
@@ -175,7 +177,7 @@ fn past_searches_are_shown_searched_and_forgotten() {
 
     // Searched in parts, the matches are those of the whole.
     {
-        use kashkol::screens::Book;
+        use kashkol::screens::ShownBook;
         let document = reading.document().unwrap();
         let places = |found: Vec<kashkol_engine::Match>| {
             found.into_iter().map(|m| m.start).collect::<Vec<_>>()
@@ -197,20 +199,20 @@ fn past_searches_are_shown_searched_and_forgotten() {
         let mut screen = open(&mut desk, &mut reading);
         desk.with(Some(&mut reading), |_, c| screen.tap(chip.0, chip.1, c));
         desk.draw(Some(&mut reading), screen.as_mut());
-        assert!(screen.busy());
+        assert!(screen.has_idle_work());
         if stop {
             let field = desk.with(Some(&mut reading), |_, c| screen.tap(500, 153, c));
-            assert!(matches!(field, Outcome::Redraw(_)), "{field:?}");
+            assert!(matches!(field, ScreenRequest::Redraw(_)), "{field:?}");
         } else {
             let mut shown = 0;
-            while screen.busy() {
-                let areas = desk.with(Some(&mut reading), |canvas, c| screen.work(canvas, c));
-                let ready = screen.ready();
-                shown += u32::from(!areas.is_empty() && (ready || !screen.busy()));
+            while screen.has_idle_work() {
+                let areas = desk.with(Some(&mut reading), |on, c| screen.do_idle_work(on, c));
+                let ready = screen.has_partial_picture();
+                shown += u32::from(!areas.is_empty() && (ready || !screen.has_idle_work()));
             }
             assert!((1..=2).contains(&shown), "{shown}");
         }
-        assert!(!screen.busy());
+        assert!(!screen.has_idle_work());
     }
     assert_eq!(library(), ["harbour"]);
     drop(reading);

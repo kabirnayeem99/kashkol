@@ -42,8 +42,8 @@ impl Tree {
         self.import().run(&mut |_, _| {}).unwrap().unwrap()
     }
 
-    fn open(&self, name: &str) -> crate::Book {
-        Locations::own(&self.path("data"))
+    fn open(&self, name: &str) -> crate::ReadingRecord {
+        RecordFolders::own(&self.path("data"))
             .open(&self.book(name))
             .unwrap()
     }
@@ -75,10 +75,10 @@ impl Tree {
         tree.put("books/beside.sdr/cover.jpg", "picture");
         let docsettings = format!(
             "koreader/docsettings{}.sdr/metadata.epub.lua.old",
-            location::stem(&tree.book("বাংলা/গল্প.epub"))
+            folders::stem(&tree.book("বাংলা/গল্প.epub"))
         );
         tree.put(&docsettings, &lua_file(8, ""));
-        let md5 = location::partial_md5(Path::new(&tree.book("hashed.pdf"))).unwrap();
+        let md5 = folders::partial_md5(Path::new(&tree.book("hashed.pdf"))).unwrap();
         tree.put(
             &format!(
                 "koreader/hashdocsettings/{}/{md5}.sdr/metadata.pdf.lua",
@@ -141,12 +141,12 @@ fn everything_is_taken_and_nothing_of_koreaders_changes() {
     for (name, page) in [("beside.epub", 7), ("বাংলা/গল্প.epub", 8), ("hashed.pdf", 9)]
     {
         let book = tree.open(name);
-        assert_eq!(book.position().page, Some(page), "{name}");
+        assert_eq!(book.saved_place().page, Some(page), "{name}");
         assert_eq!(book.status(), Some(ReadingStatus::Finished));
     }
-    assert_eq!(tree.open("unread.epub").position().page, None);
+    assert_eq!(tree.open("unread.epub").saved_place().page, None);
 
-    let store = Locations::own(&tree.path("data"));
+    let store = RecordFolders::own(&tree.path("data"));
     let folder = store.own_folder(&tree.book("beside.epub")).unwrap();
     assert_eq!(fs::read(folder.join("cover.jpg")).unwrap(), b"picture");
     assert!(folder.join("custom_metadata.lua").is_file());
@@ -160,7 +160,7 @@ fn everything_is_taken_and_nothing_of_koreaders_changes() {
 
     // Reading, a new highlight, deleting one, closing
     let mut book = tree.open("beside.epub");
-    book.set_position(&Place::Page(30), 0.9);
+    book.set_place(&Place::Page(30), 0.9);
     let old = book.annotations().remove(0);
     assert!(book.remove_annotation(&old.id()));
     book.save().unwrap();
@@ -169,11 +169,11 @@ fn everything_is_taken_and_nothing_of_koreaders_changes() {
     unread.set_status(ReadingStatus::Reading, "2026-12-27");
     unread.save().unwrap();
     let again = tree.open("beside.epub");
-    assert_eq!(again.position().page, Some(30));
+    assert_eq!(again.saved_place().page, Some(30));
     assert!(again.annotations().is_empty());
 
     assert_eq!(tree.import().run(&mut |_, _| {}).unwrap(), None);
-    assert_eq!(tree.open("beside.epub").position().page, Some(30));
+    assert_eq!(tree.open("beside.epub").saved_place().page, Some(30));
     assert_eq!(tree.theirs(), before);
 }
 
@@ -186,9 +186,9 @@ fn a_replaced_file_keeps_its_place_and_a_moved_one_too() {
     // The same name, another file
     tree.put("books/beside.epub", "one, edited on the computer");
     let mut book = tree.open("beside.epub");
-    assert_eq!(book.position().page, Some(7));
+    assert_eq!(book.saved_place().page, Some(7));
     assert_eq!(book.annotations().len(), 1);
-    book.set_position(&Place::Page(11), 0.6);
+    book.set_place(&Place::Page(11), 0.6);
     book.save().unwrap();
 
     // Then renamed and moved: known by its new fingerprint
@@ -198,14 +198,14 @@ fn a_replaced_file_keeps_its_place_and_a_moved_one_too() {
         tree.path("books/shelf/new name.epub"),
     )
     .unwrap();
-    let own = Locations::own(&data);
+    let own = RecordFolders::own(&data);
     let new = tree.book("shelf/new name.epub");
     own.follow_moves([new.as_str()]);
     let folder = own.own_folder(&new).unwrap();
     assert!(folder.join("cover.jpg").is_file());
     assert!(folder.join("custom_metadata.lua").is_file());
     let book = tree.open("shelf/new name.epub");
-    assert_eq!(book.position().page, Some(11));
+    assert_eq!(book.saved_place().page, Some(11));
     assert_eq!(book.annotations().len(), 1);
 
     // A copy starts fresh, and leaves the first alone
@@ -214,12 +214,15 @@ fn a_replaced_file_keeps_its_place_and_a_moved_one_too() {
         tree.path("books/copy.epub"),
     )
     .unwrap();
-    assert_eq!(tree.open("copy.epub").position().page, None);
-    assert_eq!(tree.open("shelf/new name.epub").position().page, Some(11));
+    assert_eq!(tree.open("copy.epub").saved_place().page, None);
+    assert_eq!(
+        tree.open("shelf/new name.epub").saved_place().page,
+        Some(11)
+    );
 
     // Moved before it was ever opened here
     fs::rename(tree.path("books/hashed.pdf"), tree.path("books/h2.pdf")).unwrap();
-    assert_eq!(tree.open("h2.pdf").position().page, Some(9));
+    assert_eq!(tree.open("h2.pdf").saved_place().page, Some(9));
 }
 
 #[test]
@@ -227,7 +230,7 @@ fn a_moved_book_takes_along_its_mark_and_when_it_was_read() {
     let tree = Tree::new();
     tree.run();
     let data = tree.path("data");
-    let own = Locations::own(&data);
+    let own = RecordFolders::own(&data);
     let (old, new) = (tree.book("beside.epub"), tree.book("moved.epub"));
     let mut book = tree.open("beside.epub");
     book.set_status(ReadingStatus::Finished, "2026-12-28");
@@ -245,21 +248,21 @@ fn a_moved_book_takes_along_its_mark_and_when_it_was_read() {
 
     // Back under its old name: what was read since comes along.
     let mut moved = tree.open("moved.epub");
-    moved.set_position(&Place::Page(40), 0.9);
+    moved.set_place(&Place::Page(40), 0.9);
     moved.save().unwrap();
     fs::rename(&new, &old).unwrap();
     own.follow_moves([old.as_str()]);
-    assert_eq!(tree.open("beside.epub").position().page, Some(40));
+    assert_eq!(tree.open("beside.epub").saved_place().page, Some(40));
 
     // Another book under a name one was moved from starts afresh.
     fs::rename(&old, &new).unwrap();
     own.follow_moves([new.as_str()]);
     tree.put("books/beside.epub", "quite another book");
     own.follow_moves([old.as_str(), new.as_str()]);
-    assert_eq!(tree.open("beside.epub").position().page, None);
+    assert_eq!(tree.open("beside.epub").saved_place().page, None);
     assert!(tree.open("beside.epub").annotations().is_empty());
     assert_eq!(time(&old), None);
-    assert_eq!(tree.open("moved.epub").position().page, Some(40));
+    assert_eq!(tree.open("moved.epub").saved_place().page, Some(40));
 }
 
 #[test]
@@ -267,7 +270,7 @@ fn a_file_replaced_and_then_moved_is_still_known() {
     let tree = Tree::new();
     tree.run();
     let data = tree.path("data");
-    let own = Locations::own(&data);
+    let own = RecordFolders::own(&data);
     // New metadata written into it, and seen by a check without opening it.
     tree.put(
         "books/beside.epub",
@@ -275,11 +278,11 @@ fn a_file_replaced_and_then_moved_is_still_known() {
     );
     let old = tree.book("beside.epub");
     own.follow_moves([old.as_str()]);
-    assert_eq!(tree.open("beside.epub").position().page, Some(7));
+    assert_eq!(tree.open("beside.epub").saved_place().page, Some(7));
     let new = tree.book("renamed.epub");
     fs::rename(&old, &new).unwrap();
     own.follow_moves([new.as_str()]);
-    assert_eq!(tree.open("renamed.epub").position().page, Some(7));
+    assert_eq!(tree.open("renamed.epub").saved_place().page, Some(7));
     assert_eq!(tree.open("renamed.epub").annotations().len(), 1);
 }
 
@@ -301,7 +304,7 @@ fn cut_off_at_any_write_it_starts_again() {
     assert!(cuts > 10, "{cuts}");
     assert!(is_done(&tree.path("data")));
     assert!(!tree.path("data/store.new").exists());
-    assert_eq!(tree.open("beside.epub").position().page, Some(7));
+    assert_eq!(tree.open("beside.epub").saved_place().page, Some(7));
     assert_eq!(tree.theirs(), before);
 }
 
@@ -355,7 +358,7 @@ fn five_thousand_books() {
         .unwrap();
     println!("5000 books taken over in {:?}", started.elapsed());
     assert_eq!((report.books, report.taken, calls), (5000, 2500, 5001));
-    assert_eq!(tree.open("বই 4998.epub").position().page, Some(4998));
+    assert_eq!(tree.open("বই 4998.epub").saved_place().page, Some(4998));
 }
 
 #[test]
@@ -367,7 +370,7 @@ fn both_names_of_the_books_folder_are_one() {
     // A newer place for the same book, filed under the other name
     let sdr = format!(
         "koreader/docsettings{}.sdr/metadata.epub.lua",
-        location::stem(&theirs("beside.epub"))
+        folders::stem(&theirs("beside.epub"))
     );
     let newer = tree.put(&sdr, &lua_file(21, ""));
     File::open(&newer)
@@ -398,7 +401,7 @@ fn both_names_of_the_books_folder_are_one() {
     let report = tree.run();
     assert_eq!(report.books, 5, "no book twice: {report:?}");
 
-    assert_eq!(tree.open("beside.epub").position().page, Some(21));
+    assert_eq!(tree.open("beside.epub").saved_place().page, Some(21));
     let data = tree.path("data");
     let read = history(&data);
     assert_eq!(
@@ -417,7 +420,7 @@ fn both_names_of_the_books_folder_are_one() {
     }
     assert!(crate::collections(&data, &tree.book("hashed.pdf")).is_empty());
     // What is beside the book was found too.
-    let own = Locations::own(&data);
+    let own = RecordFolders::own(&data);
     let folder = own.own_folder(&theirs("beside.epub")).unwrap();
     assert_eq!(
         Some(&folder),
@@ -444,7 +447,7 @@ fn a_sidecar_beside_the_book_is_found_when_history_has_the_other_name() {
         ),
     );
     tree.run();
-    assert_eq!(tree.open("beside.epub").position().page, Some(7));
+    assert_eq!(tree.open("beside.epub").saved_place().page, Some(7));
     spelling::TEST.set(None);
 }
 
@@ -453,7 +456,7 @@ fn a_book_is_found_by_its_fingerprint() {
     let tree = Tree::new();
     tree.run();
     let data = tree.path("data");
-    let md5 = |name| location::partial_md5(Path::new(&tree.book(name))).unwrap();
+    let md5 = |name| folders::partial_md5(Path::new(&tree.book(name))).unwrap();
     // From the import, and from being opened.
     let beside = md5("beside.epub");
     assert_eq!(
@@ -486,14 +489,14 @@ fn a_replaced_file_is_still_found_by_what_it_was() {
     let mut record = tree.open("beside.epub");
     assert_eq!(record.renew_fingerprint().unwrap(), [old]);
     record.save().unwrap();
-    let first = location::partial_md5(&book).unwrap();
+    let first = folders::partial_md5(&book).unwrap();
 
     // Replaced again, after it.
     fs::write(&book, "one, with a new cover").unwrap();
     let mut record = tree.open("beside.epub");
     assert_eq!(record.renew_fingerprint().unwrap(), [old, first.as_str()]);
     record.save().unwrap();
-    for md5 in [old, &first, &location::partial_md5(&book).unwrap()] {
+    for md5 in [old, &first, &folders::partial_md5(&book).unwrap()] {
         assert_eq!(crate::book_of_fingerprint(&data, md5), Some(book.clone()));
     }
 }

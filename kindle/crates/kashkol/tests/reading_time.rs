@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use kashkol::reading_time::{self, DATABASE, Details};
+use kashkol::reading_time::{self, BookDetails, DATABASE};
 use kashkol::settings::Writer;
 use kashkol::statistics;
 use kashkol_services::stats::{Date, Seen, Settings};
-use kashkol_services::{Config, Services};
+use kashkol_services::{Config, Workers};
 use reading_data::AppSettings;
 
 /// 2025-06-13, a Friday, at noon UTC.
@@ -29,14 +29,14 @@ fn tree(folder: &Path, into: &mut BTreeMap<PathBuf, Vec<u8>>) {
     }
 }
 
-fn services(data: &Path) -> Services {
-    Services::new(Config {
+fn services(data: &Path) -> Workers {
+    Workers::new(Config {
         dictionaries: data.join("dictionaries"),
         statistics: data.join(DATABASE),
         statistics_settings: Settings::default(),
         data: data.to_owned(),
         app_version: "test".into(),
-        category_overrides: Vec::new(),
+        subject_overrides: Vec::new(),
         covers: Arc::new(|_, _, _, _| {}),
         wake: Arc::new(|| {}),
     })
@@ -58,11 +58,11 @@ fn a_session_is_recorded_and_koreader_is_left_as_it_was() {
 
     let services = services(&data);
     let lane = &services.statistics;
-    let details = Details {
+    let details = BookDetails {
         title: Some("Walden".into()),
         authors: Some("Henry David Thoreau".into()),
         language: Some("en".into()),
-        ..Details::default()
+        ..BookDetails::default()
     };
     let done = |task: reading_time::Done| task.wait().unwrap().unwrap();
     done(reading_time::open(lane, book, details, 100, 0, NOW));
@@ -132,7 +132,7 @@ fn panels_and_too_short_or_long_pages_are_counted_as_koreader_counts() {
     done(reading_time::open(
         lane,
         book,
-        Details::default(),
+        BookDetails::default(),
         50,
         0,
         NOW,
@@ -160,7 +160,7 @@ fn panels_and_too_short_or_long_pages_are_counted_as_koreader_counts() {
 }
 
 /// Pages and seconds of today, after the book is closed.
-fn today_after(services: &Services, now: i64) -> (u64, u64) {
+fn today_after(services: &Workers, now: i64) -> (u64, u64) {
     let lane = &services.statistics;
     reading_time::close(lane, now).wait().unwrap().unwrap();
     let today = lane
@@ -187,9 +187,9 @@ fn what_was_seen_before_is_counted_when_told() {
         fs::write(&book, vec![7u8; 5000]).unwrap();
         (services(&data), book)
     };
-    let tell = |services: &Services, book: &Path, log: &[(i64, Seen)], file: Option<PathBuf>| {
+    let tell = |services: &Workers, book: &Path, log: &[(i64, Seen)], file: Option<PathBuf>| {
         let lane = &services.statistics;
-        let (book, details) = (book.to_owned(), Details::default());
+        let (book, details) = (book.to_owned(), BookDetails::default());
         reading_time::replay(lane, book, details, 100, log.to_vec(), file, NOW + 5095)
             .wait()
             .unwrap()
@@ -207,7 +207,7 @@ fn what_was_seen_before_is_counted_when_told() {
     let (known, book) = fresh("known");
     let lane = &known.statistics;
     let done = |task: reading_time::Done| task.wait().unwrap().unwrap();
-    let details = Details::default();
+    let details = BookDetails::default();
     done(reading_time::open(lane, book, details, 100, 0, NOW));
     done(reading_time::turn(lane, 1, NOW + 60));
     done(reading_time::sleep(lane, NOW + 90));
@@ -285,15 +285,15 @@ fn a_replaced_file_stays_one_book_in_the_statistics() {
     let lane = &services.statistics;
     // As the reading page does at each opening.
     let read = |title: &str, now| {
-        let mut record = reading_data::Locations::own(&data)
+        let mut record = reading_data::RecordFolders::own(&data)
             .open(book.to_str().unwrap())
             .unwrap();
-        let details = Details {
+        let details = BookDetails {
             title: Some(title.into()),
             before: record.renew_fingerprint().unwrap(),
-            ..Details::default()
+            ..BookDetails::default()
         };
-        record.set_position(&reading_data::Place::Page(1), 0.01);
+        record.set_place(&reading_data::Place::Page(1), 0.01);
         record.save().unwrap();
         for task in [
             reading_time::open(lane, book.clone(), details, 100, 0, now),
@@ -376,14 +376,14 @@ fn a_file_replaced_before_the_first_start_is_one_book() {
     // Opened, as the reading page does it.
     let services = services(&data.join("store"));
     let lane = &services.statistics;
-    let mut record = reading_data::Locations::own(&data)
+    let mut record = reading_data::RecordFolders::own(&data)
         .open(book.to_str().unwrap())
         .unwrap();
-    let details = Details {
+    let details = BookDetails {
         title: Some("Walden, or Life in the Woods".into()),
         authors: Some("Henry David Thoreau".into()),
         before: record.renew_fingerprint().unwrap(),
-        ..Details::default()
+        ..BookDetails::default()
     };
     record.save().unwrap();
     for task in [
@@ -419,7 +419,7 @@ fn time_left_is_told_once_enough_pages_are_timed() {
     let services = services(&root);
     let lane = &services.statistics;
     let left = || reading_time::time_left(lane, 3, 90).wait().unwrap();
-    reading_time::open(lane, book, Details::default(), 100, 0, NOW);
+    reading_time::open(lane, book, BookDetails::default(), 100, 0, NOW);
     // A page a minute.
     for page in 1..=19 {
         reading_time::turn(lane, page, NOW + 60 * i64::from(page));

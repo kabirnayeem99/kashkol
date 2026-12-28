@@ -1,7 +1,7 @@
 //! The library's settings, the choice of its folder and the books not read.
 
 use super::Build;
-use super::Page;
+use super::ScreenId;
 use super::parts::{label_text, ready};
 use crate::canvas::Rect;
 use crate::data::{Action, Key, List, Shows, Value};
@@ -26,7 +26,7 @@ impl Build<'_> {
         let progress = format!("Reading books: {done} of {total}");
         for (which, title, action) in [
             (1, "Update library", Act::Do(Action::UpdateLibrary)),
-            (2, "Rebuild library", Act::Open(Page::Rebuild)),
+            (2, "Rebuild library", Act::Open(ScreenId::Rebuild)),
         ] {
             let what = match action {
                 Act::Open(page) => Shows::Group(page),
@@ -48,10 +48,10 @@ impl Build<'_> {
             let act = (scanning == 0).then_some(action);
             self.row(row, act, 110);
             if running {
-                let block = self.layout.blocks.last_mut().expect("just pushed");
+                let block = self.built.blocks.last_mut().expect("just pushed");
                 let (row, height) = (block.nodes[0].area, block.height);
-                let at = (row.right(), 0, height - self.look.s(4));
-                let cancel = row_button(self.look, self.fonts, "Cancel", None, at);
+                let at = (row.right(), 0, height - self.screen_size.s(4));
+                let cancel = row_button(self.screen_size, self.fonts, "Cancel", None, at);
                 block.nodes.push(cancel.act(Act::Do(Action::CancelScan)));
             }
         }
@@ -67,10 +67,10 @@ impl Build<'_> {
             self.switch("Description in list", "", Key::ListDescription, 110);
         }
         let failed = d.get(Key::FailedCount).count();
-        if failed > 0 && scanning == 0 && d.shows(Shows::Group(Page::Unreadable)) {
+        if failed > 0 && scanning == 0 && d.shows(Shows::Group(ScreenId::Unreadable)) {
             let words = if failed == 1 { "book" } else { "books" };
             let title = format!("{failed} {words} could not be read");
-            self.open(&title, "", Act::Open(Page::Unreadable));
+            self.open(&title, "", Act::Open(ScreenId::Unreadable));
         }
     }
 
@@ -78,8 +78,8 @@ impl Build<'_> {
     fn view_row(&mut self) {
         self.row(Row::new("View"), None, 140);
         self.segments(&["Grid", "List"], Key::LibraryView, None, 0, 0);
-        let choice = self.layout.blocks.pop().expect("just pushed");
-        let block = self.layout.blocks.last_mut().expect("the row");
+        let choice = self.built.blocks.pop().expect("just pushed");
+        let block = self.built.blocks.last_mut().expect("the row");
         let (row, height) = (block.nodes[0].area, block.height);
         let wide: i32 = choice.nodes.iter().map(|n| n.area.w).sum();
         let mut left = row.right() - wide;
@@ -105,16 +105,21 @@ impl Build<'_> {
     pub(super) fn folder_picker(&mut self) {
         self.head("Books folder", true);
         let d = self.data;
-        let margin = self.s(50);
-        let top = self.layout.body.y;
-        let path = Rect::new(margin, top, self.w() - 2 * margin, self.s(80));
+        let margin = self.scaled(50);
+        let top = self.built.body.y;
+        let path = Rect::new(
+            margin,
+            top,
+            self.screen_width() - 2 * margin,
+            self.scaled(80),
+        );
         let kind = label_text(d.get(Key::FolderPath).text(), 34, 1);
-        self.layout.fixed.push(Node::new(path, kind));
+        self.built.fixed.push(Node::new(path, kind));
         let button = Rect::new(
             margin,
-            self.look.height - self.s(106 + 30),
-            self.w() - 2 * margin,
-            self.s(106),
+            self.screen_size.height - self.scaled(106 + 30),
+            self.screen_width() - 2 * margin,
+            self.scaled(106),
         );
         let missing = d.get(Key::FolderMissing).on();
         if !missing {
@@ -124,10 +129,10 @@ impl Build<'_> {
                 icon: None,
             };
             let node = Node::new(button, kind).act(Act::Finish(Action::UseFolder));
-            self.layout.fixed.push(node);
+            self.built.fixed.push(node);
         }
-        let height = button.y - self.s(20) - path.bottom();
-        self.layout.body = Rect::new(0, path.bottom(), self.w(), height.max(0));
+        let height = button.y - self.scaled(20) - path.bottom();
+        self.built.body = Rect::new(0, path.bottom(), self.screen_width(), height.max(0));
         if d.get(Key::FolderHasParent).on() {
             let mut up = Row::new("Up one folder");
             up.icon = Some(Icon(&icons::UP));

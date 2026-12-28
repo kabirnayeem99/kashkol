@@ -19,26 +19,26 @@ use crate::canvas::Rect;
 use crate::data::{Key, Language};
 use crate::icons::Icon;
 use crate::keyboard::Press;
-use crate::screens::Page;
+use crate::screens::ScreenId;
 use crate::text::Style;
 
 /// The screen's size and density. Figures are written for 300 ppi.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Look {
+pub struct ScreenSize {
     pub width: i32,
     pub height: i32,
     pub dpi: i32,
 }
 
-impl Look {
-    pub const PW4: Look = Look {
+impl ScreenSize {
+    pub const PW4: ScreenSize = ScreenSize {
         width: 1072,
         height: 1448,
         dpi: 300,
     };
 
     pub const fn new(width: i32, height: i32, dpi: i32) -> Self {
-        Look { width, height, dpi }
+        ScreenSize { width, height, dpi }
     }
 
     /// A length of the design, at this density.
@@ -56,7 +56,7 @@ impl Look {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     /// Go on to another page or open something on top of this one.
-    Open(Page),
+    Open(ScreenId),
     /// One step back; also closes a dialog, menu or panel.
     Back,
     Toggle(Key),
@@ -73,7 +73,7 @@ pub enum Act {
     Set(Key, bool),
     /// Put the cursor where the tap is.
     Cursor,
-    Language(crate::keyboard::Layout),
+    Language(crate::keyboard::KeyboardLanguage),
     /// On the reading toolbar, which the app handles.
     Reading(crate::reading::Tap),
     /// On the quick panel.
@@ -171,7 +171,7 @@ pub enum Kind {
     /// A plain area of one grey.
     Fill(u8),
     /// A rounded box: white inside, with a border.
-    Panel {
+    Box {
         radius: i32,
         border: i32,
         ink: u8,
@@ -288,7 +288,7 @@ pub enum Kind {
     /// The category that is chosen: a filled chip.
     Chosen(String),
     /// How far a book is, over its cover.
-    Mark(crate::marks::Mark),
+    CoverBadge(crate::badges::CoverBadge),
     /// The sheets of a folder; its name or covers are nodes of their own.
     Stack,
     /// One line of the credits: a name in bold, what it is for and, where

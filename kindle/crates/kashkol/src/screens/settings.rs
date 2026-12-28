@@ -10,22 +10,22 @@ use kashkol_services::stats::Date;
 use reading_data::AppSettings;
 use reading_data::zone;
 use ui::data::{Action, Data, Key, Picture, Shows, Value};
-use ui::screens::Page;
+use ui::screens::ScreenId;
 use ui::ui::{Reply, Ui};
-use ui::widgets::{Act, Look};
+use ui::widgets::{Act, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
 use crate::idle;
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
+use crate::library::LibraryScanned;
 use crate::screens::hardware::{POWERD, Report};
 use crate::screens::library_update::{LibraryUpdate, Tick};
 use crate::screens::settings_data::language_of;
 use crate::screens::settings_data::{Facts, LIGHT_MAX, SettingsData, shows, storage_free};
 use crate::screens::test_page::TestPage;
 use crate::screens::{
-    Context, Outcome, Place, Refresh, Screen, Shared, appearance, chooser, with_ui,
+    Context, Refresh, Screen, ScreenName, ScreenRequest, Shared, appearance, chooser, draw_with_ui,
 };
-use crate::shelf::Checked;
 use crate::sleep_pictures;
 use crate::statistics::after;
 use crate::text::Fonts;
@@ -117,7 +117,7 @@ fn next_zone(minutes: i32) -> i32 {
     }
 }
 
-/// The regular file of each of [`crate::reading_look::FONTS`], in its order.
+/// The regular file of each of [`crate::appearance::FONTS`], in its order.
 const FONT_FILES: [&str; 2] = ["Mutala-Regular.ttf", "NotoNastaliqUrdu-Regular.ttf"];
 
 /// What the rows call the chosen picture and its folder.
@@ -239,14 +239,14 @@ fn area(rect: ui::canvas::Rect) -> Rect {
 
 impl Settings {
     fn new(
-        layout: Layout,
-        page: Page,
+        metrics: ScreenMetrics,
+        page: ScreenId,
         facts: Facts,
         folder: String,
         settings: &AppSettings,
     ) -> Settings {
-        let key = layout.key;
-        let mut ui = Ui::new(Look::new(key.width, key.height, key.dpi));
+        let shape = metrics.screen;
+        let mut ui = Ui::new(ScreenSize::new(shape.width, shape.height, shape.dpi));
         ui.open(page);
         Settings {
             ui,
@@ -272,7 +272,7 @@ impl Settings {
     /// Makes the open font list's sample lines, one font at a time, and gives
     /// them back with the list closed.
     fn make_samples(&mut self, fonts: &Path) {
-        let Some(Page::FontList(language)) = self.ui.page() else {
+        let Some(ScreenId::FontList(language)) = self.ui.page() else {
             self.shown.samples = None;
             return;
         };
@@ -280,13 +280,13 @@ impl Settings {
             return;
         }
         let (width, height) = {
-            let look = self.ui.look();
-            let margins = look.s(50) * 2 + look.s(100);
-            (look.width - margins, look.s(76))
+            let screen = self.ui.screen_size();
+            let margins = screen.s(50) * 2 + screen.s(100);
+            (screen.width - margins, screen.s(76))
         };
         let text = match language {
             ui::data::Language::English => "A quiet evening by the river",
-            ui::data::Language::Bengali => "নদীর ধারে বিকেল নামে",
+            ui::data::Language::Bangla => "নদীর ধারে বিকেল নামে",
             ui::data::Language::Urdu => "دریا کے کنارے شام ہوئی",
         };
         // A font without the sample's letters leaves them to the other one, as
@@ -301,7 +301,7 @@ impl Settings {
     fn render(&mut self, canvas: &mut Canvas, shared: &mut Shared, fonts: &mut Fonts) -> Vec<Rect> {
         self.make_samples(&shared.sources.fonts);
         let (ui, shown) = (&mut self.ui, &self.shown);
-        with_ui(canvas, fonts, |c, fonts| {
+        draw_with_ui(canvas, fonts, |c, fonts| {
             ui.render(c, fonts, shown)
                 .iter()
                 .map(|d| area(d.area))
@@ -316,55 +316,55 @@ impl Settings {
             .settings
             .clone_from(&self.shown.settings.settings);
         context.shared.save_settings();
-        let key = context.layout.key;
-        context.shared.prepare_sleep(key.width, key.height);
+        let shape = context.metrics.screen;
+        context.shared.prepare_sleep(shape.width, shape.height);
         self.shown.load(&context.shared.settings);
     }
 
-    fn reply(&mut self, reply: Reply, context: &mut Context) -> Outcome {
+    fn reply(&mut self, reply: Reply, context: &mut Context) -> ScreenRequest {
         match reply {
-            Reply::Nothing => Outcome::Nothing,
-            Reply::Redraw | Reply::Replaced(_) => Outcome::Update(Refresh::Partial),
+            Reply::Nothing => ScreenRequest::Nothing,
+            Reply::Redraw | Reply::Replaced(_) => ScreenRequest::Update(Refresh::Partial),
             Reply::Changed(key) => {
                 self.keep(context);
                 if key == Key::Light {
                     let level = context.shared.settings.light;
                     set_light(context.shared, level);
                 }
-                Outcome::Update(Refresh::Partial)
+                ScreenRequest::Update(Refresh::Partial)
             }
-            Reply::Closed(_) => Outcome::Back,
+            Reply::Closed(_) => ScreenRequest::Back,
             Reply::Do(action) => {
                 let settings = &mut self.shown.settings.settings;
                 match action {
-                    Action::Exit => return Outcome::Exit,
-                    Action::TestPage => return Outcome::Push(Box::new(TestPage)),
-                    Action::ChoosePicture => return Outcome::Push(chooser::open(context)),
+                    Action::Exit => return ScreenRequest::Exit,
+                    Action::TestPage => return ScreenRequest::Push(Box::new(TestPage)),
+                    Action::ChoosePicture => return ScreenRequest::Push(chooser::open(context)),
                     Action::UpdateLibrary | Action::RebuildLibrary => {
                         let rebuild = action == Action::RebuildLibrary;
                         self.shown.update.start(rebuild, context);
-                        return Outcome::Update(Refresh::Partial);
+                        return ScreenRequest::Update(Refresh::Partial);
                     }
                     Action::CancelScan => {
                         self.shown.update.cancel(context);
-                        return Outcome::Update(Refresh::Partial);
+                        return ScreenRequest::Update(Refresh::Partial);
                     }
                     Action::ChangeHighlightStyle => self.shown.settings.next_highlight_style(),
                     Action::ChangeClockStyle => settings.clock_24_hours ^= true,
                     Action::ChangeTimeZone => {
-                        let found = zone::Places::default().find();
+                        let found = zone::ZoneFiles::default().find();
                         let own =
                             found.map_or(zone::FALLBACK_MINUTES, |(z, _)| z.offset(now()) / 60);
                         change_zone(settings, own);
                         settings.use_zone();
                     }
                     Action::ReadingFont(language) => {
-                        return Outcome::Push(appearance::defaults(language_of(language)));
+                        return ScreenRequest::Push(appearance::defaults(language_of(language)));
                     }
-                    _ => return Outcome::Update(Refresh::Partial),
+                    _ => return ScreenRequest::Update(Refresh::Partial),
                 }
                 self.keep(context);
-                Outcome::Update(Refresh::Partial)
+                ScreenRequest::Update(Refresh::Partial)
             }
         }
     }
@@ -386,39 +386,39 @@ impl Screen for Settings {
         self.render(canvas, context.shared, context.fonts)
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         // The quick panel may have changed something since the last drawing.
         self.shown.load(&context.shared.settings);
         // The status bar's handle leads to the app's own quick panel.
-        let panel = Some(Act::Open(Page::Panel));
+        let panel = Some(Act::Open(ScreenId::Panel));
         if (self.ui.nodes().iter()).any(|n| n.act == panel && n.area.contains(x, y)) {
-            return Outcome::Open(Place::QuickPanel);
+            return ScreenRequest::Open(ScreenName::QuickPanel);
         }
         // The Wi-Fi page is a screen of its own.
-        let wifi = Some(Act::Open(Page::Wifi));
+        let wifi = Some(Act::Open(ScreenId::Wifi));
         if (self.ui.nodes().iter()).any(|n| n.act == wifi && n.area.contains(x, y)) {
-            return Outcome::Open(Place::Wifi);
+            return ScreenRequest::Open(ScreenName::Wifi);
         }
         let reply = self.ui.tap(x, y, &mut self.shown);
         // Leaving the page stops the check it started.
-        if self.ui.page() != Some(Page::Library) {
+        if self.ui.page() != Some(ScreenId::Library) {
             self.shown.update.cancel(context);
         }
         self.reply(reply, context)
     }
 
-    fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
-        let reply = self.ui.swipe(context.layout.key.height / 2, dy);
+    fn swipe(&mut self, dy: i32, context: &mut Context) -> ScreenRequest {
+        let reply = self.ui.swipe(context.metrics.screen.height / 2, dy);
         self.reply(reply, context)
     }
 
-    fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
-        if event.is::<Tick>() || event.is::<Checked>() {
+    fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
+        if event.is::<Tick>() || event.is::<LibraryScanned>() {
             let ended = self.shown.update.ended(context);
             return if ended || self.shown.update.running() {
-                Outcome::Update(Refresh::Partial)
+                ScreenRequest::Update(Refresh::Partial)
             } else {
-                Outcome::Nothing
+                ScreenRequest::Nothing
             };
         }
         if event.is::<Report>() {
@@ -428,33 +428,33 @@ impl Screen for Settings {
             }
             (self.shown.wifi, self.shown.bars) = (context.shared.wifi, context.shared.bars());
             self.shown.load(&context.shared.settings);
-            return Outcome::Update(Refresh::Partial);
+            return ScreenRequest::Update(Refresh::Partial);
         }
         let Some(free) = event.downcast_ref::<StorageFree>() else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
         self.shown.settings.facts.storage_free.clone_from(&free.0);
-        if self.ui.page() == Some(Page::About) {
-            Outcome::Update(Refresh::Partial)
+        if self.ui.page() == Some(ScreenId::About) {
+            ScreenRequest::Update(Refresh::Partial)
         } else {
-            Outcome::Nothing
+            ScreenRequest::Nothing
         }
     }
 }
 
 pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
-    Some(open_at(context, Page::Settings))
+    Some(open_at(context, ScreenId::Settings))
 }
 
 /// The settings, from one of their pages.
-pub(crate) fn open_at(context: &mut Context, page: Page) -> Box<dyn Screen> {
-    let key = context.layout.key;
-    let books = context.library.books.len();
-    let folder = context.library.shelf.folder().display().to_string();
+pub(crate) fn open_at(context: &mut Context, page: ScreenId) -> Box<dyn Screen> {
+    let shape = context.metrics.screen;
+    let books = context.covers.books.len();
+    let folder = context.covers.library.folder().display().to_string();
     let facts = Facts {
-        started_with: context.stats.mode.clone(),
+        started_with: context.facts.mode.clone(),
         device: "Kindle PaperWhite 4".into(),
-        screen: format!("{} × {}, {} ppi", key.width, key.height, key.dpi),
+        screen: format!("{} × {}, {} ppi", shape.width, shape.height, shape.dpi),
         storage_free: context.shared.storage_free.clone().unwrap_or_default(),
         books,
         warm_light: false,
@@ -477,7 +477,7 @@ pub(crate) fn open_at(context: &mut Context, page: Page) -> Box<dyn Screen> {
         context.shared.settings.light = level.into();
     }
     let settings = &context.shared.settings;
-    let mut screen = Settings::new(context.layout, page, facts, folder, settings);
+    let mut screen = Settings::new(context.metrics, page, facts, folder, settings);
     screen.shown.own = sleep_pictures::own_folder(context.shared.sources.settings.as_deref());
     Box::new(screen)
 }
@@ -492,7 +492,7 @@ mod tests {
     const READER: &str = include_str!("reading.rs");
     const SLEEP: &str = include_str!("sleep.rs");
     const PICTURES: &str = include_str!("../sleep_pictures.rs");
-    const LOOK: &str = include_str!("../reading_look.rs");
+    const APPEARANCE: &str = include_str!("../appearance.rs");
     const WORDS: &str = include_str!("words.rs");
     const LIBRARY: &str = include_str!("library.rs");
     const ROWS: &str = include_str!("rows.rs");
@@ -513,18 +513,18 @@ mod tests {
             Key::RefreshAtChapter => ("refresh_at_chapter", READER),
             Key::Gesture(1) => ("swipe_pages", READER),
             Key::SleepScreen => ("sleep_screen", SLEEP),
-            Key::BookFonts => ("book_fonts", LOOK),
-            Key::FontChosen(_) => ("set_face", LOOK),
-            Key::Hyphenation => ("hyphenation", LOOK),
+            Key::BookFonts => ("book_fonts", APPEARANCE),
+            Key::FontChosen(_) => ("set_face", APPEARANCE),
+            Key::Hyphenation => ("hyphenation", APPEARANCE),
             Key::ScreenRefresh => ("faster_refresh", APP),
-            Key::Boldness => ("boldness", LOOK),
+            Key::Boldness => ("boldness", APPEARANCE),
             Key::LibraryView => ("library_view", LIBRARY),
             Key::SeriesNumber => ("series_number", ROWS),
             Key::CoverShadow => ("cover_shadow", ROWS),
             Key::ListDescription => ("list_description", ROWS),
             Key::BatteryShownBelow => ("battery_shown_at", READER),
             Key::WarnAtLow => ("low_battery_warning", READER),
-            Key::Alignment => ("alignment", LOOK),
+            Key::Alignment => ("alignment", APPEARANCE),
             Key::PictureMode => ("change_picture_each_time", PICTURES),
             Key::StatsOnPicture => ("statistics_on_picture", SLEEP),
             Key::WholePicture => ("show_whole_picture", PICTURES),
@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn every_row_that_is_shown_does_something() {
-        let layout = Layout::compute(crate::layout::Key::PW4);
+        let metrics = ScreenMetrics::compute(crate::layout::ScreenShape::PW4);
         let settings = AppSettings::default();
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
         let mut fonts = Fonts::open(&folder).expect("the fonts");
@@ -542,7 +542,7 @@ mod tests {
             fonts: folder,
             ..Default::default()
         });
-        let mut pages = vec![Page::Settings];
+        let mut pages = vec![ScreenId::Settings];
         let mut seen = BTreeSet::new();
         let mut checked = 0;
         while let Some(page) = pages.pop() {
@@ -550,16 +550,16 @@ mod tests {
                 continue;
             }
             let mut screen =
-                Settings::new(layout, page, Facts::default(), String::new(), &settings);
+                Settings::new(metrics, page, Facts::default(), String::new(), &settings);
             screen.shown.load(&settings);
-            let mut canvas = Canvas::new(layout.key.width, layout.key.height);
+            let mut canvas = Canvas::new(metrics.screen.width, metrics.screen.height);
             screen.render(&mut canvas, &mut shared, &mut fonts);
             assert!(!screen.ui.nodes().is_empty(), "{page:?} was not drawn");
             for act in screen.ui.nodes().iter().filter_map(|n| n.act) {
                 match act {
                     // The app's own screen, not one of these.
                     // And the Wi-Fi page is one of its own.
-                    Act::Open(Page::Panel | Page::Wifi) => {}
+                    Act::Open(ScreenId::Panel | ScreenId::Wifi) => {}
                     Act::Open(next) => pages.push(next),
                     Act::Toggle(key) | Act::Set(key, _) | Act::Choose(key, _) => {
                         let (name, source) = served(key).unwrap_or_else(|| {
@@ -604,7 +604,7 @@ mod tests {
 
     #[test]
     fn the_font_list_has_a_line_in_each_font() {
-        let layout = Layout::compute(crate::layout::Key::PW4);
+        let metrics = ScreenMetrics::compute(crate::layout::ScreenShape::PW4);
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
         let mut fonts = Fonts::open(&folder).expect("the fonts");
         let mut shared = Shared::new(crate::screens::Sources {
@@ -614,14 +614,14 @@ mod tests {
         let settings = AppSettings::default();
         for language in [
             ui::data::Language::English,
-            ui::data::Language::Bengali,
+            ui::data::Language::Bangla,
             ui::data::Language::Urdu,
         ] {
-            let page = Page::FontList(language);
+            let page = ScreenId::FontList(language);
             let mut screen =
-                Settings::new(layout, page, Facts::default(), String::new(), &settings);
+                Settings::new(metrics, page, Facts::default(), String::new(), &settings);
             screen.shown.load(&settings);
-            let mut canvas = Canvas::new(layout.key.width, layout.key.height);
+            let mut canvas = Canvas::new(metrics.screen.width, metrics.screen.height);
             screen.render(&mut canvas, &mut shared, &mut fonts);
             let (_, made) = screen.shown.samples.as_ref().unwrap();
             for line in made {

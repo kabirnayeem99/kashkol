@@ -9,7 +9,7 @@ use ui::canvas::{Canvas, WHITE};
 use ui::draw::{Refresh, Retained};
 use ui::icons;
 use ui::reading::{self, Tap, Toolbar};
-use ui::widgets::{Look, Node, StatusBar};
+use ui::widgets::{Node, ScreenSize, StatusBar};
 
 fn status() -> StatusBar {
     StatusBar {
@@ -40,15 +40,15 @@ fn book(position: u16) -> Toolbar {
     }
 }
 
-fn nodes(look: Look, fonts: &mut ui::text::Fonts, about: &Toolbar) -> Vec<Node> {
-    let mut nodes = reading::top(look, status(), false);
-    nodes.extend(reading::bottom(look, fonts, about));
+fn nodes(screen_size: ScreenSize, fonts: &mut ui::text::Fonts, about: &Toolbar) -> Vec<Node> {
+    let mut nodes = reading::top(screen_size, status(), false);
+    nodes.extend(reading::bottom(screen_size, fonts, about));
     nodes
 }
 
 fn draw(screen: &mut Retained, canvas: &mut Canvas, fonts: &mut ui::text::Fonts, about: &Toolbar) {
-    let nodes = nodes(Look::PW4, fonts, about);
-    screen.render(Look::PW4, canvas, fonts, &(), nodes, Refresh::Normal);
+    let nodes = nodes(ScreenSize::PW4, fonts, about);
+    screen.render(ScreenSize::PW4, canvas, fonts, &(), nodes, Refresh::Normal);
 }
 
 #[test]
@@ -103,18 +103,21 @@ fn the_toolbar_looks_as_before() {
 #[test]
 fn every_control_of_the_toolbar_is_found() {
     let mut fonts = fonts();
-    for look in [
-        Look::PW4,
-        Look::new(600, 800, 167),
-        Look::new(1860, 2480, 300),
+    for screen_size in [
+        ScreenSize::PW4,
+        ScreenSize::new(600, 800, 167),
+        ScreenSize::new(1860, 2480, 300),
     ] {
         let mut about = book(498);
-        let all = nodes(look, &mut fonts, &about);
+        let all = nodes(screen_size, &mut fonts, &about);
         let mut found = Vec::new();
         for node in all.iter().filter(|n| n.act.is_some()) {
             let a = node.area;
-            assert!(a.w >= look.s(100) && a.h >= look.s(100), "{node:?}");
-            assert!(a.right() <= look.width && a.bottom() <= look.height);
+            assert!(
+                a.w >= screen_size.s(100) && a.h >= screen_size.s(100),
+                "{node:?}"
+            );
+            assert!(a.right() <= screen_size.width && a.bottom() <= screen_size.height);
             found.extend(reading::hit(&all, a.x + a.w / 2, a.y + a.h / 2));
         }
         assert_eq!(found.len(), 10, "{found:?}");
@@ -136,10 +139,10 @@ fn every_control_of_the_toolbar_is_found() {
         };
         assert_eq!(ends(&all), (Some(Tap::Seek(0)), Some(Tap::Seek(1000))));
         about.rtl = true;
-        let turned = nodes(look, &mut fonts, &about);
+        let turned = nodes(screen_size, &mut fonts, &about);
         assert_eq!(ends(&turned), (Some(Tap::Seek(1000)), Some(Tap::Seek(0))));
         // With nothing known, neither the bar nor the chapters can be tapped.
-        let waiting = nodes(look, &mut fonts, &Toolbar::default());
+        let waiting = nodes(screen_size, &mut fonts, &Toolbar::default());
         assert_eq!(reading::hit(&waiting, bar.x + 5, y), None);
     }
 }
@@ -150,9 +153,9 @@ fn a_new_place_redraws_only_the_bottom_and_matches_a_fresh_picture() {
     let mut screen = Retained::default();
     let mut canvas = Canvas::over(vec![WHITE; 1072 * 1448], 1072, 1448);
     draw(&mut screen, &mut canvas, &mut fonts, &book(100));
-    let nodes = nodes(Look::PW4, &mut fonts, &book(600));
+    let nodes = nodes(ScreenSize::PW4, &mut fonts, &book(600));
     let damage = screen.render(
-        Look::PW4,
+        ScreenSize::PW4,
         &mut canvas,
         &mut fonts,
         &(),

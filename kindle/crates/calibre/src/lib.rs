@@ -4,7 +4,7 @@
 //!
 //! Works with calibre in two ways:
 //!
-//! - [`BookList`]: the files calibre keeps in the books folder
+//! - [`CalibreList`]: the files calibre keeps in the books folder
 //! - [`connect`]: the wireless device connection, started only by the user
 //!
 //! All that arrives over the network is untrusted. Nothing is logged.
@@ -15,7 +15,7 @@ mod path;
 mod proto;
 mod session;
 
-pub use list::{BookList, ListedBook};
+pub use list::{CalibreList, ListedBook};
 pub use session::{connect, find, Cancel, Config, End, Event, MayDelete, Server, DISCOVERY_PORT};
 
 pub type Result<T> = std::result::Result<T, Error>;

@@ -1,7 +1,7 @@
 //! Finding books by title, author or series, in Latin, Bangla and Urdu
 //! letters. Both sides are folded, so that spellings that look alike match.
 
-use crate::catalog::Book;
+use crate::catalogue::Book;
 
 /// Lower case, without the marks readers leave out, and with one spelling for
 /// letters that have several.

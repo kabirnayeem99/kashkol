@@ -2,7 +2,7 @@
 //! dictionaries and gestures.
 
 use super::parts::label_text;
-use super::{Build, GESTURES, Page};
+use super::{Build, GESTURES, ScreenId};
 use crate::canvas::Rect;
 use crate::data::{Action, Data, Key, Language, Shows, Value};
 use crate::widgets::{Act, Kind, Node, ReadingLine, Row, Tail};
@@ -11,7 +11,7 @@ use crate::widgets::{Act, Kind, Node, ReadingLine, Row, Tail};
 /// heading too.
 const FONT_ROWS: [(&str, Language); 3] = [
     ("English font", Language::English),
-    ("Bangla font", Language::Bengali),
+    ("Bangla font", Language::Bangla),
     ("Urdu font", Language::Urdu),
 ];
 
@@ -78,9 +78,9 @@ impl Build<'_> {
         self.head("Reading defaults", true);
         let d = self.data;
         for (title, key, language) in [
-            ("English books", Key::EnglishLook, Language::English),
-            ("বাংলা books", Key::BengaliLook, Language::Bengali),
-            ("\u{200e}اردو books", Key::UrduLook, Language::Urdu),
+            ("English books", Key::EnglishAppearance, Language::English),
+            ("বাংলা books", Key::BanglaAppearance, Language::Bangla),
+            ("\u{200e}اردو books", Key::UrduAppearance, Language::Urdu),
         ] {
             if !self.has(key) {
                 continue;
@@ -96,13 +96,13 @@ impl Build<'_> {
         for (title, language) in FONT_ROWS {
             if self.has(Key::Font(language)) {
                 let value = d.get(Key::Font(language)).text();
-                let open = Act::Open(Page::FontList(language));
+                let open = Act::Open(ScreenId::FontList(language));
                 self.open_at(title, value, open, 100);
             }
         }
         self.switch("Show close button", "", Key::CloseButton, 100);
-        if d.shows(Shows::Group(Page::StatusLine)) {
-            let open = Act::Open(Page::StatusLine);
+        if d.shows(Shows::Group(ScreenId::StatusLine)) {
+            let open = Act::Open(ScreenId::StatusLine);
             self.open_at("Status line", "", open, 100);
         }
         if d.shows(Shows::Action(Action::ChangeHighlightStyle)) {
@@ -129,17 +129,17 @@ impl Build<'_> {
         let d = self.data;
         let chosen = d.get(Key::FontChosen(language)).int();
         for i in 0..d.get(Key::FontCount(language)).count() {
-            let (margin, height) = (self.s(50), self.s(190));
+            let (margin, height) = (self.scaled(50), self.scaled(190));
             let width = self.wide - 2 * margin;
             let mut row = Row::new("");
             row.tail = Tail::Radio(chosen == i as i64);
             let area = Rect::new(margin, 0, width, height);
             let act = Act::Choose(Key::FontChosen(language), i);
             // The radio button keeps to the right of the words.
-            let free = width - self.s(100);
+            let free = width - self.scaled(100);
             let name = d.get(Key::FontName(language, i)).text();
-            let name_at = Rect::new(margin, self.s(10), free, self.s(90));
-            let sample = Rect::new(margin, self.s(104), free, self.s(76));
+            let name_at = Rect::new(margin, self.scaled(10), free, self.scaled(90));
+            let sample = Rect::new(margin, self.scaled(104), free, self.scaled(76));
             let nodes = vec![
                 Node::new(area, Kind::Row(row)).act(act),
                 Node::new(name_at, label_text(name, 40, 1)),
@@ -164,7 +164,7 @@ impl Build<'_> {
         ] {
             self.switch(title, "", key, 110);
         }
-        let area = Rect::new(0, self.s(80), self.wide, self.s(110));
+        let area = Rect::new(0, self.scaled(80), self.wide, self.scaled(110));
         let line = Kind::ReadingLine(reading_line(self.data));
         self.push(area.bottom(), vec![Node::new(area, line)]);
     }

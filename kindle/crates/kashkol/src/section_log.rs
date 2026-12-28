@@ -1,4 +1,4 @@
-//! What was read of a book while only one chapter of it was laid out, when the
+//! What was read of a book while only one section of it was laid out, when the
 //! statistics could not count its pages. It is kept in the book's own folder of
 //! Kashkol's store until it has been told to them.
 
@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use reading_data::Locations;
+use reading_data::RecordFolders;
 
 const NAME: &str = "chapter-first.log";
 /// The first line.
@@ -19,7 +19,7 @@ const MAX_ENTRIES: usize = 4000;
 pub const STRIKES: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Entry {
+pub enum LogEntry {
     /// The place in view.
     Shown(String),
     Hidden,
@@ -28,25 +28,25 @@ pub enum Entry {
 }
 
 #[derive(Default)]
-pub struct ChapterLog {
+pub struct SectionLog {
     /// Where it is kept; without one it only lasts as long as the screen.
     file: Option<PathBuf>,
-    entries: Vec<(i64, Entry)>,
+    entries: Vec<(i64, LogEntry)>,
     strikes: u32,
     dirty: bool,
 }
 
-impl ChapterLog {
+impl SectionLog {
     /// What is kept for `book`, under the data folder. A damaged file is
     /// dropped.
-    pub fn load(data: Option<&Path>, book: &Path) -> ChapterLog {
+    pub fn load(data: Option<&Path>, book: &Path) -> SectionLog {
         let file = data
             .zip(book.to_str())
-            .and_then(|(data, book)| Locations::own(data).own_folder(book))
+            .and_then(|(data, book)| RecordFolders::own(data).own_folder(book))
             .map(|folder| folder.join(NAME));
-        let mut log = ChapterLog {
+        let mut log = SectionLog {
             file,
-            ..ChapterLog::default()
+            ..SectionLog::default()
         };
         let Some(file) = &log.file else {
             return log;
@@ -57,17 +57,17 @@ impl ChapterLog {
             None => {}
         }
         if let Some(&(at, _)) = log.entries.last() {
-            log.push(at, Entry::Opened);
+            log.push(at, LogEntry::Opened);
         }
         log
     }
 
     /// Hands over what was kept, and goes on empty in the same file: a new
-    /// look may show a chapter alone again.
-    pub fn take(&mut self) -> ChapterLog {
-        let empty = ChapterLog {
+    /// look may show a section alone again.
+    pub fn take(&mut self) -> SectionLog {
+        let empty = SectionLog {
             file: self.file.clone(),
-            ..ChapterLog::default()
+            ..SectionLog::default()
         };
         std::mem::replace(self, empty)
     }
@@ -76,15 +76,15 @@ impl ChapterLog {
         self.file.as_deref()
     }
 
-    pub fn entries(&self) -> &[(i64, Entry)] {
+    pub fn entries(&self) -> &[(i64, LogEntry)] {
         &self.entries
     }
 
-    pub fn push(&mut self, at: i64, entry: Entry) {
+    pub fn push(&mut self, at: i64, entry: LogEntry) {
         let last = self.entries.last().map(|e| &e.1);
         // Said once. Hiding what was never shown says nothing.
-        if last == Some(&entry) && !matches!(entry, Entry::Shown(_))
-            || entry == Entry::Hidden && !matches!(last, Some(Entry::Shown(_)))
+        if last == Some(&entry) && !matches!(entry, LogEntry::Shown(_))
+            || entry == LogEntry::Hidden && !matches!(last, Some(LogEntry::Shown(_)))
         {
             return;
         }
@@ -115,9 +115,9 @@ impl ChapterLog {
         let mut text = format!("{HEAD}\nstrikes\t{}\n", self.strikes);
         for (at, entry) in &self.entries {
             match entry {
-                Entry::Shown(place) => text += &format!("{at}\ts\t{place}\n"),
-                Entry::Hidden => text += &format!("{at}\th\n"),
-                Entry::Opened => text += &format!("{at}\to\n"),
+                LogEntry::Shown(place) => text += &format!("{at}\ts\t{place}\n"),
+                LogEntry::Hidden => text += &format!("{at}\th\n"),
+                LogEntry::Opened => text += &format!("{at}\to\n"),
             }
         }
         if write(file, text.as_bytes()).is_ok() {
@@ -126,7 +126,7 @@ impl ChapterLog {
     }
 }
 
-type Kept = (u32, Vec<(i64, Entry)>);
+type Kept = (u32, Vec<(i64, LogEntry)>);
 
 /// Nothing if there is no file, an error if it is not a whole one of ours.
 fn read(file: &Path) -> Option<Result<Kept, ()>> {
@@ -153,9 +153,9 @@ fn parse(bytes: &[u8]) -> Option<Kept> {
             let mut parts = line.splitn(3, '\t');
             let at = parts.next()?.parse().ok()?;
             let entry = match (parts.next()?, parts.next()) {
-                ("s", Some(place)) => Entry::Shown(place.to_owned()),
-                ("h", None) => Entry::Hidden,
-                ("o", None) => Entry::Opened,
+                ("s", Some(place)) => LogEntry::Shown(place.to_owned()),
+                ("h", None) => LogEntry::Hidden,
+                ("o", None) => LogEntry::Opened,
                 _ => return None,
             };
             Some((at, entry))
@@ -186,17 +186,17 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let book = root.join("a.epub");
         fs::write(&book, "a").unwrap();
-        let load = || ChapterLog::load(Some(&root), &book);
+        let load = || SectionLog::load(Some(&root), &book);
         let mut log = load();
-        log.push(1, Entry::Hidden);
-        log.push(2, Entry::Shown("/body/p[1].0".into()));
-        log.push(9, Entry::Hidden);
-        log.push(10, Entry::Hidden);
+        log.push(1, LogEntry::Hidden);
+        log.push(2, LogEntry::Shown("/body/p[1].0".into()));
+        log.push(9, LogEntry::Hidden);
+        log.push(10, LogEntry::Hidden);
         log.strike(1);
         log.save();
         let kept = load();
         assert_eq!(kept.entries()[..2], log.entries()[..]);
-        assert_eq!(kept.entries()[2], (9, Entry::Opened));
+        assert_eq!(kept.entries()[2], (9, LogEntry::Opened));
         assert!(!kept.given_up());
         for damaged in ["", "chapter-first 1\nstrikes\t0\n5\ts\t/bo", "junk\n"] {
             fs::write(kept.file().unwrap(), damaged).unwrap();

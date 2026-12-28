@@ -47,7 +47,7 @@ fn repeated_use_stays_flat() {
     let files = open_files();
     let mut dictionaries = Dictionaries::new(&folder);
     let look = |dictionaries: &mut Dictionaries| {
-        let mut entries = 0;
+        let mut articles = 0;
         dictionaries
             .lookup(
                 "word054321",
@@ -55,11 +55,11 @@ fn repeated_use_stays_flat() {
                 false,
                 &Cancel::default(),
                 |_| {
-                    entries += 1;
+                    articles += 1;
                 },
             )
             .unwrap();
-        assert_eq!(entries, 1);
+        assert_eq!(articles, 1);
     };
     let mut settled = 0;
     for round in 0..150 {

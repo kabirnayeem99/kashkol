@@ -169,7 +169,7 @@ impl App {
             self.search_look();
         }
         self.watch_reading(run.asleep);
-        let busy = !run.asleep && self.with_screen(|s, _, _| s.busy());
+        let busy = !run.asleep && self.with_screen(|s, _, _| s.has_idle_work());
         self.beat(busy);
         match self.next_step(device, events, run, busy) {
             Next::Event(event) => {
@@ -196,7 +196,7 @@ impl App {
         }
         let mut next = deferred.take().or_else(|| events.try_recv().ok());
         if next.is_none() {
-            // Taps made while the panel is busy are taken first.
+            // Taps made while the display is busy are taken first.
             device.wait()?;
             next = events.try_recv().ok();
         }
@@ -355,17 +355,17 @@ impl App {
     /// all of it is there.
     fn work(&mut self, device: &mut dyn Device) -> io::Result<()> {
         let (areas, done) = self.with_screen(|s, canvas, context| {
-            let areas = s.work(canvas, context);
-            (areas, s.ready() || !s.busy())
+            let areas = s.do_idle_work(canvas, context);
+            (areas, s.has_partial_picture() || !s.has_idle_work())
         });
         for area in areas {
             self.dirty = Some(union(self.dirty, area));
         }
         if done && let Some(area) = self.dirty.take() {
             self.show_part(device, area, Refresh::Partial)?;
-            self.stats.memory = memory();
+            self.facts.memory = memory();
             self.log
-                .line(&format!("covers shown, {}", self.stats.memory));
+                .line(&format!("covers shown, {}", self.facts.memory));
         }
         Ok(())
     }

@@ -6,7 +6,7 @@
 
 use crate::canvas::Rect;
 use crate::screens::Block;
-use crate::widgets::{Act, Kind, Look, Node};
+use crate::widgets::{Act, Kind, Node, ScreenSize};
 
 /// A row no higher than this share of the view is kept across a move.
 const LOW: i32 = 4;
@@ -64,7 +64,13 @@ pub fn up(heights: &[i32], view: i32, top: usize) -> usize {
 
 /// Puts the whole rows from `top` into `body`, and the scroll bar beside them if
 /// not all fit. `top` is pulled back if the list has grown shorter.
-pub fn lay(look: Look, body: Rect, blocks: Vec<Block>, top: &mut usize, into: &mut Vec<Node>) {
+pub fn lay(
+    screen_size: ScreenSize,
+    body: Rect,
+    blocks: Vec<Block>,
+    top: &mut usize,
+    into: &mut Vec<Node>,
+) {
     let heights: Vec<i32> = blocks.iter().map(|b| b.height).collect();
     *top = (*top).min(last_top(&heights, body.h));
     let count = shown(&heights, body.h, *top);
@@ -76,20 +82,26 @@ pub fn lay(look: Look, body: Rect, blocks: Vec<Block>, top: &mut usize, into: &m
         }
         y += block.height;
     }
-    let wide = look.s(100);
-    let column = Rect::new(look.width - wide, body.y, wide, body.h);
-    into.extend(nodes(look, column, &heights, body.h, *top));
+    let wide = screen_size.s(100);
+    let column = Rect::new(screen_size.width - wide, body.y, wide, body.h);
+    into.extend(nodes(screen_size, column, &heights, body.h, *top));
 }
 
 /// The triangles and the bar in `column`, a strip at the right edge as high as
 /// the list; nothing if everything fits.
-pub fn nodes(look: Look, column: Rect, heights: &[i32], view: i32, top: usize) -> Vec<Node> {
+pub fn nodes(
+    screen_size: ScreenSize,
+    column: Rect,
+    heights: &[i32],
+    view: i32,
+    top: usize,
+) -> Vec<Node> {
     if heights.iter().sum::<i32>() <= view {
         return Vec::new();
     }
     let total = heights.len();
     let count = shown(heights, view, top);
-    let side = look.s(100).min(column.h / 2);
+    let side = screen_size.s(100).min(column.h / 2);
     let arrow = |up: bool, on: bool, to: usize| {
         let y = if up { column.y } else { column.bottom() - side };
         let area = Rect::new(column.x, y, column.w, side);
@@ -97,7 +109,7 @@ pub fn nodes(look: Look, column: Rect, heights: &[i32], view: i32, top: usize) -
         node.act = on.then_some(Act::Scroll { to });
         node
     };
-    let wide = look.s(10).max(3);
+    let wide = screen_size.s(10).max(3);
     let track = Rect::new(
         column.x + (column.w - wide) / 2,
         column.y + side,
@@ -108,9 +120,9 @@ pub fn nodes(look: Look, column: Rect, heights: &[i32], view: i32, top: usize) -
         arrow(true, top > 0, up(heights, view, top)),
         arrow(false, top + count < total, down(heights, view, top)),
     ];
-    if track.h >= look.s(40) {
+    if track.h >= screen_size.s(40) {
         let size = (track.h as usize * count / total) as i32;
-        let size = size.clamp(look.s(40).min(track.h), track.h);
+        let size = size.clamp(screen_size.s(40).min(track.h), track.h);
         let last = last_top(heights, view).max(1);
         let start = (track.h - size) * top.min(last) as i32 / last as i32;
         let thumb = (start, start + size);
@@ -182,6 +194,15 @@ mod tests {
     fn a_shorter_list_has_nothing_past_its_end() {
         assert_eq!(last_top(&[100; 3], 1000), 0);
         assert_eq!(up(&[100; 3], 1000, 40), 0);
-        assert!(nodes(Look::PW4, Rect::new(972, 0, 100, 1000), &[100; 3], 1000, 9).is_empty());
+        assert!(
+            nodes(
+                ScreenSize::PW4,
+                Rect::new(972, 0, 100, 1000),
+                &[100; 3],
+                1000,
+                9
+            )
+            .is_empty()
+        );
     }
 }

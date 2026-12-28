@@ -6,19 +6,19 @@ use super::{Build, State};
 use crate::canvas::{BLACK, PALE, Rect};
 use crate::data::{Action, Data, Key, List, Purpose, Value};
 use crate::icons::{self, Icon, Shape};
-use crate::keyboard::{self, Board, Layout as Script, Press, Shift};
+use crate::keyboard::{self, Board, KeyboardLanguage as Script, Press, Shift};
 use crate::text::Fonts;
 use crate::widgets::{Act, Kind, Node, Row, Tail};
 
 /// Whether a keyboard language takes part: all do unless switched off.
-pub fn language_on(data: &dyn Data, layout: Script) -> bool {
-    data.get(Key::KeyboardLanguageOn(layout.number())) != Value::Bool(false)
+pub fn language_on(data: &dyn Data, language: Script) -> bool {
+    data.get(Key::KeyboardLanguageOn(language.number())) != Value::Bool(false)
 }
 
 /// The language a new text field starts in: the last used, but English for
 /// passwords and addresses, and only one that is switched on.
 pub fn starting_language(data: &dyn Data, purpose: Purpose) -> Script {
-    let plain = matches!(purpose, Purpose::Password | Purpose::CatalogueAddress);
+    let plain = matches!(purpose, Purpose::Password | Purpose::BookSourceAddress);
     let last = data.get(Key::KeyboardLanguage).int();
     let wanted = if plain {
         Script::English
@@ -38,11 +38,11 @@ impl Build<'_> {
             return self.note_entry(state);
         }
         let (title, enter) = match purpose {
-            Purpose::Search | Purpose::CatalogueSearch => ("Search", "Search"),
+            Purpose::Search | Purpose::BookSourceSearch => ("Search", "Search"),
             Purpose::BookSearch => ("Search in book", "Search"),
             Purpose::Password => ("Password", "Join"),
             Purpose::NetworkName => ("Other network", "OK"),
-            Purpose::CatalogueAddress => ("Add a catalogue", "Save"),
+            Purpose::BookSourceAddress => ("Add a book source", "Save"),
             // Has a page of its own.
             Purpose::Note => ("Note", "Save"),
         };
@@ -60,50 +60,60 @@ impl Build<'_> {
         self.head(if beside { "" } else { heading }, true);
         if beside {
             // The arrow comes down to the middle of the field beside it.
-            let y = self.s(100);
+            let y = self.scaled(100);
             let back = |n: &&mut Node| matches!(n.act, Some(Act::Back));
-            if let Some(node) = self.layout.fixed.iter_mut().find(back) {
+            if let Some(node) = self.built.fixed.iter_mut().find(back) {
                 node.area.y = y;
             }
         }
-        let margin = self.s(60);
+        let margin = self.scaled(60);
         let field = if beside {
-            let x = self.s(18 + 106);
-            Rect::new(x, self.s(100), self.w() - x - margin, self.s(106))
+            let x = self.scaled(18 + 106);
+            Rect::new(
+                x,
+                self.scaled(100),
+                self.screen_width() - x - margin,
+                self.scaled(106),
+            )
         } else {
-            let mut y = self.layout.body.y + self.s(6);
+            let mut y = self.built.body.y + self.scaled(6);
             if !network.is_empty() {
-                let label = Rect::new(margin, y, self.w() - 2 * margin, self.s(50));
+                let label = Rect::new(margin, y, self.screen_width() - 2 * margin, self.scaled(50));
                 let kind = label_text("Password", 34, 1);
-                self.layout.fixed.push(Node::new(label, kind));
-                y += label.h + self.s(8);
+                self.built.fixed.push(Node::new(label, kind));
+                y += label.h + self.scaled(8);
             }
-            Rect::new(margin, y, self.w() - 2 * margin, self.s(106))
+            Rect::new(
+                margin,
+                y,
+                self.screen_width() - 2 * margin,
+                self.scaled(106),
+            )
         };
         self.field(field, purpose, state);
         let note = self.data.get(Key::EntryNote).text();
         if !note.is_empty() {
-            let under = field.bottom() + self.s(12);
-            let line = Rect::new(field.x, under, field.w, self.s(50));
-            self.layout
+            let under = field.bottom() + self.scaled(12);
+            let line = Rect::new(field.x, under, field.w, self.scaled(50));
+            self.built
                 .fixed
                 .push(Node::new(line, label_text(note, 34, 1)));
         }
         if matches!(purpose, Purpose::Search | Purpose::BookSearch)
             && self.data.get(Key::Entry).text().is_empty()
         {
-            let gap = if beside { 0 } else { self.s(8) };
+            let gap = if beside { 0 } else { self.scaled(8) };
             self.past_searches(field.bottom() + gap);
         }
         let above = if state.hidden {
-            self.look.height
+            self.screen_size.height
         } else {
             self.keyboard(state.board, enter, purpose)
         };
-        self.layout.body = Rect::default();
+        self.built.body = Rect::default();
         if library {
-            let top = field.bottom() + self.s(14);
-            self.layout.body = Rect::new(0, top, self.w(), (above - top).max(0));
+            let top = field.bottom() + self.scaled(14);
+            self.built.body = Rect::new(0, top, self.screen_width(), (above - top).max(0));
         }
     }
 
@@ -120,48 +130,62 @@ impl Build<'_> {
         if past.is_empty() {
             return;
         }
-        let margin = self.s(60);
-        let heading = Rect::new(margin, top + self.s(25), self.s(600), self.s(50));
+        let margin = self.scaled(60);
+        let heading = Rect::new(
+            margin,
+            top + self.scaled(25),
+            self.scaled(600),
+            self.scaled(50),
+        );
         let kind = label_text("Recent searches", 36, 1);
-        self.layout.fixed.push(Node::new(heading, kind));
-        let link = Rect::new(self.w() - self.s(180), top, self.s(140), self.s(100));
+        self.built.fixed.push(Node::new(heading, kind));
+        let link = Rect::new(
+            self.screen_width() - self.scaled(180),
+            top,
+            self.scaled(140),
+            self.scaled(100),
+        );
         let clear = Node::new(link, Kind::Link("Clear".into()));
         let clear = clear.act(Act::Do(Action::ForgetSearches));
-        self.layout.fixed.push(clear);
+        self.built.fixed.push(clear);
         // A chip is drawn 12 inside its box, above and below.
-        let (mut x, mut y) = (margin, top + self.s(100 - 12));
+        let (mut x, mut y) = (margin, top + self.scaled(100 - 12));
         for (i, text) in past.into_iter().enumerate() {
-            let width = self.fonts.single(text, self.look.text(34)).width.ceil() as i32;
-            let width = (width.min(self.s(420)) + self.s(2 * 17)).max(self.s(92));
-            if x + width > self.w() - margin {
-                (x, y) = (margin, y + self.s(96));
+            let width = self
+                .fonts
+                .single(text, self.screen_size.text(34))
+                .width
+                .ceil() as i32;
+            let width = (width.min(self.scaled(420)) + self.scaled(2 * 17)).max(self.scaled(92));
+            if x + width > self.screen_width() - margin {
+                (x, y) = (margin, y + self.scaled(96));
             }
-            let area = Rect::new(x, y, width, self.s(104));
+            let area = Rect::new(x, y, width, self.scaled(104));
             let chip = Node::new(area, Kind::Chip(text.into()));
-            self.layout
+            self.built
                 .fixed
                 .push(chip.act(Act::Do(Action::SearchPast(i))));
-            x += width + self.s(16);
+            x += width + self.scaled(16);
         }
     }
 
     /// The box with the text and its cursor, a cross that empties it and, for a
     /// password, "Show".
     fn field(&mut self, area: Rect, purpose: Purpose, state: &State) {
-        let frame = Kind::Panel {
+        let frame = Kind::Box {
             radius: area.h / 2,
-            border: self.s(4).max(1),
+            border: self.scaled(4).max(1),
             ink: BLACK,
         };
-        self.layout.fixed.push(Node::new(area, frame));
+        self.built.fixed.push(Node::new(area, frame));
         let typed = self.data.get(Key::Entry).text();
         let password = purpose == Purpose::Password;
         let search = matches!(
             purpose,
-            Purpose::Search | Purpose::CatalogueSearch | Purpose::BookSearch
+            Purpose::Search | Purpose::BookSourceSearch | Purpose::BookSearch
         );
         // Right-to-left text has the glass at the right and the cross at the left.
-        let rtl = self.fonts.single(typed, self.look.text(40)).rtl;
+        let rtl = self.fonts.single(typed, self.screen_size.text(40)).rtl;
         let turn = |r: Rect| {
             if rtl {
                 Rect::new(area.x + area.right() - r.right(), r.y, r.w, r.h)
@@ -169,17 +193,17 @@ impl Build<'_> {
                 r
             }
         };
-        let mut left = area.x + self.s(36);
+        let mut left = area.x + self.scaled(36);
         if search {
-            let side = self.s(64);
+            let side = self.scaled(64);
             let at = Rect::new(left, area.y, side, area.h);
             let glass = Kind::Icon(Icon(&icons::SEARCH), side);
-            self.layout.fixed.push(Node::new(turn(at), glass));
-            left = at.right() + self.s(10);
+            self.built.fixed.push(Node::new(turn(at), glass));
+            left = at.right() + self.scaled(10);
         }
-        let mut right = area.right() - self.s(12);
+        let mut right = area.right() - self.scaled(12);
         if password {
-            let wide = self.s(200);
+            let wide = self.scaled(200);
             right -= wide;
             let at = Rect::new(right, area.y, wide, area.h);
             let label = if state.reveal { "Hide" } else { "Show" };
@@ -189,31 +213,36 @@ impl Build<'_> {
                 centred: true,
             };
             let node = Node::new(at, kind).act(Act::Key(Press::Reveal));
-            self.layout.fixed.push(node);
-            let thick = self.s(4).max(1);
+            self.built.fixed.push(node);
+            let thick = self.scaled(4).max(1);
             let divider = Rect::new(right - thick, area.y + thick, thick, area.h - 2 * thick);
-            self.layout.fixed.push(Node::new(divider, Kind::Fill(PALE)));
+            self.built.fixed.push(Node::new(divider, Kind::Fill(PALE)));
             right -= thick;
         }
         if !typed.is_empty() {
             right -= area.h;
             let at = Rect::new(right, area.y, area.h, area.h);
-            let cross = Kind::Icon(Icon(&icons::CLOSE), self.s(48));
+            let cross = Kind::Icon(Icon(&icons::CLOSE), self.scaled(48));
             let node = Node::new(turn(at), cross).act(Act::Key(Press::Clear));
-            self.layout.fixed.push(node);
+            self.built.fixed.push(node);
         }
         let inner = turn(Rect::new(left, area.y, (right - left).max(1), area.h));
         self.field_text(inner, typed, password, state);
         // With nothing typed, the field says what is searched.
         if purpose == Purpose::BookSearch && typed.is_empty() {
-            let high = self.s(44);
+            let high = self.scaled(44);
             let y = area.y + (area.h - high) / 2;
-            let at = Rect::new(inner.x + self.s(20), y, inner.w - self.s(20), high);
+            let at = Rect::new(
+                inner.x + self.scaled(20),
+                y,
+                inner.w - self.scaled(20),
+                high,
+            );
             let words = Kind::Note {
                 text: "Search in book".into(),
                 centred: false,
             };
-            self.layout.fixed.push(Node::new(at, words));
+            self.built.fixed.push(Node::new(at, words));
         }
     }
 
@@ -238,7 +267,7 @@ impl Build<'_> {
                 byte
             }
         };
-        let line = self.fonts.single(&shown, self.look.text(40));
+        let line = self.fonts.single(&shown, self.screen_size.text(40));
         let width = line.width.ceil() as i32;
         let mut stops: Vec<(f32, usize)> = Fonts::stops(&shown, &line);
         if masked {
@@ -253,7 +282,7 @@ impl Build<'_> {
             .rfind(|s| s.1 <= want)
             .map_or(0.0, |s| s.0)
             .round() as i32;
-        let edge = self.s(4).max(1);
+        let edge = self.scaled(4).max(1);
         let room = inner.w - 2 * edge;
         // Right-to-left text hugs the right; a long one keeps the cursor in sight.
         let start = if width <= room {
@@ -274,7 +303,7 @@ impl Build<'_> {
                 .map(|s| (start + s.0.round() as i32, s.1))
                 .collect(),
         };
-        self.layout
+        self.built
             .fixed
             .push(Node::new(inner, kind).act(Act::Cursor));
     }
@@ -298,15 +327,16 @@ impl Build<'_> {
     pub(super) fn keyboard(&mut self, board: Board, enter: &str, purpose: Purpose) -> i32 {
         let rows = keyboard::rows(board);
         // Keys keep the design's proportions and never outgrow the screen.
-        let unit = |v: i32| (v * self.look.width / 1072).min(v * self.look.dpi * 3 / 600);
+        let unit =
+            |v: i32| (v * self.screen_size.width / 1072).min(v * self.screen_size.dpi * 3 / 600);
         let (key, gap) = (unit(101), unit(4));
-        let (height, above) = (self.s(106), self.s(8));
-        let total = self.s(12 + 20) + (rows.len() as i32 + 1) * (height + above);
-        let mut y = self.look.height - total;
+        let (height, above) = (self.scaled(106), self.scaled(8));
+        let total = self.scaled(12 + 20) + (rows.len() as i32 + 1) * (height + above);
+        let mut y = self.screen_size.height - total;
         let board_top = y;
-        let line = Rect::new(0, y, self.w(), self.s(2).max(1));
-        self.layout.fixed.push(Node::new(line, Kind::Fill(BLACK)));
-        y += self.s(12) + above;
+        let line = Rect::new(0, y, self.screen_width(), self.scaled(2).max(1));
+        self.built.fixed.push(Node::new(line, Kind::Fill(BLACK)));
+        y += self.scaled(12) + above;
         let cap =
             |label: String, icon: Option<&'static Shape>, small: bool, dark: bool| Kind::Key {
                 label,
@@ -316,7 +346,7 @@ impl Build<'_> {
             };
         for row in rows {
             let count = keyboard::keys(row).count() as i32;
-            let mut x = (self.w() - count * key - (count - 1) * gap) / 2;
+            let mut x = (self.screen_width() - count * key - (count - 1) * gap) / 2;
             for c in keyboard::keys(row) {
                 let area = Rect::new(x, y, key, height);
                 let (label, icon, press) = match c {
@@ -332,7 +362,7 @@ impl Build<'_> {
                     c => (keyboard::label(c), None, Press::Char(c)),
                 };
                 let dark = press == Press::Shift && board.shift != Shift::Off;
-                self.layout
+                self.built
                     .fixed
                     .push(Node::new(area, cap(label, icon, false, dark)).act(Act::Key(press)));
                 x += key + gap;
@@ -359,7 +389,7 @@ impl Build<'_> {
             (enter, None, unit(220), Press::Enter),
         ]);
         let width: i32 = bottom.iter().map(|k| k.2).sum::<i32>() + (bottom.len() as i32 - 1) * gap;
-        let mut x = (self.w() - width) / 2;
+        let mut x = (self.screen_width() - width) / 2;
         for (label, icon, wide, press) in bottom {
             let area = Rect::new(x, y, wide, height);
             let act = match press {
@@ -369,20 +399,20 @@ impl Build<'_> {
                 press => Act::Key(press),
             };
             let small = press != Press::Char(' ');
-            self.layout.fixed.push(
+            self.built.fixed.push(
                 Node::new(area, cap(label.into(), icon, small, press == Press::Enter)).act(act),
             );
             x += wide + gap;
         }
-        let (tab_wide, tab_high) = (self.s(150), self.s(100));
+        let (tab_wide, tab_high) = (self.scaled(150), self.scaled(100));
         let tab = Rect::new(
-            self.w() - tab_wide - self.s(4),
+            self.screen_width() - tab_wide - self.scaled(4),
             board_top - tab_high,
             tab_wide,
-            tab_high + self.s(2).max(1),
+            tab_high + self.scaled(2).max(1),
         );
         let hide = Node::new(tab, Kind::Tab).act(Act::Key(Press::Hide));
-        self.layout.fixed.push(hide);
+        self.built.fixed.push(hide);
         tab.y
     }
 
@@ -399,12 +429,12 @@ impl Build<'_> {
             .iter()
             .map(|&l| language_on(self.data, l))
             .collect();
-        for (layout, &shown) in Script::ALL.iter().zip(&on) {
-            let mut row = Row::new(layout.name());
+        for (language, &shown) in Script::ALL.iter().zip(&on) {
+            let mut row = Row::new(language.name());
             row.tail = Tail::Switch(shown);
             // The last one stays.
             let last = shown && on.iter().filter(|&&o| o).count() == 1;
-            let key = Key::KeyboardLanguageOn(layout.number());
+            let key = Key::KeyboardLanguageOn(language.number());
             self.row(row, (!last).then_some(Act::Set(key, !shown)), 110);
         }
     }

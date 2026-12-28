@@ -4,22 +4,22 @@ use std::any::Any;
 use std::cell::Cell;
 use std::sync::Arc;
 
-use cards::{Card, Meanings, Pending, Source};
-use kashkol_services::Services;
+use kashkol_services::Workers;
 use kashkol_services::lookup::Language;
 use kashkol_services::wiki::{Article, Error, Search, Summary};
 use ui::canvas::Rect as Area;
 use ui::widgets::{Kind, Node};
+use word_card::{Meanings, Pending, Source, WordCard};
 
-use super::overlay::{self, look, ours, render};
+use super::overlay::{self, ours, render, screen_size};
 use crate::canvas::{Canvas, Rect};
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 use crate::screens::inbook::status_bar;
-use crate::screens::{Context, Outcome, Place, Refresh, Screen, ServicesChanged};
+use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, WorkerAnswered};
 
-/// The services, which reach the network only while Wi-Fi is on.
+/// The workers, which reach the network only while Wi-Fi is on.
 struct Gated<'a> {
-    services: &'a Services,
+    workers: &'a Workers,
     wifi: bool,
 }
 
@@ -41,28 +41,28 @@ fn offline<T: 'static>() -> Answer<T> {
 
 impl Source for Gated<'_> {
     fn lookup(&self, word: String, language: Language) -> Box<dyn Pending<Meanings>> {
-        Source::lookup(self.services, word, language)
+        Source::lookup(self.workers, word, language)
     }
 
     fn search(&self, word: String, book_language: String) -> Answer<Search> {
         if !self.wifi {
             return offline();
         }
-        Source::search(self.services, word, book_language)
+        Source::search(self.workers, word, book_language)
     }
 
     fn summary(&self, language: String, title: String) -> Answer<Summary> {
         if !self.wifi {
             return offline();
         }
-        Source::summary(self.services, language, title)
+        Source::summary(self.workers, language, title)
     }
 
     fn article(&self, language: String, title: String) -> Answer<Arc<Article>> {
         if !self.wifi {
             return offline();
         }
-        Source::article(self.services, language, title)
+        Source::article(self.workers, language, title)
     }
 }
 
@@ -74,47 +74,47 @@ fn word(text: &str) -> &str {
     })
 }
 
-struct WordCard {
-    card: Card,
+struct WordCardScreen {
+    card: WordCard,
     /// The bar of words still to be seen over the page, and whether it is a
     /// highlight's.
     bar: (Rect, bool),
 }
 
-/// Opens the card over the page. Nothing, where there are no services.
-pub fn open(text: &str, language: &str, bar: (Rect, bool), context: &mut Context) -> Outcome {
+/// Opens the card over the page. Nothing, where there are no workers.
+pub fn open(text: &str, language: &str, bar: (Rect, bool), context: &mut Context) -> ScreenRequest {
     context.shared.network_in_use();
     let shared = &*context.shared;
-    let (Some(services), word) = (&shared.services, word(text)) else {
-        return Outcome::Nothing;
+    let (Some(workers), word) = (&shared.workers, word(text)) else {
+        return ScreenRequest::Nothing;
     };
     if word.is_empty() {
-        return Outcome::Nothing;
+        return ScreenRequest::Nothing;
     }
     let source = Gated {
-        services,
+        workers,
         wifi: shared.wifi,
     };
-    let asked = cards::Context {
+    let asked = word_card::Context {
         word: word.to_owned(),
         language: language.to_owned(),
     };
-    let card = Card::open(&source, look(&context.layout), asked);
-    Outcome::Push(Box::new(WordCard { card, bar }))
+    let card = WordCard::open(&source, screen_size(&context.metrics), asked);
+    ScreenRequest::Push(Box::new(WordCardScreen { card, bar }))
 }
 
-impl WordCard {
-    fn outcome(&mut self, outcome: cards::Outcome, before: Rect) -> Outcome {
-        match outcome {
-            cards::Outcome::Close => Outcome::Back,
+impl WordCardScreen {
+    fn act_on(&mut self, request: word_card::CardRequest, before: Rect) -> ScreenRequest {
+        match request {
+            word_card::CardRequest::Close => ScreenRequest::Back,
             // A card that shrinks uncovers the page, which has to be drawn.
-            cards::Outcome::Redraw if ours(self.card.area()) != before => {
-                Outcome::Redraw(Refresh::Partial)
+            word_card::CardRequest::Redraw if ours(self.card.area()) != before => {
+                ScreenRequest::Redraw(Refresh::Partial)
             }
-            cards::Outcome::Redraw => Outcome::Update(Refresh::Partial),
+            word_card::CardRequest::Redraw => ScreenRequest::Update(Refresh::Partial),
             // The quick panel has the switch.
-            cards::Outcome::TurnOnWifi => Outcome::Open(Place::QuickPanel),
-            cards::Outcome::Nothing => Outcome::Nothing,
+            word_card::CardRequest::TurnOnWifi => ScreenRequest::Open(ScreenName::QuickPanel),
+            word_card::CardRequest::Nothing => ScreenRequest::Nothing,
         }
     }
 
@@ -122,30 +122,30 @@ impl WordCard {
     fn with_source(
         &mut self,
         context: &mut Context,
-        act: impl FnOnce(&mut Card, &dyn Source) -> cards::Outcome,
-    ) -> Outcome {
+        act: impl FnOnce(&mut WordCard, &dyn Source) -> word_card::CardRequest,
+    ) -> ScreenRequest {
         context.shared.network_in_use();
         let shared = &*context.shared;
-        let Some(services) = &shared.services else {
-            return Outcome::Back;
+        let Some(workers) = &shared.workers else {
+            return ScreenRequest::Back;
         };
         let source = Gated {
-            services,
+            workers,
             wifi: shared.wifi,
         };
         if shared.wifi {
             self.card.wifi_on();
         }
         let before = ours(self.card.area());
-        let mut outcome = act(&mut self.card, &source);
-        if self.card.poll(&source) && outcome == cards::Outcome::Nothing {
-            outcome = cards::Outcome::Redraw;
+        let mut request = act(&mut self.card, &source);
+        if self.card.poll(&source) && request == word_card::CardRequest::Nothing {
+            request = word_card::CardRequest::Redraw;
         }
-        self.outcome(outcome, before)
+        self.act_on(request, before)
     }
 }
 
-impl Screen for WordCard {
+impl Screen for WordCardScreen {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         // Turned on in the panel over the card.
         if context.shared.wifi {
@@ -153,8 +153,8 @@ impl Screen for WordCard {
         }
         // An article covers the screen, with the status line over it.
         let status = self.card.reading().then(|| {
-            let key = context.layout.key;
-            let line = Area::new(0, 0, key.width, look(&context.layout).s(80));
+            let shape = context.metrics.screen;
+            let line = Area::new(0, 0, shape.width, screen_size(&context.metrics).s(80));
             Node::new(line, Kind::Status(status_bar(context)))
         });
         let card = &mut self.card;
@@ -165,37 +165,37 @@ impl Screen for WordCard {
         });
     }
 
-    fn area(&self, _: &Layout) -> Option<Rect> {
+    fn area(&self, _: &ScreenMetrics) -> Option<Rect> {
         Some(ours(self.card.area()))
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         let (bar, highlighted) = self.bar;
         // A word of the bar over the page does what it says, at once.
         if !ours(self.card.area()).contains(x, y)
-            && overlay::touch(&context.layout, bar).contains(x, y)
+            && overlay::touch(&context.metrics, bar).contains(x, y)
         {
             if overlay::choice(bar, highlighted, x, y) != overlay::Choice::Dictionary {
-                return Outcome::Under(x, y);
+                return ScreenRequest::CloseAndTap(x, y);
             }
             // The card is the dictionary: only its other tab may be open.
             return match self.with_source(context, |card, source| card.dictionary(source)) {
-                Outcome::Nothing => Outcome::Update(Refresh::Partial),
-                outcome => outcome,
+                ScreenRequest::Nothing => ScreenRequest::Update(Refresh::Partial),
+                request => request,
             };
         }
         self.with_source(context, |card, source| card.tap(source, x, y))
     }
 
-    fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
+    fn swipe(&mut self, dy: i32, context: &mut Context) -> ScreenRequest {
         self.with_source(context, |card, _| card.swipe(dy < 0))
     }
 
-    fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
-        if !event.is::<ServicesChanged>() {
-            return Outcome::Nothing;
+    fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
+        if !event.is::<WorkerAnswered>() {
+            return ScreenRequest::Nothing;
         }
-        self.with_source(context, |_, _| cards::Outcome::Nothing)
+        self.with_source(context, |_, _| word_card::CardRequest::Nothing)
     }
 }
 

@@ -4,7 +4,7 @@
 mod common;
 
 use common::{fonts_folder, zip};
-use kashkol_engine::{Document, Look, Picture, Setup, set_up};
+use kashkol_engine::{Document, PageStyle, Picture, Setup, set_up};
 
 /// A book in English with `text` as each of its paragraphs.
 fn book(name: &str, text: &str) -> std::path::PathBuf {
@@ -27,8 +27,8 @@ fn book(name: &str, text: &str) -> std::path::PathBuf {
 }
 
 /// The pages of the book, the place each begins at and the first one drawn.
-fn laid_out(doc: &Document, look: &Look) -> (Vec<String>, Picture) {
-    doc.set_look(look).unwrap();
+fn laid_out(doc: &Document, style: &PageStyle) -> (Vec<String>, Picture) {
+    doc.set_style(style).unwrap();
     let pages = doc.page_count().unwrap();
     let places = (0..pages).map(|i| doc.place(i).unwrap()).collect();
     (places, doc.draw(0).unwrap())
@@ -47,8 +47,8 @@ fn the_text_options() {
         ..Setup::default()
     })
     .unwrap();
-    let plain = Look::default();
-    let without = Look {
+    let plain = PageStyle::default();
+    let without = PageStyle {
         kerning: 0,
         ..plain.clone()
     };
@@ -58,25 +58,25 @@ fn the_text_options() {
     let (places, first) = laid_out(&latin, &plain);
     assert_ne!(laid_out(&latin, &without).1.pixels, first.pixels);
     // Contrast and hinting draw the letters differently and break no line
-    for look in [
-        Look {
+    for style in [
+        PageStyle {
             gamma: 43,
             ..plain.clone()
         },
-        Look {
+        PageStyle {
             hinting: 0,
             ..plain.clone()
         },
-        Look {
+        PageStyle {
             hinting: 1,
             ..plain.clone()
         },
     ] {
-        assert_eq!(laid_out(&latin, &look).0, places, "{look:?}");
+        assert_eq!(laid_out(&latin, &style).0, places, "{style:?}");
         // As laid out from the start
         let other = Document::open(
             &book("again", "AVATAR Wave Tokyo, a difficult affluent office."),
-            &look,
+            &style,
             "en",
             None,
         )
@@ -84,10 +84,10 @@ fn the_text_options() {
         let fresh: Vec<String> = (0..other.page_count().unwrap())
             .map(|i| other.place(i).unwrap())
             .collect();
-        assert_eq!(fresh, places, "{look:?}");
+        assert_eq!(fresh, places, "{style:?}");
     }
     assert_eq!(laid_out(&latin, &plain).1.pixels, first.pixels);
-    let wide = Look {
+    let wide = PageStyle {
         space_width: 120,
         min_space: 90,
         ..plain.clone()
@@ -102,11 +102,11 @@ fn the_text_options() {
         let quoted = open(name, text);
         let best = laid_out(&quoted, &plain);
         for kerning in 0..3 {
-            let look = Look {
+            let style = PageStyle {
                 kerning,
                 ..plain.clone()
             };
-            let (places, first) = laid_out(&quoted, &look);
+            let (places, first) = laid_out(&quoted, &style);
             assert_eq!(places, best.0, "{name} {kerning}");
             assert_eq!(first.pixels, best.1.pixels, "{name} {kerning}");
         }

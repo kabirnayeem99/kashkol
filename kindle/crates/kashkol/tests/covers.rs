@@ -11,9 +11,11 @@ use std::time::Duration;
 use common::{fonts_folder, zip};
 use kashkol::app::Event;
 use kashkol::canvas::Canvas;
-use kashkol::layout::{Key, Layout};
-use kashkol::library::{Kept, Library};
-use kashkol::screens::{Context, Outcome, Post, Screen, Shared, Sources, Stats, opening};
+use kashkol::cover_cache::{CachedCover, CoverCache};
+use kashkol::layout::{ScreenMetrics, ScreenShape};
+use kashkol::screens::{
+    Context, Post, Screen, ScreenRequest, Shared, Sources, TestPageFacts, opening,
+};
 use kashkol::text::Fonts;
 
 /// A made-up book; `cover` is the file of its cover picture, if it has one.
@@ -59,8 +61,8 @@ fn the_opening_screen_has_the_books_own_cover_or_says_it_has_none() {
     let root = std::env::temp_dir().join(format!("kashkol-covers-{}", std::process::id()));
     let books = root.join("books");
     fs::create_dir_all(&books).unwrap();
-    let layout = Layout::compute(Key::PW4);
-    let (width, height) = layout.grid_cover();
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
+    let (width, height) = metrics.grid_cover();
     let size = (width as usize, height as usize);
     let good = picture(&root);
     for (name, cover, has) in [
@@ -72,8 +74,11 @@ fn the_opening_screen_has_the_books_own_cover_or_says_it_has_none() {
         fs::write(&path, book(cover)).unwrap();
         let cache = root.join(format!("cache-{name}"));
         // Right after a start, nothing drawn yet: the list is not even read.
-        let mut library = Library::open(&root.join("no-books"), Some(cache.clone()));
-        assert_eq!(library.kept_cover(&path, &layout, size), Kept::Unknown);
+        let mut covers = CoverCache::open(&root.join("no-books"), Some(cache.clone()));
+        assert_eq!(
+            covers.cached_cover(&path, &metrics, size),
+            CachedCover::Unknown
+        );
         let (sender, events) = mpsc::channel();
         let mut shared = Shared::new(Sources {
             fonts: fonts_folder(),
@@ -82,18 +87,18 @@ fn the_opening_screen_has_the_books_own_cover_or_says_it_has_none() {
         });
         shared.post = Post::new(sender);
         let mut fonts = Fonts::open(&fonts_folder()).unwrap();
-        let stats = Stats::default();
+        let facts = TestPageFacts::default();
         let mut canvas = Canvas::new(1072, 1448);
         let mut context = Context {
             fonts: &mut fonts,
-            library: &mut library,
-            stats: &stats,
-            layout,
+            covers: &mut covers,
+            facts: &facts,
+            metrics,
             shared: &mut shared,
             book: None,
         };
         // Where the cover goes, its middle and a row in its lower half.
-        let at = |y: usize| canvas_row(&layout, y) * 1072 + 1072 / 2;
+        let at = |y: usize| canvas_row(&metrics, y) * 1072 + 1072 / 2;
         let shot = |canvas: &Canvas, step: &str| {
             if let Some(folder) = std::env::var_os("KASHKOL_SHOTS") {
                 let file = PathBuf::from(folder).join(format!("opening-{name}-{step}.png"));
@@ -106,26 +111,26 @@ fn the_opening_screen_has_the_books_own_cover_or_says_it_has_none() {
             "Made up".into(),
             context.shared.sources.clone(),
             context.shared.settings.clone(),
-            layout,
+            metrics,
             Post::default(),
         );
         screen.find_cover(&path, String::new(), &mut context);
         screen.draw(&mut canvas, &mut context);
         shot(&canvas, "first");
         // The title and no cover yet: no frame where one would be.
-        let edge = canvas_row(&layout, 0) * 1072 + (1072 - size.0) / 2;
+        let edge = canvas_row(&metrics, 0) * 1072 + (1072 - size.0) / 2;
         assert_eq!(canvas.pixels[edge], 255, "{name}");
 
-        let outcome = loop {
+        let request = loop {
             let Ok(Event::Message(message)) = events.recv_timeout(Duration::from_secs(20)) else {
                 panic!("{name}: the cover never came");
             };
-            let outcome = screen.event(message.0.as_ref(), &mut context);
-            if outcome != Outcome::Nothing {
-                break outcome;
+            let request = screen.event(message.0.as_ref(), &mut context);
+            if request != ScreenRequest::Nothing {
+                break request;
             }
         };
-        assert!(matches!(outcome, Outcome::Redraw(_)), "{name}");
+        assert!(matches!(request, ScreenRequest::Redraw(_)), "{name}");
         canvas.clear();
         screen.draw(&mut canvas, &mut context);
         shot(&canvas, "then");
@@ -134,9 +139,9 @@ fn the_opening_screen_has_the_books_own_cover_or_says_it_has_none() {
             assert!(canvas.pixels[at(size.1 * 3 / 4)] > 192, "{name}");
         }
         // Kept for the next time.
-        let kept = context.library.kept_cover(&path, &layout, size);
+        let kept = context.covers.cached_cover(&path, &metrics, size);
         match (has, &kept) {
-            (true, Kept::Cover(_)) | (false, Kept::NoCover) => {}
+            (true, CachedCover::Cover(_)) | (false, CachedCover::NoCover) => {}
             _ => panic!("{name}: {kept:?}"),
         }
         // And then there at once.
@@ -145,7 +150,7 @@ fn the_opening_screen_has_the_books_own_cover_or_says_it_has_none() {
             "Made up".into(),
             context.shared.sources.clone(),
             context.shared.settings.clone(),
-            layout,
+            metrics,
             Post::default(),
         );
         again.find_cover(&path, String::new(), &mut context);
@@ -159,6 +164,6 @@ fn the_opening_screen_has_the_books_own_cover_or_says_it_has_none() {
 }
 
 /// The screen row `y` rows into the cover on the opening screen.
-fn canvas_row(layout: &Layout, y: usize) -> usize {
-    ((layout.key.height - layout.grid_cover().1) * 2 / 5) as usize + y
+fn canvas_row(metrics: &ScreenMetrics, y: usize) -> usize {
+    ((metrics.screen.height - metrics.grid_cover().1) * 2 / 5) as usize + y
 }

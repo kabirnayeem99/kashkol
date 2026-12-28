@@ -7,7 +7,7 @@ use crate::canvas::{Canvas, Rect};
 use crate::data::Data;
 use crate::icons::Painter;
 use crate::text::Fonts;
-use crate::widgets::{Kind, Look, Node, Painting};
+use crate::widgets::{Kind, Node, Painting, ScreenSize};
 
 /// How the panel should show a change. Ordered from quickest to cleanest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,7 +55,7 @@ impl Retained {
     /// drawing are freed again before it returns.
     pub fn render(
         &mut self,
-        look: Look,
+        screen_size: ScreenSize,
         canvas: &mut Canvas,
         fonts: &mut Fonts,
         data: &dyn Data,
@@ -107,7 +107,7 @@ impl Retained {
                 }
                 canvas.set_clip(part);
                 let mut painting = Painting {
-                    look,
+                    screen_size,
                     fonts,
                     icons: &mut painter,
                 };

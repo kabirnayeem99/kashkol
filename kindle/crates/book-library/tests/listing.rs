@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use book_library::{
     FileSystem, FileType, Listing, MetadataFolder, Options, Properties, PropertiesSource, ReadSeek,
-    SortBy, Stat, Status, list_with,
+    ReadingStatus, SortBy, Stat, list_with,
 };
 
 #[derive(Clone)]
@@ -141,7 +141,7 @@ fn run(memory: &Memory, options: &Options) -> Listing {
 }
 
 fn names(listing: &Listing) -> Vec<&[u8]> {
-    listing.entries.iter().map(|e| e.name.as_bytes()).collect()
+    listing.items.iter().map(|e| e.name.as_bytes()).collect()
 }
 
 fn by(sort: SortBy) -> Options {
@@ -173,7 +173,7 @@ fn skips_clutter_and_unknown_types() {
     memory.add("/books/empty", Node::Folder(Vec::new()));
     let listing = run(&memory, &by(SortBy::Name));
     assert_eq!(names(&listing), [&b"empty"[..], b"a.epub", b"mystery.epub"]);
-    assert!(listing.entries.iter().all(|e| !e.opened));
+    assert!(listing.items.iter().all(|e| !e.opened));
 
     let hidden = Options {
         show_hidden: true,
@@ -243,7 +243,7 @@ fn falls_back_to_the_backup_of_a_damaged_progress_file() {
         &[ErrorKind::Interrupted],
     );
     let listing = run(&memory, &by(SortBy::PercentUnopenedLast));
-    for entry in &listing.entries {
+    for entry in &listing.items {
         let name = entry.name.to_str().unwrap();
         match name {
             "backup.epub" => assert_eq!((entry.opened, entry.percent), (false, None)),
@@ -259,7 +259,7 @@ fn finds_progress_whatever_the_case_of_the_names() {
     memory.file("/books/Book.EPUB", b"x");
     memory.file("/books/BOOK.sdr/metadata.epub.lua", DONE);
     let listing = run(&memory, &by(SortBy::Name));
-    assert!(listing.entries[0].opened);
+    assert!(listing.items[0].opened);
 }
 
 #[test]
@@ -271,7 +271,7 @@ fn filters_by_status() {
     memory.file("/books/done.sdr/metadata.epub.lua", DONE);
     memory.file("/books/half.sdr/metadata.epub.lua", HALF);
     let options = Options {
-        statuses: Some(vec![Status::New, Status::Reading]),
+        statuses: Some(vec![ReadingStatus::New, ReadingStatus::Reading]),
         ..Options::default()
     };
     assert_eq!(
@@ -372,7 +372,7 @@ fn finds_progress_kept_away_from_the_book() {
         };
         let listing = run(&memory, &options);
         let mut opened: Vec<_> = listing
-            .entries
+            .items
             .iter()
             .filter(|e| e.percent == Some(0.5))
             .map(|e| e.name.to_str().unwrap())
@@ -394,7 +394,7 @@ fn makes_few_requests() {
         }
     }
     let count = |sort| {
-        assert_eq!(run(&memory, &by(sort)).entries.len(), 200);
+        assert_eq!(run(&memory, &by(sort)).items.len(), 200);
         memory.requests()
     };
     let requests = |stat, open| Requests {
@@ -415,6 +415,6 @@ fn handles_thousands_of_entries() {
         memory.file(format!("/books/{}.epub", i * 7919 % 5000), b"x");
     }
     for sort in [SortBy::Name, SortBy::NaturalName, SortBy::Size] {
-        assert_eq!(run(&memory, &by(sort)).entries.len(), 5000);
+        assert_eq!(run(&memory, &by(sort)).items.len(), 5000);
     }
 }

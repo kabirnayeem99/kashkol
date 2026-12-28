@@ -98,9 +98,9 @@ pub struct BookSummary {
     pub notes: Option<u32>,
 }
 
-/// One book's part of a span of time.
+/// One book's share of a span of time.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BookPart {
+pub struct BookShare {
     pub id: i64,
     pub title: String,
     pub language: String,
@@ -262,7 +262,7 @@ impl Statistics {
 
     /// The books read from `from` up to but not including `to`, the longest
     /// read first. A page read twice in a day is one page.
-    pub fn parts(&self, from: i64, to: i64) -> Result<Vec<BookPart>, Error> {
+    pub fn parts(&self, from: i64, to: i64) -> Result<Vec<BookShare>, Error> {
         let mut query = self.db()?.prepare_cached(&format!(
             "{RANGE} SELECT id_book, title, language, count(*), sum(d) AS seconds, md5 FROM (
                  SELECT id_book, sum(duration) AS d,
@@ -272,7 +272,7 @@ impl Statistics {
              GROUP BY id_book ORDER BY seconds DESC, id_book"
         ))?;
         let rows = query.query_map(params![from, to, self.shift()], |row| {
-            Ok(BookPart {
+            Ok(BookShare {
                 id: row.get(0)?,
                 title: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
                 language: row.get::<_, Option<String>>(2)?.unwrap_or_default(),

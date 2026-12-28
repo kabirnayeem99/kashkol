@@ -38,7 +38,7 @@ struct Slot {
     broken: bool,
 }
 
-pub struct Library {
+pub struct DictionarySet {
     dictionaries: Vec<Slot>,
     shared: Budget,
     /// Try similar words and, failing that, a fuzzy search.
@@ -139,7 +139,7 @@ fn unescape(query: &[u8]) -> (Vec<u8>, bool) {
     (out, wildcard)
 }
 
-impl Library {
+impl DictionarySet {
     /// Reads the `.ifo` files only; each dictionary is opened when first
     /// searched, and `close` closes them again.
     pub fn plan(

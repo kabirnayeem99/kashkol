@@ -4,7 +4,7 @@ use std::io;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use kashkol_services::Services;
+use kashkol_services::Workers;
 
 use super::run::Run;
 use super::{App, Device, Ended, Event};
@@ -30,8 +30,8 @@ impl App {
     pub(super) fn wants_awake(&self, now: Instant) -> Option<Instant> {
         let touched = self.idle.last_touch();
         let busy = self.loading.is_some()
-            || self.library.shelf.control().is_some()
-            || (self.shared.services.as_ref()).is_some_and(Services::network_busy);
+            || self.covers.library.control().is_some()
+            || (self.shared.workers.as_ref()).is_some_and(Workers::network_busy);
         let busy = busy.then(|| touched + self.minute * idle::LIMIT);
         (self.stack.iter())
             .filter_map(|l| l.screen.stays_awake(touched, self.minute))
@@ -57,7 +57,7 @@ impl App {
         if std::mem::take(&mut self.closing)
             && let Some(mut layer) = self.stack.pop()
         {
-            layer.screen.pause();
+            layer.screen.save_now();
             if layer.under.len() == self.canvas.pixels.len() {
                 self.canvas.pixels = layer.under;
             }
@@ -87,8 +87,8 @@ impl App {
         self.pause_screen();
         // Before the sleep picture, which may show the figures.
         self.watch_reading(true);
-        if let Some(services) = self.shared.services.as_ref().filter(|_| self.timing) {
-            drop(reading_time::sleep(&services.statistics, now()));
+        if let Some(workers) = self.shared.workers.as_ref().filter(|_| self.timing) {
+            drop(reading_time::sleep(&workers.statistics, now()));
         }
         self.close_unseen();
         let system = device.system_sleeps();
@@ -100,7 +100,7 @@ impl App {
             device.wait()?;
         }
         for layer in &mut self.stack {
-            layer.screen.release();
+            layer.screen.free_memory();
         }
         self.shared.release();
         self.fonts.release();

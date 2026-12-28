@@ -1,7 +1,7 @@
 //! What lies on top of a page: the quick panel, a dialog and the menu.
 
 use super::parts::ready;
-use super::{Build, Page};
+use super::{Build, ScreenId};
 use crate::canvas::{BLACK, PALE, Rect};
 use crate::data::{Action, Data, Key, Shows, Value};
 use crate::quick;
@@ -11,14 +11,14 @@ impl Build<'_> {
     /// The quick panel, its taps turned into what the pages' controls do.
     pub(super) fn panel(&mut self) {
         let mut panel = panel_of(self.data);
-        if !self.data.shows(Shows::Group(Page::Ssh)) {
+        if !self.data.shows(Shows::Group(ScreenId::Ssh)) {
             panel.ssh = None;
         }
-        if !self.data.shows(Shows::Group(Page::Usb)) {
+        if !self.data.shows(Shows::Group(ScreenId::Usb)) {
             panel.usb = None;
         }
-        let (w, height) = (self.w(), quick::height(self.look, &panel));
-        let mut nodes = quick::panel(self.look, self.fonts, &panel);
+        let (w, height) = (self.screen_width(), quick::height(self.screen_size, &panel));
+        let mut nodes = quick::panel(self.screen_size, self.fonts, &panel);
         for node in &mut nodes {
             let Some(Act::Quick(tap)) = node.act else {
                 continue;
@@ -28,9 +28,9 @@ impl Build<'_> {
                 quick::Tap::Wifi => Some(Act::Toggle(Key::WifiOn)),
                 quick::Tap::Night => Some(Act::Toggle(Key::NightMode)),
                 quick::Tap::Ssh => Some(Act::Toggle(Key::Ssh)),
-                quick::Tap::Usb => Some(Act::Open(Page::Usb)),
+                quick::Tap::Usb => Some(Act::Open(ScreenId::Usb)),
                 quick::Tap::Sleep => Some(Act::Do(Action::Sleep)),
-                quick::Tap::Settings => Some(Act::Open(Page::Settings)),
+                quick::Tap::Settings => Some(Act::Open(ScreenId::Settings)),
                 quick::Tap::LightStep(by) => Some(Act::Step(Key::Light, by.into())),
                 quick::Tap::WarmStep(by) => Some(Act::Step(Key::Warmth, by.into())),
                 quick::Tap::ClearNotice(i) => Some(Act::Do(Action::ClearNotice(i))),
@@ -48,53 +48,53 @@ impl Build<'_> {
             }
         }
         // A tap on the page below closes the panel.
-        if height < self.look.height {
-            let below = Rect::new(0, height, w, self.look.height - height);
+        if height < self.screen_size.height {
+            let below = Rect::new(0, height, w, self.screen_size.height - height);
             nodes.push(Node::new(below, Kind::Hit).act(Act::Back));
         }
-        self.layout.fixed.extend(nodes);
+        self.built.fixed.extend(nodes);
     }
 
     /// A box on top of the page: a title and the choices under each other. A
     /// tap outside it goes back.
     pub(super) fn dialog(&mut self, title: &str, body: &str, choices: &[(&str, bool, Act)]) {
-        let w = self.w();
-        let wide = self.s(800).min(w - 2 * self.s(20));
-        let style = self.look.text(50).bold();
+        let w = self.screen_width();
+        let wide = self.scaled(800).min(w - 2 * self.scaled(20));
+        let style = self.screen_size.text(50).bold();
         let lines = self
             .fonts
-            .wrap(title, style, (wide - 2 * self.s(50)) as f32, 3);
+            .wrap(title, style, (wide - 2 * self.scaled(50)) as f32, 3);
         let title_height = (lines.len() as f32 * 1.35 * style.px).ceil() as i32;
-        let each = self.s(116);
-        let small = self.look.text(40);
+        let each = self.scaled(116);
+        let small = self.screen_size.text(40);
         let body_lines = self
             .fonts
-            .wrap(body, small, (wide - 2 * self.s(60)) as f32, 6);
+            .wrap(body, small, (wide - 2 * self.scaled(60)) as f32, 6);
         let body_height = height_of(&body_lines, 1.35 * small.px).ceil() as i32;
         let height = body_height
-            + self.s(30 + 10)
+            + self.scaled(30 + 10)
             + title_height
-            + self.s(30)
+            + self.scaled(30)
             + choices.len() as i32 * each
-            + self.s(30);
+            + self.scaled(30);
         let area = Rect::new(
             (w - wide) / 2,
-            self.s(440).min((self.look.height - height) / 2),
+            self.scaled(440).min((self.screen_size.height - height) / 2),
             wide,
             height,
         );
-        let outside = Node::new(Rect::new(0, 0, w, self.look.height), Kind::Hit);
-        self.layout.fixed.push(outside.act(Act::Back));
-        let frame = Kind::Panel {
-            radius: self.s(36),
-            border: self.s(4).max(1),
+        let outside = Node::new(Rect::new(0, 0, w, self.screen_size.height), Kind::Hit);
+        self.built.fixed.push(outside.act(Act::Back));
+        let frame = Kind::Box {
+            radius: self.scaled(36),
+            border: self.scaled(4).max(1),
             ink: BLACK,
         };
-        self.layout.fixed.push(Node::new(area, frame));
+        self.built.fixed.push(Node::new(area, frame));
         let head = Rect::new(
-            area.x + self.s(50),
-            area.y + self.s(40),
-            wide - 2 * self.s(50),
+            area.x + self.scaled(50),
+            area.y + self.scaled(40),
+            wide - 2 * self.scaled(50),
             title_height,
         );
         let kind = Kind::Text {
@@ -104,11 +104,16 @@ impl Build<'_> {
             centred: true,
             lines: 3,
         };
-        self.layout.fixed.push(Node::new(head, kind));
+        self.built.fixed.push(Node::new(head, kind));
         let mut y = head.bottom();
         if !body.is_empty() {
-            let inner = wide - 2 * self.s(60);
-            let at = Rect::new(area.x + self.s(60), y + self.s(10), inner, body_height);
+            let inner = wide - 2 * self.scaled(60);
+            let at = Rect::new(
+                area.x + self.scaled(60),
+                y + self.scaled(10),
+                inner,
+                body_height,
+            );
             let kind = Kind::Text {
                 text: body.into(),
                 px: 40,
@@ -116,58 +121,61 @@ impl Build<'_> {
                 centred: true,
                 lines: 6,
             };
-            self.layout.fixed.push(Node::new(at, kind));
+            self.built.fixed.push(Node::new(at, kind));
             y = at.bottom();
         }
-        y += self.s(30);
+        y += self.scaled(30);
         for &(label, bold, act) in choices {
-            let at = Rect::new(area.x + self.s(8), y, wide - 2 * self.s(8), each);
+            let at = Rect::new(area.x + self.scaled(8), y, wide - 2 * self.scaled(8), each);
             let kind = Kind::Plain {
                 label: label.into(),
                 bold,
                 centred: true,
             };
-            self.layout.fixed.push(Node::new(at, kind).act(act));
+            self.built.fixed.push(Node::new(at, kind).act(act));
             y += each;
         }
     }
 
     pub(super) fn menu(&mut self) {
-        let w = self.w();
-        let (wide, each) = (self.s(640).min(w - 2 * self.s(24)), self.s(112));
+        let w = self.screen_width();
+        let (wide, each) = (
+            self.scaled(640).min(w - 2 * self.scaled(24)),
+            self.scaled(112),
+        );
         let entries = [
             ("Highlights", Act::Do(Action::Highlights)),
             ("Statistics", Act::Do(Action::Statistics)),
-            ("Get books", Act::Open(Page::Catalogues)),
-            ("Exit Kashkol", Act::Open(Page::Exit)),
+            ("Get books", Act::Open(ScreenId::BookSources)),
+            ("Exit Kashkol", Act::Open(ScreenId::Exit)),
         ];
         let area = Rect::new(
-            w - self.s(24) - wide,
-            self.s(196),
+            w - self.scaled(24) - wide,
+            self.scaled(196),
             wide,
-            each * 4 + 2 * self.s(4),
+            each * 4 + 2 * self.scaled(4),
         );
-        let outside = Node::new(Rect::new(0, 0, w, self.look.height), Kind::Hit);
-        self.layout.fixed.push(outside.act(Act::Back));
-        let frame = Kind::Panel {
-            radius: self.s(36),
-            border: self.s(4).max(1),
+        let outside = Node::new(Rect::new(0, 0, w, self.screen_size.height), Kind::Hit);
+        self.built.fixed.push(outside.act(Act::Back));
+        let frame = Kind::Box {
+            radius: self.scaled(36),
+            border: self.scaled(4).max(1),
             ink: BLACK,
         };
-        self.layout.fixed.push(Node::new(area, frame));
-        let mut y = area.y + self.s(4);
+        self.built.fixed.push(Node::new(area, frame));
+        let mut y = area.y + self.scaled(4);
         for (i, (label, act)) in entries.into_iter().enumerate() {
-            let at = Rect::new(area.x + self.s(4), y, wide - 2 * self.s(4), each);
+            let at = Rect::new(area.x + self.scaled(4), y, wide - 2 * self.scaled(4), each);
             if i > 0 {
-                let line = Rect::new(at.x, at.y, at.w, self.s(4).max(1));
-                self.layout.over.push(Node::new(line, Kind::Fill(PALE)));
+                let line = Rect::new(at.x, at.y, at.w, self.scaled(4).max(1));
+                self.built.over.push(Node::new(line, Kind::Fill(PALE)));
             }
             let kind = Kind::Plain {
                 label: label.into(),
                 bold: false,
                 centred: false,
             };
-            self.layout.fixed.push(Node::new(at, kind).act(act));
+            self.built.fixed.push(Node::new(at, kind).act(act));
             y += each;
         }
     }

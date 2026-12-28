@@ -1,8 +1,8 @@
 use crate::annotation::{self, Annotation, AnnotationId};
+use crate::appearance::Appearance;
 use crate::error::{Error, IoContext, Result};
+use crate::folders::{self, Folders, Loaded, RecordFolders};
 use crate::highlight::{self, Highlight, ReadingStatus};
-use crate::location::{self, Folders, Loaded, Locations};
-use crate::look::Look;
 use crate::lua::{self, Table, Value};
 use crate::merge::{merge, Newer};
 use crate::safe::{self, Existing};
@@ -20,7 +20,7 @@ pub enum Place {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Position {
+pub struct SavedPlace {
     pub xpointer: Option<String>,
     pub page: Option<u32>,
     /// 0 to 1, as KOReader stores it
@@ -33,15 +33,15 @@ pub enum Saved {
     No,
     Written,
     /// Written together with what KOReader did meanwhile, which is now also in
-    /// this [`Book`]
+    /// this [`ReadingRecord`]
     Merged,
 }
 
-/// The metadata of one book, read once and written when asked
+/// The reading record of one book, read once and written when asked
 #[derive(Debug)]
-pub struct Book {
+pub struct ReadingRecord {
     path: String,
-    locations: Locations,
+    folders: RecordFolders,
     table: Table,
     /// As on disk when last read or written
     base: Table,
@@ -53,10 +53,10 @@ pub struct Book {
     saved_at: Option<Instant>,
 }
 
-impl Locations {
-    /// Reads the book's metadata. `book` is its full path on this device,
+impl RecordFolders {
+    /// Reads the book's record. `book` is its full path on this device,
     /// which KOReader uses to name folders.
-    pub fn open(&self, book: &str) -> Result<Book> {
+    pub fn open(&self, book: &str) -> Result<ReadingRecord> {
         // Kashkol's store knows a book by one spelling of its path.
         let canonical = self.store.as_ref().map(|_| crate::canonical(book));
         let book = canonical.as_deref().unwrap_or(book);
@@ -64,7 +64,7 @@ impl Locations {
             return Err(Error::BookMissing(book.into()));
         }
         self.follow(book);
-        let found = location::load(&Folders::of(self, book), book)?;
+        let found = folders::load(&Folders::of(self, book), book)?;
         let (table, disk, last_read) = match found {
             Some(Loaded {
                 table,
@@ -74,9 +74,9 @@ impl Locations {
             }) => (table, Some(bytes), Some(modified)),
             None => (Table::default(), None, None),
         };
-        Ok(Book {
+        Ok(ReadingRecord {
             path: book.to_owned(),
-            locations: self.clone(),
+            folders: self.clone(),
             base: table.clone(),
             table,
             disk,
@@ -114,7 +114,7 @@ fn set_fingerprint(table: &mut Table, md5: String) {
     table.set("partial_md5_checksum", Some(md5.into()));
 }
 
-impl Book {
+impl ReadingRecord {
     pub fn path(&self) -> &str {
         &self.path
     }
@@ -124,7 +124,7 @@ impl Book {
         &self.table
     }
 
-    /// When the metadata was last written, by either reader
+    /// When the record was last written, by either reader
     pub fn last_read(&self) -> Option<SystemTime> {
         self.last_read
     }
@@ -133,8 +133,8 @@ impl Book {
         self.dirty
     }
 
-    pub fn position(&self) -> Position {
-        Position {
+    pub fn saved_place(&self) -> SavedPlace {
+        SavedPlace {
             xpointer: self.table.str("last_xpointer").map(Into::into),
             page: self
                 .table
@@ -147,7 +147,7 @@ impl Book {
 
     /// Call on every page turn; it only marks a change. [`Book::save_if_due`]
     /// and [`Book::save`] write it.
-    pub fn set_position(&mut self, place: &Place, fraction: f64) {
+    pub fn set_place(&mut self, place: &Place, fraction: f64) {
         let mut t = position_of(&self.table);
         match place {
             Place::Xpointer {
@@ -181,7 +181,7 @@ impl Book {
         match self.table.table("summary")?.str("status")?.as_ref() {
             "reading" => Some(ReadingStatus::Reading),
             "complete" => Some(ReadingStatus::Finished),
-            "abandoned" => Some(ReadingStatus::OnHold),
+            "abandoned" => Some(ReadingStatus::SetAside),
             _ => None,
         }
     }
@@ -194,7 +194,7 @@ impl Book {
         let name = match status {
             ReadingStatus::Reading => "reading",
             ReadingStatus::Finished => "complete",
-            ReadingStatus::OnHold => "abandoned",
+            ReadingStatus::SetAside => "abandoned",
         };
         let mut summary = self.table.table("summary").cloned().unwrap_or_default();
         summary.set("status", Some(name.into()));
@@ -287,11 +287,11 @@ impl Book {
         self.changed();
     }
 
-    pub fn look(&self) -> Look {
-        Look::read(&self.table)
+    pub fn appearance(&self) -> Appearance {
+        Appearance::read(&self.table)
     }
 
-    pub fn set_look(&mut self, look: &Look) {
+    pub fn set_appearance(&mut self, look: &Appearance) {
         let mut table = self.table.clone();
         look.write(&mut table);
         if table != self.table {
@@ -326,7 +326,7 @@ impl Book {
 
     /// Takes this book's own choices of type, lines and margins out of the
     /// file, so that the settings apply again.
-    pub fn reset_look(&mut self) {
+    pub fn reset_appearance(&mut self) {
         let mut own = self.table.table("kashkol").cloned().unwrap_or_default();
         if own.get("alignment").is_some() || own.get("exact").is_some() {
             own.set("alignment", None);
@@ -369,7 +369,7 @@ impl Book {
     /// replaced, to be saved like any change, and returns those it had before:
     /// what else is filed under one of them belongs to this book.
     pub fn renew_fingerprint(&mut self) -> Result<Vec<String>> {
-        let md5 = location::partial_md5(Path::new(&self.path))?;
+        let md5 = folders::partial_md5(Path::new(&self.path))?;
         let known = self.table.str("partial_md5_checksum");
         if known.is_some_and(|known| known != md5) {
             set_fingerprint(&mut self.table, md5);
@@ -446,8 +446,8 @@ impl Book {
         if !Path::new(&self.path).is_file() {
             return Err(Error::BookMissing(self.path.as_str().into()));
         }
-        let folders = Folders::of(&self.locations, &self.path);
-        let found = location::load(&folders, &self.path)?;
+        let folders = Folders::of(&self.folders, &self.path);
+        let found = folders::load(&folders, &self.path)?;
         let mut merged = false;
         let mut out = match &found {
             // A backup no newer than what was read is what is left of a
@@ -475,7 +475,7 @@ impl Book {
 
         let bytes = self.write(&folders, &out)?;
         if let Some(md5) = out.str("partial_md5_checksum") {
-            self.locations.remember(&md5, &self.path);
+            self.folders.remember(&md5, &self.path);
         }
         self.base = out.clone();
         self.table = out;
@@ -496,8 +496,8 @@ impl Book {
         out.set("doc_path", Some(self.path.as_str().into()));
         // In Kashkol's store the fingerprint follows a replaced file, so that
         // the book is still known if it is moved after that
-        if self.locations.store.is_some() || out.get("partial_md5_checksum").is_none() {
-            let md5 = location::partial_md5(Path::new(&self.path))?;
+        if self.folders.store.is_some() || out.get("partial_md5_checksum").is_none() {
+            let md5 = folders::partial_md5(Path::new(&self.path))?;
             set_fingerprint(out, md5);
         }
         let mut summary = out.table("summary").cloned().unwrap_or_default();
@@ -510,8 +510,8 @@ impl Book {
 
     fn write(&self, folders: &Folders, out: &Table) -> Result<Vec<u8>> {
         let mut failure = None;
-        for folder in folders.for_writing(self.locations.preferred) {
-            let file = folder.join(location::file_name(&self.path));
+        for folder in folders.for_writing(self.folders.preferred) {
+            let file = folder.join(folders::file_name(&self.path));
             let bytes = lua::file(&file.to_string_lossy(), out);
             match write_in(folder, &file, &bytes) {
                 Ok(()) => return Ok(bytes),

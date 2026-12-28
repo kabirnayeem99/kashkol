@@ -3,16 +3,16 @@
 
 use std::path::{Path, PathBuf};
 
-use reading_data::{AnnotationId, Locations};
-use ui::widgets::{Kind, Look, Node};
+use reading_data::{AnnotationId, RecordFolders};
+use ui::widgets::{Kind, Node, ScreenSize};
 
 use crate::canvas::{Canvas, DARK, LIGHT, Rect};
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 use crate::screens::note;
-use crate::screens::words::Pages;
-use crate::screens::words::marks::{self, Mark, Marks};
+use crate::screens::words::PageText;
+use crate::screens::words::highlights::{self, DrawnHighlight, DrawnHighlights};
 use crate::screens::words::overlay;
-use crate::screens::{Context, Outcome, Refresh, STATUS, Screen, components, head_back_area};
+use crate::screens::{Context, Refresh, STATUS, Screen, ScreenRequest, components, head_back_area};
 use crate::text::Placing;
 
 /// In the design's measure: where the list starts, and the height of a row.
@@ -43,8 +43,8 @@ struct Highlights {
     /// The two above are known.
     settled: bool,
     /// As last drawn, for taps
-    marks: Vec<Shown>,
-    /// The page of each shown mark of the open book.
+    highlights: Vec<Shown>,
+    /// The page of each shown highlight of the open book.
     pages: Vec<Option<u32>>,
     /// The first one shown
     top: usize,
@@ -66,30 +66,30 @@ pub fn of(book: PathBuf) -> Box<dyn Screen> {
     })
 }
 
-fn rows(layout: &Layout) -> usize {
-    let room = layout.key.height - layout.scale(LIST);
-    (room / layout.scale(ROW).max(1)).max(1) as usize
+fn rows(metrics: &ScreenMetrics) -> usize {
+    let room = metrics.screen.height - metrics.scale(LIST);
+    (room / metrics.scale(ROW).max(1)).max(1) as usize
 }
 
-fn shown(mark: &Mark, book: Option<PathBuf>, title: Option<String>) -> Shown {
+fn shown(highlight: &DrawnHighlight, book: Option<PathBuf>, title: Option<String>) -> Shown {
     // One row, though the words may cross paragraphs
-    let words: Vec<&str> = mark.text.split_whitespace().collect();
+    let words: Vec<&str> = highlight.text.split_whitespace().collect();
     Shown {
         book,
-        id: mark.id.clone(),
+        id: highlight.id.clone(),
         words: format!("“{}”", words.join(" ")),
-        note: mark.note.clone(),
-        chapter: mark.chapter.clone(),
+        note: highlight.note.clone(),
+        chapter: highlight.chapter.clone(),
         title,
-        start: mark.start.clone(),
-        end: mark.end.clone(),
-        text: mark.text.clone(),
+        start: highlight.start.clone(),
+        end: highlight.end.clone(),
+        text: highlight.text.clone(),
     }
 }
 
 /// The two choices at the top.
-fn choice(layout: &Layout, all: bool) -> Rect {
-    let s = |v| layout.scale(v);
+fn choice(metrics: &ScreenMetrics, all: bool) -> Rect {
+    let s = |v| metrics.scale(v);
     let (x, w) = if all { (SIDE + 226, 224) } else { (SIDE, 226) };
     Rect::new(s(x), s(129), s(w), s(106))
 }
@@ -103,64 +103,66 @@ impl Highlights {
     fn kept(context: &Context, path: &Path, title: Option<String>) -> Vec<Shown> {
         let data = context.shared.sources.data.as_deref();
         data.zip(path.to_str())
-            .and_then(|(data, path)| Locations::own(data).open(path).ok())
+            .and_then(|(data, path)| RecordFolders::own(data).open(path).ok())
             .map_or_else(Vec::new, |kept| {
-                let marks = Marks::read(&kept);
+                let highlights = DrawnHighlights::read(&kept);
                 let each = |m| shown(m, Some(path.to_path_buf()), title.clone());
-                marks.list().iter().map(each).collect()
+                highlights.list().iter().map(each).collect()
             })
     }
 
     fn read(&mut self, context: &mut Context) {
-        self.marks.clear();
+        self.highlights.clear();
         if self.all {
-            let books = &context.library.shelf.catalog.books;
+            let books = &context.covers.library.catalogue.books;
             // Only those with something kept, the latest read first.
-            let mut kept: Vec<usize> = (0..books.len()).filter(|&i| books[i].state != 0).collect();
+            let mut kept: Vec<usize> = (0..books.len()).filter(|&i| books[i].record != 0).collect();
             kept.sort_by_key(|&i| std::cmp::Reverse(books[i].read));
             for index in kept {
-                let title = context.library.shelf.catalog.books[index].title.to_string();
-                if let Some(path) = context.library.books.get(index) {
+                let title = context.covers.library.catalogue.books[index]
+                    .title
+                    .to_string();
+                if let Some(path) = context.covers.books.get(index) {
                     let found = Self::kept(context, path, Some(title));
-                    self.marks.extend(found);
+                    self.highlights.extend(found);
                 }
             }
         } else if let Some(path) = &self.book {
-            self.marks = Self::kept(context, path, None);
+            self.highlights = Self::kept(context, path, None);
         } else if let Some(book) = context.book.as_deref_mut()
-            && let Some(sidecar) = book.sidecar()
+            && let Some(record) = book.record()
         {
-            let marks = Marks::read(sidecar);
+            let highlights = DrawnHighlights::read(record);
             let each = |m| shown(m, None, None);
-            self.marks = marks.list().iter().map(each).collect();
+            self.highlights = highlights.list().iter().map(each).collect();
         }
     }
 
-    fn turn(&mut self, forward: bool, layout: &Layout) -> Outcome {
-        let per = rows(layout);
+    fn turn(&mut self, forward: bool, metrics: &ScreenMetrics) -> ScreenRequest {
+        let per = rows(metrics);
         let to = if forward {
-            Some(self.top + per).filter(|&t| t < self.marks.len())
+            Some(self.top + per).filter(|&t| t < self.highlights.len())
         } else {
             (self.top > 0).then(|| self.top.saturating_sub(per))
         };
         match to {
             Some(top) => {
                 self.top = top;
-                Outcome::Redraw(Refresh::Partial)
+                ScreenRequest::Redraw(Refresh::Partial)
             }
-            None => Outcome::Nothing,
+            None => ScreenRequest::Nothing,
         }
     }
 
     /// The row under a finger.
-    fn row_at(&self, y: i32, layout: &Layout) -> Option<usize> {
-        let from = y - layout.scale(LIST);
+    fn row_at(&self, y: i32, metrics: &ScreenMetrics) -> Option<usize> {
+        let from = y - metrics.scale(LIST);
         if from < 0 {
             return None;
         }
-        let row = (from / layout.scale(ROW).max(1)) as usize;
+        let row = (from / metrics.scale(ROW).max(1)) as usize;
         let at = self.top + row;
-        (row < rows(layout) && at < self.marks.len()).then_some(at)
+        (row < rows(metrics) && at < self.highlights.len()).then_some(at)
     }
 }
 
@@ -170,21 +172,21 @@ fn takes_notes(context: &Context) -> bool {
     context
         .book
         .as_deref()
-        .is_some_and(|b| b.fixed_view().is_none())
+        .is_some_and(|b| b.page_fit().is_none())
 }
 
 impl Screen for Highlights {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
-        let look = Look::new(layout.key.width, layout.key.height, layout.key.dpi);
+        let (metrics, shape) = (context.metrics, context.metrics.screen);
+        let s = |v| metrics.scale(v);
+        let screen = ScreenSize::new(shape.width, shape.height, shape.dpi);
         if !self.settled {
             self.settled = true;
             self.one = context.book.is_some();
             self.all = !self.one;
         }
         // The design's page has no status line: its title is at the top.
-        let mut back = head_back_area(&layout);
+        let mut back = head_back_area(&metrics);
         back.y -= s(STATUS);
         let title = Kind::Text {
             text: "Highlights".into(),
@@ -193,7 +195,7 @@ impl Screen for Highlights {
             centred: false,
             lines: 1,
         };
-        let area = ui::canvas::Rect::new(s(115), 0, layout.key.width - s(139), s(112));
+        let area = ui::canvas::Rect::new(s(115), 0, metrics.screen.width - s(139), s(112));
         let arrow = Kind::Icon(ui::icons::Icon(&ui::icons::PREVP), s(64));
         let mut nodes = vec![Node::new(theirs(back), arrow), Node::new(area, title)];
         if self.one {
@@ -204,36 +206,36 @@ impl Screen for Highlights {
                     first: !all,
                     last: all,
                 };
-                nodes.push(Node::new(theirs(choice(&layout, all)), kind));
+                nodes.push(Node::new(theirs(choice(&metrics, all)), kind));
             }
         }
         self.read(context);
-        let per = rows(&layout);
-        self.top = self.top.min(self.marks.len().saturating_sub(1));
+        let per = rows(&metrics);
+        self.top = self.top.min(self.highlights.len().saturating_sub(1));
         self.top -= self.top % per;
-        self.pages = vec![None; self.marks.len()];
-        let width = layout.key.width - s(2 * SIDE);
-        let end = self.marks.len().min(self.top + per);
+        self.pages = vec![None; self.highlights.len()];
+        let width = metrics.screen.width - s(2 * SIDE);
+        let end = self.highlights.len().min(self.top + per);
         for at in self.top..end {
             // Finding a page is work, so only for those seen
             if !self.all
                 && self.book.is_none()
                 && let Some(document) = context.book.as_deref().and_then(|b| b.document())
             {
-                self.pages[at] = Pages::page_of_place(document, &self.marks[at].start);
+                self.pages[at] = PageText::page_of_place(document, &self.highlights[at].start);
             }
-            let mark = &self.marks[at];
+            let highlight = &self.highlights[at];
             let parts: Vec<String> = [
-                mark.title.clone(),
-                mark.chapter.clone(),
+                highlight.title.clone(),
+                highlight.chapter.clone(),
                 self.pages[at].map(|p| format!("page {}", p + 1)),
-                mark.note.as_ref().map(|n| format!("Note: {n}")),
+                highlight.note.as_ref().map(|n| format!("Note: {n}")),
             ]
             .into_iter()
             .flatten()
             .collect();
             let y = s(LIST) + (at - self.top) as i32 * s(ROW);
-            for (text, px, down) in [(&mark.words, 40, 16), (&parts.join(" · "), 32, 78)] {
+            for (text, px, down) in [(&highlight.words, 40, 16), (&parts.join(" · "), 32, 78)] {
                 let style = context.style(px);
                 context.fonts.paragraph_lines(
                     canvas,
@@ -250,17 +252,17 @@ impl Screen for Highlights {
             );
         }
         let column = ui::canvas::Rect::new(
-            layout.key.width - s(70),
+            metrics.screen.width - s(70),
             s(LIST - 22),
             s(100),
-            layout.key.height - s(LIST - 44),
+            metrics.screen.height - s(LIST - 44),
         );
-        let steps = vec![1; self.marks.len()];
+        let steps = vec![1; self.highlights.len()];
         let view = per as i32;
-        nodes.extend(ui::scroll::nodes(look, column, &steps, view, self.top));
+        nodes.extend(ui::scroll::nodes(screen, column, &steps, view, self.top));
         components(canvas, context, nodes);
 
-        if self.marks.is_empty() {
+        if self.highlights.is_empty() {
             let style = context.style(36).ink(DARK);
             let text = if self.all {
                 "No highlights yet."
@@ -271,13 +273,13 @@ impl Screen for Highlights {
                 canvas,
                 text,
                 style,
-                layout.key.width / 2,
-                layout.key.height / 3,
+                metrics.screen.width / 2,
+                metrics.screen.height / 3,
             );
         }
-        if let Some(mark) = self.asking.and_then(|i| self.marks.get(i)) {
+        if let Some(highlight) = self.asking.and_then(|i| self.highlights.get(i)) {
             let whole = context.whole();
-            let has_note = mark.note.is_some();
+            let has_note = highlight.note.is_some();
             if takes_notes(context) {
                 overlay::choose_for(canvas, context, whole, has_note);
             } else {
@@ -286,91 +288,91 @@ impl Screen for Highlights {
         }
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        let layout = context.layout;
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        let metrics = context.metrics;
         if let Some(at) = self.asking.take() {
             let notes = takes_notes(context);
-            let [_, write, third] = overlay::three_buttons(&layout, context.whole());
+            let [_, write, third] = overlay::three_buttons(&metrics, context.whole());
             let delete = if notes {
                 third
             } else {
-                overlay::delete_button(&layout, context.whole())
+                overlay::delete_button(&metrics, context.whole())
             };
             if notes
                 && write.contains(x, y)
-                && let Some(mark) = self.marks.get(at)
+                && let Some(highlight) = self.highlights.get(at)
             {
                 let about = note::About {
-                    id: mark.id.clone(),
-                    start: &mark.start,
-                    end: &mark.end,
-                    words: &mark.text,
-                    note: mark.note.as_deref(),
+                    id: highlight.id.clone(),
+                    start: &highlight.start,
+                    end: &highlight.end,
+                    words: &highlight.text,
+                    note: highlight.note.as_deref(),
                 };
                 return note::open(about, context);
             }
             if delete.contains(x, y)
-                && let Some(mark) = self.marks.get(at)
-                && let Some(sidecar) = context.book.as_deref_mut().and_then(|b| b.sidecar())
+                && let Some(highlight) = self.highlights.get(at)
+                && let Some(record) = context.book.as_deref_mut().and_then(|b| b.record())
             {
                 let data = context.shared.sources.data.as_deref();
-                note::forget(data, sidecar.path(), &mark.start, &mark.end);
-                marks::delete(sidecar, &mark.id);
+                note::forget(data, record.path(), &highlight.start, &highlight.end);
+                highlights::delete(record, &highlight.id);
                 // A save that fails is tried again when the book closes.
-                let _ = sidecar.save();
+                let _ = record.save();
             }
-            return Outcome::Redraw(Refresh::Partial);
+            return ScreenRequest::Redraw(Refresh::Partial);
         }
-        if y < layout.scale(112) && x < layout.scale(130) {
-            return Outcome::Back;
+        if y < metrics.scale(112) && x < metrics.scale(130) {
+            return ScreenRequest::Back;
         }
         if self.one {
             for all in [false, true] {
-                if choice(&layout, all).contains(x, y) {
+                if choice(&metrics, all).contains(x, y) {
                     (self.all, self.top) = (all, 0);
-                    return Outcome::Redraw(Refresh::Partial);
+                    return ScreenRequest::Redraw(Refresh::Partial);
                 }
             }
         }
-        if x >= layout.key.width - layout.scale(56) && y >= layout.scale(LIST) {
-            return self.turn(y > layout.key.height / 2, &layout);
+        if x >= metrics.screen.width - metrics.scale(56) && y >= metrics.scale(LIST) {
+            return self.turn(y > metrics.screen.height / 2, &metrics);
         }
-        let Some(at) = self.row_at(y, &layout) else {
-            return Outcome::Nothing;
+        let Some(at) = self.row_at(y, &metrics) else {
+            return ScreenRequest::Nothing;
         };
-        if let Some(path) = &self.marks[at].book {
-            let start = &self.marks[at].start;
+        if let Some(path) = &self.highlights[at].book {
+            let start = &self.highlights[at].start;
             return if start.is_empty() {
-                Outcome::Read(path.clone())
+                ScreenRequest::Read(path.clone())
             } else {
-                Outcome::ReadAt(path.clone(), start.clone())
+                ScreenRequest::ReadAt(path.clone(), start.clone())
             };
         }
         match (self.pages[at], context.book.as_deref_mut()) {
             (Some(page), Some(book)) => {
                 book.go_to(page);
-                Outcome::Back
+                ScreenRequest::Back
             }
-            _ => Outcome::Nothing,
+            _ => ScreenRequest::Nothing,
         }
     }
 
-    fn hold(&mut self, _x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn hold(&mut self, _x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         if self.asking.is_some() {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         // Only the open book's can be deleted here.
         self.asking = self
-            .row_at(y, &context.layout)
+            .row_at(y, &context.metrics)
             .filter(|_| context.book.is_some())
-            .filter(|&at| self.marks[at].book.is_none());
+            .filter(|&at| self.highlights[at].book.is_none());
         match self.asking {
-            Some(_) => Outcome::Redraw(Refresh::Partial),
-            None => Outcome::Nothing,
+            Some(_) => ScreenRequest::Redraw(Refresh::Partial),
+            None => ScreenRequest::Nothing,
         }
     }
 
-    fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
-        self.turn(dy < 0, &context.layout)
+    fn swipe(&mut self, dy: i32, context: &mut Context) -> ScreenRequest {
+        self.turn(dy < 0, &context.metrics)
     }
 }

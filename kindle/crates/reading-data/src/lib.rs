@@ -4,11 +4,11 @@
 //! parser follows the `luadata` crate of the KOReader fork.
 //!
 //! The data of the Kashkol e-reader app, in KOReader's formats, in Kashkol's
-//! own folder ([`Locations::own`]). KOReader's data is read once, by
+//! own folder ([`RecordFolders::own`]). KOReader's data is read once, by
 //! [`import`], and never written:
 //!
-//! - [`Locations`] and [`Book`]: position, highlights, notes, bookmarks and
-//!   look of one book, in KOReader's `.sdr` metadata
+//! - [`RecordFolders`] and [`ReadingRecord`]: position, highlights, notes, bookmarks and
+//!   appearance of one book, in KOReader's `.sdr` record
 //! - [`AppSettings`]: the app's own settings
 //! - [`export`]: highlights as text or Markdown
 //!
@@ -16,13 +16,13 @@
 //! changed by someone else in the meantime is merged, not overwritten.
 
 mod annotation;
+mod appearance;
 mod book;
 mod error;
 pub mod export;
+mod folders;
 mod highlight;
 pub mod import;
-mod location;
-mod look;
 pub mod lua;
 mod merge;
 mod safe;
@@ -34,11 +34,11 @@ mod time;
 pub mod zone;
 
 pub use annotation::{Annotation, AnnotationId, NewHighlight};
-pub use book::{Book, Place, Position, Saved};
+pub use appearance::{Alignment, Appearance};
+pub use book::{Place, ReadingRecord, Saved, SavedPlace};
 pub use error::{Error, Result};
+pub use folders::{MetadataFolder, RecordFolders};
 pub use highlight::{Highlight, PageBox, ReadingStatus};
-pub use location::{Locations, MetadataFolder};
-pub use look::{Alignment, Look};
 pub use searches::{forget_searches, keep_search, searches, Searches};
 pub use settings::*;
 pub use spelling::canonical;

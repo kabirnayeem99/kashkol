@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 kashkol-calibre = { path = "../calibre" }
-kashkol-categories = { path = "../categories" }
+kashkol-subjects = { path = "../subjects" }
 kashkol-lookup = { path = "../lookup" }
 kashkol-reading-data = { path = "../reading-data" }
 kashkol-stats = { path = "../stats" }

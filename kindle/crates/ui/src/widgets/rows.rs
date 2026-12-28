@@ -19,14 +19,14 @@ impl Painting<'_> {
         address: &str,
     ) {
         let cy = a.y + a.h / 2;
-        let bold = self.look.text(32).bold();
+        let bold = self.screen_size.text(32).bold();
         let width = self.width_of(name, bold);
         self.line(canvas, name, bold, a.x, cy, width);
-        let grey = self.look.text(28).ink(DARK);
+        let grey = self.screen_size.text(28).ink(DARK);
         let x = a.x + width + self.s(18);
         let width = self.width_of(line, grey).min(a.right() - x);
         self.line(canvas, line, grey, x, cy, width);
-        let small = self.look.text(22).ink(DARK);
+        let small = self.screen_size.text(22).ink(DARK);
         let wide = self.width_of(address, small);
         if wide <= a.right() - x - width - self.s(24) {
             self.line(canvas, address, small, a.right() - wide, cy, wide);
@@ -43,7 +43,7 @@ impl Painting<'_> {
         strong: Range<usize>,
         place: &str,
     ) {
-        let style = self.look.text(36);
+        let style = self.screen_size.text(36);
         let spans = [(strong.start, 0), (strong.end, BOLD), (text.len(), 0)];
         let mut lines = self.fonts.wrap_flat(text, &spans, style, a.w as f32);
         // Bold words further on are brought into the two lines.
@@ -62,7 +62,7 @@ impl Painting<'_> {
             y += height;
         }
         // Right after the words, however many lines they took.
-        let small = self.look.text(32).ink(DARK);
+        let small = self.screen_size.text(32).ink(DARK);
         let shaped = self.fonts.wrap(place, small, a.w as f32, 1);
         let under = y as i32 + self.s(BETWEEN);
         let area = Rect::new(a.x, under, a.w, a.bottom() - under);
@@ -74,7 +74,7 @@ impl Painting<'_> {
     pub(super) fn row(&mut self, canvas: &mut Canvas, a: Rect, row: &Row) {
         let rule = if row.rule { self.s(4).max(1) } else { 0 };
         canvas.fill(Rect::new(a.x, a.bottom() - rule, a.w, rule), PALE);
-        let text = row_text(self.look, self.fonts, row, a.w);
+        let text = row_text(self.screen_size, self.fonts, row, a.w);
         let cy = a.y + (a.h - rule) / 2;
         let mut right = a.right();
         if row.chevron {
@@ -106,9 +106,9 @@ impl Painting<'_> {
             }
         }
         if let Some(line) = &text.value {
-            let mut style = self.look.text(38);
+            let mut style = self.screen_size.text(38);
             if row.quiet {
-                style = self.look.text(32).ink(DARK);
+                style = self.screen_size.text(32).ink(DARK);
             }
             let x = if row.rtl {
                 a.x as f32
@@ -121,11 +121,11 @@ impl Painting<'_> {
         if let Some(icon) = row.icon {
             self.icon(canvas, icon, self.s(64), a.x, cy);
         }
-        let mut title_style = self.look.text(40);
+        let mut title_style = self.screen_size.text(40);
         if row.bold {
             title_style = title_style.bold();
         }
-        let mut sub_style = self.look.text(32);
+        let mut sub_style = self.screen_size.text(32);
         if row.quiet {
             sub_style = sub_style.ink(DARK);
         }

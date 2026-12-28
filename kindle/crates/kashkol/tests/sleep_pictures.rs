@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 
 use kashkol::app::{App, Device, Event, Limits};
 use kashkol::canvas::{Canvas, Rect};
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
-use kashkol::screens::registry::{self, Place};
-use kashkol::screens::{Context, Post, Refresh, Shared, Sources, Stats};
-use kashkol::sleep_pictures::{self, Next, Previews, Wish};
+use kashkol::screens::registry::{self, ScreenName};
+use kashkol::screens::{Context, Post, Refresh, Shared, Sources, TestPageFacts};
+use kashkol::sleep_pictures::{self, PreparedSleepPicture, Previews, SleepPictureRequest};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
 use reading_data::{AppSettings, SleepScreen};
@@ -57,10 +57,10 @@ impl Storage {
     fn app(&self) -> App {
         let mut app = App::new(
             Fonts::open(&fonts_folder()).unwrap(),
-            Library::empty(),
-            Stats::default(),
+            CoverCache::empty(),
+            TestPageFacts::default(),
             Log::default(),
-            Layout::compute(Key::PW4),
+            ScreenMetrics::compute(ScreenShape::PW4),
         );
         app.shared = Shared::new(Sources {
             fonts: fonts_folder(),
@@ -85,13 +85,13 @@ impl Drop for Storage {
 fn settings(shared: &mut Shared) -> Box<dyn kashkol::screens::Screen> {
     let mut context = Context {
         fonts: &mut Fonts::open(&fonts_folder()).unwrap(),
-        library: &mut Library::empty(),
-        stats: &Stats::default(),
-        layout: Layout::compute(Key::PW4),
+        covers: &mut CoverCache::empty(),
+        facts: &TestPageFacts::default(),
+        metrics: ScreenMetrics::compute(ScreenShape::PW4),
         shared,
         book: None,
     };
-    registry::open(Place::Settings, &mut context).unwrap()
+    registry::open(ScreenName::Settings, &mut context).unwrap()
 }
 
 /// Keeps what the screen shows.
@@ -368,7 +368,7 @@ fn many_pictures_scroll_by_whole_rows() {
 struct Sleeper {
     settings: AppSettings,
     own: PathBuf,
-    next: Next,
+    next: PreparedSleepPicture,
     cache: PathBuf,
 }
 
@@ -378,15 +378,15 @@ impl Sleeper {
         Sleeper {
             settings: AppSettings::default(),
             own: storage.path("kashkol/settings"),
-            next: Next::default(),
+            next: PreparedSleepPicture::default(),
             cache: storage.path("kashkol/cache"),
         }
     }
 
-    fn wish(&self) -> Wish {
+    fn wish(&self) -> SleepPictureRequest {
         let cache = Some(self.cache.clone());
         let next = self.next.clone();
-        Wish::new(&self.settings, Some(&self.own), cache, (100, 140), next)
+        SleepPictureRequest::new(&self.settings, Some(&self.own), cache, (100, 140), next)
     }
 
     fn shade(&self) -> Option<u8> {
@@ -560,7 +560,7 @@ fn what_was_made_is_kept_and_not_made_again() {
     let mut sleeper = Sleeper::new(&storage);
     sleeper.wish().prepare();
     // A new start of the app, and the file cannot be read: the copy on disk.
-    sleeper.next = Next::default();
+    sleeper.next = PreparedSleepPicture::default();
     let mode = |m| {
         fs::set_permissions(folder.join("a.png"), fs::Permissions::from_mode(m)).unwrap();
     };
@@ -609,7 +609,7 @@ fn how_long_it_takes() {
         let cache = Some(sleeper.cache.clone());
         let next = sleeper.next.clone();
         let own = Some(sleeper.own.as_path());
-        Wish::new(&sleeper.settings, own, cache, (1072, 1448), next)
+        SleepPictureRequest::new(&sleeper.settings, own, cache, (1072, 1448), next)
     };
     let timed = |what: &str, act: &mut dyn FnMut()| {
         let start = Instant::now();
