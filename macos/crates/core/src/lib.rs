@@ -15,7 +15,7 @@ pub use device::{
 pub use embed::{write_problem, Embedded, WriteProblem};
 pub use error::{Error, Result};
 pub use fulltext::index_epub;
-pub use proposals::{Proposal, Proposals};
+pub use proposals::{HardcoverChoice, Proposal, Proposals};
 pub use sync::{find_book, sync_disk, SyncReport};
 pub use tools::Tools;
 
@@ -25,4 +25,7 @@ pub fn make_ssh_key(path: &std::path::Path) -> Result<String> {
     Ok(kashkol_koreader::make_key(path)?)
 }
 
-pub use {kashkol_epub as epub, kashkol_library as library, kashkol_tools as book_tools};
+pub use {
+    kashkol_epub as epub, kashkol_hardcover as hardcover, kashkol_library as library,
+    kashkol_tools as book_tools,
+};

@@ -50,6 +50,7 @@ final class AppModel {
     var wireless: Voyage?
     var departed: Voyage?
     let ereaders = EReaders()
+    let hardcover = HardcoverModel()
     /// Books whose reading progress or highlights came from a disk, by disk
     private(set) var takenOver: [URL: Int] = [:]
     /// The server for browsers: its port while it runs, and why it could not start
@@ -166,6 +167,7 @@ final class AppModel {
                 Task { await takeOver(reader) }
             }
             await rescan(quietly: true)
+            hardcover.use(opened)
             if Preferences.sshOn, SSH.isSetUp { await startSSH() } else if Preferences.wirelessOn { await startDevice() }
             if Preferences.webOn { await startWeb() }
         } catch {
@@ -211,6 +213,7 @@ final class AppModel {
         if !summary.updated.isEmpty {
             await reload()
             indexBooks()
+            hardcover.send()
         }
     }
 
@@ -431,6 +434,8 @@ final class AppModel {
             await reload()
             indexBooks()
             writeEdited(edited.map(\.id))
+            // A book of Hardcover may have been accepted
+            hardcover.send()
         }
     }
 
@@ -630,6 +635,7 @@ final class DeviceBridge: DeviceObserver, @unchecked Sendable {
             Task { @MainActor in
                 await model?.reload()
                 model?.indexBooks()
+                model?.hardcover.send()
             }
         }
     }

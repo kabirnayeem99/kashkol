@@ -169,3 +169,47 @@ fn searching_inside_books() {
     let (_, failed) = call(&server, "search_inside_books", json!({}));
     assert!(failed);
 }
+
+#[test]
+fn agents_and_hardcover() {
+    let (_temp, library, id) = library("hardcover");
+    let plain = McpServer::new(library.clone());
+    let names = |server: &McpServer| {
+        let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+        server.handle(&line).unwrap().contains("hardcover")
+    };
+    // This build has no client id: there is nothing of it
+    assert!(!names(&plain));
+    assert!(call(&plain, "hardcover_status", json!({})).1);
+
+    let server = McpServer::new(library.clone()).with_hardcover();
+    assert!(names(&server));
+    let suggestion = json!({"book_id": id, "hardcover_book_id": 31, "reason": "Same poet"});
+    for tool in ["hardcover_status", "suggest_hardcover_book"] {
+        let args = if tool == "hardcover_status" {
+            json!({})
+        } else {
+            suggestion.clone()
+        };
+        let (answer, failed) = call(&server, tool, args);
+        assert!(!failed);
+        assert_eq!(
+            answer,
+            json!({"status": "Hardcover is switched off in Kashkol."})
+        );
+    }
+    assert!(Proposals::new(library.clone()).list().unwrap().is_empty());
+
+    library.set_hardcover(true).unwrap();
+    let (status, _) = call(&server, "hardcover_status", json!({}));
+    assert_eq!(status["signed_in"], false);
+    assert!(!call(&server, "suggest_hardcover_book", suggestion).1);
+    assert_eq!(library.hardcover_row(id).unwrap(), None);
+
+    let proposals = Proposals::new(library.clone());
+    let list = proposals.list().unwrap();
+    proposals.accept(&list[0].id).unwrap();
+    let (book, _) = call(&server, "get_book", json!({"book_id": id}));
+    assert_eq!(book["hardcover"]["url"], "https://hardcover.app/id/book/31");
+    assert_eq!(library.book(id).unwrap().title, "Gulistan");
+}

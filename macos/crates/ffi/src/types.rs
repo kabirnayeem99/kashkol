@@ -658,6 +658,8 @@ pub struct Proposal {
     pub book_exists: bool,
     pub reason: String,
     pub changes: Vec<FieldChange>,
+    /// For a suggested book of hardcover.app, its page there
+    pub hardcover_url: Option<String>,
 }
 
 pub(crate) fn proposal(p: core::Proposal, book: Option<lib::Book>) -> Proposal {
@@ -673,6 +675,9 @@ pub(crate) fn proposal(p: core::Proposal, book: Option<lib::Book>) -> Proposal {
     }
     let old = book.as_ref();
     let u = p.update;
+    let link = p
+        .hardcover
+        .map(|h| format!("https://hardcover.app/id/book/{}", h.book));
     let mut changes = Vec::new();
     let mut add = |field: &str, before: Option<String>, after: Option<String>| {
         if let Some(after) = after {
@@ -734,6 +739,7 @@ pub(crate) fn proposal(p: core::Proposal, book: Option<lib::Book>) -> Proposal {
         book_exists: book.is_some(),
         reason: p.reason,
         changes,
+        hardcover_url: link,
     }
 }
 

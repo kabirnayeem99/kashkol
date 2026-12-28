@@ -5,6 +5,7 @@ mod error;
 mod fold;
 mod fsops;
 mod fulltext;
+mod hardcover;
 mod library;
 mod model;
 mod names;
@@ -24,6 +25,7 @@ pub use database::{check_database, local_time};
 pub use error::{Error, Result};
 pub use fold::fold;
 pub use fulltext::{IndexJob, InsideBook, InsideHit, TextSection};
+pub use hardcover::{HardcoverEntry, HardcoverRow};
 pub use library::Library;
 pub use model::{
     AddKind, AddOutcome, Book, BookFile, BookUpdate, CustomColumn, CustomValue, DeletedBook, Facet,

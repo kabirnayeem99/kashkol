@@ -36,6 +36,7 @@ struct SettingsView: View {
             ShelfSettings()
             EmailSettings()
             WebSettingsSection()
+            if HardcoverModel.available { HardcoverSettings() }
             Section("K2pdfopt") {
                 LabeledContent("Program") {
                     HStack {
