@@ -219,11 +219,11 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     assert_eq!(screen.page(), 0, "{language}");
     assert_eq!(desk.draw(&mut screen), marked);
 
-    // Tapped on the page, then removed, which is asked first.
-    assert_eq!(
-        desk.tap(&mut screen, from),
-        Outcome::Update(Refresh::Partial)
-    );
+    // Tapped on the page, then removed, which is asked first. In a line that is
+    // marked from end to end: `from` may be in the half of a word's last letter
+    // where a drag leaves that word out.
+    let on = (500, from.1 + 90);
+    assert_eq!(desk.tap(&mut screen, on), Outcome::Update(Refresh::Partial));
     desk.draw(&mut screen);
     let bar = overlay::bar(&desk.layout, area, &[]);
     let remove = (bar.x + bar.w / 8, bar.y + bar.h / 2);
@@ -239,12 +239,12 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     // Copy, and a tap beside the bar and the words, leave as much.
     let fourth = (bar.x + bar.w * 7 / 8, bar.y + bar.h / 2);
     for away in [fourth, (500, area.y + area.h - 20)] {
-        desk.tap(&mut screen, from);
+        desk.tap(&mut screen, on);
         desk.draw(&mut screen);
         desk.tap(&mut screen, away);
         assert_eq!(desk.draw(&mut screen), marked, "{language}: {away:?}");
     }
-    desk.tap(&mut screen, from);
+    desk.tap(&mut screen, on);
     desk.draw(&mut screen);
     desk.tap(&mut screen, remove);
     assert!(kept().contains("underscore"), "not before the answer");
@@ -450,6 +450,48 @@ fn one_tap_closes_the_dictionary_and_what_is_under_it() {
             "{what}: no card"
         );
         assert!(steps[2][0][page.clone()] == opened[page], "{what}");
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// Held on the outer half of a word's first or last letter, which in Urdu is at
+/// the other side, and dragged away: the word stays.
+#[test]
+fn a_drag_keeps_the_word_it_started_on() {
+    let root = std::env::temp_dir().join(format!("kashkol-drag-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let layout = Layout::compute(Key::PW4);
+    let sources = Sources {
+        data: Some(root.join("data")),
+        fonts: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts"),
+        ..Sources::default()
+    };
+    for (language, sentence, rtl) in [
+        ("en", "The keeper counted the ships again. ", false),
+        ("bn", "আর বাতাসে ভেজা মাটির গন্ধ। ", false),
+        ("ur", "ہوا میں گیلی مٹی کی خوشبو تھی۔ ", true),
+    ] {
+        let path = root.join(format!("{language}.epub"));
+        fs::write(&path, book(sentence, language)).unwrap();
+        let screen = Reading::open(&path, &sources, &AppSettings::default(), &layout)
+            .unwrap_or_else(|why| panic!("{why}"));
+        let at = word(&screen, 600);
+        let document = screen.document().expect("a book");
+        let select = |from, to| {
+            document
+                .select(screen.page(), from, to, true)
+                .expect("words")
+        };
+        let held = select(at, at);
+        let area = document.boxes(screen.page(), &held.start, &held.end)[0];
+        let y = area.y + area.height / 2;
+        let (left, right) = (area.x + 2, area.x + area.width - 3);
+        let (first, last) = if rtl { (right, left) } else { (left, right) };
+        // Down to a later line, and up to an earlier one.
+        let on = select((last, y), (500, y + 200));
+        assert_eq!(on.start, held.start, "{language}: {}", on.text);
+        let back = select((first, y), (500, y - 200));
+        assert_eq!(back.end, held.end, "{language}: {}", back.text);
     }
     fs::remove_dir_all(&root).unwrap();
 }

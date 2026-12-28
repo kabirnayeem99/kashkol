@@ -9,12 +9,16 @@
 #include "lvrend.h"
 #include "lvtinydom.h"
 #include "textlang.h"
+#include "fb2def.h"
+#include "footnote.h"
 
+#include <algorithm>
 #include <fcntl.h>
 #include <stdexcept>
 #include <strings.h>
 #include <unistd.h>
 #include <string>
+#include <vector>
 
 extern const int gDOMVersionCurrent;
 
@@ -219,6 +223,16 @@ struct KkDoc {
         return true;
     }
 
+    // The element a link in the book names, or none
+    ldomNode *target(const char *link) {
+        if (link[0] != '#' || !link[1]) return nullptr;
+        const lString32 name = wide(link + 1);
+        ldomNode *to = dom()->getNodeById(dom()->getAttrValueIndex(name.c_str()));
+        if (!to) // it may be %-encoded
+            to = dom()->getNodeById(dom()->getAttrValueIndex(DecodeHTMLUrlString(name).c_str()));
+        return to;
+    }
+
     bool range(const char *start, const char *end, ldomXRange &ans) {
         ldomXPointer a = dom()->createXPointer(wide(start)), b = dom()->createXPointer(wide(end));
         if (a.isNull() || b.isNull()) return false;
@@ -255,7 +269,7 @@ struct KkDoc {
         lString8 face(l.font);
         bool there = false;
         for (int i = 0; i < faces.length(); i++) there = there || faces[i] == lString32(l.font);
-        if (!there) face = lString8("Kashkol Serif");
+        if (!there) face = lString8("Mutala");
         p->setString(PROP_FONT_FACE, lString32(face.c_str()));
         p->setInt(PROP_FONT_BASE_WEIGHT, l.font_weight);
         p->setInt(PROP_TEXTLANG_HYPHENATION_ENABLED, l.hyphenation);
@@ -700,8 +714,11 @@ char *kk_select(KkDoc *doc, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int3
             if (!a.isVisibleWordChar()) return nullptr;
             whole_words = 1;
         } else {
-            if (!doc->before_middle(a, x0, y0) && a.getChar() != 0) a.setOffset(a.getOffset() + 1);
             if (!doc->before_middle(b, x1, y1) && b.getChar() != 0) b.setOffset(b.getOffset() + 1);
+            // The character the drag starts on is taken whichever half of it
+            // was held, so that the held word stays: the end after it if the
+            // drag goes back
+            if (b.compare(a) <= 0 && a.getChar() != 0) a.setOffset(a.getOffset() + 1);
         }
         ldomXRange r(a, b);
         r.sort();
@@ -742,28 +759,61 @@ int32_t kk_boxes(KkDoc *doc, const char *start, const char *end, KkRect *boxes, 
     });
 }
 
-char *kk_link_at(KkDoc *doc, int32_t x, int32_t y) {
+// One record a link of the page: what it leads to, the link's own place, and
+// a box a line it covers
+char *kk_links(KkDoc *doc) {
     return guard<char *>(nullptr, [&]() -> char * {
         doc->activate();
-        ldomXPointer p = doc->view.getNodeByPoint(lvPoint(x, y), true);
-        if (p.isNull()) return nullptr;
-        lString32 link = p.getHRef();
-        return link.empty() ? nullptr : copy(utf8(link));
+        ldomXRangeList links;
+        doc->view.getCurrentPageLinks(links);
+        std::string ans;
+        std::vector<ldomNode *> seen;
+        for (int i = 0; i < links.length(); i++) {
+            ldomNode *node = links[i]->getStart().getNode();
+            while (node && (!node->isElement() || node->getNodeId() != el_a)) node = node->getParentNode();
+            if (!node || std::find(seen.begin(), seen.end(), node) != seen.end()) continue;
+            seen.push_back(node);
+            ldomXPointer place(node, 0);
+            const lString32 href = place.getHRef();
+            if (href.empty()) continue;
+            LVArray<lvRect> lines;
+            ldomXRange(node, true).getSegmentRects(lines, true);
+            std::string boxes;
+            for (int n = 0; n < lines.length(); n++) {
+                lvRect box = lines[n];
+                if (!doc->to_page(box)) continue;
+                boxes += std::to_string(box.left) + ',' + std::to_string(box.top) + ',' +
+                         std::to_string(box.right) + ',' + std::to_string(box.bottom) + ';';
+            }
+            if (boxes.empty()) continue;
+            ans += field(href) + FIELD + field(place.toString()) + FIELD + boxes + END;
+        }
+        return copy(ans);
     });
 }
 
-int32_t kk_page_of_link(KkDoc *doc, const char *link) {
-    return guard<int32_t>(-1, [&]() -> int32_t {
+// What a link leads to: kind, the page and the place there, and the note's text
+char *kk_follow(KkDoc *doc, const char *source, const char *href) {
+    return guard<char *>(nullptr, [&]() -> char * {
         doc->activate();
-        if (link[0] != '#' || !link[1]) return -1;
         ldomDocument *dom = doc->dom();
-        const lString32 name = wide(link + 1);
-        ldomNode *to = dom->getNodeById(dom->getAttrValueIndex(name.c_str()));
-        if (!to) // it may be %-encoded
-            to = dom->getNodeById(dom->getAttrValueIndex(DecodeHTMLUrlString(name).c_str()));
-        if (!to) return -1;
+        ldomXPointer from = dom->createXPointer(wide(source));
+        const bool likely = !from.isNull() && footnote::from_note_mark(from.getNode());
+        auto record = [&](const char *kind, int page, const std::string &place, const std::string &text) {
+            return copy(std::string(kind) + FIELD + std::to_string(page) + FIELD + place + FIELD + text + END);
+        };
+        ldomNode *to = doc->target(href);
+        if (!to) return record(likely ? "missing-note" : "missing", -1, "", "");
         ldomXPointer place(to, 0);
-        return doc->view.getBookmarkPage(place);
+        const int page = doc->view.getBookmarkPage(place);
+        lString32 text;
+        if (!from.isNull() && footnote::detect(doc->view, from, to, wide(href), text)) {
+            std::string out = utf8(text);
+            for (char &c : out)
+                if (c == FIELD || c == END) c = ' ';
+            return record("note", page, field(place.toString()), out);
+        }
+        return record("jump", page, field(place.toString()), "");
     });
 }
 

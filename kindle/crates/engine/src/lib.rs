@@ -138,9 +138,9 @@ impl Default for Look {
     /// For a Kindle Paperwhite 4
     fn default() -> Look {
         Look {
-            font: "Kashkol Serif".into(),
+            font: "Mutala".into(),
             // Each covers letters the other lacks
-            fallback_fonts: vec!["Noto Nastaliq Urdu".into(), "Kashkol Serif".into()],
+            fallback_fonts: vec!["Noto Nastaliq Urdu".into(), "Mutala".into()],
             width: 1072,
             height: 1448,
             margin_x: 70,
@@ -213,6 +213,54 @@ pub struct Selection {
     pub start: String,
     pub end: String,
     pub text: String,
+}
+
+/// The number of the chapter a place or a link in the book is in, from 1.
+pub fn chapter_of(place: &str) -> Option<usize> {
+    match place.strip_prefix("#_doc_fragment_") {
+        Some(rest) => {
+            let end = rest.find(|c: char| !c.is_ascii_digit());
+            let number: usize = rest[..end.unwrap_or(rest.len())].parse().ok()?;
+            Some(number + 1)
+        }
+        None => chapter::of_place(place),
+    }
+}
+
+/// A link on a page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    /// Starts with `#` for a place in the book
+    pub href: String,
+    /// The place of the link itself
+    pub place: String,
+    /// One box a line
+    pub boxes: Vec<Rect>,
+}
+
+/// What a link in the book leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Found {
+        page: u32,
+        place: String,
+        /// The text, if it is a note
+        note: Option<String>,
+    },
+    /// Nothing by that name is here; the mark may look like a note's
+    Missing { likely_note: bool },
+}
+
+fn rect(text: &str) -> Option<Rect> {
+    let mut n = text.split(',').map(|n| n.parse::<i32>().ok());
+    let (left, top) = (n.next()??, n.next()??);
+    let (right, bottom) = (n.next()??, n.next()??);
+    Some(Rect {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1146,22 +1194,45 @@ impl Document {
             .collect()
     }
 
-    pub fn link_at(&self, page: u32, x: i32, y: i32) -> Option<String> {
+    /// The links on a page, in reading order
+    pub fn links(&self, page: u32) -> Vec<Link> {
         // SAFETY: see set_look
-        self.at(page, |raw, _| {
-            take(unsafe { engine::kk_link_at(raw, x, y) })
-        })
-        .ok()?
+        let found = self.at(page, |raw, _| take(unsafe { engine::kk_links(raw) }));
+        let Ok(Some(found)) = found else {
+            return Vec::new();
+        };
+        entries::<3>(&found)
+            .into_iter()
+            .map(|[href, place, boxes]| Link {
+                href: href.to_owned(),
+                place: place.to_owned(),
+                boxes: boxes.split(';').filter_map(rect).collect(),
+            })
+            .collect()
     }
 
-    pub fn page_of_link(&self, link: &str) -> Option<u32> {
-        if !link.starts_with('#') {
+    /// Where a link of `links` leads. None for one that leaves the book. A
+    /// note is one by the rules KOReader goes by.
+    pub fn follow(&self, link: &Link) -> Option<Target> {
+        if !link.href.starts_with('#') {
             return None;
         }
-        let link = c(link);
+        let (source, href) = (c(&link.place), c(&link.href));
         // SAFETY: see set_look
-        let page = self.run(|raw, _| unsafe { engine::kk_page_of_link(raw, link.as_ptr()) });
-        u32::try_from(page.ok()?).ok()
+        let found = self
+            .run(|raw, _| take(unsafe { engine::kk_follow(raw, source.as_ptr(), href.as_ptr()) }))
+            .ok()??;
+        let [kind, page, place, text] = entries(&found).pop()?;
+        Some(match kind {
+            "note" | "jump" => Target::Found {
+                page: page.parse().ok()?,
+                place: place.to_owned(),
+                note: (kind == "note").then(|| text.trim().to_owned()),
+            },
+            _ => Target::Missing {
+                likely_note: kind == "missing-note",
+            },
+        })
     }
 
     pub fn search(&self, text: &str, max: u32) -> Result<Vec<Match>> {

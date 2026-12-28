@@ -62,7 +62,7 @@ bounded() {
     return "${command_status}"
 }
 
-# The start and closing screen: "Kashkol", and at the bottom what is happening
+# The start and closing screen: Kashkol's drawing, and at the bottom what is happening
 # ($1), a second line ($2) and a bar ($3 thousandths). It is only information: a
 # failure or a hang turns messages off and nothing else. The first call draws
 # the whole screen, later ones only the bottom. fbink is not asked to wait for
@@ -73,7 +73,7 @@ say() {
     height="${height:-1448}"
     width="$(cat "${RUN}/width" 2>/dev/null)"
     width="${width:-1072}"
-    font="${KASHKOL_HOME}/fonts/KashkolSerif-Regular.ttf"
+    font="${KASHKOL_HOME}/fonts/Mutala-Regular.ttf"
     # White on black when the app's night mode is on.
     night=""
     if grep -q 'night_mode[^a-z]*true' "${KASHKOL_HOME}/settings" 2>/dev/null; then
@@ -101,7 +101,11 @@ draw_screen() {
     tall=$((height * 8 / 1448))
     bar="top=$((height - tall)),left=0,height=${tall}"
     if [ -z "${DRAWN:-}" ]; then
-        bounded "${RUN}/fbink" -q ${night} -b -k &&
+        bounded "${RUN}/fbink" -q ${night} -b -k || return 1
+        # fbink here shows no pictures: the app writes the drawing itself.
+        # Without it, the name.
+        bounded "${RUN}/kashkol" --logo "${RUN}/fbink" "${FB}" "${KASHKOL_HOME}/fonts" \
+            ${night:+--night} ||
             bounded "${RUN}/fbink" -q ${night} -b -m \
                 -t "regular=${font},px=$((height / 22)),top=$((height * 42 / 100))" "Kashkol" ||
             return 1

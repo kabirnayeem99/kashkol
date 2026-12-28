@@ -1,30 +1,46 @@
 #!/usr/bin/env python3
-"""Build Kashkol Serif: Literata plus the Bengali script of Noto Serif Bengali.
+"""Build Mutala: Literata plus the Bengali script of Tiro Bangla.
 
 usage: build-fonts SOURCE_DIR [--out DIR] [--keep-glyph-names]
 
-SOURCE_DIR holds literata/ and notoserifbengali/. Needs fontTools (made with
-4.68; another version may give different bytes). Same input, same output.
+SOURCE_DIR holds literata/ and tirobangla/. Needs fontTools 4.68 and
+freetype-py 2.5.1 (its FreeType makes the bold), skia-pathops 0.9.2 (it cuts
+and joins outlines), and no uharfbuzz: with it,
+fontTools packs the tables differently. Same input, same output.
 """
 
 import argparse
+import copy
+import ctypes
+import importlib.metadata
+import importlib.util
+import math
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
+import fontTools
+import freetype
+import pathops
+from freetype.ft_structs import FT_Outline, FT_Vector
 from fontTools import subset
 from fontTools.merge import Merger
+from fontTools.pens.cu2quPen import Cu2QuPen
+from fontTools.pens.transformPen import TransformPen
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.scaleUpem import scale_upem
+from fontTools.ttLib.tables import otTables
 
-FAMILY = "Kashkol Serif"
+FAMILY = "Mutala"
 VERSION = "1.000"
 
 # Size of the Bengali outlines relative to Literata (both are 1000 units/em).
 BENGALI_SCALE = 1.0
 
 # Line box in font units, the same for all four styles (Literata's is 1177/308).
-# 500 below holds the deepest word in a 51,000-word Bengali book list (486);
+# 500 below holds the deepest word in a 51,000-word Bengali book list (429, in bold);
 # 1140 above holds Literata's tallest glyph.
 ASCENT = 1140
 DESCENT = 500
@@ -32,12 +48,17 @@ DESCENT = 500
 # Bengali block, danda, double danda, ZWNJ, ZWJ, dotted circle.
 BENGALI = [*range(0x0980, 0x0A00), 0x0964, 0x0965, 0x200C, 0x200D, 0x25CC]
 
-# output style -> (Literata style, Bengali weight)
+# Tiro Bangla has no bold. Its Bengali is made heavier by so many units across
+# and up, which gives the step from Literata Regular to Literata Bold.
+BOLD_X = 44
+BOLD_Y = 24
+
+# output style -> (Literata style, Bengali style, made bold)
 STYLES = {
-    "Regular": ("Regular", "Regular"),
-    "Bold": ("Bold", "Bold"),
-    "Italic": ("Italic", "Regular"),
-    "BoldItalic": ("BoldItalic", "Bold"),
+    "Regular": ("Regular", "Regular", False),
+    "Bold": ("Bold", "Regular", True),
+    "Italic": ("Italic", "Italic", False),
+    "BoldItalic": ("BoldItalic", "Italic", True),
 }
 
 # Variable-font axis data and vertical layout: unused for horizontal static text.
@@ -59,7 +80,349 @@ def latin_part(path, out):
     font.save(out)
 
 
-def bengali_part(path, out):
+def check_tools():
+    """Other tools would give other bytes: better to stop."""
+    for name, have, wanted in (("fontTools", fontTools.version, "4.68."),
+                               ("freetype-py", importlib.metadata.version("freetype-py"), "2.5.1"),
+                               ("skia-pathops", importlib.metadata.version("skia-pathops"), "0.9.2")):
+        if not have.startswith(wanted):
+            sys.exit(f"build-fonts needs {name} {wanted.rstrip('.')}, not {have}")
+    if importlib.util.find_spec("uharfbuzz"):
+        sys.exit("build-fonts: uharfbuzz is installed, and fontTools would pack the "
+                 "tables with it. Use an environment without it.")
+
+
+def full_danda(font):
+    """Tiro gives the dandas their space only in Bengali runs, by a positioning
+    lookup. Outside one (after Latin digits, quotes, brackets) they would sit
+    tight against what is before them. The space becomes part of the glyphs."""
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    danda = font.getBestCmap()[0x0964]
+    found = []
+    for lookup in font["GPOS"].table.LookupList.Lookup:
+        for sub in lookup.SubTable:
+            kind = lookup.LookupType
+            if kind == 9:
+                kind, sub = sub.ExtensionLookupType, sub.ExtSubTable
+            if kind == 1 and danda in sub.Coverage.glyphs:
+                found.append(sub)
+    if len(found) != 1 or found[0].Format != 1:
+        raise RuntimeError("the dandas are not spaced as expected")
+    value = found[0].Value
+    place, advance = value.XPlacement, value.XAdvance
+    for name in found[0].Coverage.glyphs:
+        if name not in glyf.keys():
+            continue
+        glyph = glyf[name]
+        glyph.coordinates.translate((place, 0))
+        glyph.recalcBounds(glyf)
+        width = hmtx[name][0]
+        hmtx[name] = (width + advance, glyph.xMin)
+    value.XPlacement = value.XAdvance = 0
+
+
+# Three conjuncts Tiro Bangla has no glyph for, put together from parts of its
+# own conjuncts. All numbers are in font units in the upright design: the italic
+# outlines, set upright, lie on the regular ones, so one set serves both.
+ITALIC_SLANT = math.tan(math.radians(11))
+ITALIC_SHIFT = -49
+EVERY = [(-200, -300), (1000, -300), (1000, 800), (-200, 800)]
+
+
+def box(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+# Each part: the glyph it is cut from, what of it is kept (polygons), and how it
+# is placed: scale, then dx and dy, then made heavier by (x, y).
+CONJUNCTS = {
+    # ণ্ন: the ণ above of ণ্ণ, the ন below and the stem of ন্ন.
+    "bNnNa": {
+        "of": ("bNna", "bNa"),
+        "parts": [
+            ("bNnNna", [box(-200, 292, 440, 800)], 1, 0, 0, None),
+            ("bNNa", [box(-200, -300, 405, 270), box(400, -300, 1000, 800)], 1, 27, 0, None),
+        ],
+        "advance": 586,
+        "like": ("bNnNna", 0),
+        "below": ("bNNa", 27),
+    },
+    # ন্ক: the ন above of ন্ন, the ক below of ল্ক without its ল, narrower.
+    "bNKa": {
+        "of": ("bNa", "bKa"),
+        "parts": [
+            ("bLKa", [[(-200, -300), (1000, -300), (1000, 800), (500, 800), (500, 336),
+                       (440, 320), (192, 194), (-200, 194)]], 1, -110, 0, None),
+            ("bLKa", [box(-200, 552, 300, 800)], 1, 0, 0, None),
+            ("bNNa", [box(-200, 272, 425, 552)], 1, -10, 0, None),
+        ],
+        "advance": 699,
+        "like": ("bLKa", -110),
+        "below": ("bLKa", -110),
+    },
+    # ল্ভ: the ল of ল্ব, a little smaller and to the right, so that the sweep of
+    # the ভ from ম্ভ can pass under and beside it. Both are then made as heavy as
+    # they were before they were made smaller.
+    "bLBha": {
+        "of": ("bLa", "bBha"),
+        "parts": [
+            ("bLBa", [box(463, -300, 1000, 800), box(-200, 552, 1000, 800)], 1, 0, 0, None),
+            ("bLBa", [[(-200, 221), (232, 221), (300, 264), (470, 347), (470, 552), (-200, 552)]],
+             0.8, 94, 110, (16, 12)),
+            ("bMBha", [[(-200, -300), (1000, -300), (1000, 262), (562, 262),
+                        (432, 322), (415, 346), (150, 346), (128, 540), (-200, 540)]], 0.82, -13, -80, (10, 10)),
+        ],
+        # Closes the steps where the two cuts meet the stem.
+        "fill": [(461, 552), (520, 552), (524, 100), (472, 100)],
+        "advance": 620,
+        "like": ("bLBa", 0),
+        "below": ("bMBha", -40),
+    },
+}
+
+
+def slanted(path, slant, shift):
+    """The outline sheared by `slant` and moved by `shift` sideways."""
+    out = pathops.Path()
+    path.draw(TransformPen(out.getPen(), (1, 0, slant, 1, shift, 0)))
+    return out
+
+
+def polygon(points):
+    path = pathops.Path()
+    pen = path.getPen()
+    pen.moveTo(points[0])
+    for point in points[1:]:
+        pen.lineTo(point)
+    pen.closePath()
+    return path
+
+
+def true_type(path):
+    """A simple glyph of the outline, on whole units."""
+    pen = TTGlyphPen(None)
+    path.draw(Cu2QuPen(pen, max_err=0.5, reverse_direction=False))
+    glyph = pen.glyph()
+    glyph.coordinates.toInt()
+    return glyph
+
+
+def heavier(path, x, y):
+    glyph = true_type(path)
+    for i, (px, py) in enumerate(embolden_glyph(glyph, x, y)):
+        glyph.coordinates[i] = (round(px - x / 2), round(py - y / 2))
+    out = pathops.Path()
+    glyph.draw(out.getPen(), None)
+    return out
+
+
+def part(glyphs, donor, kept, scale, dx, dy, weight, italic):
+    path = pathops.Path()
+    glyphs[donor].draw(path.getPen())
+    if italic:
+        path = slanted(path, -ITALIC_SLANT, -ITALIC_SHIFT)
+    region = polygon(kept[0])
+    for more in kept[1:]:
+        region = pathops.op(region, polygon(more), pathops.PathOp.UNION)
+    path = pathops.op(path, region, pathops.PathOp.INTERSECTION)
+    placed = pathops.Path()
+    path.draw(TransformPen(placed.getPen(), (scale, 0, 0, scale, dx, dy)))
+    return heavier(placed, *weight) if weight else placed
+
+
+def add_conjuncts(font):
+    """The new glyphs and their ligatures. Wherever the font treats a glyph in a
+    special way (vowel signs that change with it, anchors, kerning), the new one
+    is treated like the glyph it is most like."""
+    font.ensureDecompiled()
+    italic = font["post"].italicAngle != 0
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    glyphs = font.getGlyphSet()
+    made = {}
+    for name, recipe in CONJUNCTS.items():
+        whole = pathops.Path()
+        for donor, kept, scale, dx, dy, weight in recipe["parts"]:
+            piece = part(glyphs, donor, kept, scale, dx, dy, weight, italic)
+            whole = pathops.op(whole, piece, pathops.PathOp.UNION)
+        if "fill" in recipe:
+            whole = pathops.op(whole, polygon(recipe["fill"]), pathops.PathOp.UNION)
+        if italic:
+            whole = slanted(whole, ITALIC_SLANT, ITALIC_SHIFT)
+        made[name] = true_type(whole)
+    order = font.getGlyphOrder()
+    font.setGlyphOrder(order + list(made))
+    glyf.glyphOrder = font.getGlyphOrder()
+    classes = font["GDEF"].table.GlyphClassDef.classDefs
+    for name, glyph in made.items():
+        recipe = CONJUNCTS[name]
+        glyf.glyphs[name] = glyph
+        glyph.recalcBounds(glyf)
+        hmtx[name] = (recipe["advance"], glyph.xMin)
+        classes[name] = 2
+        add_ligature(font, recipe["of"], name)
+        treat_like(font, name, recipe["like"], recipe["below"])
+    font["maxp"].numGlyphs = len(font.getGlyphOrder())
+
+
+def subtables(font, tag):
+    extension = 7 if tag == "GSUB" else 9
+    features = font[tag].table.FeatureList.FeatureRecord
+    for index, lookup in enumerate(font[tag].table.LookupList.Lookup):
+        of = {f.FeatureTag for f in features if index in f.Feature.LookupListIndex}
+        for sub in lookup.SubTable:
+            kind = lookup.LookupType
+            if kind == extension:
+                kind, sub = sub.ExtensionLookupType, sub.ExtSubTable
+            yield kind, sub, of
+
+
+def add_ligature(font, of, name):
+    """With the letters' other conjuncts: letter, hasanta, letter."""
+    first, second = of
+    virama = font.getBestCmap()[0x09CD]
+    for kind, sub, features in subtables(font, "GSUB"):
+        if kind == 4 and "cjct" in features and first in sub.ligatures:
+            ligature = otTables.Ligature()
+            ligature.LigGlyph = name
+            ligature.Component = [virama, second]
+            ligature.CompCount = 3
+            sub.ligatures[first].append(ligature)
+            return
+    raise RuntimeError(f"no conjunct lookup for {first}")
+
+
+def treat_like(font, name, like, below):
+    """Adds `name` to every context, class and anchor list that has `like`; the
+    anchors under the letter are those of `below`."""
+    seen = set()
+
+    def walk(value):
+        if value is None or isinstance(value, (str, int, float)) or id(value) in seen:
+            return
+        seen.add(id(value))
+        if isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif isinstance(value, otTables.Coverage):
+            if like[0] in value.glyphs and name not in value.glyphs:
+                value.glyphs.append(name)
+        elif isinstance(value, otTables.ClassDef):
+            if like[0] in value.classDefs:
+                value.classDefs[name] = value.classDefs[like[0]]
+        elif hasattr(value, "__dict__"):
+            for key, item in value.__dict__.items():
+                if key not in ("reader", "font"):
+                    walk(item)
+
+    for kind, sub, features in subtables(font, "GSUB"):
+        # Contexts only: what a lookup replaces or joins stays as it is.
+        if kind in (5, 6):
+            walk(sub)
+    for kind, sub, features in subtables(font, "GPOS"):
+        if kind == 4:
+            donor, dx = below if "blwm" in features else like
+            covered = sub.BaseCoverage.glyphs
+            if donor in covered:
+                record = copy.deepcopy(sub.BaseArray.BaseRecord[covered.index(donor)])
+                for anchor in record.BaseAnchor:
+                    if anchor is not None:
+                        anchor.XCoordinate += dx
+                covered.append(name)
+                sub.BaseArray.BaseRecord.append(record)
+                sub.BaseArray.BaseCount = len(covered)
+        elif kind in (1, 2):
+            coverage = sub.Coverage.glyphs
+            if like[0] in coverage:
+                at = coverage.index(like[0])
+                coverage.append(name)
+                if kind == 1 and sub.Format == 2:
+                    sub.Value.append(copy.deepcopy(sub.Value[at]))
+                    sub.ValueCount = len(sub.Value)
+                elif kind == 2 and sub.Format == 1:
+                    sub.PairSet.append(copy.deepcopy(sub.PairSet[at]))
+                    sub.PairSetCount = len(sub.PairSet)
+            if kind == 2 and sub.Format == 2:
+                for definitions in (sub.ClassDef1.classDefs, sub.ClassDef2.classDefs):
+                    if like[0] in definitions:
+                        definitions[name] = definitions[like[0]]
+        else:
+            walk(sub)
+
+
+def embolden_glyph(glyph, across=None, up=None):
+    """FreeType's emboldening of one simple glyph, in 1/64 of a unit. It grows
+    to the right and upwards from where the outline was."""
+    points = glyph.coordinates
+    n, contours = len(points), len(glyph.endPtsOfContours)
+    vectors = (FT_Vector * n)(*[FT_Vector(int(x * 64), int(y * 64)) for x, y in points])
+    tags = (ctypes.c_ubyte * n)(*[flag & 1 for flag in glyph.flags])
+    ends = (ctypes.c_short * contours)(*glyph.endPtsOfContours)
+    outline = FT_Outline(contours, n, vectors, tags, ends, 0)
+    library = freetype.raw._lib
+    error = library.FT_Outline_EmboldenXY(
+        ctypes.byref(outline), ctypes.c_long((across or BOLD_X) * 64),
+        ctypes.c_long((up or BOLD_Y) * 64))
+    if error:
+        raise RuntimeError(f"emboldening failed: {error}")
+    return [(v.x / 64, v.y / 64) for v in vectors]
+
+
+def embolden(font):
+    """Every outline heavier. A letter gets wider by as much, so that the space
+    around it and the run of the headline stay; a mark stays centred; the
+    anchors marks hang from move with the letters."""
+    glyf, hmtx = font["glyf"], font["hmtx"]
+    classes = font["GDEF"].table.GlyphClassDef.classDefs
+    for name in font.getGlyphOrder():
+        glyph = glyf[name]
+        width, lsb = hmtx[name]
+        mark = classes.get(name) == 3 or width == 0
+        if not glyph.isComposite() and glyph.numberOfContours > 0:
+            dx = -BOLD_X / 2 if mark else 0
+            new = embolden_glyph(glyph)
+            for i, (x, y) in enumerate(new):
+                glyph.coordinates[i] = (round(x + dx), round(y - BOLD_Y / 2))
+        if not mark:
+            width += BOLD_X
+        hmtx[name] = (width, lsb)
+    for name in font.getGlyphOrder():
+        glyph = glyf[name]
+        glyph.recalcBounds(glyf)
+        if hasattr(glyph, "xMin"):
+            hmtx[name] = (hmtx[name][0], glyph.xMin)
+    move_base_anchors(font, round(BOLD_X / 2))
+
+
+def move_base_anchors(font, dx):
+    """Anchors on letters and ligatures; those on marks stay with their mark."""
+    moved = set()
+
+    def move(anchor):
+        if anchor is not None and id(anchor) not in moved:
+            moved.add(id(anchor))
+            anchor.XCoordinate += dx
+
+    for lookup in font["GPOS"].table.LookupList.Lookup:
+        for sub in lookup.SubTable:
+            kind = lookup.LookupType
+            if kind == 9:
+                kind, sub = sub.ExtensionLookupType, sub.ExtSubTable
+            if kind == 4:
+                for record in sub.BaseArray.BaseRecord:
+                    for anchor in record.BaseAnchor:
+                        move(anchor)
+            elif kind == 5:
+                for attach in sub.LigatureArray.LigatureAttach:
+                    for component in attach.ComponentRecord:
+                        for anchor in component.LigatureAnchor:
+                            move(anchor)
+            elif kind == 3:
+                for record in sub.EntryExitRecord:
+                    move(record.EntryAnchor)
+                    move(record.ExitAnchor)
+
+
+def bengali_part(path, out, bold):
     options = subset.Options()
     options.layout_features = ["*"]
     options.layout_scripts = ["*"]
@@ -68,10 +431,14 @@ def bengali_part(path, out):
     options.notdef_outline = False  # Literata's .notdef is the one used
     options.drop_tables += UNUSED
     options.recalc_timestamp = False
-    font = subset.load_font(path, options)
+    font = subset.load_font(path, options, lazy=False)
+    add_conjuncts(font)
     subsetter = subset.Subsetter(options)
     subsetter.populate(unicodes=BENGALI)
     subsetter.subset(font)
+    full_danda(font)
+    if bold:
+        embolden(font)
     if BENGALI_SCALE != 1.0:
         upem = font["head"].unitsPerEm
         scale_upem(font, round(upem * BENGALI_SCALE))
@@ -92,7 +459,7 @@ def keep_latin_features_in_bengali_runs(font, latin):
                   for i in default.FeatureIndex}
         scripts = {s.ScriptTag: s.Script for s in font[table].table.ScriptList.ScriptRecord}
         shared = scripts["DFLT"].DefaultLangSys.FeatureIndex
-        for tag in ("bng2", "beng"):
+        for tag in [t for t in ("bng2", "beng") if t in scripts]:
             script = scripts[tag]
             for langsys in [script.DefaultLangSys,
                             *(r.LangSys for r in script.LangSysRecord)]:
@@ -116,8 +483,8 @@ def set_names(font, style, copyrights):
         4: full,
         5: f"Version {VERSION}",
         6: postscript,
-        10: "A modified version of Literata and Noto Serif Bengali, "
-        "merged for the Kashkol e-reader.",
+        10: "A modified version of Literata and Tiro Bangla, merged for the "
+        "Kashkol e-reader; the bold Bengali is made from the regular.",
         13: "This Font Software is licensed under the SIL Open Font License, "
         "Version 1.1. This license is available with a FAQ at: "
         "https://openfontlicense.org",
@@ -130,14 +497,12 @@ def set_names(font, style, copyrights):
 
 
 def build(source, out, style, work, keep_glyph_names):
-    latin_style, bengali_style = STYLES[style]
+    latin_style, bengali_style, bold = STYLES[style]
     latin_path = source / "literata" / f"Literata-{latin_style}.ttf"
-    bengali_path = (
-        source / "notoserifbengali" / f"NotoSerifBengali-{bengali_style}.ttf"
-    )
+    bengali_path = source / "tirobangla" / f"TiroBangla-{bengali_style}.ttf"
     parts = [work / f"{style}-latin.ttf", work / f"{style}-bengali.ttf"]
     latin_part(latin_path, parts[0])
-    bengali_part(bengali_path, parts[1])
+    bengali_part(bengali_path, parts[1], bold)
 
     font = Merger().merge([str(p) for p in parts])
     font.recalcTimestamp = False
@@ -168,10 +533,11 @@ def build(source, out, style, work, keep_glyph_names):
     ])
     if not keep_glyph_names:
         font["post"].formatType = 3.0
-    font.save(out / f"KashkolSerif-{style}.ttf")
+    font.save(out / f"Mutala-{style}.ttf")
 
 
 def main():
+    check_tools()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("source", type=Path)
     parser.add_argument("--out", type=Path, default=Path(__file__).parent)
@@ -184,8 +550,8 @@ def main():
             build(args.source, args.out, style, Path(work), args.keep_glyph_names)
     shutil.copyfile(args.source / "literata" / "OFL.txt",
                     args.out / "OFL-Literata.txt")
-    shutil.copyfile(args.source / "notoserifbengali" / "NotoSerifBengali-OFL.txt",
-                    args.out / "OFL-NotoSerifBengali.txt")
+    shutil.copyfile(args.source / "tirobangla" / "OFL.txt",
+                    args.out / "OFL-TiroBangla.txt")
 
 
 if __name__ == "__main__":

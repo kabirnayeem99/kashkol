@@ -115,6 +115,7 @@ while kill -0 "$2" 2>/dev/null; do sleep 0.2; done
 const APP: &str = r#"#!/bin/sh
 if [ "$1" = --version ]; then [ "${FAKE:-}" != unrunnable ]; exit; fi
 if [ "$1" = --check-screen ]; then [ "${FAKE:-}" != strange-screen ] || exit 3; exit 0; fi
+if [ "$1" = --logo ]; then echo "logo $*" >>"$SYS/calls"; [ "${FAKE:-}" != no-logo ]; exit; fi
 echo app-started >>"$SYS/calls"
 echo "$*" >"$SYS/app-arguments"
 while [ $# -gt 0 ]; do
@@ -179,7 +180,7 @@ impl Kindle {
         fs::write(kindle.path("sys/pillow"), "").unwrap();
         fs::write(kindle.path("sys/screensaver"), "").unwrap();
         fs::create_dir_all(kindle.path("home/fonts")).unwrap();
-        fs::write(kindle.path("home/fonts/KashkolSerif-Regular.ttf"), "").unwrap();
+        fs::write(kindle.path("home/fonts/Mutala-Regular.ttf"), "").unwrap();
         for job in RUNNING {
             fs::write(kindle.path(&format!("sys/job-{job}")), "").unwrap();
         }
@@ -782,6 +783,39 @@ fn each_slow_step_is_named_on_the_screen() {
 }
 
 #[test]
+fn the_drawing_is_on_the_first_screen_of_starting_and_of_closing() {
+    for (m, mode) in MODES.iter().enumerate() {
+        let kindle = Kindle::new(&format!("logo{m}"));
+        assert!(run(&kindle, mode, "").success());
+        let calls = kindle.calls();
+        let logos: Vec<usize> = (0..calls.len())
+            .filter(|&i| calls[i].starts_with("logo "))
+            .collect();
+        let [starting, closing] = logos[..] else {
+            panic!("{calls:#?}");
+        };
+        assert!(!calls[starting].contains("--night"));
+        // Once the screen is cleared, before the app; and once after it.
+        let app = position(&calls, "app-started");
+        assert!(starting < app && app < closing, "{calls:#?}");
+        assert!(!calls.iter().any(|c| c.ends_with(" Kashkol")), "{calls:#?}");
+    }
+    let kindle = Kindle::new("logo-night");
+    fs::write(kindle.path("home/settings"), "display.night_mode = true\n").unwrap();
+    assert!(run(&kindle, "", "").success());
+    let calls = kindle.calls();
+    let logo = calls.iter().find(|c| c.starts_with("logo ")).unwrap();
+    assert!(logo.ends_with(" --night"), "{logo}");
+    // Without the drawing, the name.
+    let kindle = Kindle::new("logo-none");
+    assert!(run(&kindle, "", "no-logo").success());
+    kindle.assert_as_before("no logo");
+    let calls = kindle.calls();
+    let named = calls.iter().filter(|c| c.ends_with(" Kashkol")).count();
+    assert_eq!(named, 2, "{calls:#?}");
+}
+
+#[test]
 fn a_message_that_cannot_be_drawn_holds_nothing_up() {
     for (m, mode) in MODES.iter().enumerate() {
         for fbink in ["hang", "fail"] {
@@ -803,7 +837,7 @@ fn a_message_that_cannot_be_drawn_holds_nothing_up() {
     for (name, fbink, font) in [("no-truetype", "no-truetype", true), ("no-font", "", false)] {
         let kindle = Kindle::new(name);
         if !font {
-            fs::remove_file(kindle.path("home/fonts/KashkolSerif-Regular.ttf")).unwrap();
+            fs::remove_file(kindle.path("home/fonts/Mutala-Regular.ttf")).unwrap();
         }
         let child = kindle.command("", "").env("FBINK", fbink).spawn().unwrap();
         assert!(end(child).success());

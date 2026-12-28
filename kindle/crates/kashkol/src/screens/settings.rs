@@ -97,7 +97,7 @@ fn next_zone(minutes: i32) -> i32 {
 }
 
 /// The regular file of each of [`crate::reading_look::FONTS`], in its order.
-const FONT_FILES: [&str; 2] = ["KashkolSerif-Regular.ttf", "NotoNastaliqUrdu-Regular.ttf"];
+const FONT_FILES: [&str; 2] = ["Mutala-Regular.ttf", "NotoNastaliqUrdu-Regular.ttf"];
 
 /// What the rows call the chosen picture and its folder.
 fn picture_words(setting: &str, own: Option<&Path>) -> (String, String) {
@@ -132,6 +132,7 @@ struct Shown {
     battery: Option<u32>,
     charging: bool,
     wifi: bool,
+    bars: u8,
 }
 
 impl Shown {
@@ -171,7 +172,7 @@ impl Data for Shown {
             Key::Battery => self.battery.map_or(Value::None, |p| Value::Int(p.into())),
             Key::Charging => Value::Bool(self.charging),
             Key::WifiOn => Value::Bool(self.wifi),
-            Key::WifiBars => Value::Int(3),
+            Key::WifiBars => Value::Int(self.bars.into()),
             Key::SystemSleepScreen => Value::Bool(self.settings.facts.system_sleeps),
             Key::BooksFolder => Value::Text(&self.folder),
             Key::Scanning | Key::ScanDone | Key::ScanTotal | Key::LibraryNote => {
@@ -237,6 +238,7 @@ impl Settings {
                 battery: None,
                 charging: false,
                 wifi: false,
+                bars: 3,
             },
         }
     }
@@ -346,7 +348,7 @@ impl Screen for Settings {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
-        self.shown.wifi = context.shared.wifi;
+        (self.shown.wifi, self.shown.bars) = (context.shared.wifi, context.shared.bars());
         self.shown.load(&context.shared.settings);
         self.ui.forget();
         self.render(canvas, context.shared);
@@ -363,6 +365,11 @@ impl Screen for Settings {
         let panel = Some(Act::Open(Page::Panel));
         if (self.ui.nodes().iter()).any(|n| n.act == panel && n.area.contains(x, y)) {
             return Outcome::Open(Place::QuickPanel);
+        }
+        // The Wi-Fi page is a screen of its own.
+        let wifi = Some(Act::Open(Page::Wifi));
+        if (self.ui.nodes().iter()).any(|n| n.act == wifi && n.area.contains(x, y)) {
+            return Outcome::Open(Place::Wifi);
         }
         let reply = self.ui.tap(x, y, &mut self.shown);
         // Leaving the page stops the check it started.
@@ -391,7 +398,7 @@ impl Screen for Settings {
             if let Some(level) = context.shared.light {
                 context.shared.settings.light = level.into();
             }
-            self.shown.wifi = context.shared.wifi;
+            (self.shown.wifi, self.shown.bars) = (context.shared.wifi, context.shared.bars());
             self.shown.load(&context.shared.settings);
             return Outcome::Update(Refresh::Partial);
         }
@@ -516,7 +523,8 @@ mod tests {
             for act in screen.ui.nodes().iter().filter_map(|n| n.act) {
                 match act {
                     // The app's own screen, not one of these.
-                    Act::Open(Page::Panel) => {}
+                    // And the Wi-Fi page is one of its own.
+                    Act::Open(Page::Panel | Page::Wifi) => {}
                     Act::Open(next) => pages.push(next),
                     Act::Toggle(key) | Act::Set(key, _) | Act::Choose(key, _) => {
                         let (name, source) = served(key).unwrap_or_else(|| {

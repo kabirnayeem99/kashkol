@@ -76,6 +76,8 @@ pub enum Tail {
     None,
     Switch(bool),
     Radio(bool),
+    /// A closed lock.
+    Lock,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -367,6 +369,7 @@ pub fn row_text(look: Look, fonts: &mut Fonts, row: &Row, width: i32) -> RowText
         Tail::None => 0,
         Tail::Switch(_) => look.s(128 + 28),
         Tail::Radio(_) => look.s(52 + 28),
+        Tail::Lock => look.s(44 + 28),
     };
     let value = if row.value.is_empty() {
         None
@@ -920,6 +923,12 @@ impl Painting<'_> {
         }
         match row.tail {
             Tail::None => {}
+            Tail::Lock => {
+                let side = self.s(44);
+                right -= side;
+                self.icon(canvas, Icon(&icons::LOCK), side, right, cy);
+                right -= self.s(28);
+            }
             Tail::Switch(on) => {
                 right -= self.s(128);
                 self.switch(canvas, right, cy, on);

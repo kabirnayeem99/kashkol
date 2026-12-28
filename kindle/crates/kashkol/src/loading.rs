@@ -16,7 +16,7 @@ use ui::widgets::Look;
 use crate::app::Event;
 use crate::canvas::{Canvas, Rect};
 use crate::library::Library;
-use crate::screens::{Context, Outcome, Screen, exit_area, top_bar};
+use crate::screens::{Context, Outcome, Screen, exit_area, logo, top_bar};
 
 /// Work shorter than this is not announced.
 pub const UNNOTICED: Duration = Duration::from_millis(500);
@@ -48,13 +48,9 @@ impl Waiting {
 
 impl Screen for Waiting {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
-        let layout = context.layout;
+        // The launcher's picture stays, so that nothing jumps.
+        logo::draw(canvas, context.shared, context.layout.key);
         top_bar(canvas, context, "", 0, false);
-        let style = context.style(66);
-        let top = layout.key.height * 42 / 100 + layout.scale(50);
-        context
-            .fonts
-            .label_centred(canvas, "Kashkol", style, layout.key.width / 2, top);
         self.draw_lines(canvas, context);
     }
 

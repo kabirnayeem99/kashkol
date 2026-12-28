@@ -30,3 +30,4 @@ pub mod statistics;
 pub mod text;
 pub mod touch;
 pub mod view;
+pub mod wifi;

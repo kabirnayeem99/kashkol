@@ -5,7 +5,7 @@
 use crate::screens::{Context, Screen};
 use crate::screens::{
     appearance, book_search, calibre, collections, contents, highlights, panel, search, settings,
-    statistics,
+    statistics, wifi,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,7 @@ pub enum Place {
     Highlights,
     Contents,
     QuickPanel,
+    Wifi,
 }
 
 pub fn open(place: Place, context: &mut Context) -> Option<Box<dyn Screen>> {
@@ -35,6 +36,7 @@ pub fn open(place: Place, context: &mut Context) -> Option<Box<dyn Screen>> {
         Place::Statistics => statistics::open(context),
         Place::Highlights => highlights::open(context),
         Place::Contents => contents::open(context),
+        Place::Wifi => wifi::open(context),
         Place::QuickPanel => Some(Box::new(panel::open(context))),
     }
 }

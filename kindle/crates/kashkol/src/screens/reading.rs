@@ -23,6 +23,7 @@ use crate::reading_look::{Language, page_look};
 use crate::reading_time;
 use crate::screens::book_search::{Bar, Found};
 use crate::screens::busy::Busy;
+use crate::screens::links::{self, Links};
 use crate::screens::preparing::{Job, Order, Prepared};
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::words::Words;
@@ -53,10 +54,10 @@ const ANSWER_WAIT: Duration = Duration::from_secs(2);
 /// The time left, on its way.
 type Asked = Task<Option<(u64, u64)>, ()>;
 const FONTS: [&str; 5] = [
-    "KashkolSerif-Regular.ttf",
-    "KashkolSerif-Bold.ttf",
-    "KashkolSerif-Italic.ttf",
-    "KashkolSerif-BoldItalic.ttf",
+    "Mutala-Regular.ttf",
+    "Mutala-Bold.ttf",
+    "Mutala-Italic.ttf",
+    "Mutala-BoldItalic.ttf",
     "NotoNastaliqUrdu-Regular.ttf",
 ];
 
@@ -251,6 +252,7 @@ pub struct Reading {
     language: String,
     look: Look,
     words: Words,
+    links: Links,
     /// A search whose results are being stepped through.
     found: Option<Found>,
     /// Turned or laid out again by a screen above.
@@ -425,6 +427,7 @@ impl Reading {
             ),
             look,
             words: Words::default(),
+            links: Links::default(),
             found: None,
             changed: false,
             page,
@@ -493,6 +496,7 @@ impl Reading {
         self.spare_battery(battery());
         self.turns += 1;
         self.words.page_changed();
+        self.links.page_changed();
         self.note_place();
         let every = match settings.full_refresh {
             FullRefresh::EveryPage => 1,
@@ -587,12 +591,23 @@ impl Reading {
         self.touched.is_none_or(|at| at.elapsed() >= SETTLE)
     }
 
+    /// Whether the whole book is to be opened now, if it is ready.
+    fn due(&self) -> bool {
+        self.links.waiting() || self.settled()
+    }
+
     /// A touch came: the whole book waits a little, and is asked for again.
     fn note_touch(&mut self, post: &Post) {
         self.touched = Some(Instant::now());
         if self.part.as_ref().is_some_and(|p| p.ready) {
             wake_in(SETTLE, post.clone());
         }
+    }
+
+    /// The words on the card of a note or an address. For the tests.
+    #[doc(hidden)]
+    pub fn card_text(&self) -> Option<String> {
+        self.links.card_text()
     }
 
     /// Makes the next attempt to open the whole book fail. For the tests.
@@ -696,6 +711,7 @@ impl Reading {
                 part.ready = false;
                 part.failed = true;
             }
+            self.links.give_up();
             // The chapter again, at the page it was.
             let which = Which::Number(number);
             let again =
@@ -995,6 +1011,13 @@ impl Reading {
             line.book = None;
             line.bar = None;
         }
+        // The way back has the left end.
+        if self.links.has_back() {
+            line.clock = None;
+            line.chapter = None;
+            line.book = None;
+            line.battery = None;
+        }
         let look = widgets::Look::new(width, height, layout.key.dpi);
         let area = ui::canvas::Rect::new(0, top, width, height - top);
         context.shared.with_ui(canvas, |canvas, fonts| {
@@ -1118,6 +1141,71 @@ impl Reading {
         }
     }
 
+    /// Goes to a place or a link of the book, in whatever chapter it is.
+    fn reach(&mut self, to: &str) -> bool {
+        let number = self.part.as_ref().map(|p| p.number);
+        if let Some(chapter) = kashkol_engine::chapter_of(to)
+            && number.is_some_and(|n| n != chapter)
+            && !self.show_chapter(chapter, false)
+        {
+            return false;
+        }
+        let Some(page) = self.document.as_ref().and_then(|d| d.page_of_place(to)) else {
+            return false;
+        };
+        self.page = page.min(self.pages.saturating_sub(1));
+        self.words.page_changed();
+        self.note_place();
+        true
+    }
+
+    /// Whether a place is on the page shown.
+    fn shows(&self, place: &str) -> bool {
+        let chapter = kashkol_engine::chapter_of(place);
+        self.part.as_ref().is_none_or(|p| chapter == Some(p.number))
+            && self.document.as_ref().and_then(|d| d.page_of_place(place)) == Some(self.page)
+    }
+
+    /// Does what a touch on a link, its card or the way back asks for.
+    fn follow(&mut self, act: links::Act) -> Outcome {
+        match act {
+            links::Act::Redraw => {
+                // No whole book is on its way for the note.
+                if self.part.as_ref().is_some_and(|p| p.failed || p.low) {
+                    self.links.give_up();
+                }
+                Outcome::Update(Refresh::Partial)
+            }
+            links::Act::Forget => Outcome::Update(Refresh::Partial),
+            links::Act::Copy(text) => {
+                self.words.copy(text);
+                Outcome::Update(Refresh::Partial)
+            }
+            links::Act::Notice(notice) => {
+                self.notice = Some(notice);
+                Outcome::Redraw(Refresh::Partial)
+            }
+            links::Act::Return(to) => {
+                self.reach(&to);
+                self.lost().unwrap_or(Outcome::Redraw(Refresh::Page))
+            }
+            links::Act::Go(to) => {
+                let from = self.document.as_ref().and_then(|d| d.place(self.page).ok());
+                let was = (self.part.as_ref().map(|p| p.number), self.page);
+                if !self.reach(&to) {
+                    self.notice = Some(links::BROKEN);
+                } else if let Some(from) = from
+                    && was != (self.part.as_ref().map(|p| p.number), self.page)
+                {
+                    let mut links = std::mem::take(&mut self.links);
+                    links.jumped(from, |last| self.shows(last));
+                    self.links = links;
+                }
+                self.lost().unwrap_or(Outcome::Redraw(Refresh::Page))
+            }
+        }
+    }
+
     /// Lets `words` act on the book it belongs to.
     fn ask<T>(&mut self, f: impl FnOnce(&mut Words, &mut dyn Book) -> T) -> T {
         let mut words = std::mem::take(&mut self.words);
@@ -1170,6 +1258,7 @@ impl Book for Reading {
             // Chosen on a screen over the toolbar.
             self.toolbar = false;
             self.words.page_changed();
+            self.links.page_changed();
             self.note_place();
         }
     }
@@ -1267,10 +1356,14 @@ impl Screen for Reading {
         }
         if !self.toolbar {
             self.draw_status(canvas, context);
+            self.links.draw_back(canvas, context);
         }
         let mut words = std::mem::take(&mut self.words);
         words.draw_over(self, canvas, context);
         self.words = words;
+        if !self.toolbar {
+            self.links.draw_card(canvas, context);
+        }
         if let Some(words) = self.notice.filter(|_| !self.toolbar) {
             draw_notice(canvas, context, words);
         }
@@ -1288,6 +1381,7 @@ impl Screen for Reading {
         canvas.clear();
         self.draw(canvas, context);
         let mut damage = self.words.take_damage();
+        damage.extend(self.links.take_damage());
         if std::mem::take(&mut self.bar_changed) {
             damage.extend(toolbar::areas(&context.layout));
         }
@@ -1296,7 +1390,7 @@ impl Screen for Reading {
 
     fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
         self.note_touch(&context.shared.post);
-        if self.toolbar {
+        if self.toolbar || self.links.is_over() {
             return Outcome::Nothing;
         }
         self.ask(|words, book| words.hold(book, x, y, context))
@@ -1402,11 +1496,26 @@ impl Screen for Reading {
             }
             return self.toolbar_tap(x, y, &layout);
         }
+        // A card first; the way back not from under a selection.
+        if (self.links.is_over() || !self.words.is_over())
+            && let Some(act) = self.links.tap_over(x, y, &layout)
+        {
+            return self.follow(act);
+        }
         if let Some(outcome) = self.found_tap(x, y, context) {
             return outcome;
         }
         if let Some(outcome) = self.ask(|words, book| words.tap(book, x, y, context)) {
             return outcome;
+        }
+        if let Some(document) = &self.document {
+            let part = self.part.as_ref().map(|p| p.number);
+            if let Some(act) = self
+                .links
+                .tap_page(document, self.page, part, x, y, &layout)
+            {
+                return self.follow(act);
+            }
         }
         let (width, height) = (layout.key.width, layout.key.height);
         let middle = (width / 3..width - width / 3).contains(&x)
@@ -1435,10 +1544,19 @@ impl Screen for Reading {
 
     fn side(&mut self, dx: i32, context: &mut Context) -> Outcome {
         self.note_touch(&context.shared.post);
-        if self.toolbar || !context.shared.settings.swipe_pages {
+        if self.toolbar || self.links.is_over() || !context.shared.settings.swipe_pages {
             return Outcome::Nothing;
         }
         self.turn(dx < 0, &context.shared.settings)
+    }
+
+    fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
+        self.note_touch(&context.shared.post);
+        if self.links.swipe(dy < 0) {
+            Outcome::Update(Refresh::Partial)
+        } else {
+            Outcome::Nothing
+        }
     }
 
     fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
@@ -1447,6 +1565,10 @@ impl Screen for Reading {
             self.take_layout();
             if self.part.as_ref().is_some_and(|p| p.ready) && !self.settled() {
                 wake_in(SETTLE, context.shared.post.clone());
+            }
+            if self.links.waiting() && self.part.as_ref().is_some_and(|p| p.failed) {
+                self.links.give_up();
+                return Outcome::Update(Refresh::Partial);
             }
         }
         if event.is::<Lost>() {
@@ -1474,20 +1596,27 @@ impl Screen for Reading {
             || self.wanted().is_some()
             || part.is_some_and(Part::waiting)
             // Not from under a finger's selection.
-            || part.is_some_and(|p| p.ready) && self.words.idle() && self.settled()
+            // A note waited for does not wait for the touches to settle.
+            || part.is_some_and(|p| p.ready) && self.words.idle() && self.due()
     }
 
     fn work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         let line = self.hear_time_left(canvas, context);
-        if self.part.as_ref().is_some_and(|p| p.ready) && self.words.idle() && self.settled() {
+        if self.part.as_ref().is_some_and(|p| p.ready) && self.words.idle() && self.due() {
             let before = canvas.pixels.clone();
             self.open_whole();
             if self.document.is_none() {
                 context.shared.post.send(Lost);
                 return Vec::new();
             }
+            if let Some(document) = &self.document
+                && let Some(act) = self.links.resolve(document)
+            {
+                self.follow(act);
+            }
             canvas.clear();
             self.draw(canvas, context);
+            self.links.take_damage();
             return changed(&before, &canvas.pixels, &context.layout);
         }
         if self.part.as_ref().is_some_and(Part::waiting) {
