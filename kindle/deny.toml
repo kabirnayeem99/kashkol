@@ -1,0 +1,34 @@
+# cargo deny for the Kindle app (AGPL-3.0-only)
+
+[advisories]
+version = 2
+# Also those that come in through another crate, as ttf-parser does
+unmaintained = "all"
+ignore = [
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz is unmaintained, with no known hole. Look at its replacement, harfrust" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser (from rustybuzz) is unmaintained, with no known hole. Goes with the move to harfrust" },
+]
+# An ignore that no longer matches anything fails
+unused-ignored-advisory = "deny"
+
+[licenses]
+version = 2
+# Every one is compatible with AGPL-3.0-only
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0", # webpki-roots: the root certificates, as data
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+# Our own crates
+private = { ignore = true }
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -11,6 +11,10 @@ publish = false
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+[workspace.metadata.cargo-machete]
+# The library of md-5 is called md5
+ignored = ["md-5"]
+
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

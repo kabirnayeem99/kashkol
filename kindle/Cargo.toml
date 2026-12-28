@@ -13,6 +13,14 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
+# The size lints (too_many_lines, excessive_nesting, too_many_arguments,
+# cognitive_complexity) are forced on by check.sh, which holds today's offenders
+# in quality/long-functions.txt. This one is in `all`, so is off here.
+excessive_nesting = "allow"
+
+[workspace.metadata.cargo-machete]
+# The library of md-5 is called md5
+ignored = ["md-5"]
 
 # Tests draw whole screens: unoptimised, they take minutes.
 [profile.dev]

@@ -1,0 +1,37 @@
+# cargo deny for the Mac app (AGPL-3.0-only, parts of it AND GPL-3.0-only)
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+# Every one is compatible with AGPL-3.0-only. AGPL itself is not listed: only
+# our own crates may have it
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "MIT",
+    "MPL-2.0", # uniffi
+    "Unicode-3.0",
+    "Zlib",
+]
+private = { ignore = true }
+
+[bans]
+multiple-versions = "allow"
+# The Mac app must not link MuPDF, or the Kindle's crates that follow KOReader
+deny = [
+    "mupdf",
+    "mupdf-sys",
+    "kashkol-mupdf",
+    "kashkol-fixed",
+    "kashkol-calibre",
+    "kashkol-lookup",
+    "kashkol-sdcv-engine",
+    "kashkol-reading-data",
+    "kashkol-stats",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

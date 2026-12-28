@@ -62,6 +62,16 @@ impl ChapterLog {
         log
     }
 
+    /// Hands over what was kept, and goes on empty in the same file: a new
+    /// look may show a chapter alone again.
+    pub fn take(&mut self) -> ChapterLog {
+        let empty = ChapterLog {
+            file: self.file.clone(),
+            ..ChapterLog::default()
+        };
+        std::mem::replace(self, empty)
+    }
+
     pub fn file(&self) -> Option<&Path> {
         self.file.as_deref()
     }

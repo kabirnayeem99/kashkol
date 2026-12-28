@@ -9,5 +9,5 @@ publish = false
 [dependencies]
 miniz_oxide = "0.8"
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

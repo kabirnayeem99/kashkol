@@ -2,6 +2,19 @@
 
 Run the commands in the repository's root.
 
+## Check the code
+
+    ./check.sh
+
+It runs the format, lint, size, licence, advisory and unused-dependency checks, but no tests. It names a missing tool and how to install it. Run `./check.sh --help` to pick single checks.
+
+`quality/` holds the functions and files that are over the limits today. When you make one smaller, `./check.sh --shrink files clippy` records it. The lists only shrink: split new code instead of adding to them.
+
+To run this and all tests before each push, turn the hook on once in each clone (git 2.54 or later). A push then takes some minutes, and does not happen if anything fails:
+
+    git config hook.kashkol.event pre-push
+    git config hook.kashkol.command ./pre-push.sh
+
 ## macOS app
 
 You need macOS 15, Xcode, Rust and `brew install xcodegen`.
