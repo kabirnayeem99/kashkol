@@ -13,6 +13,7 @@ impl Look {
             self.height,
             self.margin_x,
             self.margin_y,
+            self.margin_bottom,
             self.font_size,
             self.line_spacing,
             self.space_width,
@@ -43,13 +44,14 @@ impl Look {
             .split(',')
             .map(|n| n.parse().ok())
             .collect::<Option<Vec<u32>>>()?;
-        let [width, height, margin_x, margin_y, font_size, line_spacing, space_width, min_space, two, dpi, styles, fonts, font_weight, align, hyphenation, paper, ink, dither] =
-            <[u32; 18]>::try_from(numbers).ok()?;
+        let [width, height, margin_x, margin_y, margin_bottom, font_size, line_spacing, space_width, min_space, two, dpi, styles, fonts, font_weight, align, hyphenation, paper, ink, dither] =
+            <[u32; 19]>::try_from(numbers).ok()?;
         Some(Look {
             width,
             height,
             margin_x,
             margin_y,
+            margin_bottom,
             font_size,
             line_spacing,
             space_width,

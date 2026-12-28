@@ -68,6 +68,9 @@ pub struct Book {
     pub(crate) listed: bool,
     /// The file could not be read this time; try again.
     pub(crate) retry: bool,
+    /// Opened here and not finished since, or finished and read on. Told by
+    /// the record of openings, so not kept in the list's file.
+    pub(crate) opened: bool,
 }
 
 /// The books, in the order of their paths.
@@ -128,6 +131,7 @@ impl<'a> Parser<'a> {
             state: i64::from_le_bytes(self.number()?),
             listed: self.number::<1>()?[0] != 0,
             retry: self.number::<1>()?[0] != 0,
+            opened: false,
         })
     }
 }
@@ -201,10 +205,11 @@ impl Catalog {
             .ok()
     }
 
-    /// The book to go on with: the one read last among those under way.
+    /// The book to go on with: the one opened last, whatever its mark, unless
+    /// it is finished and has not been read since; else one under way.
     pub fn current(&self) -> Option<usize> {
         (0..self.books.len())
-            .filter(|&i| self.books[i].progress == Progress::Reading)
+            .filter(|&i| self.books[i].opened || self.books[i].progress == Progress::Reading)
             .max_by_key(|&i| self.books[i].read)
     }
 }
@@ -341,7 +346,7 @@ fn read_details(
 }
 
 /// Takes the status and how far the book is from the user's own store.
-fn read_state(own: &Locations, path: &str, book: &mut Book) {
+pub(crate) fn read_state(own: &Locations, path: &str, book: &mut Book) {
     let Ok(kept) = own.open(path) else { return };
     let fraction = kept.position().fraction.unwrap_or(0.0).clamp(0.0, 1.0);
     book.permille = (fraction * 1000.0) as u16;

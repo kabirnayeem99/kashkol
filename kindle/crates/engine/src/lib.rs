@@ -73,6 +73,8 @@ pub struct Look {
     pub height: u32,
     pub margin_x: u32,
     pub margin_y: u32,
+    /// The margin under the text; `margin_y` is then only the one above it.
+    pub margin_bottom: u32,
     pub font_size: u32,
     /// In percent of the normal one
     pub line_spacing: u32,
@@ -142,6 +144,7 @@ impl Default for Look {
             height: 1448,
             margin_x: 70,
             margin_y: 70,
+            margin_bottom: 70,
             font_size: 40,
             line_spacing: 100,
             space_width: 100,
@@ -177,6 +180,7 @@ impl Look {
             height: int(self.size().1),
             margin_x: int(self.margin_x.min(self.width / 3)),
             margin_y: int(self.margin_y.min(self.height / 3)),
+            margin_bottom: int(self.margin_bottom.min(self.height / 3)),
             font_size: int(self.font_size),
             line_spacing: int(self.line_spacing.clamp(50, 300)),
             space_width: int(self.space_width.clamp(10, 500)),

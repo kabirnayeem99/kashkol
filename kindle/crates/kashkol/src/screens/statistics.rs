@@ -93,6 +93,7 @@ const TABS: [(View, &str); 4] = [
     (View::Calendar(0), "Calendar"),
 ];
 
+#[derive(Clone)]
 enum Figures {
     Overview(Overview),
     Time(Times),
@@ -120,6 +121,9 @@ enum Tap {
 struct Page {
     view: View,
     figures: Option<Figures>,
+    /// What each view showed, to show again at once while it is worked out
+    /// anew.
+    seen: Vec<(View, Figures)>,
     /// The week's chart shows minutes, not pages.
     minutes: bool,
     screen: Retained,
@@ -354,6 +358,7 @@ impl Page {
         Page {
             view,
             figures: None,
+            seen: Vec::new(),
             minutes: false,
             screen: Retained::default(),
             taps: Vec::new(),
@@ -947,7 +952,10 @@ impl Page {
             return Outcome::Nothing;
         }
         // The month keeps its place until the next one is there.
-        if !matches!((self.view, view), (View::Calendar(_), View::Calendar(_))) {
+        let kept = self.seen.iter().find(|s| s.0 == view);
+        if let Some((_, figures)) = kept {
+            self.figures = Some(figures.clone());
+        } else if !matches!((self.view, view), (View::Calendar(_), View::Calendar(_))) {
             self.figures = None;
         }
         self.covers = Vec::new();
@@ -1025,6 +1033,8 @@ impl Screen for Page {
         match event.downcast_ref::<Found>() {
             Some(Found(view, figures)) if *view == self.view => match figures.take() {
                 Some(figures) => {
+                    self.seen.retain(|s| s.0 != self.view);
+                    self.seen.push((self.view, figures.clone()));
                     self.figures = Some(figures);
                     self.covers = Vec::new();
                     self.unread = Vec::new();
@@ -1038,6 +1048,7 @@ impl Screen for Page {
 
     fn release(&mut self) {
         self.screen.forget();
+        self.seen = Vec::new();
         self.covers = Vec::new();
         self.unread = Vec::new();
     }

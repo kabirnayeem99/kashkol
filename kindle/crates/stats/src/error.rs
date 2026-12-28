@@ -6,6 +6,8 @@ pub enum Error {
     Database(rusqlite::Error),
     /// Its schema is of a version this program does not write.
     ReadOnly,
+    /// The copy to be kept could not be written.
+    File(std::io::Error),
 }
 
 impl fmt::Display for Error {
@@ -13,6 +15,7 @@ impl fmt::Display for Error {
         match self {
             Self::Database(error) => write!(f, "statistics database: {error}"),
             Self::ReadOnly => f.write_str("statistics database: of another version"),
+            Self::File(error) => write!(f, "statistics copy: {error}"),
         }
     }
 }
@@ -22,6 +25,7 @@ impl std::error::Error for Error {
         match self {
             Self::Database(error) => Some(error),
             Self::ReadOnly => None,
+            Self::File(error) => Some(error),
         }
     }
 }
@@ -29,5 +33,11 @@ impl std::error::Error for Error {
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
         Self::Database(error)
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::File(error)
     }
 }

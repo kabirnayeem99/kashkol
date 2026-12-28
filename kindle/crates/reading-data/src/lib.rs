@@ -41,5 +41,8 @@ pub use look::{Alignment, Look};
 pub use searches::{forget_searches, keep_search, searches, Searches};
 pub use settings::*;
 pub use spelling::canonical;
-pub use store::{book_of_fingerprint, collections, history, note_read, statistics_file};
+pub use store::{
+    book_of_fingerprint, collections, history, note_read, read_again, set_read_again,
+    statistics_file,
+};
 pub use time::format_datetime;

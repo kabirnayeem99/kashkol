@@ -230,6 +230,7 @@ struct KkDoc {
     bool only_colors_differ(const KkLook &l) {
         return font == l.font && fallback_fonts == l.fallback_fonts && look.width == l.width &&
                look.height == l.height && look.margin_x == l.margin_x && look.margin_y == l.margin_y &&
+               look.margin_bottom == l.margin_bottom &&
                look.font_size == l.font_size && look.line_spacing == l.line_spacing &&
                look.space_width == l.space_width && look.min_space == l.min_space &&
                look.columns == l.columns && look.dpi == l.dpi && look.book_styles == l.book_styles &&
@@ -292,7 +293,7 @@ struct KkDoc {
         view.setMaxFontSize(MAX_FONT);
         view.setFontSize(l.font_size);
         view.setPageHeaderInfo(0);
-        view.setPageMargins(lvRect(l.margin_x, l.margin_y, l.margin_x, l.margin_y));
+        view.setPageMargins(lvRect(l.margin_x, l.margin_y, l.margin_x, l.margin_bottom));
         view.setVisiblePageCount(l.columns, false);
         set_colors(l);
         view.Resize(l.width, l.height);

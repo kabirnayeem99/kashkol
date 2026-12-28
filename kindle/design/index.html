@@ -143,14 +143,14 @@ svg.ic{width:56px;height:56px;color:inherit;flex:none;display:block}
 .gridb{display:grid;grid-template-columns:repeat(3,300px);justify-content:space-between;padding:14px 50px 0;row-gap:6px}
 
 /* Reading page */
-.page{position:absolute;left:54px;right:54px;top:70px;height:1300px;overflow:hidden;font-size:46px;line-height:1.42;text-align:justify;hyphens:auto}
+.page{position:absolute;left:54px;right:54px;top:70px;height:1312px;overflow:hidden;font-size:46px;line-height:1.42;text-align:justify;hyphens:auto}
 .page h4{font-size:48px;text-align:center;margin-bottom:36px}
 .page p{text-indent:1.2em}
 .page p.first{text-indent:0}
 .page.bn{font-size:46px;line-height:1.62}
 .page.ur{font-size:46px;line-height:2.25;text-align:justify}
 .page.ur h4{line-height:2.1;margin-bottom:10px}
-.foot{position:absolute;left:0;right:0;bottom:20px;height:24px;line-height:24px;display:flex;justify-content:center;gap:36px;align-items:center;font-size:22px;white-space:nowrap}
+.foot{position:absolute;left:54px;right:54px;bottom:19px;height:24px;line-height:24px;display:flex;justify-content:flex-start;gap:36px;align-items:center;font-size:22px;white-space:nowrap}
 .foot svg.ic{flex:none}.foot>span{display:flex;align-items:center;gap:8px}
 .track{position:absolute;left:0;right:0;bottom:0;height:8px;background:#ccc;overflow:hidden}
 .track i{display:block;height:100%;background:#000}
@@ -752,7 +752,7 @@ function foot(batt,pct){
   pct=pct||1;
   function q(svg,x){ return '<span>'+svg+x+'</span>'; }
   var chap=pct>=100?'<1m':'6m', left=pct>=100?'<1m':pct>=50?'2h 30m':'5h';
-  return '<div class="foot">'+q(tiny(T_CLOCK),'10:42')+'<span style="font-weight:600">'+pct+'%</span>'+q(tiny(T_PAGE),chap)+q(tiny(T_BOOK),left)+(batt?q(tinyBatt(batt),batt+'%'):'')+'</div><div class="track"><i style="width:'+Math.max(1.5,pct)+'%"></i></div>';
+  return '<div class="foot">'+q(tiny(T_CLOCK),'10:42')+q(tiny(T_PAGE),chap)+q(tiny(T_BOOK),left)+(batt?q(tinyBatt(batt),batt+'%'):'')+'<span style="font-weight:600;margin-left:auto">'+pct+'%</span></div><div class="track"><i style="width:'+Math.max(1.5,pct)+'%"></i></div>';
 }
 function zones(){
   return '<div class="abs"'+go('ren9b')+' style="left:160px;right:160px;bottom:0;height:106px"></div><div class="abs"'+go('light')+' style="left:160px;right:0;top:0;height:106px"></div><div class="abs"'+go('rmenu')+' style="left:160px;right:0;top:106px;height:110px"></div>'+

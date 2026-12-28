@@ -62,16 +62,76 @@ impl Library {
     }
 
     pub fn save_device_place(&self, book_id: i64, format: String, place: Place) -> Result<bool> {
-        let (format, mut place) = check_place(&format, place)?;
+        self.save_reader_places(book_id, format, Some(place), None, false)
+    }
+
+    /// The places KOReader and Kashkol have on the e-reader. That of the one
+    /// read last, Kashkol if `kashkol_last`, counts as found the latest. True
+    /// if either moved. A place at the very beginning does not replace one
+    /// further on.
+    pub fn save_reader_places(
+        &self,
+        book_id: i64,
+        format: String,
+        koreader: Option<Place>,
+        kashkol: Option<Place>,
+        kashkol_last: bool,
+    ) -> Result<bool> {
+        let koreader = koreader.map(|p| check_place(&format, p)).transpose()?;
+        let kashkol = kashkol.map(|p| check_place(&format, p)).transpose()?;
+        let format = format.to_lowercase();
         let _lock = self.lock()?;
         self.write(|tx| {
             store::read_metadata(tx, book_id)?;
-            let old = store::place(tx, book_id, &format, Source::Device)?;
-            let same = old.as_ref().filter(|old| old.is_same_spot(&place));
-            let moved = same.is_none();
-            place.updated_at = same.map_or_else(now, |old| old.updated_at);
-            if old.as_ref() != Some(&place) {
-                store::write_place(tx, book_id, &format, Source::Device, &place)?;
+            let mut moved = false;
+            let mut found = [None, None];
+            // Which were told of in this sync, and which of those moved
+            let told = [koreader.is_some(), kashkol.is_some()];
+            let mut new_spot = [false; 2];
+            let both = [
+                (Source::Device, koreader.clone()),
+                (Source::Kashkol, kashkol.clone()),
+            ];
+            for (i, (source, place)) in both.into_iter().enumerate() {
+                let old = store::place(tx, book_id, &format, source)?;
+                let new = place
+                    .map(|(_, p)| p)
+                    .filter(|p| p.percent > 0.0 || old.as_ref().is_none_or(|o| o.percent == 0.0));
+                found[i] = match new {
+                    Some(mut place) => {
+                        let same = old.as_ref().filter(|old| old.is_same_spot(&place));
+                        new_spot[i] = same.is_none();
+                        moved |= new_spot[i];
+                        place.updated_at = same.map_or_else(now, |old| old.updated_at);
+                        Some((source, place, old))
+                    }
+                    None => old.clone().map(|o| (source, o.clone(), Some(o))),
+                };
+            }
+            let [mut device, mut own] = found;
+            // Which of two that differ was read last is told by the e-reader,
+            // not by when the Mac found them
+            if let (Some(device), Some(own)) = (&mut device, &mut own) {
+                let kashkol_is_last = match told {
+                    [true, true] => Some(kashkol_last),
+                    _ if new_spot[0] != new_spot[1] => Some(new_spot[1]),
+                    _ => None,
+                };
+                if let Some(kashkol_is_last) = kashkol_is_last {
+                    if !device.1.is_same_spot(&own.1) {
+                        let (last, first) = if kashkol_is_last {
+                            (own, device)
+                        } else {
+                            (device, own)
+                        };
+                        last.1.updated_at = last.1.updated_at.max(first.1.updated_at + 1);
+                    }
+                }
+            }
+            for (source, place, old) in [device, own].into_iter().flatten() {
+                if old.as_ref() != Some(&place) {
+                    store::write_place(tx, book_id, &format, source, &place)?;
+                }
             }
             Ok(moved)
         })
@@ -84,20 +144,56 @@ impl Library {
     }
 
     pub fn set_highlights(&self, book_id: i64, highlights: Vec<Highlight>) -> Result<bool> {
+        self.set_reader_highlights(book_id, Some(highlights), None, None)
+    }
+
+    /// Takes over the highlights of the e-reader, each reader's where they are
+    /// given: KOReader's, Kashkol's, and those that were deleted in Kashkol.
+    /// Those of the Mac stay. True if the highlights changed.
+    pub fn set_reader_highlights(
+        &self,
+        book_id: i64,
+        koreader: Option<Vec<Highlight>>,
+        kashkol: Option<Vec<Highlight>>,
+        deleted: Option<Vec<Highlight>>,
+    ) -> Result<bool> {
         let _lock = self.lock()?;
         self.write(|tx| {
             store::read_metadata(tx, book_id)?;
-            let (mac, old): (Vec<_>, Vec<_>) = store::read_highlights(tx, book_id)?
-                .into_iter()
-                .partition(|h| h.source == Source::Mac);
-            let new: Vec<Highlight> = highlights
-                .into_iter()
-                .filter(|h| !mac.iter().any(|m| m.is_same_spot(h)))
-                .map(|h| Highlight {
-                    source: Source::Device,
-                    ..h
-                })
+            let mut old = store::read_highlights(tx, book_id)?;
+            let mac: Vec<Highlight> = old
+                .iter()
+                .filter(|h| h.source == Source::Mac)
+                .cloned()
                 .collect();
+            old.retain(|h| h.source != Source::Mac);
+            let of = |source| old.iter().filter(move |h| h.source == source).cloned();
+            let gone = match &deleted {
+                Some(gone) => gone.clone(),
+                None => store::read_deleted(tx, book_id)?,
+            };
+            let none_of =
+                |list: &[Highlight], h: &Highlight| !list.iter().any(|o| o.is_same_spot(h));
+            let marked = |source| move |h| Highlight { source, ..h };
+            let own: Vec<Highlight> = kashkol
+                .unwrap_or_else(|| of(Source::Kashkol).collect())
+                .into_iter()
+                .filter(|h| none_of(&mac, h))
+                .map(marked(Source::Kashkol))
+                .collect();
+            let mut new: Vec<Highlight> = koreader
+                .unwrap_or_else(|| of(Source::Device).collect())
+                .into_iter()
+                .filter(|h| none_of(&mac, h) && none_of(&own, h) && none_of(&gone, h))
+                .map(marked(Source::Device))
+                .collect();
+            new.extend(own);
+            if deleted.is_some() {
+                store::write_deleted(tx, book_id, &gone)?;
+            }
+            // In the order they are read back: by reader, then as they came
+            new.sort_by_key(|h| h.source == Source::Kashkol);
+            old.sort_by_key(|h| h.source == Source::Kashkol);
             let same = |(old, new): (&Highlight, &Highlight)| {
                 *old == Highlight {
                     id: old.id,

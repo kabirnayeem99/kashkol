@@ -508,7 +508,7 @@ final class ReaderTests: XCTestCase {
             try select("sowing", pages)
             let new = try XCTUnwrap(pages.newHighlight(color: "pink", note: nil))
             pages.clearSelection()
-            pages.highlights = [Highlight(id: 1, fromDevice: false, text: new.text, note: nil, chapter: nil, page: 61, created: nil, start: nil, end: nil, rects: new.rects, color: "pink")]
+            pages.highlights = [Highlight(id: 1, fromDevice: false, fromKashkol: false, text: new.text, note: nil, chapter: nil, page: 61, created: nil, start: nil, end: nil, rects: new.rects, color: "pink")]
         }
     }
 

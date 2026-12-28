@@ -256,6 +256,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         let mut app = app(files, import, key, fonts, stats, log, sender);
         places(&mut app);
         app.shared.sources.preparer = std::env::current_exe().ok();
+        app.shared.tools = Some(kashkol::screens::panel::Tools::default());
         app.stats.screen = screen;
         if !tested {
             app.warn_untested();

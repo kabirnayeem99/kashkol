@@ -6,6 +6,7 @@
 
 mod device;
 mod error;
+mod kashkol;
 mod link;
 mod lua;
 mod protocol;
@@ -15,6 +16,7 @@ mod ssh;
 
 pub use device::{BookToSend, Device, DeviceBook, DeviceInfo};
 pub use error::{Error, Result};
+pub use kashkol::{read_disk, DiskBook, KashkolBook};
 pub use link::{DeviceFile, Link};
 pub use server::{Server, ServerConfig, Stopper};
 pub use sidecar::{parse_sidecar, sidecar_path, Highlight, PageBox, ReadingState, ReadingStatus};

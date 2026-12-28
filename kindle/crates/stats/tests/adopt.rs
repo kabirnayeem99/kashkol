@@ -43,13 +43,20 @@ fn the_entry_moves_or_merges_and_another_book_is_left() {
     // Again, nothing is left to do.
     assert!(!statistics.adopt(&before, &new, 130).unwrap());
 
-    // Both have an entry: one is left, with the time of both.
+    // The old file again is the same entry.
     read(&mut statistics, &old, 100, 2, 1_800_001_000);
+    assert_eq!(statistics.books().unwrap().len(), 1);
+
+    // Both have an entry: one is left, with the time of both.
+    let early = book("Early title", 'd', "en");
+    read(&mut statistics, &early, 100, 0, 1_800_002_000);
+    read(&mut statistics, &early, 100, 1, 1_800_002_100);
     assert_eq!(statistics.books().unwrap().len(), 2);
+    let before = vec![early.md5.clone()];
     assert!(statistics.adopt(&before, &new, 130).unwrap());
     let books = statistics.books().unwrap();
     assert_eq!(books.len(), 1, "{books:?}");
-    assert_eq!(books[0].seconds, 300);
+    assert_eq!(books[0].seconds, 360);
 
     // Another language, or a book far longer, under the same name.
     for (other, pages) in [

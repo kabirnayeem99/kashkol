@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use kashkol_engine::{Document, Look, Opening, Setup, Which};
 use kashkol_services::stats::Seen;
 use kashkol_services::{Lane, Recording, Task};
-use reading_data::{AppSettings, FullRefresh, Locations, Place as Saved};
+use reading_data::{AppSettings, FullRefresh, Locations, Place as Saved, ReadingStatus};
 use ui::draw::{Refresh as Ink, Retained};
 use ui::reading::Tap;
 use ui::widgets::{self, Kind, Node, ReadingLine};
@@ -242,6 +242,8 @@ pub struct Reading {
     fail_whole: bool,
     /// Opened at a place to look at it, and no page turned since.
     peek: bool,
+    /// Where to note that this finished book is read on, until it has been.
+    again: Option<PathBuf>,
     /// The version of the engine's reading of books this one is read with.
     dom: Option<u32>,
     place: Option<reading_data::Book>,
@@ -405,6 +407,12 @@ impl Reading {
             touched: None,
             fail_whole: false,
             peek: sources.at.is_some(),
+            again: data
+                .filter(|_| {
+                    let status = place.as_ref().and_then(reading_data::Book::status);
+                    status == Some(ReadingStatus::Finished)
+                })
+                .map(Path::to_owned),
             dom,
             place,
             path: path.to_owned(),
@@ -784,6 +792,12 @@ impl Reading {
     /// Marks the place as changed. It is written later, in idle time.
     fn note_place(&mut self) {
         self.peek = false;
+        if let Some(data) = self.again.take()
+            && let Some(path) = self.path.to_str()
+        {
+            // Only the library's first place depends on it.
+            let _ = reading_data::set_read_again(&data, path, true);
+        }
         self.note_chapter();
         let (Some(place), Some(document)) = (&mut self.place, &self.document) else {
             return;
@@ -969,6 +983,7 @@ impl Reading {
                 low.then(|| i64::from(charge))
             }),
             bar: settings.status_progress_bar.then_some(percent),
+            inset: self.look.margin_x as i32,
         };
         // Of a chapter alone no share of the book is known.
         if self.part.is_some() {

@@ -384,7 +384,9 @@ impl Details {
                     ReadingStatus::Reading
                 };
                 kept.set_status(status, today.get(..10).unwrap_or(&today));
-                kept.save().is_ok()
+                // Finished anew: it gives way until it is read again.
+                (!finished || reading_data::set_read_again(data, path, false).is_ok())
+                    && kept.save().is_ok()
             })
         });
         if saved {

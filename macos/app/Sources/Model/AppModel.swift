@@ -50,6 +50,8 @@ final class AppModel {
     var wireless: Voyage?
     var departed: Voyage?
     let ereaders = EReaders()
+    /// Books whose reading progress or highlights came from a disk, by disk
+    private(set) var takenOver: [URL: Int] = [:]
     /// The server for browsers: its port while it runs, and why it could not start
     var webPort: UInt16?
     var webError: String?
@@ -126,6 +128,7 @@ final class AppModel {
     func openLast() async {
         defer { isStarting = false }
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        ereaders.foundKashkol = { [weak self] reader in Task { await self?.takeOver(reader) } }
         ereaders.start()
         if let path = DebugLibrary.path {
             await open(URL(fileURLWithPath: path), remember: false)
@@ -158,6 +161,10 @@ final class AppModel {
                 Task { await self?.rescan(quietly: true) }
             }
             await reload()
+            // Those plugged in before there was a library to take it into
+            for reader in ereaders.list where reader.hasKashkol {
+                Task { await takeOver(reader) }
+            }
             await rescan(quietly: true)
             if Preferences.sshOn, SSH.isSetUp { await startSSH() } else if Preferences.wirelessOn { await startDevice() }
             if Preferences.webOn { await startWeb() }
@@ -191,6 +198,19 @@ final class AppModel {
         reloadTask = Task {
             try? await Task.sleep(for: .milliseconds(150))
             if !Task.isCancelled { await reload() }
+        }
+    }
+
+    /// Reading places, highlights and marks from an e-reader that is a disk.
+    /// It is only read, and what cannot be read is left for another time.
+    private func takeOver(_ reader: EReader) async {
+        guard let core else { return }
+        let root = reader.root.path
+        guard let summary = try? await offMain({ try core.syncEreader(root: root) }) else { return }
+        takenOver[reader.root] = summary.updated.count
+        if !summary.updated.isEmpty {
+            await reload()
+            indexBooks()
         }
     }
 

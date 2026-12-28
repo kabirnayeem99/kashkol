@@ -18,6 +18,7 @@ pub struct KkLook {
     pub height: i32,
     pub margin_x: i32,
     pub margin_y: i32,
+    pub margin_bottom: i32,
     pub font_size: i32,
     pub line_spacing: i32,
     pub space_width: i32,

@@ -14,7 +14,7 @@ struct KkLook {
     const char *font;
     const char *fallback_fonts; // separated by |
     int32_t width, height;
-    int32_t margin_x, margin_y;
+    int32_t margin_x, margin_y, margin_bottom;
     int32_t font_size;
     int32_t line_spacing; // percent
     int32_t space_width;  // percent of the font's space

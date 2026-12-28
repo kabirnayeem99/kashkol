@@ -923,3 +923,192 @@ fn exit_and_sleep_work_while_the_list_is_read() {
     // Shown, the sleep picture, nothing while asleep, shown again on waking.
     assert_eq!(device.0, ["partial", "full", "full"]);
 }
+
+/// The key of the search keyboard that types `c`.
+fn letter(c: char) -> Gesture {
+    struct Nothing;
+    impl Data for Nothing {
+        fn get(&self, _: Key_) -> Value<'_> {
+            Value::None
+        }
+        fn set(&mut self, _: Key_, _: Value<'_>) {}
+    }
+    let mut ui = Ui::new(Look::new(Key::PW4.width, Key::PW4.height, Key::PW4.dpi));
+    ui.open(Page::TextEntry(Purpose::Search));
+    let mut canvas = ui::canvas::Canvas::new(Key::PW4.width as u32, Key::PW4.height as u32);
+    let mut fonts = ui::text::Fonts::open(&fonts_folder()).unwrap();
+    ui.render(&mut canvas, &mut fonts, &Nothing);
+    let key = ui
+        .nodes()
+        .iter()
+        .find(|n| n.act == Some(Act::Key(Press::Char(c))));
+    let a = key.unwrap().area;
+    tap((a.x + a.w / 2, a.y + a.h / 2))
+}
+
+/// A book of many pages.
+fn long(title: &str) -> Vec<u8> {
+    let text = format!("<p>{}</p>", "Boats came in before the rain. ".repeat(2)).repeat(150);
+    let page = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>1</title></head><body>{text}</body></html>"#
+    );
+    let opf = format!(
+        r#"<?xml version="1.0"?><package version="2.0" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{title}</dc:title><dc:language>en</dc:language></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>"#
+    );
+    let container = r#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+    zip(&[
+        ("mimetype", b"application/epub+zip"),
+        ("META-INF/container.xml", container.as_bytes()),
+        ("c.opf", opf.as_bytes()),
+        ("a.xhtml", page.as_bytes()),
+    ])
+}
+
+/// The book opened last is in the strip as soon as the library is back,
+/// whatever its mark, unless it is finished and was only looked at.
+#[test]
+fn the_book_read_from_the_search_is_in_the_strip() {
+    use reading_data::{Locations, ReadingStatus};
+    let layout = Layout::compute(Key::PW4);
+    let search = [tap((400, layout.scale(135))), letter('z'), tap((500, 272))];
+    let page = tap((900, 900));
+    let leave_book = [tap((536, 724)), tap((86, 125))];
+    let leave_search = tap((80, 153));
+    // Bangla, Urdu, and a letter with its accent apart.
+    let names = [
+        "\u{9ac}\u{987} cafe\u{301}.epub",
+        "\u{6a9}\u{62a}\u{627}\u{628}.epub",
+        "plain.epub",
+    ];
+    let marks = [
+        None,
+        Some(ReadingStatus::Reading),
+        Some(ReadingStatus::OnHold),
+        Some(ReadingStatus::Finished),
+    ];
+    for (case, mark) in marks.into_iter().enumerate() {
+        let name = names[case % names.len()];
+        let shelf = Shelf::new(&format!("strip-{case}"));
+        shelf.add(name, &long("Zeta"), 100);
+        shelf.add("other.epub", &long("Other"), 0);
+        let books = shelf.0.join("books");
+        let data = shelf.0.join("data");
+        let target = books.join(name);
+        // Books are only recorded once KOReader's data has been taken over.
+        fs::create_dir_all(data.join("store")).unwrap();
+        fs::write(data.join("store/done"), "version 1\n").unwrap();
+        reading_data::note_read(&data, books.join("other.epub").to_str().unwrap(), 1_000).unwrap();
+        if let Some(mark) = mark {
+            let mut kept = Locations::own(&data)
+                .open(target.to_str().unwrap())
+                .unwrap();
+            kept.set_status(mark, "2026-12-01");
+            kept.save().unwrap();
+        }
+        let app = || {
+            let mut app = shelf.app(Key::PW4);
+            app.shared.sources.fonts = fonts_folder();
+            app.shared.sources.data = Some(data.clone());
+            let cache = Some(shelf.0.join("cache"));
+            app.library = Library::open_own(&books, cache, Some(data.clone()), &Default::default());
+            app
+        };
+        let strip = |app: &App| {
+            let catalog = &app.library.shelf.catalog;
+            let book = &catalog.books[catalog.current().expect("a strip")];
+            (book.path.display().to_string(), book.permille)
+        };
+        let status = || {
+            Locations::own(&data)
+                .open(target.to_str().unwrap())
+                .unwrap()
+                .status()
+        };
+        let finished = mark == Some(ReadingStatus::Finished);
+        // Only looked at.
+        let mut first = app();
+        let gestures = [&search[..], &leave_book, &[leave_search]].concat();
+        drive(&mut first, &gestures);
+        assert!(data.join("store/history.lua").is_file());
+        let wanted = if finished { "other.epub" } else { name };
+        assert_eq!(strip(&first).0, wanted, "looked at, {mark:?}");
+        // Read on.
+        let mut second = app();
+        let gestures = [
+            &search[..],
+            &[page, page, page],
+            &leave_book,
+            &[leave_search],
+        ]
+        .concat();
+        drive(&mut second, &gestures);
+        let (path, permille) = strip(&second);
+        assert_eq!(path, name, "read, {mark:?}");
+        assert!(permille > 0, "{mark:?}");
+        let now = mark.or(Some(ReadingStatus::Reading));
+        assert_eq!(status(), now, "the mark stays, {mark:?}");
+        assert_eq!(
+            strip(&app()),
+            (path.clone(), permille),
+            "next start, {mark:?}"
+        );
+        // Killed before anything more was saved of the list.
+        let saved = fs::read(shelf.0.join("cache/library.kki"));
+        let mut third = app();
+        let gestures = [&search[..], &[page, page, page], &leave_book].concat();
+        drive(&mut third, &gestures);
+        if let Ok(saved) = saved {
+            fs::write(shelf.0.join("cache/library.kki"), saved).unwrap();
+        }
+        assert!(strip(&app()).1 > permille, "after a kill, {mark:?}");
+    }
+}
+
+/// The other ways to a book, and marking it finished afterwards.
+#[test]
+fn the_strip_follows_the_grid_a_folder_and_details() {
+    let layout = Layout::compute(Key::PW4);
+    // The first cover of the grid under the strip, and "Read" in the details.
+    let (first, read) = ((167, 708), (510, 326));
+    let page = tap((900, 900));
+    let leave_book = [tap((536, 724)), tap((86, 125))];
+    let back = tap((80, 153));
+    for (case, name) in ["z.epub", "f/z.epub", "z.epub"].into_iter().enumerate() {
+        let shelf = Shelf::new(&format!("routes-{case}"));
+        let books = shelf.0.join("books");
+        let data = shelf.0.join("data");
+        fs::create_dir_all(books.join("f")).unwrap();
+        fs::create_dir_all(data.join("store")).unwrap();
+        fs::write(data.join("store/done"), "version 1\n").unwrap();
+        shelf.add(name, &long("Zeta"), 100);
+        shelf.add("other.epub", &long("Other"), 0);
+        reading_data::note_read(&data, books.join("other.epub").to_str().unwrap(), 1_000).unwrap();
+        let mut app = shelf.app(Key::PW4);
+        app.shared.sources.fonts = fonts_folder();
+        app.shared.sources.data = Some(data.clone());
+        app.library = Library::open_own(&books, None, Some(data.clone()), &Default::default());
+        let way = match case {
+            0 => vec![tap(first)],
+            1 => vec![tap(first), tap(centre(cover_area(&layout, 0)))],
+            _ => vec![hold(first), tap(read)],
+        };
+        let mut gestures = [&way[..], &[page, page], &leave_book].concat();
+        if case > 0 {
+            gestures.push(back);
+        }
+        drive(&mut app, &gestures);
+        let catalog = &app.library.shelf.catalog;
+        let book = &catalog.books[catalog.current().unwrap()];
+        assert_eq!(book.path.to_str(), Some(name), "case {case}");
+        assert!(book.permille > 0, "case {case}");
+        if case == 2 {
+            // Marked finished after it was read: the next one has its place.
+            let find = [tap((400, layout.scale(135))), letter('z'), hold((500, 272))];
+            let finish = tap((500, layout.scale(881)));
+            drive(&mut app, &[&find[..], &[finish, back, back]].concat());
+            let catalog = &app.library.shelf.catalog;
+            let book = &catalog.books[catalog.current().unwrap()];
+            assert_eq!(book.path.to_str(), Some("other.epub"), "finished");
+        }
+    }
+}

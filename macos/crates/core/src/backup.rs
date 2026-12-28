@@ -1,5 +1,6 @@
-//! Copies what KOReader keeps about its owner to this Mac: settings, reading
-//! progress, highlights and statistics. Nothing on the device is changed.
+//! Copies what KOReader and Kashkol keep about their owner to this Mac:
+//! settings, reading progress, highlights and statistics. Nothing on the device
+//! is changed.
 
 use crate::{Error, Result};
 use kashkol_koreader::{DeviceFile, Link};
@@ -20,7 +21,8 @@ const FRESH: Duration = Duration::from_secs(20 * 60 * 60);
 
 const HOW_TO_RESTORE: &str = "\
 A copy of what KOReader keeps: its settings, reading progress, highlights and
-statistics. The books themselves are not in it.
+statistics, and if Kashkol runs on the e-reader, its own of these (in the
+folder kashkol/data/store). The books themselves are not in it.
 
 To put it back after the e-reader was reset:
 

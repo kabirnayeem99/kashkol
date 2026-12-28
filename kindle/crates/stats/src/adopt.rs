@@ -4,7 +4,7 @@
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-use crate::{Book, Error, Statistics};
+use crate::{Book, Error, Statistics, merge};
 
 /// One row of `book` under an old checksum.
 struct Old {
@@ -52,35 +52,34 @@ fn rows(db: &Connection, md5: &str) -> rusqlite::Result<Vec<Old>> {
     rows.collect()
 }
 
-/// Moves the page rows of `from` to `to` and drops `from`. A visit that both
-/// have is kept once.
-fn merge(db: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
-    db.execute(
-        "INSERT OR IGNORE INTO page_stat_data
-         SELECT ?2, page, start_time, duration, total_pages
-         FROM page_stat_data WHERE id_book = ?1",
-        params![from, to],
-    )?;
-    db.execute(
-        "UPDATE book SET
-             (highlights, notes, last_open) =
-                 (SELECT max(ifnull(book.highlights, 0), ifnull(o.highlights, 0)),
-                         max(ifnull(book.notes, 0), ifnull(o.notes, 0)),
-                         max(ifnull(book.last_open, 0), ifnull(o.last_open, 0))
-                  FROM book AS o WHERE o.id = ?1)
-         WHERE id = ?2",
-        params![from, to],
-    )?;
-    db.execute("DELETE FROM page_stat_data WHERE id_book = ?1", [from])?;
-    db.execute("DELETE FROM book WHERE id = ?1", [from])?;
-    Ok(())
+/// The entry of the book as it was before its file changed, where none of its
+/// checksums is known: the last opened of those that are surely it.
+fn twin(db: &Connection, book: &Book) -> rusqlite::Result<Option<Old>> {
+    let authors = book.authors_stored();
+    if !merge::names_a_book(&book.title, authors) {
+        return Ok(None);
+    }
+    let (title, authors) = (merge::plain(&book.title), merge::authors_key(authors));
+    let language = book.language.as_deref().unwrap_or_default();
+    let series = book.series_stored();
+    let found = merge::records(db)?
+        .into_iter()
+        .filter(|r| merge::plain(&r.title) == title && merge::authors_key(&r.authors) == authors)
+        .filter(|r| r.may_be(language, &series))
+        .max_by_key(|r| (r.last_open, r.id));
+    Ok(found.map(|r| Old {
+        id: r.id,
+        pages: None,
+        language: None,
+    }))
 }
 
 impl Statistics {
     /// Takes what is recorded under any of the checksums in `before` for
     /// `book`, now `pages` long, in one transaction. Its row gets the new
-    /// checksum, title and authors; a second row is merged into it. True if
-    /// anything was moved.
+    /// checksum, title and authors; a second row is merged into it. A book that
+    /// has no entry takes over the one of its title and authors, so that no new
+    /// one begins. True if anything was moved.
     pub fn adopt(&mut self, before: &[String], book: &Book, pages: u32) -> Result<bool, Error> {
         let moved = self.move_rows(before, book, pages);
         self.release();
@@ -88,7 +87,11 @@ impl Statistics {
     }
 
     fn move_rows(&mut self, before: &[String], book: &Book, pages: u32) -> Result<bool, Error> {
-        if before.iter().all(|md5| *md5 == book.md5) || self.is_read_only()? {
+        if !self.path.is_file() || self.is_read_only()? {
+            return Ok(false);
+        }
+        // Most openings are of a book that has its entry and was not replaced.
+        if before.iter().all(|md5| *md5 == book.md5) && book.find(self.db()?)?.is_some() {
             return Ok(false);
         }
         let Some(open) = self.open.get_mut() else {
@@ -102,9 +105,6 @@ impl Statistics {
             old.extend(rows(&tx, md5)?);
         }
         old.retain(|row| !row.is_another_book(book, pages));
-        if old.is_empty() {
-            return Ok(false);
-        }
         let new: Option<i64> = match book.find(&tx)? {
             Some(id) => Some(id),
             None => tx
@@ -115,10 +115,21 @@ impl Statistics {
                 )
                 .optional()?,
         };
+        // The entry itself, found by an old checksum, is not moved into itself.
+        old.retain(|row| Some(row.id) != new);
+        if new.is_none() && old.is_empty() {
+            old.extend(twin(&tx, book)?);
+        }
+        if old.is_empty() {
+            return Ok(false);
+        }
         let target = new.unwrap_or_else(|| old.remove(0).id);
         for row in &old {
-            merge(&tx, row.id, target)?;
+            merge::merge(&tx, row.id, target)?;
         }
+        // The checksum the entry gives up.
+        merge::remember(&tx, target, target)?;
+        tx.execute("DELETE FROM kashkol_old_files WHERE md5 = ?1", [&book.md5])?;
         tx.execute(
             "UPDATE OR IGNORE book SET md5 = ?1, title = ?2, authors = ?3 WHERE id = ?4",
             params![
@@ -133,12 +144,7 @@ impl Statistics {
             "UPDATE book SET pages = ?1 WHERE id = ?2",
             params![pages, target],
         )?;
-        tx.execute(
-            "UPDATE book SET (total_read_pages, total_read_time) =
-                 (SELECT count(DISTINCT page), sum(duration) FROM page_stat WHERE id_book = ?1)
-             WHERE id = ?1",
-            [target],
-        )?;
+        merge::count_totals(&tx, target)?;
         tx.commit()?;
         Ok(true)
     }

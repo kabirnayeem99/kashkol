@@ -3,7 +3,7 @@
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-use crate::{Book, Error, Settings, Statistics};
+use crate::{Book, Error, Settings, Statistics, merge};
 
 /// Page turns after which a write is due, as in KOReader.
 const PAGES_PER_FLUSH: u32 = 50;
@@ -243,6 +243,18 @@ impl Statistics {
             )?
             .query_row([md5], |row| Ok((row.get(0)?, row.get::<_, u32>(1)?)))
             .optional()?;
+        // An old file of a book whose entries were made one.
+        let record = match (record, merge::entry_of(self.db()?, md5)?) {
+            (None, Some(id)) => self
+                .db()?
+                .query_row(
+                    "SELECT id, ifnull(pages, 0) FROM book WHERE id = ?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get::<_, u32>(1)?)),
+                )
+                .optional()?,
+            (record, _) => record,
+        };
         let Some((id, pages)) = record else {
             return Ok(None);
         };

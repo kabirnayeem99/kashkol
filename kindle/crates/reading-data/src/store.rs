@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Under the data folder. The import makes it whole, by a rename.
+const AGAIN: &str = "again.lua";
 pub(crate) const STORE: &str = "store";
 const MAX_HISTORY: usize = 10_000;
 
@@ -257,8 +258,33 @@ pub fn book_of_fingerprint(data: &Path, md5: &str) -> Option<PathBuf> {
 /// The books last read, the latest first, with the time in seconds since 1970:
 /// KOReader's `history.lua`
 pub fn history(data: &Path) -> Vec<(String, i64)> {
-    let file = data.join(STORE).join("history.lua");
-    let table = safe::read(&file, lua::MAX_BYTES)
+    listed(&data.join(STORE).join("history.lua"))
+}
+
+/// Finished books that have been read on since: they are under way again for
+/// Kashkol's library, and stay marked finished.
+pub fn read_again(data: &Path) -> Vec<String> {
+    let list = listed(&data.join(STORE).join(AGAIN));
+    list.into_iter().map(|entry| entry.0).collect()
+}
+
+/// Puts `book` into [`read_again`], or takes it out.
+pub fn set_read_again(data: &Path, book: &str, again: bool) -> crate::Result<()> {
+    let book = canonical(book).into_owned();
+    let store = data.join(STORE);
+    let mut list = listed(&store.join(AGAIN));
+    let was = list.len();
+    list.retain(|entry| entry.0 != book);
+    if again {
+        list.insert(0, (book, 0));
+    } else if list.len() == was {
+        return Ok(());
+    }
+    write_list(&store, AGAIN, list)
+}
+
+fn listed(file: &Path) -> Vec<(String, i64)> {
+    let table = safe::read(file, lua::MAX_BYTES)
         .ok()
         .flatten()
         .and_then(|bytes| lua::parse(&bytes));
@@ -334,9 +360,13 @@ pub fn note_read(data: &Path, book: &str, now: i64) -> crate::Result<()> {
     write_history(&data.join(STORE), list)
 }
 
-fn write_history(store: &Path, mut list: Vec<(String, i64)>) -> crate::Result<()> {
+fn write_history(store: &Path, list: Vec<(String, i64)>) -> crate::Result<()> {
+    write_list(store, "history.lua", list)
+}
+
+fn write_list(store: &Path, name: &str, mut list: Vec<(String, i64)>) -> crate::Result<()> {
     list.truncate(MAX_HISTORY);
-    let file = store.join("history.lua");
+    let file = store.join(name);
     crate::error::IoContext::context(fs::create_dir_all(store), "create", store)?;
     safe::write(&file, &history_file(&file, list), Existing::Replace)
 }

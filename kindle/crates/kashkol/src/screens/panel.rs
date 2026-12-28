@@ -3,8 +3,6 @@
 //! told on a thread of its own, which ends soon after the panel closes.
 
 use std::any::Any;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -14,32 +12,15 @@ use ui::widgets::{Look, Node};
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
+pub use crate::screens::hardware::Tools;
+use crate::screens::hardware::{CONNECTED, POWERD, Report, WIFID};
 use crate::screens::settings::{battery, clock_and_date, now};
-use crate::screens::{Context, Outcome, Place, Post, Refresh, Screen, registry};
+use crate::screens::{Context, Outcome, Place, Post, Refresh, Screen, Shared, registry};
 
 /// The brightest the Paperwhite 4's light goes.
 const LIGHT_MAX: u8 = 24;
-const PATIENCE: Duration = Duration::from_secs(5);
 /// How long joining a network is waited for.
 const JOINING: Duration = Duration::from_secs(20);
-const POWERD: &str = "com.lab126.powerd";
-const WIFID: &str = "com.lab126.wifid";
-
-/// The programs that read and set the Kindle's properties.
-#[derive(Clone, Debug)]
-pub struct Tools {
-    pub get: PathBuf,
-    pub set: PathBuf,
-}
-
-impl Default for Tools {
-    fn default() -> Self {
-        Tools {
-            get: "lipc-get-prop".into(),
-            set: "lipc-set-prop".into(),
-        }
-    }
-}
 
 enum Order {
     Wifi(bool),
@@ -47,77 +28,9 @@ enum Order {
     Sleep,
 }
 
-/// What the Kindle said.
-#[derive(Clone, Copy, Default)]
-struct Report {
-    wifi: Option<Wifi>,
-    light: Option<u8>,
-}
-
-impl Tools {
-    /// A command's output, if it ends well and in time.
-    fn run(&self, program: &PathBuf, arguments: &[&str]) -> Option<String> {
-        let mut child = Command::new(program)
-            .args(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let started = Instant::now();
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => break,
-                Ok(Some(_)) => return None,
-                Ok(None) if started.elapsed() < PATIENCE => {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return None;
-                }
-            }
-        }
-        let output = child.wait_with_output().ok()?;
-        Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    }
-
-    fn get(&self, service: &str, property: &str) -> Option<String> {
-        self.run(&self.get, &[service, property])
-    }
-
-    fn set(&self, service: &str, property: &str, value: u8) {
-        // One that fails shows in what is read back.
-        let value = value.to_string();
-        self.run(&self.set, &["-i", service, property, &value]);
-    }
-
-    fn wifi(&self) -> Option<Wifi> {
-        if self.get(WIFID, "enable")? != "1" {
-            return Some(Wifi::Off);
-        }
-        Some(match self.get("com.lab126.wifid", "cmState")?.as_str() {
-            "CONNECTED" => Wifi::Connected {
-                bars: 3,
-                no_internet: false,
-            },
-            "PENDING" | "CONNECTING" => Wifi::Connecting,
-            _ => Wifi::NoKnownNetwork,
-        })
-    }
-
-    fn light(&self) -> Option<u8> {
-        self.get(POWERD, "flIntensity")?.parse().ok()
-    }
-}
-
-/// Does what the panel asks until it is closed.
-fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post) {
-    post.send(Report {
-        wifi: tools.wifi(),
-        light: tools.light(),
-    });
+/// Does what the panel asks until it is closed, the light read first.
+fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post, changes: u32) {
+    tools.report_light(post, changes);
     // Set while a network is being joined.
     let mut joining: Option<Instant> = None;
     let mut waiting = Vec::new();
@@ -152,10 +65,7 @@ fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post) {
                     tools.set(WIFID, "enable", 0);
                     tools.set("com.lab126.cmd", "wirelessEnable", 0);
                     joining = None;
-                    post.send(Report {
-                        wifi: tools.wifi().or(Some(Wifi::Failed)),
-                        light: None,
-                    });
+                    post.send(Report::done(tools.wifi().unwrap_or(Wifi::Failed)));
                 }
             }
             Ok(Order::Sleep) => tools.set(POWERD, "powerButton", 1),
@@ -169,10 +79,7 @@ fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post) {
                     _ => Wifi::Failed,
                 };
                 joining = None;
-                post.send(Report {
-                    wifi: Some(state),
-                    light: None,
-                });
+                post.send(Report::done(state));
             }
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -185,17 +92,24 @@ pub struct QuickPanel {
     drawn: Retained,
     nodes: Vec<Node>,
     commands: Option<Sender<Order>>,
+    /// The next drawing is of what the Kindle said late.
+    late: bool,
 }
 
 pub fn open(context: &mut Context) -> QuickPanel {
-    open_with(context, Tools::default())
+    let tools = context.shared.tools.clone().unwrap_or_default();
+    open_with(context, tools)
 }
 
 pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
     let key = context.layout.key;
     let settings = &context.shared.settings;
-    let (time, date) = clock_and_date(now(), settings);
-    let (percent, charging) = battery().unwrap_or((0, false));
+    let (at, charge) = match context.shared.fixed {
+        Some(fixed) => (fixed.time, fixed.battery),
+        None => (now(), battery()),
+    };
+    let (time, date) = clock_and_date(at, settings);
+    let (percent, charging) = charge.unwrap_or((0, false));
     let night = if settings.night_mode {
         Toggle::On
     } else {
@@ -203,10 +117,13 @@ pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
     };
     let (commands, received) = mpsc::channel();
     let post = context.shared.post.clone();
+    let changes = context.shared.changes;
+    // The Wi-Fi is asked beside the light: neither waits for the other.
+    tools.check_wifi(&post, changes);
     let started = std::thread::Builder::new()
         .name("panel".into())
         .stack_size(128 << 10)
-        .spawn(move || serve(&tools, &received, &post));
+        .spawn(move || serve(&tools, &received, &post, changes));
     QuickPanel {
         panel: Panel {
             time,
@@ -214,16 +131,14 @@ pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
             battery: u8::try_from(percent.min(100)).unwrap_or(100),
             charging,
             night,
-            wifi: if context.shared.wifi {
-                Wifi::Connected {
-                    bars: 3,
-                    no_internet: false,
-                }
+            // What was last known; the check behind changes what differs.
+            wifi: context.shared.wifi_state.unwrap_or(if context.shared.wifi {
+                CONNECTED
             } else {
                 Wifi::Unknown
-            },
+            }),
             light: Light {
-                level: None,
+                level: context.shared.light,
                 max: LIGHT_MAX,
             },
             ..Panel::default()
@@ -232,6 +147,7 @@ pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
         drawn: Retained::default(),
         nodes: Vec::new(),
         commands: started.is_ok().then_some(commands),
+        late: false,
     }
 }
 
@@ -260,12 +176,13 @@ impl QuickPanel {
         }
     }
 
-    fn set_light(&mut self, level: i32) -> Outcome {
+    fn set_light(&mut self, level: i32, shared: &mut Shared) -> Outcome {
         let level = level.clamp(0, i32::from(LIGHT_MAX)) as u8;
         if self.panel.light.level == Some(level) {
             return Outcome::Nothing;
         }
         self.panel.light.level = Some(level);
+        shared.light_set(level);
         self.tell(Order::Light(level));
         Outcome::Update(Refresh::Fast)
     }
@@ -285,6 +202,7 @@ impl QuickPanel {
                 } else {
                     Wifi::TurningOff
                 };
+                context.shared.changes += 1;
                 self.tell(Order::Wifi(on));
                 Outcome::Update(Refresh::Fast)
             }
@@ -295,9 +213,12 @@ impl QuickPanel {
                 self.panel.night = if on { Toggle::On } else { Toggle::Off };
                 Outcome::Redraw(Refresh::Full)
             }
-            Tap::Light(level) => self.set_light(i32::from(level)),
+            Tap::Light(level) => self.set_light(i32::from(level), context.shared),
             Tap::LightStep(step) => match self.panel.light.level {
-                Some(level) => self.set_light(i32::from(level) + i32::from(step)),
+                Some(level) => {
+                    let level = i32::from(level) + i32::from(step);
+                    self.set_light(level, context.shared)
+                }
                 None => Outcome::Nothing,
             },
             Tap::Sleep => {
@@ -332,7 +253,21 @@ impl Screen for QuickPanel {
     }
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
-        self.render(canvas, context)
+        let areas = self.render(canvas, context);
+        if !std::mem::take(&mut self.late) {
+            return areas;
+        }
+        // One refresh for all that a late answer changes.
+        let right = areas.iter().map(|a| a.x + a.w).max().unwrap_or(0);
+        let bottom = areas.iter().map(|a| a.y + a.h).max().unwrap_or(0);
+        let whole = areas
+            .iter()
+            .map(|a| (a.x, a.y))
+            .reduce(|(x, y), (i, j)| (x.min(i), y.min(j)));
+        whole
+            .map(|(x, y)| Rect::new(x, y, right - x, bottom - y))
+            .into_iter()
+            .collect()
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
@@ -367,16 +302,17 @@ impl Screen for QuickPanel {
         let Some(report) = event.downcast_ref::<Report>() else {
             return Outcome::Nothing;
         };
+        // Asked before something was chosen here: it is old news.
+        if !context.shared.accepts(report) {
+            return Outcome::Nothing;
+        }
         if let Some(wifi) = report.wifi {
             self.panel.wifi = wifi;
-            context.shared.wifi = matches!(wifi, Wifi::Connected { .. });
         }
-        // A level chosen since is newer than one read.
-        if let Some(level) = report.light
-            && self.panel.light.level.is_none()
-        {
+        if let Some(level) = report.light {
             self.panel.light.level = Some(level.min(LIGHT_MAX));
         }
+        self.late = true;
         Outcome::Update(Refresh::Partial)
     }
 

@@ -346,8 +346,12 @@ fn the_statistics_show_what_was_read() {
         let shown = frame.canvas.pixels.clone();
         frame.tap(screen.as_mut(), x, 165);
         let mut told = frame.with(|context, canvas| screen.update(canvas, context));
+        // A tab seen before is complete at once, and its figures, worked out
+        // anew, change nothing.
         answered(&mut frame, screen.as_mut(), &events);
-        told.extend(frame.with(|context, canvas| screen.update(canvas, context)));
+        let again = frame.with(|context, canvas| screen.update(canvas, context));
+        assert!(again.is_empty(), "drawn twice at {x}");
+        told.extend(again);
         for (at, (was, is)) in shown.iter().zip(&frame.canvas.pixels).enumerate() {
             let (column, row) = ((at % 1072) as i32, (at / 1072) as i32);
             assert!(was == is || told.iter().any(|a| a.contains(column, row)));
@@ -376,6 +380,24 @@ fn the_statistics_show_what_was_read() {
     answered(&mut frame, book.as_mut(), &events);
     frame.draw(book.as_mut(), "stats-book");
     assert_eq!(frame.tap(book.as_mut(), 60, 60), Outcome::Back);
+    drop(frame);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_status_line_of_the_settings_shows_the_wifi() {
+    let root = std::env::temp_dir().join(format!("kashkol-status-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut frame = Frame::new(&root);
+    let [off, on] = [false, true].map(|wifi| {
+        frame.shared.wifi = wifi;
+        let mut screen = frame
+            .with(|context, _| registry::open(Place::Settings, context))
+            .unwrap();
+        frame.draw(screen.as_mut(), "settings-wifi");
+        frame.canvas.pixels[..80 * 1072].to_vec()
+    });
+    assert!(off != on);
     drop(frame);
     let _ = std::fs::remove_dir_all(root);
 }
