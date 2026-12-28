@@ -21,6 +21,22 @@ pub trait Link: Send {
     fn keep_alive(&mut self) -> Result<()>;
     fn eject(&mut self) -> Result<()>;
 
+    /// KOReader's partial MD5 of each of these books, where it can be had:
+    /// here from what KOReader noted when it opened the book
+    fn partial_md5s(&mut self, paths: &[&str]) -> Result<Vec<Option<String>>> {
+        Ok(self
+            .reading_states(paths)?
+            .into_iter()
+            .map(|state| state.ok().flatten()?.partial_md5)
+            .collect())
+    }
+
+    /// The partial MD5 of each of these files as it is now, None where the
+    /// file cannot be read this way
+    fn file_md5s(&mut self, paths: &[&str]) -> Result<Vec<Option<String>>> {
+        Ok(vec![None; paths.len()])
+    }
+
     /// What Kashkol on the e-reader noted of these books, if it is there
     fn kashkol_books(&mut self, paths: &[&str]) -> Result<Vec<Option<KashkolBook>>> {
         Ok(vec![None; paths.len()])

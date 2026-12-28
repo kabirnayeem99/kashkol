@@ -103,31 +103,6 @@ impl Library {
         )?)
     }
 
-    pub fn book(&self, id: i64) -> Result<Book> {
-        store::read_book(&self.db(), self.root(), id)
-    }
-
-    pub fn book_by_uuid(&self, uuid: String) -> Result<Option<Book>> {
-        let db = self.db();
-        store::book_id_by(&db, "uuid", &uuid)?
-            .map(|id| store::read_book(&db, self.root(), id))
-            .transpose()
-    }
-
-    pub fn book_by_file_name(&self, name: String) -> Result<Option<Book>> {
-        let db = self.db();
-        store::file_by_name(&db, &name)?
-            .map(|file| store::read_book(&db, self.root(), file.book_id))
-            .transpose()
-    }
-
-    pub fn book_by_title(&self, title: &str, authors: &[String]) -> Result<Option<Book>> {
-        let db = self.db();
-        search::by_title(&db, title, authors)?
-            .map(|id| store::read_book(&db, self.root(), id))
-            .transpose()
-    }
-
     pub fn search(&self, query: SearchQuery) -> Result<SearchPage> {
         search::run(&self.db(), self.root(), &query)
     }

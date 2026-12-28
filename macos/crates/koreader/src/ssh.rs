@@ -8,9 +8,9 @@ use crate::device::{check_path, DeviceBook, DeviceInfo, SPARE_SPACE};
 use crate::kashkol::{self, KashkolBook};
 use crate::link::{DeviceFile, Link};
 use crate::lua;
+use crate::records::FORMATS;
 use crate::sidecar::{parse_sidecar, sidecar_path, ReadingState};
 use crate::{BookToSend, Error, Result};
-use std::collections::HashMap;
 use std::fs::{DirBuilder, File};
 use std::io::{Read, Write};
 use std::os::unix::fs::DirBuilderExt;
@@ -19,6 +19,8 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+mod reading;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const CHUNK: usize = 64 * 1024;
@@ -41,9 +43,6 @@ const PLACES: [(&str, &str, &[&str]); 3] = [
 /// What KOReader keeps about its owner, in its own folder
 const KEPT: &str = "settings.reader.lua defaults.custom.lua defaults.persistent.lua history.lua \
                     settings docsettings hashdocsettings history styletweaks patches";
-const FORMATS: [&str; 9] = [
-    "epub", "pdf", "mobi", "azw3", "azw", "fb2", "djvu", "cbz", "cbr",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SshConfig {
@@ -339,47 +338,6 @@ impl SshDevice {
             .collect())
     }
 
-    /// The files with the reading progress: by where they would be beside the
-    /// book, the full path of where they are. KOReader can also keep them in a
-    /// folder of its own.
-    fn sidecars(&self) -> Result<HashMap<String, String>> {
-        let beside = format!("{}/", self.folder);
-        let central = format!("{}/docsettings{beside}", self.koreader);
-        let ans = self.run(
-            &format!(
-                "find {} {} -type f -name 'metadata.*.lua' 2>/dev/null; true",
-                quote(&central),
-                quote(&beside)
-            ),
-            &[],
-        )?;
-        Ok(String::from_utf8_lossy(&ans)
-            .lines()
-            .filter_map(|path| {
-                let name = path
-                    .strip_prefix(&central)
-                    .or_else(|| path.strip_prefix(&beside))?;
-                Some((name.to_owned(), path.to_owned()))
-            })
-            .collect())
-    }
-
-    /// What calibre and Kashkol wrote about books that came by Wi-Fi
-    fn calibre_list(&self) -> Result<HashMap<String, serde_json::Value>> {
-        let ans = self.run(
-            &format!(
-                "cd {} && cat metadata.calibre 2>/dev/null || cat .metadata.calibre 2>/dev/null; true",
-                quote(&self.folder)
-            ),
-            &[],
-        )?;
-        let list: Vec<serde_json::Value> = serde_json::from_slice(&ans).unwrap_or_default();
-        Ok(list
-            .into_iter()
-            .filter_map(|b| Some((b.get("lpath")?.as_str()?.to_owned(), b)))
-            .collect())
-    }
-
     fn put(
         &self,
         book: &BookToSend,
@@ -612,23 +570,19 @@ impl Link for SshDevice {
     }
 
     fn reading_states(&mut self, paths: &[&str]) -> Result<Vec<Result<Option<ReadingState>>>> {
-        // Anew each time, as books are read while the connection is open
-        let sidecars = self.sidecars()?;
-        let places: Vec<Option<&String>> = paths
-            .iter()
-            .map(|path| sidecars.get(&sidecar_path(path)))
-            .collect();
-        let there: Vec<&str> = places.iter().flatten().map(|p| p.as_str()).collect();
-        let mut contents = self.read_files(&there)?.into_iter();
-        Ok(places
-            .iter()
-            .map(
-                |place| match place.and_then(|_| contents.next().flatten()) {
-                    Some(text) if !text.is_empty() => parse_sidecar(&text).map(Some),
-                    _ => Ok(None),
-                },
-            )
+        let records = self.records(paths)?;
+        Ok(records
+            .into_iter()
+            .map(|record| record.map(|r| r.map(|r| r.state)))
             .collect())
+    }
+
+    fn file_md5s(&mut self, paths: &[&str]) -> Result<Vec<Option<String>>> {
+        let books: Vec<String> = paths
+            .iter()
+            .map(|path| format!("{}/{path}", self.folder))
+            .collect();
+        self.hashes(&books)
     }
 
     fn kashkol_books(&mut self, paths: &[&str]) -> Result<Vec<Option<KashkolBook>>> {
@@ -661,17 +615,11 @@ impl Link for SshDevice {
         if times[1..].iter().all(Option::is_none) {
             return Ok(none);
         }
-        let sidecars = self.sidecars()?;
-        let other: Vec<String> = paths
-            .iter()
-            .map(|path| {
-                sidecars
-                    .get(&sidecar_path(path))
-                    .cloned()
-                    .unwrap_or_default()
-            })
+        let other_times: Vec<Option<i64>> = self
+            .records(paths)?
+            .into_iter()
+            .map(|record| record.ok().flatten().map(|r| r.modified))
             .collect();
-        let other_times = self.times(&other)?;
         let mut wanted: Vec<&str> = vec![&done, &history, &theirs];
         wanted.extend(
             own.iter()
@@ -747,34 +695,7 @@ impl Link for SshDevice {
     }
 
     fn read_files(&mut self, paths: &[&str]) -> Result<Vec<Option<Vec<u8>>>> {
-        if paths.is_empty() {
-            return Ok(Vec::new());
-        }
-        let list: String = paths.iter().map(|path| format!("{path}\n")).collect();
-        let mark = format!("kashkol-{}", crate::device::random_id()?);
-        let ans = self.run(
-            &format!("while IFS= read -r f; do cat \"$f\" 2>/dev/null; printf '\\n{mark} %s\\n' $?; done"),
-            list.as_bytes(),
-        )?;
-        let mark = format!("\n{mark} ");
-        let mut rest = ans.as_slice();
-        paths
-            .iter()
-            .map(|_| {
-                let end = rest
-                    .windows(mark.len())
-                    .position(|w| w == mark.as_bytes())
-                    .ok_or(Error::Disconnected)?;
-                let after = &rest[end + mark.len()..];
-                let line = after
-                    .iter()
-                    .position(|b| *b == b'\n')
-                    .ok_or(Error::Disconnected)?;
-                let contents = (&after[..line] == b"0").then(|| rest[..end].to_vec());
-                rest = &after[line + 1..];
-                Ok(contents)
-            })
-            .collect()
+        self.cat(paths)
     }
 
     fn keep_alive(&mut self) -> Result<()> {

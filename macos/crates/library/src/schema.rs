@@ -3,7 +3,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 /// One entry per database version. Never change an entry that was released,
 /// add a new one.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8];
 
 const V1: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -218,6 +218,39 @@ CREATE TABLE hardcover_books (
 ) STRICT;
 ";
 
+/// The highlights deleted on the Mac, which the e-reader's copies must not
+/// bring back.
+const V6: &str = "
+CREATE TABLE mac_deleted_highlights (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    page INTEGER,
+    start TEXT,
+    \"end\" TEXT,
+    rects TEXT,
+    -- Local time; only one of the same spot made after this comes back
+    gone TEXT NOT NULL
+) STRICT;
+CREATE INDEX mac_deleted_highlights_book ON mac_deleted_highlights(book_id);
+";
+
+/// The day a reading status was chosen on the Mac, so that the e-reader's
+/// status replaces it only if it was set later.
+const V7: &str = "
+ALTER TABLE reading ADD COLUMN status_set TEXT;
+";
+
+/// What was sent to e-readers, to know the copies there again after the book
+/// changed here.
+const V8: &str = "
+CREATE TABLE sent_files (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    md5 TEXT NOT NULL,
+    PRIMARY KEY (book_id, path, md5)
+) STRICT, WITHOUT ROWID;
+";
+
 pub(crate) fn configure(conn: &Connection) -> Result<()> {
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -282,6 +315,35 @@ mod tests {
             list("SELECT group_concat(name) FROM (SELECT name FROM files ORDER BY name)"),
             "2.epub,3.pdf,4.original_epub"
         );
+    }
+
+    #[test]
+    fn a_library_of_version_5_keeps_everything() {
+        let mut db = Connection::open_in_memory().unwrap();
+        configure(&db).unwrap();
+        for migration in &MIGRATIONS[..5] {
+            db.execute_batch(migration).unwrap();
+        }
+        db.pragma_update(None, "user_version", 5).unwrap();
+        db.execute_batch(
+            "INSERT INTO books (id, uuid, title, added_at, modified_at) VALUES (1, 'u', 'x', 0, 0);
+             INSERT INTO reading VALUES (1, 42.5, 'finished', 4, 'good', '2026-01-02');
+             INSERT INTO highlights (id, book_id, source, text, kashkol) VALUES (3, 1, 'device', 't', 1);
+             INSERT INTO deleted_highlights (book_id, text) VALUES (1, 'gone');",
+        )
+        .unwrap();
+        migrate(&mut db).unwrap();
+        let one = |sql: &str| -> String { db.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(
+            one("SELECT concat_ws(',', percent, status, rating, review, last_read) FROM reading"),
+            "42.5,finished,4,good,2026-01-02"
+        );
+        assert_eq!(
+            one("SELECT concat_ws(',', id, text, kashkol) FROM highlights"),
+            "3,t,1"
+        );
+        assert_eq!(one("SELECT text FROM deleted_highlights"), "gone");
+        assert_eq!(one("SELECT concat(status_set IS NULL) FROM reading"), "1");
     }
 
     #[test]

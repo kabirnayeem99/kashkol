@@ -2,18 +2,20 @@
 //! every change in one plain [`DeviceState`].
 
 use crate::backup::{self, Backup};
-use crate::sync::{find_book, sync_reading, SyncReport};
+use crate::earlier::{copies_sent, replace_earlier};
+use crate::identify::{identify, Hashes};
+use crate::sync::{sync_reading, SyncReport};
 use crate::{Error, Result};
 use kashkol_koreader::{
-    BookToSend, DeviceBook, DeviceInfo, Link, Server, ServerConfig, SshConfig, SshDevice,
-    SshStopper, Stopper,
+    partial_md5_of, BookToSend, DeviceBook, DeviceInfo, Link, Server, ServerConfig, SshConfig,
+    SshDevice, SshStopper, Stopper,
 };
-use kashkol_library::{Book, BookFile, Library};
+use kashkol_library::{Book, BookFile, Library, SentCopy};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -225,6 +227,7 @@ impl DeviceService {
             backups,
             shared: shared.clone(),
             commands: receiver,
+            hashes: Mutex::default(),
         };
         let thread = std::thread::spawn(move || worker.run(&source));
         Self {
@@ -287,6 +290,7 @@ struct Worker {
     backups: Option<PathBuf>,
     shared: Arc<Shared>,
     commands: Receiver<Command>,
+    hashes: Mutex<Hashes>,
 }
 
 impl Worker {
@@ -448,9 +452,9 @@ impl Worker {
         self.shared.busy("Reading the list of books".into(), None);
         let books = device.books()?;
         let free = device.free_space()?;
+        let found = identify(&self.library, device, &books, &mut self.hashes())?;
         let mut list = Vec::with_capacity(books.len());
-        for book in &books {
-            let known = find_book(&self.library, book)?;
+        for (book, known) in books.iter().zip(found) {
             list.push(OnDevice {
                 path: book.path.clone(),
                 title: book.title.clone(),
@@ -468,12 +472,14 @@ impl Worker {
     }
 
     fn sync(&self, device: &mut dyn Link, books: &[DeviceBook]) -> Result<()> {
-        let report = sync_reading(&self.library, device, books, &mut |done, total| {
+        let mut progress = |done: usize, total: usize| {
             self.shared.busy(
                 format!("Reading progress and highlights, {done} of {total} books"),
                 Some(done as f64 / total.max(1) as f64),
             );
-        })?;
+        };
+        let hashes = &mut self.hashes();
+        let report = sync_reading(&self.library, device, books, hashes, &mut progress)?;
         let changed = !report.updated.is_empty();
         self.shared.change(|s| s.last_sync = Some(report));
         if changed {
@@ -525,7 +531,7 @@ impl Worker {
                     prepare(&book, on_device, &device.info().accepted_extensions)
                         .map(|to_send| (book, to_send))
                 });
-            let (book, to_send) = match prepared {
+            let (book, mut to_send) = match prepared {
                 Ok(ans) => ans,
                 Err(e) => {
                     failed.push(e.to_string());
@@ -556,8 +562,14 @@ impl Worker {
                 }
             };
             use kashkol_koreader::Error as E;
-            match self.send_patiently(device, &to_send, &mut progress) {
-                Ok(()) => sending.sent += 1,
+            let sent = copies_sent(&self.library, book.id, on_device, &to_send)?;
+            match self.send_patiently(device, &sent, &mut to_send, &mut progress) {
+                Ok(()) => {
+                    sending.sent += 1;
+                    if let Err(e) = self.remember_sent(book.id, &to_send) {
+                        failed.push(format!("“{}” was sent, but not noted: {e}", book.title));
+                    }
+                }
                 Err(e @ (E::Refused { .. } | E::NoSpace { .. })) => {
                     failed.push(format!("“{}”: {e}", book.title));
                     sending.failed += 1;
@@ -582,18 +594,37 @@ impl Worker {
 }
 
 impl Worker {
+    fn remember_sent(&self, book_id: i64, sent: &BookToSend) -> Result<()> {
+        let md5 = partial_md5_of(&sent.file).map_err(|source| Error::Io {
+            path: sent.file.clone(),
+            source,
+        })?;
+        let copy = SentCopy {
+            book_id,
+            path: sent.path_on_device.clone(),
+            md5,
+        };
+        Ok(self.library.remember_sent(&copy)?)
+    }
+
+    fn hashes(&self) -> MutexGuard<'_, Hashes> {
+        self.hashes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Waits for a device that went away while a book was on its way, and
     /// begins that book again
     fn send_patiently(
         &self,
         device: &mut dyn Link,
-        book: &BookToSend,
+        sent: &[SentCopy],
+        book: &mut BookToSend,
         progress: &mut dyn FnMut(u64, u64),
     ) -> kashkol_koreader::Result<()> {
         use kashkol_koreader::Error as E;
         let mut tries = 0;
         loop {
-            match device.send_book(book, progress) {
+            let replaced = replace_earlier(device, sent, book);
+            match replaced.and_then(|()| device.send_book(book, progress)) {
                 Err(E::Disconnected) if device.can_return() && tries < 5 => tries += 1,
                 other => return other,
             }

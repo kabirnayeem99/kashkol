@@ -129,7 +129,7 @@ final class AppModel {
     func openLast() async {
         defer { isStarting = false }
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
-        ereaders.foundKashkol = { [weak self] reader in Task { await self?.takeOver(reader) } }
+        ereaders.foundReadingData = { [weak self] reader in Task { await self?.takeOver(reader) } }
         ereaders.start()
         if let path = DebugLibrary.path {
             await open(URL(fileURLWithPath: path), remember: false)
@@ -163,7 +163,7 @@ final class AppModel {
             }
             await reload()
             // Those plugged in before there was a library to take it into
-            for reader in ereaders.list where reader.hasKashkol {
+            for reader in ereaders.list where reader.hasReadingData {
                 Task { await takeOver(reader) }
             }
             await rescan(quietly: true)

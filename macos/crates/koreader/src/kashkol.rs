@@ -2,22 +2,17 @@
 //! It keeps it in its own folder, in KOReader's formats: one metadata file for
 //! each book under `docsettings`, by the book's full path.
 
-use crate::device::DeviceBook;
+use crate::disk::{read, DISK, MAX_BOOKS, MAX_DEPTH};
 use crate::lua;
 use crate::sidecar::{parse_sidecar, sidecar_path, ReadingState};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::Read;
-use std::path::Path;
-use std::time::UNIX_EPOCH;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// From where the disk of the Kindle begins
 pub(crate) const STORE: &str = "kashkol/data/store";
 /// Where the Kindle itself sees its disk
-const DISK: &str = "/mnt/us";
-const MAX_FILE: u64 = 32 * 1024 * 1024;
-const MAX_BOOKS: usize = 20_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct KashkolBook {
@@ -26,14 +21,6 @@ pub struct KashkolBook {
     pub newer: bool,
     /// When Kashkol took over KOReader's data, Unix seconds
     pub imported: i64,
-}
-
-/// A book that Kashkol noted something about, on a Kindle that is a disk
-#[derive(Debug, Clone, PartialEq)]
-pub struct DiskBook {
-    pub book: DeviceBook,
-    pub koreader: Option<ReadingState>,
-    pub kashkol: KashkolBook,
 }
 
 /// The data of Kashkol is of a version this knows
@@ -74,24 +61,70 @@ pub(crate) fn is_newer(kashkol: (Option<i64>, i64), koreader: (Option<i64>, Opti
     }
 }
 
-/// A whole file and when it was changed; None if it is not there, or if it
-/// changed while it was read. It is closed at once, so that the disk can be
-/// ejected.
-fn read(path: &Path) -> Option<(Vec<u8>, i64)> {
-    let modified = |file: &File| file.metadata().ok()?.modified().ok();
-    let file = File::open(path).ok()?;
-    let before = modified(&file)?;
-    let mut contents = Vec::new();
-    (&file).take(MAX_FILE).read_to_end(&mut contents).ok()?;
-    let same =
-        modified(&file) == Some(before) && file.metadata().ok()?.len() == contents.len() as u64;
-    let time = before.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
-    same.then_some((contents, time))
+/// What Kashkol keeps on a Kindle that is a disk
+pub(crate) struct Store {
+    folder: PathBuf,
+    imported: i64,
+    history: HashMap<String, i64>,
 }
 
-fn state(path: &Path) -> Option<(ReadingState, i64)> {
-    let (contents, time) = read(path)?;
-    Some((parse_sidecar(&contents).ok()?, time))
+/// Kashkol's data on the disk at a root
+pub(crate) enum Found {
+    /// None, or not yet taken over from KOReader
+    Nothing,
+    /// Of a version this does not know, so nothing on the disk can be weighed
+    /// against it
+    Unknown,
+    Store(Store),
+}
+
+impl Store {
+    pub(crate) fn find(root: &Path) -> Found {
+        let folder = root.join(STORE);
+        let Some((mark, imported)) = read(&folder.join("done")) else {
+            return Found::Nothing;
+        };
+        if !is_done(&mark) {
+            return Found::Unknown;
+        }
+        let history = read(&folder.join("history.lua")).map(|(c, _)| history(&c));
+        Found::Store(Self {
+            folder,
+            imported,
+            history: history.unwrap_or_default(),
+        })
+    }
+
+    /// The books it noted something about, as paths from where the disk begins
+    pub(crate) fn books(&self) -> Vec<String> {
+        let mut paths = Vec::new();
+        let docsettings = self.folder.join("docsettings");
+        noted(
+            &docsettings.join(DISK.trim_start_matches('/')),
+            "",
+            &mut paths,
+            0,
+        );
+        paths
+    }
+
+    /// What it noted about the book at `path`. `theirs` is when KOReader last
+    /// opened it and when its record changed.
+    pub(crate) fn book(
+        &self,
+        path: &str,
+        theirs: (Option<i64>, Option<i64>),
+    ) -> Option<KashkolBook> {
+        let full = format!("{DISK}/{path}");
+        let central = format!("docsettings{}", sidecar_path(&full));
+        let (contents, modified) = read(&self.folder.join(central))?;
+        let newer = is_newer((self.history.get(&full).copied(), modified), theirs);
+        Some(KashkolBook {
+            state: parse_sidecar(&contents).ok()?,
+            newer,
+            imported: self.imported,
+        })
+    }
 }
 
 /// The metadata files of the store, as the paths of their books from where the
@@ -107,7 +140,7 @@ fn noted(folder: &Path, under: &str, found: &mut Vec<String>, depth: u32) {
         ) else {
             continue;
         };
-        if found.len() >= MAX_BOOKS || !kind.is_dir() || depth > 32 {
+        if found.len() >= MAX_BOOKS || !kind.is_dir() || depth > MAX_DEPTH {
             continue;
         }
         let Some(stem) = name.strip_suffix(".sdr") else {
@@ -128,102 +161,10 @@ fn noted(folder: &Path, under: &str, found: &mut Vec<String>, depth: u32) {
     }
 }
 
-/// What calibre and Kashkol's Mac app wrote about books sent over Wi-Fi, in the
-/// folder above the book that has such a list
-fn listed(
-    root: &Path,
-    path: &str,
-    lists: &mut HashMap<String, Vec<serde_json::Value>>,
-) -> Option<(String, serde_json::Value)> {
-    let mut at = path.rfind('/');
-    while let Some(end) = at {
-        let (folder, rest) = (&path[..end], &path[end + 1..]);
-        let list = lists.entry(folder.to_owned()).or_insert_with(|| {
-            ["metadata.calibre", ".metadata.calibre"]
-                .iter()
-                .find_map(|name| read(&root.join(folder).join(name)))
-                .and_then(|(contents, _)| serde_json::from_slice(&contents).ok())
-                .unwrap_or_default()
-        });
-        let entry = list.iter().find(|b| b["lpath"].as_str() == Some(rest));
-        if let Some(entry) = entry {
-            return Some((rest.to_owned(), entry.clone()));
-        }
-        at = folder.rfind('/');
-    }
-    None
-}
-
-/// The books on the Kindle at `root` that Kashkol noted something about, with
-/// what KOReader noted about the same. Nothing is written. What cannot be read
-/// is left for another time.
-pub fn read_disk(root: &Path) -> Vec<DiskBook> {
-    let store = root.join(STORE);
-    let Some((mark, imported)) = read(&store.join("done")) else {
-        return Vec::new();
-    };
-    if !is_done(&mark) {
-        return Vec::new();
-    }
-    let histories = |file: &str| read(&root.join(file)).map(|(c, _)| history(&c));
-    let own_history = histories(&format!("{STORE}/history.lua")).unwrap_or_default();
-    let other_history = histories("koreader/history.lua").unwrap_or_default();
-    let mut paths = Vec::new();
-    let docsettings = store.join("docsettings").join(DISK.trim_start_matches('/'));
-    noted(&docsettings, "", &mut paths, 0);
-    paths.sort();
-    let mut lists = HashMap::new();
-    let mut books = Vec::new();
-    for path in paths {
-        let Ok(size) = fs::metadata(root.join(&path)).map(|m| m.len()) else {
-            continue;
-        };
-        let full = format!("{DISK}/{path}");
-        let central = format!("docsettings{}", sidecar_path(&full));
-        let Some((own, modified)) = state(&store.join(&central)) else {
-            continue;
-        };
-        let other = state(&root.join("koreader").join(&central))
-            .or_else(|| state(&root.join(sidecar_path(&path))));
-        let newer = is_newer(
-            (own_history.get(&full).copied(), modified),
-            (
-                other_history.get(&full).copied(),
-                other.as_ref().map(|o| o.1),
-            ),
-        );
-        let entry = listed(root, &path, &mut lists);
-        let text = |key: &str| Some(entry.as_ref()?.1[key].as_str()?.to_owned());
-        let name = path.rsplit('/').next().unwrap_or(&path);
-        books.push(DiskBook {
-            book: DeviceBook {
-                uuid: text("uuid"),
-                title: text("title")
-                    .unwrap_or_else(|| name.rsplit_once('.').map_or(name, |n| n.0).to_owned()),
-                authors: entry
-                    .as_ref()
-                    .and_then(|e| e.1["authors"].as_array())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|a| a.as_str().map(str::to_owned))
-                    .collect(),
-                size: Some(size),
-                path,
-            },
-            koreader: other.map(|o| o.0),
-            kashkol: KashkolBook {
-                state: own,
-                newer,
-                imported,
-            },
-        });
-    }
-    books
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read_disk;
 
     #[test]
     fn the_times_noted_count_before_those_of_the_files() {
@@ -250,7 +191,7 @@ mod tests {
         assert_eq!(books.len(), 5000);
         assert!(books
             .iter()
-            .all(|b| b.kashkol.newer && b.koreader.is_none()));
+            .all(|b| b.kashkol.as_ref().is_some_and(|k| k.newer) && b.koreader.is_none()));
         fs::remove_dir_all(&disk).unwrap();
     }
 }

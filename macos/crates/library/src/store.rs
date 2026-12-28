@@ -489,10 +489,27 @@ pub(crate) fn read_reading(conn: &Connection, book_id: i64) -> Result<ReadingSta
     Ok(state)
 }
 
+pub(crate) fn status_chosen(conn: &Connection, book_id: i64) -> Result<Option<String>> {
+    let day = conn
+        .prepare_cached("SELECT status_set FROM reading WHERE book_id = ?1")?
+        .query_row([book_id], |r| r.get(0))
+        .optional()?;
+    Ok(day.flatten())
+}
+
+/// After [`write_reading`], which makes the row
+pub(crate) fn set_status_chosen(conn: &Connection, book_id: i64, day: &str) -> Result<()> {
+    conn.prepare_cached("UPDATE reading SET status_set = ?2 WHERE book_id = ?1")?
+        .execute(params![book_id, day])?;
+    Ok(())
+}
+
 pub(crate) fn write_reading(conn: &Connection, book_id: i64, state: &ReadingState) -> Result<()> {
     conn.execute(
-        "INSERT OR REPLACE INTO reading (book_id, percent, status, rating, review, last_read)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO reading (book_id, percent, status, rating, review, last_read)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (book_id) DO UPDATE SET percent = excluded.percent, status = excluded.status,
+             rating = excluded.rating, review = excluded.review, last_read = excluded.last_read",
         params![
             book_id,
             state.percent,

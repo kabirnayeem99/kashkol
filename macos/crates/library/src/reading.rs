@@ -1,3 +1,4 @@
+use crate::deleted;
 use crate::error::{Error, Result};
 use crate::library::{now, Library};
 use crate::model::{
@@ -6,7 +7,23 @@ use crate::model::{
 use crate::store;
 
 impl Library {
+    /// What the reader chose on the Mac. A changed status is noted as chosen
+    /// today.
     pub fn set_reading_state(&self, id: i64, state: ReadingState) -> Result<Book> {
+        self.save_reading_state(id, state, true)
+    }
+
+    /// What a sync found on the e-reader
+    pub fn set_synced_reading_state(&self, id: i64, state: ReadingState) -> Result<Book> {
+        self.save_reading_state(id, state, false)
+    }
+
+    /// The day the reading status was last chosen on the Mac, `YYYY-MM-DD`
+    pub fn status_chosen(&self, id: i64) -> Result<Option<String>> {
+        store::status_chosen(&self.db(), id)
+    }
+
+    fn save_reading_state(&self, id: i64, state: ReadingState, chosen: bool) -> Result<Book> {
         if state.percent.is_some_and(|p| !(0.0..=100.0).contains(&p)) {
             return Err(Error::invalid("percent", "must be from 0 to 100"));
         }
@@ -20,8 +37,14 @@ impl Library {
         }
         let _lock = self.lock()?;
         self.write(|tx| {
-            store::touch(tx, id, now())?;
-            store::write_reading(tx, id, &state)
+            let now = now();
+            store::touch(tx, id, now)?;
+            let changed = store::read_reading(tx, id)?.status != state.status;
+            store::write_reading(tx, id, &state)?;
+            if chosen && changed {
+                store::set_status_chosen(tx, id, &today(tx, now)?)?;
+            }
+            Ok(())
         })?;
         self.book(id)
     }
@@ -50,9 +73,7 @@ impl Library {
             store::write_place(tx, book_id, &format, Source::Mac, &place)?;
             let mut state = store::read_reading(tx, book_id)?;
             state.percent = Some(place.percent);
-            let mut today = store::local_time(tx, place.updated_at)?;
-            today.truncate("YYYY-MM-DD".len());
-            state.last_read = Some(today);
+            state.last_read = Some(today(tx, place.updated_at)?);
             if state.status == ReadingStatus::Unread {
                 state.status = ReadingStatus::Reading;
             }
@@ -174,17 +195,19 @@ impl Library {
             };
             let none_of =
                 |list: &[Highlight], h: &Highlight| !list.iter().any(|o| o.is_same_spot(h));
+            let here = deleted::read(tx, book_id)?;
             let marked = |source| move |h| Highlight { source, ..h };
             let own: Vec<Highlight> = kashkol
                 .unwrap_or_else(|| of(Source::Kashkol).collect())
                 .into_iter()
-                .filter(|h| none_of(&mac, h))
+                .filter(|h| none_of(&mac, h) && !here.holds_back(h))
                 .map(marked(Source::Kashkol))
                 .collect();
             let mut new: Vec<Highlight> = koreader
                 .unwrap_or_else(|| of(Source::Device).collect())
                 .into_iter()
                 .filter(|h| none_of(&mac, h) && none_of(&own, h) && none_of(&gone, h))
+                .filter(|h| !here.holds_back(h))
                 .map(marked(Source::Device))
                 .collect();
             new.extend(own);
@@ -248,6 +271,7 @@ impl Library {
             let now = now();
             store::touch(tx, book_id, now)?;
             highlight.created = Some(store::local_time(tx, now)?);
+            deleted::forget(tx, book_id, &highlight)?;
             highlight.id = store::insert_highlight(tx, book_id, &highlight)?;
             Ok(())
         })?;
@@ -282,11 +306,20 @@ impl Library {
     pub fn delete_highlight(&self, id: i64) -> Result<()> {
         let _lock = self.lock()?;
         self.write(|tx| {
-            let (book_id, _) = store::highlight(tx, id)?;
+            let (book_id, old) = store::highlight(tx, id)?;
             store::delete_highlight(tx, id)?;
-            store::touch(tx, book_id, now())
+            let now = now();
+            deleted::remember(tx, book_id, &old, &store::local_time(tx, now)?)?;
+            store::touch(tx, book_id, now)
         })
     }
+}
+
+/// The local day of `time`, `YYYY-MM-DD`
+fn today(conn: &rusqlite::Connection, time: i64) -> Result<String> {
+    let mut day = store::local_time(conn, time)?;
+    day.truncate("YYYY-MM-DD".len());
+    Ok(day)
 }
 
 fn filled(text: Option<String>) -> Option<String> {

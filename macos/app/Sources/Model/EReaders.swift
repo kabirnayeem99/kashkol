@@ -96,6 +96,9 @@ struct EReader: Identifiable, Equatable, Sendable {
     var freeSpace: Int64?
     var books: [EReaderBook] = []
 
+    /// KOReader or Kashkol may have noted how far books are read
+    var hasReadingData: Bool { hasKashkol || (kind == .kindle && hasKOReader) }
+
     var id: URL { root }
     var booksFolder: URL { kind.booksFolder(on: root) }
 
@@ -128,8 +131,8 @@ struct EReader: Identifiable, Equatable, Sendable {
 final class EReaders {
     private(set) var list: [EReader] = []
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    /// Called once when an e-reader with Kashkol's data appears
-    @ObservationIgnored var foundKashkol: ((EReader) -> Void)?
+    /// Called once when an e-reader that may have reading data appears
+    @ObservationIgnored var foundReadingData: ((EReader) -> Void)?
 
     /// Not called in tests, which never look at the disks of this Mac
     func start() {
@@ -177,7 +180,7 @@ final class EReaders {
     private func appeared(_ reader: EReader) {
         let isNew = !list.contains { $0.root.path == reader.root.path }
         put(reader)
-        if isNew, reader.hasKashkol { foundKashkol?(reader) }
+        if isNew, reader.hasReadingData { foundReadingData?(reader) }
     }
 
     func put(_ reader: EReader) {
