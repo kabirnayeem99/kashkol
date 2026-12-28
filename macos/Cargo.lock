@@ -993,6 +993,7 @@ name = "kashkol-core"
 version = "0.1.0"
 dependencies = [
  "kashkol-epub",
+ "kashkol-hardcover",
  "kashkol-koreader",
  "kashkol-library",
  "kashkol-tools",
@@ -1037,6 +1038,20 @@ dependencies = [
  "serde_json",
  "thiserror",
  "uniffi",
+]
+
+[[package]]
+name = "kashkol-hardcover"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "kashkol-library",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

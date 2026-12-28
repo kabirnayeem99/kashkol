@@ -223,6 +223,12 @@ struct SuggestionsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(proposal.bookTitle).font(.headline)
                         Text(proposal.reason).foregroundStyle(.secondary)
+                        if let address = proposal.hardcoverUrl, let url = URL(string: address) {
+                            HStack {
+                                Text("This book on Hardcover:")
+                                Link(address, destination: url)
+                            }
+                        }
                         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 5) {
                             ForEach(proposal.changes, id: \.field) { change in
                                 GridRow {

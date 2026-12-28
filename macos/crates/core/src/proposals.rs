@@ -22,7 +22,16 @@ pub struct Proposal {
     pub book_uuid: String,
     pub book_title: String,
     pub update: BookUpdate,
+    /// Which book of hardcover.app this one is, instead of an update
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardcover: Option<HardcoverChoice>,
     pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HardcoverChoice {
+    pub book: i64,
+    pub edition: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -57,6 +66,25 @@ impl Proposals {
         if update == BookUpdate::default() {
             return Err(Error::EmptyProposal);
         }
+        self.put(book_id, update, None, reason)
+    }
+
+    pub fn add_hardcover(
+        &self,
+        book_id: i64,
+        choice: HardcoverChoice,
+        reason: String,
+    ) -> Result<Proposal> {
+        self.put(book_id, BookUpdate::default(), Some(choice), reason)
+    }
+
+    fn put(
+        &self,
+        book_id: i64,
+        update: BookUpdate,
+        hardcover: Option<HardcoverChoice>,
+        reason: String,
+    ) -> Result<Proposal> {
         let book = self.library.book(book_id)?;
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let now = SystemTime::now()
@@ -74,6 +102,7 @@ impl Proposals {
             book_uuid: book.uuid,
             book_title: book.title,
             update,
+            hardcover,
             reason,
         };
         let path = self.path(&proposal.id)?;
@@ -118,7 +147,14 @@ impl Proposals {
             .library
             .book_by_uuid(proposal.book_uuid)?
             .ok_or(kashkol_library::Error::BookNotFound(proposal.book_id))?;
-        let book = self.library.update(book.id, proposal.update)?;
+        let book = match proposal.hardcover {
+            Some(choice) => {
+                let choice = Some((choice.book, choice.edition));
+                kashkol_hardcover::link(&self.library, book.id, choice)?;
+                book
+            }
+            None => self.library.update(book.id, proposal.update)?,
+        };
         fs::remove_file(&path).map_err(io(&path))?;
         Ok(book)
     }

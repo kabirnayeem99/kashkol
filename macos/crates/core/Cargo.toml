@@ -13,6 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 kashkol-epub = { path = "../epub" }
+kashkol-hardcover = { path = "../hardcover" }
 kashkol-koreader = { path = "../koreader" }
 kashkol-library = { path = "../library" }
 kashkol-tools = { path = "../tools" }

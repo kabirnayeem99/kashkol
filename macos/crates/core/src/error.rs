@@ -7,6 +7,8 @@ pub enum Error {
     #[error(transparent)]
     Library(#[from] kashkol_library::Error),
     #[error(transparent)]
+    Hardcover(#[from] kashkol_hardcover::Error),
+    #[error(transparent)]
     Device(#[from] kashkol_koreader::Error),
     #[error(transparent)]
     Epub(#[from] kashkol_epub::EpubError),

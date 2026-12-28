@@ -3,7 +3,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 /// One entry per database version. Never change an entry that was released,
 /// add a new one.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
 
 const V1: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -199,6 +199,23 @@ CREATE TABLE deleted_highlights (
     \"end\" TEXT
 ) STRICT;
 CREATE INDEX deleted_highlights_book ON deleted_highlights(book_id);
+";
+
+/// Which book of hardcover.app each book is, and what was last seen of its
+/// reading, so that only changes are sent there.
+const V5: &str = "
+CREATE TABLE hardcover_books (
+    book_id INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    hardcover_book INTEGER,
+    edition INTEGER,
+    left_out INTEGER NOT NULL DEFAULT 0,
+    -- As last sent, or as it was when sending was switched on
+    seen_status TEXT,
+    seen_percent INTEGER,
+    sent INTEGER NOT NULL DEFAULT 0,
+    -- JSON list of books it may be, for the user to choose from
+    candidates TEXT
+) STRICT;
 ";
 
 pub(crate) fn configure(conn: &Connection) -> Result<()> {

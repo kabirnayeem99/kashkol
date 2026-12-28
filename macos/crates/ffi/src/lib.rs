@@ -1,8 +1,10 @@
+mod hardcover;
 mod reader;
 mod search;
 mod types;
 mod web;
 
+pub use hardcover::*;
 use kashkol_core::book_tools::{find_k2pdfopt, Cancel, ResizeOptions};
 use kashkol_core::epub::ModifyOptions;
 use kashkol_core::library::{Library, SearchQuery, BOOK_FORMATS};

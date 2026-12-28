@@ -104,6 +104,13 @@ final class ReaderSession {
         isClosed = true
         undo?.removeAllActions(withTarget: self)
         saveNow()
+        if model.hardcover.isOn {
+            // After the place is saved
+            Task { [model] in
+                _ = try? await model.inOrder {}.value
+                model.hardcover.send()
+            }
+        }
         if model.readers[id] === self { model.readers[id] = nil }
         pages?.close()
     }
