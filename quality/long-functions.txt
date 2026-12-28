@@ -1,18 +1,15 @@
 # crate lint size function: today's offenders of kindle/clippy.toml. It may only shrink.
 # For excessive_nesting the size is the number of blocks that are too deep.
 book-library too_many_lines 110 less
-kashkol cognitive_complexity 46 App::serve
 kashkol cognitive_complexity 26 check
 kashkol cognitive_complexity 31 whole
 kashkol excessive_nesting 1 Sheet::every_segments_word_has_air_on_both_sides
 kashkol too_many_arguments 8 Fonts::paragraph
 kashkol too_many_arguments 8 Fonts::paragraph_lines
-kashkol too_many_lines 300 App::serve
 kashkol too_many_lines 144 Details::blocks
 kashkol too_many_lines 107 Highlights::draw
 kashkol too_many_lines 128 LibraryScreen::draw
 kashkol too_many_lines 107 LibraryScreen::tap
-kashkol too_many_lines 141 Reading::open_watched
 kashkol too_many_lines 131 Sheet::build
 kashkol too_many_lines 129 a_note_is_typed_kept_changed_and_removed
 kashkol too_many_lines 114 check

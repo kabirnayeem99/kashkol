@@ -1,0 +1,5 @@
+# Design pages and helper scripts: left out of the language bar on GitHub
+*.html linguist-detectable=false
+*.sh linguist-detectable=false
+*.py linguist-detectable=false
+kindle/fonts/build-fonts linguist-detectable=false

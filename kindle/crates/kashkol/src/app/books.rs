@@ -1,0 +1,201 @@
+//! Books and places: the book list at the start, opening a book, and the time
+//! it is read.
+
+use std::io;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use super::run::Run;
+use super::{App, Device, memory};
+use crate::loading::Loading;
+use crate::reading_time;
+use crate::screens::busy::Busy;
+use crate::screens::opening;
+use crate::screens::reading::{NOT_OPENABLE, openable};
+use crate::screens::registry;
+use crate::screens::settings::now;
+use crate::screens::{Context, Place, Refresh};
+
+impl App {
+    pub(super) fn open_place(&mut self, place: Place, device: &mut dyn Device) -> io::Result<bool> {
+        let screen = self.above(|_, context| registry::open(place, context));
+        if let Some(screen) = screen {
+            self.push(screen, device, Refresh::Partial)?;
+        }
+        Ok(false)
+    }
+
+    /// Tells the open book whether its page is in view, and ends the count of
+    /// one that was closed.
+    pub(super) fn watch_reading(&mut self, asleep: bool) {
+        match self
+            .stack
+            .iter_mut()
+            .rposition(|l| l.screen.book().is_some())
+        {
+            Some(at) => {
+                let visible = !asleep && at + 1 == self.stack.len();
+                self.with_layer(Some(at), |s, _, context| s.seen(visible, context));
+                self.timing = true;
+            }
+            None => {
+                if std::mem::take(&mut self.timing)
+                    && let Some(services) = &self.shared.services
+                {
+                    // Written in its turn; nobody waits for it.
+                    drop(reading_time::close(&services.statistics, now()));
+                }
+            }
+        }
+    }
+
+    /// Shows the waiting text, or brings its count up to date.
+    pub(super) fn announce(&mut self, device: &mut dyn Device) -> io::Result<()> {
+        let Some(loading) = &mut self.loading else {
+            return Ok(());
+        };
+        if !loading.update() {
+            return Ok(());
+        }
+        if !std::mem::replace(&mut loading.shown, true) {
+            self.redraw(device, Refresh::Partial)?;
+            return Ok(());
+        }
+        let mut context = Context {
+            fonts: &mut self.fonts,
+            library: &mut self.library,
+            stats: &self.stats,
+            layout: self.layout,
+            shared: &mut self.shared,
+            book: None,
+        };
+        let lines = loading.screen.draw_lines(&mut self.canvas, &mut context);
+        device.show_area(&self.canvas, lines, Refresh::Partial)
+    }
+
+    /// Opens a book. The tap is answered at once, and an opening screen is
+    /// shown only if it takes long.
+    pub(super) fn read(
+        &mut self,
+        path: &Path,
+        whole: bool,
+        device: &mut dyn Device,
+    ) -> io::Result<()> {
+        // Said at once, without trying.
+        if !openable(path) {
+            self.log.line("not opened: kind");
+            let screen = Box::new(Busy::failure(NOT_OPENABLE));
+            return self.push(screen, device, Refresh::Partial);
+        }
+        let index = self.library.books.iter().position(|b| b == path);
+        // Only what the library has: nothing is unpacked here.
+        let info = index.map(|i| self.library.name_only(i));
+        let authors = info
+            .as_ref()
+            .map_or_else(String::new, |i| i.authors.clone());
+        let title = match info {
+            Some(info) => info.title,
+            None => path
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        };
+        let started = Instant::now();
+        let mut sources = self.shared.sources.clone();
+        if whole {
+            sources.preparer = None;
+        }
+        let mut opening = opening::start(
+            path.to_owned(),
+            title.clone(),
+            sources,
+            self.shared.settings.clone(),
+            self.layout,
+            self.shared.post.clone(),
+        );
+        self.fonts.start_screen();
+        let mut context = Context {
+            fonts: &mut self.fonts,
+            library: &mut self.library,
+            stats: &self.stats,
+            layout: self.layout,
+            shared: &mut self.shared,
+            book: None,
+        };
+        let lines = opening.draw_lines(&mut self.canvas, &mut context);
+        self.fonts.end_screen();
+        self.show_part(device, lines, Refresh::Fast)?;
+        // With nobody to tell it later, it is waited for.
+        let patience = if self.shared.post.is_set() {
+            opening::UNNOTICED
+        } else {
+            Duration::MAX
+        };
+        match opening.wait(patience) {
+            Some(Ok(book)) => self.push(book, device, Refresh::Full)?,
+            Some(Err(why)) => {
+                self.log.line(&format!("not opened: {why}"));
+                self.push(Box::new(Busy::failure(why)), device, Refresh::Partial)?;
+            }
+            None => {
+                // Only now is a cover worth looking for.
+                let mut context = Context {
+                    fonts: &mut self.fonts,
+                    library: &mut self.library,
+                    stats: &self.stats,
+                    layout: self.layout,
+                    shared: &mut self.shared,
+                    book: None,
+                };
+                opening.find_cover(path, authors, &mut context);
+                opening.count(self.shared.post.clone());
+                self.push(Box::new(opening), device, Refresh::Partial)?;
+            }
+        }
+        self.log.line(&format!(
+            "opening {} ms, {}",
+            started.elapsed().as_millis(),
+            memory()
+        ));
+        Ok(())
+    }
+
+    /// Once in a run, asks for the statistics' entries of one book to be made
+    /// one; they are looked at only if that was never done.
+    pub(super) fn tidy_statistics(&mut self) {
+        if std::mem::replace(&mut self.tidied, true) {
+            return;
+        }
+        let sources = &self.shared.sources;
+        if let (Some(services), Some(data)) = (&self.shared.services, &sources.data)
+            && reading_data::import::is_done(data)
+        {
+            drop(reading_time::merge_duplicates(
+                &services.statistics,
+                data.clone(),
+            ));
+        }
+    }
+
+    /// Takes the book list, once it has been read.
+    pub(super) fn listed(&mut self, device: &mut dyn Device, run: &Run) -> io::Result<()> {
+        let listed = self.loading.as_ref().and_then(|l| l.take(Duration::ZERO));
+        if let Some(library) = listed {
+            if let Some(warning) = self.loading.as_ref().and_then(Loading::warning) {
+                self.start_with(Box::new(Busy {
+                    message: warning.into(),
+                    detail: String::new(),
+                    close: true,
+                }));
+            }
+            self.library = library;
+            self.loading = None;
+            // Asleep, the screen is drawn on waking.
+            if !run.asleep {
+                self.first_screen(device, run.started, run.launch_ms)?;
+            }
+            self.ask_kindle();
+        }
+        Ok(())
+    }
+}
