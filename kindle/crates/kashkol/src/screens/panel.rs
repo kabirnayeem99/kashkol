@@ -241,6 +241,16 @@ impl QuickPanel {
 }
 
 impl Screen for QuickPanel {
+    /// A held finger on Wi-Fi opens its page.
+    fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+        match quick::hit(&self.nodes, x, y) {
+            Some(Tap::Wifi) => {
+                registry::open(Place::Wifi, context).map_or(Outcome::Nothing, Outcome::Replace)
+            }
+            _ => Outcome::Nothing,
+        }
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         // What was drawn before is no longer on this canvas.
         self.drawn = Retained::default();

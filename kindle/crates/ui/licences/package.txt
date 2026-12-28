@@ -17,7 +17,7 @@ openjpeg.txt crates/mupdf/source/mupdf/thirdparty/openjpeg/LICENSE
 jbig2dec.txt crates/mupdf/source/mupdf/thirdparty/jbig2dec/LICENSE
 libjpeg.txt crates/mupdf/source/mupdf/thirdparty/libjpeg/README
 literata.txt fonts/OFL-Literata.txt
-noto-bengali.txt fonts/OFL-NotoSerifBengali.txt
+tiro-bangla.txt fonts/OFL-TiroBangla.txt
 noto-nastaliq.txt fonts/NotoNastaliqUrdu-OFL.txt
 phosphor.txt crates/ui/icons/LICENSE-phosphor
 zlib.txt crates/ui/licences/zlib.txt

@@ -13,6 +13,8 @@ cards = { package = "kashkol-cards", path = "../cards" }
 kashkol-engine = { path = "../engine" }
 kashkol-services = { path = "../services" }
 ui = { path = "../ui" }
+ring = "0.17"
+zeroize = "1"
 reading-data = { package = "kashkol-reading-data", path = "../reading-data" }
 luadata = { path = "../luadata" }
 ab_glyph_rasterizer = { version = "0.1", default-features = false, features = ["std"] }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Name: Kashkol (no framework)
 # Author: Kashkol
-# Icon: /mnt/us/kashkol/icon.png
+# Icon: /mnt/us/kashkol/icon-line.png
 # DontUseFBInk
 #
 # The second shortcut in the Kindle's library: installed as

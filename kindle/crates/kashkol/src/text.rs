@@ -104,7 +104,7 @@ pub struct Fonts {
     folder: PathBuf,
     regular: FontFile,
     bold: FontFile,
-    /// Only with Literata; Kashkol Serif has the Bengali letters itself.
+    /// Only with Literata; Mutala has the Bengali letters itself.
     bengali: Option<(FontFile, FontFile)>,
     urdu: Option<FontFile>,
     urdu_used: bool,
@@ -130,13 +130,10 @@ pub struct Line {
 }
 
 impl Fonts {
-    /// Uses Kashkol Serif if it is in `folder`, else Literata and Noto Serif Bengali.
+    /// Uses Mutala if it is in `folder`, else Literata and Noto Serif Bengali.
     pub fn open(folder: &Path) -> io::Result<Self> {
         let named = |name: &str| FontFile::load(&folder.join(name));
-        let kashkol = (
-            named("KashkolSerif-Regular.ttf"),
-            named("KashkolSerif-Bold.ttf"),
-        );
+        let kashkol = (named("Mutala-Regular.ttf"), named("Mutala-Bold.ttf"));
         let (regular, bold, bengali) = match kashkol {
             (Ok(regular), Ok(bold)) => (regular, bold, None),
             _ => (
@@ -686,7 +683,7 @@ mod tests {
             || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts"),
             std::path::PathBuf::from,
         );
-        let data = std::fs::read(fonts.join("KashkolSerif-Regular.ttf")).unwrap();
+        let data = std::fs::read(fonts.join("Mutala-Regular.ttf")).unwrap();
         let face = Face::from_slice(&data, 0).unwrap();
         let mut rasterizer = Rasterizer::new(1, 1);
         let mut flooded = Vec::new();

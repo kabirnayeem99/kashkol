@@ -15,7 +15,6 @@ use crate::reading_look::{FONTS, Language, face, set_face};
 /// here goes; a test then asks who reads its setting.
 const NOT_YET: &[Shows] = &[
     // Pages whose work is not in the app.
-    Shows::Group(Page::Wifi),
     Shows::Group(Page::Ssh),
     Shows::Group(Page::Usb),
     // The books folder is shown but not chosen, and unread books are not
@@ -24,6 +23,8 @@ const NOT_YET: &[Shows] = &[
     Shows::Group(Page::Unreadable),
     Shows::Group(Page::Dictionaries),
     Shows::Group(Page::Keyboard),
+    // Nothing turns it off yet.
+    Shows::Setting(Key::WifiOffAfterUse),
     Shows::Setting(Key::EdgeSwipeLight),
     Shows::Setting(Key::CloseButton),
     // Never: the Kindle always sleeps with its cover and sets its own clock,
@@ -446,7 +447,7 @@ mod tests {
         assert!(!data.set(Key::WifiOn, Value::Bool(true)));
         assert_eq!(
             data.get(Key::EnglishLook),
-            Some(Value::Text("Kashkol Serif 28 · 100%"))
+            Some(Value::Text("Mutala 28 · 100%"))
         );
         assert_eq!(
             data.get(Key::UrduLook),

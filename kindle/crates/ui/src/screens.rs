@@ -18,6 +18,7 @@ use crate::widgets::{
 pub enum Page {
     Settings,
     Wifi,
+    ForgetNetwork,
     Ssh,
     Catalogues,
     Catalogue,
@@ -62,7 +63,12 @@ impl Page {
     pub fn is_overlay(self) -> bool {
         matches!(
             self,
-            Page::Panel | Page::Exit | Page::Menu | Page::Rebuild | Page::Languages
+            Page::Panel
+                | Page::Exit
+                | Page::Menu
+                | Page::Rebuild
+                | Page::ForgetNetwork
+                | Page::Languages
         )
     }
 }
@@ -392,7 +398,17 @@ impl Build<'_> {
 
     /// Text across the page, with room above and below (design pixels).
     fn para(&mut self, text: &str, px: i32, centred: bool, above: i32, below: i32) {
-        let margin = self.s(if centred { 70 } else { 40 });
+        let margin = if centred { 70 } else { 40 };
+        self.para_at(margin, text, px, centred, above, below);
+    }
+
+    /// Text that starts where the rows do.
+    fn aside(&mut self, text: &str, px: i32, above: i32, below: i32) {
+        self.para_at(50, text, px, false, above, below);
+    }
+
+    fn para_at(&mut self, margin: i32, text: &str, px: i32, centred: bool, above: i32, below: i32) {
+        let margin = self.s(margin);
         let width = self.wide - 2 * margin;
         let style = self.look.text(px);
         let lines = self.fonts.wrap(text, style, width as f32, 8);
@@ -547,8 +563,13 @@ impl Build<'_> {
         self.head("Wi-Fi", true);
         self.switch("Wi-Fi", "", Key::WifiOn, 110);
         let d = self.data;
+        let note = d.get(Key::NetworkNote).text();
+        if !note.is_empty() {
+            self.aside(note, 34, 20, 20);
+        }
         for i in 0..d.get(Key::NetworkCount).count() {
             let mut row = Row::new(d.get(Key::NetworkName(i)).text());
+            row.one_line = true;
             row.icon = Some(icons::wifi(
                 true,
                 false,
@@ -557,17 +578,34 @@ impl Build<'_> {
             ));
             row.value = d.get(Key::NetworkState(i)).text().into();
             row.bold = d.get(Key::NetworkConnected(i)).on();
+            if d.get(Key::NetworkLocked(i)).on() {
+                row.tail = Tail::Lock;
+            }
             self.row(row, Some(Act::Do(Action::OpenNetwork(i))), 110);
         }
-        let mut other = Row::new("Other network…");
-        other.icon = Some(Icon(&icons::PLUS));
-        self.row(other, Some(Act::Do(Action::OtherNetwork)), 110);
+        let on = d.get(Key::WifiOn).on();
+        if on && d.shows(Shows::Action(Action::ScanNetworks)) {
+            let scanning = d.get(Key::NetworkScanning).on();
+            let mut again = Row::new("Search again");
+            again.icon = Some(Icon(&icons::SEARCH));
+            if scanning {
+                again.value = "Searching…".into();
+            }
+            again.off = scanning;
+            self.row(again, Some(Act::Do(Action::ScanNetworks)), 110);
+        }
         self.switch(
             "Turn Wi-Fi off after use",
             "Saves battery",
             Key::WifiOffAfterUse,
             110,
         );
+        let hidden = "Hidden networks are joined in the Kindle's own settings.";
+        self.aside(hidden, 32, 20, 10);
+        let hint = d.get(Key::NetworkHint).text();
+        if !hint.is_empty() {
+            self.aside(hint, 32, 10, 20);
+        }
     }
 
     fn ssh(&mut self) {
@@ -1319,6 +1357,14 @@ impl Build<'_> {
             Rect::new(margin, y, self.w() - 2 * margin, self.s(106))
         };
         self.field(field, purpose, state);
+        let note = self.data.get(Key::EntryNote).text();
+        if !note.is_empty() {
+            let under = field.bottom() + self.s(12);
+            let line = Rect::new(field.x, under, field.w, self.s(50));
+            self.layout
+                .fixed
+                .push(Node::new(line, label_text(note, 34, 1)));
+        }
         if matches!(purpose, Purpose::Search | Purpose::BookSearch)
             && self.data.get(Key::Entry).text().is_empty()
         {
@@ -2050,6 +2096,14 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
             &[
                 ("Cancel", true, Act::Back),
                 ("Rebuild", false, Act::Finish(Action::RebuildLibrary)),
+            ],
+        ),
+        Page::ForgetNetwork => b.dialog(
+            "Forget this network?",
+            data.get(Key::PasswordFor).text(),
+            &[
+                ("Cancel", true, Act::Back),
+                ("Forget", false, Act::Finish(Action::ForgetNetwork)),
             ],
         ),
         Page::Languages => {

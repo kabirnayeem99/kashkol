@@ -120,7 +120,16 @@ impl Tools {
             return Some(Wifi::Off);
         }
         Some(match self.get(WIFID, "cmState")?.as_str() {
-            "CONNECTED" => CONNECTED,
+            "CONNECTED" => {
+                let strength = self.get(WIFID, "signalStrength");
+                match strength.and_then(|s| crate::wifi::bars_of(&s)) {
+                    Some(bars) => Wifi::Connected {
+                        bars,
+                        no_internet: false,
+                    },
+                    None => CONNECTED,
+                }
+            }
             "PENDING" | "CONNECTING" => Wifi::Connecting,
             _ => Wifi::NoKnownNetwork,
         })

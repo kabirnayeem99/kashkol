@@ -100,8 +100,8 @@ impl Sample {
         s.text(Key::BengaliLook, "Size 28 · 100%");
         s.text(Key::UrduLook, "Size 30 · 140%");
         for (language, font) in [
-            (Language::English, "Kashkol Serif"),
-            (Language::Bengali, "Kashkol Serif"),
+            (Language::English, "Mutala"),
+            (Language::Bengali, "Mutala"),
             (Language::Urdu, "Noto Nastaliq Urdu"),
         ] {
             s.put(Key::BookFonts, Value::Bool(true));

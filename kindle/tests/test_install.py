@@ -25,7 +25,7 @@ import install_mcp  # noqa: E402
 PROGRAM = {
     "kashkol/bin/kashkol": b"new program",
     "kashkol/kashkol.sh": b"new launcher",
-    "kashkol/fonts/A.ttf": b"font",
+    "kashkol/fonts/Mutala-Regular.ttf": b"font",
     "extensions/kashkol/menu.json": b"{}",
     "documents/kashkol.sh": b"entry",
     "documents/kashkol-no-framework.sh": b"second entry",
@@ -127,6 +127,13 @@ class Install(Case):
         self.install(yes=True)
         self.assertEqual(tree(self.root), {**OTHERS, **PROGRAM})
 
+    def test_the_old_cover_goes_and_only_it(self):
+        fill(self.root, {"kashkol/icon.png": b"shaded", "kashkol/mine.png": b"mine"})
+        self.install(yes=True)
+        self.assertFalse((self.root / "kashkol/icon.png").exists())
+        self.assertEqual((self.root / "kashkol/mine.png").read_bytes(), b"mine")
+        self.assertIn("kashkol/icon.png", tree(self.saved()[0] / "files"))
+
     def test_update_keeps_and_backs_up_reading_data(self):
         mine = {"kashkol/bin/kashkol": b"old program", "kashkol/bin/dropped": b"x",
                 "kashkol/data/store/done": b"mine", "kashkol/settings": b"night"}
@@ -138,6 +145,40 @@ class Install(Case):
         self.assertEqual(now["kashkol/settings"], b"night")
         self.assertNotIn("kashkol/bin/dropped", now)
         self.assertOthersUntouched()
+
+    def test_update_takes_away_the_old_fonts_and_nothing_else(self):
+        old = {name: b"old font" for name in install.OLD_FONTS}
+        kept = {"kashkol/data/store/done": b"mine", "kashkol/settings": b"night",
+                "kashkol/kashkol.log": b"log", "kashkol/layout": b"layout",
+                "kashkol/fonts/Mine.ttf": b"the owner's own",
+                "kashkol/fonts/KashkolSerif-Light.ttf": b"the owner's own",
+                "fonts/KashkolSerif-Regular.ttf": b"the owner's own",
+                "koreader/fonts/KashkolSerif-Regular.ttf": b"koreader's"}
+        fill(self.root, {**PROGRAM, **old, **kept})
+        self.assertIn("Delete 5 program files", self.install())
+        self.install(yes=True)
+        saved = tree(self.saved()[0] / "files")
+        self.assertEqual({name: saved[name] for name in old}, old)
+        self.assertEqual(tree(self.root), {**OTHERS, **PROGRAM, **kept})
+
+    def test_old_fonts_stay_if_the_new_ones_do_not_arrive(self):
+        old = {name: b"old font" for name in install.OLD_FONTS}
+        fill(self.root, old)
+        with mock.patch.object(install, "digest", side_effect=["a", "b"] * 99):
+            with self.assertRaises(install.Problem):
+                self.install(yes=True)
+        for name in old:
+            self.assertEqual((self.root / name).read_bytes(), b"old font")
+
+    def test_restore_and_remove_leave_the_owners_fonts(self):
+        self.install(yes=True)
+        self.install(yes=True)
+        mine = {"kashkol/fonts/Mine.ttf": b"the owner's own"}
+        fill(self.root, mine)
+        install.restore(str(self.saved()[-1]), yes=True, backups=self.backups)
+        self.assertEqual((self.root / "kashkol/fonts/Mine.ttf").read_bytes(), b"the owner's own")
+        self.assertIn("kashkol/fonts/Mine.ttf", install.remove(yes=True, backups=self.backups))
+        self.assertEqual(tree(self.root), {**OTHERS, **mine})
 
     def test_other_model_needs_the_word(self):
         self.kindle.model_code = "2BJ"
@@ -207,7 +248,7 @@ class Install(Case):
 
 class RestoreAndRemove(Case):
     def test_restore(self):
-        old = {name: b"old" for name in PROGRAM if name != "kashkol/fonts/A.ttf"}
+        old = {name: b"old" for name in PROGRAM if name != "kashkol/fonts/Mutala-Regular.ttf"}
         old["kashkol/data/note"] = b"then"
         fill(self.root, old)
         self.install(yes=True)

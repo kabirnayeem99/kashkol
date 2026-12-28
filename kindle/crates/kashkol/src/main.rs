@@ -12,6 +12,7 @@ use kashkol::layout::{Key, Layout};
 use kashkol::library::Library;
 use kashkol::loading;
 use kashkol::log::Log;
+use kashkol::screens::logo;
 use kashkol::screens::{Post, ServicesChanged, Shared, Sources, Stats, preparing, reading};
 use kashkol::text::Fonts;
 use kashkol_services::{Config, Services};
@@ -303,6 +304,21 @@ fn check_screen(fbink: Option<PathBuf>) -> ExitCode {
     ExitCode::from(3)
 }
 
+/// `--logo FBINK FRAMEBUFFER FONTS [--night]`
+fn show_logo(rest: Vec<std::ffi::OsString>) -> ExitCode {
+    let [fbink, framebuffer, fonts, ..] = &rest[..] else {
+        return ExitCode::from(2);
+    };
+    let night = rest.get(3).is_some_and(|a| a == "--night");
+    match logo::write(fbink.as_ref(), framebuffer.as_ref(), fonts.as_ref(), night) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("kashkol: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("kashkol {}", env!("CARGO_PKG_VERSION"));
@@ -316,6 +332,10 @@ fn main() -> ExitCode {
     // The launcher asks this before it pauses anything.
     if std::env::args().nth(1).as_deref() == Some("--check-screen") {
         return check_screen(std::env::args_os().nth(2).map(PathBuf::from));
+    }
+    // Kashkol's drawing for the launcher's screens.
+    if std::env::args().nth(1).as_deref() == Some("--logo") {
+        return show_logo(std::env::args_os().skip(2).collect());
     }
     let Some(arguments) = arguments() else {
         eprintln!("usage: kashkol [--books DIR] [--fonts DIR] [--pictures DIR --script TEXT]");

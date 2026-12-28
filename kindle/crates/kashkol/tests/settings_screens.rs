@@ -477,9 +477,9 @@ fn every_sleep_screen_draws_something_and_is_kept() {
 /// A name, the row of the first page, and what is tapped on the page it opens.
 type Page = (&'static str, i32, &'static [(i32, i32)]);
 const PAGES: [Page; 3] = [
-    ("display", 355, &[(281, 404), (171, 684)]),
-    ("reading", 465, &[]),
-    ("gestures", 575, &[(957, 369)]),
+    ("display", 465, &[(281, 404), (171, 684)]),
+    ("reading", 575, &[]),
+    ("gestures", 685, &[(957, 369)]),
 ];
 
 #[test]

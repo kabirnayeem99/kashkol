@@ -208,6 +208,11 @@ const DATA: &[Entry] = &[
         "https://calibre-ebook.com",
     ),
     link(
+        "Hardcover",
+        "Reading status, only if you switch it on",
+        "https://hardcover.app",
+    ),
+    link(
         "Rust libraries",
         "The many smaller ones",
         "https://github.com/kabirnayeem99/kashkol/blob/main/kindle/crates/ui/src/credits_rust.rs",
@@ -248,11 +253,11 @@ const FONTS: &[Entry] = &[
         "literata.txt",
     ),
     text(
-        "Noto Serif Bengali",
+        "Tiro Bangla",
         "Bengali text",
-        "https://github.com/notofonts/bengali",
+        "https://github.com/TiroTypeworks/Indigo",
         "OFL 1.1",
-        "noto-bengali.txt",
+        "tiro-bangla.txt",
     ),
     text(
         "Noto Nastaliq Urdu",
@@ -300,6 +305,11 @@ const IDEAS: &[Entry] = &[
         "Project: Title",
         "A library with covers",
         "https://github.com/joshuacant/ProjectTitle",
+    ),
+    link(
+        "Bookshelf",
+        "A home screen of books",
+        "https://github.com/AndyHazz/bookshelf.koplugin",
     ),
 ];
 

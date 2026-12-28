@@ -38,6 +38,7 @@
 - [rustls](https://github.com/rustls/rustls): Secure connections
 - [webpki-roots](https://github.com/rustls/webpki-roots): Root certificates
 - [calibre](https://calibre-ebook.com): Sends books from computers
+- [Hardcover](https://hardcover.app): Reading status, only if you switch it on
 - [Rust libraries](kindle/crates/ui/src/credits_rust.rs): The many smaller ones
 
 ## Mac app
@@ -52,7 +53,7 @@
 ## Fonts and icons
 
 - [Literata](https://github.com/googlefonts/literata): English text
-- [Noto Serif Bengali](https://github.com/notofonts/bengali): Bengali text
+- [Tiro Bangla](https://github.com/TiroTypeworks/Indigo): Bengali text
 - [Noto Nastaliq Urdu](https://github.com/notofonts/nastaliq): Urdu text
 - [Phosphor Icons](https://phosphoricons.com): Icons
 - [tex-hyphen](https://github.com/hyphenation/tex-hyphen): Hyphenation patterns
@@ -64,6 +65,7 @@
 - [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader): Fast taps, safe saving
 - [Plato](https://github.com/baskerville/plato): A Rust e-ink reader
 - [Project: Title](https://github.com/joshuacant/ProjectTitle): A library with covers
+- [Bookshelf](https://github.com/AndyHazz/bookshelf.koplugin): A home screen of books
 
 ## Books in the pictures
 

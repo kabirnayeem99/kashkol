@@ -2,6 +2,8 @@
 //! `ui` crate's fonts, the book being read and a way to post results from
 //! another thread.
 
+use crate::screens::wifi::Seen;
+use crate::wifi::Radio;
 use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -135,6 +137,11 @@ pub struct Shared {
     writer: Writer,
     /// How long a search in a book may hold its first picture back.
     pub search_wait: Duration,
+    /// The programs the Wi-Fi page asks, what it saw last and the bars of the
+    /// network in use, 0 while not known.
+    pub radio: Radio,
+    pub wifi_seen: Option<Seen>,
+    pub wifi_bars: u8,
 }
 
 impl Shared {
@@ -144,6 +151,14 @@ impl Shared {
             sources,
             search_wait: Duration::from_millis(250),
             ..Shared::default()
+        }
+    }
+
+    /// The signal to draw, of 3; all of them while it is not known.
+    pub fn bars(&self) -> u8 {
+        match self.wifi_bars {
+            0 => 3,
+            bars => bars.min(3),
         }
     }
 
@@ -159,6 +174,9 @@ impl Shared {
         }
         if let Some(light) = report.light {
             self.light = Some(light.min(LIGHT_MAX as u8));
+        }
+        if let Some(Wifi::Connected { bars, .. }) = report.wifi {
+            self.wifi_bars = bars;
         }
         if let Some(wifi) = report.wifi {
             self.wifi_state = Some(wifi);

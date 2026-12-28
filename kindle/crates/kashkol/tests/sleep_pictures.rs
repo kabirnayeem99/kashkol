@@ -212,7 +212,7 @@ fn does(act: impl FnOnce(&Screen) + Send + 'static) -> Step {
 /// From the first page of the settings to the chooser.
 fn to_chooser() -> Vec<Step> {
     vec![
-        Step::Tap(500, 685),
+        Step::Tap(500, 795),
         Step::Tap(500, 243),
         shot("sleep-folders-page"),
         Step::Tap(500, 905),

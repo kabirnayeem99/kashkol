@@ -21,6 +21,8 @@ pub mod highlights;
 mod inbook;
 pub mod library;
 mod library_update;
+pub mod links;
+pub mod logo;
 mod nodes;
 pub mod opening;
 pub mod overlay;
@@ -37,6 +39,7 @@ pub mod statistics;
 pub mod test_page;
 pub mod toolbar;
 pub mod untested;
+pub mod wifi;
 pub mod words;
 
 use std::any::Any;
@@ -359,7 +362,12 @@ pub fn draw_status(canvas: &mut Canvas, context: &mut Context) {
     let status = StatusBar {
         time,
         date: None,
-        wifi: icons::wifi(context.shared.wifi, false, false, 3),
+        wifi: icons::wifi(
+            context.shared.wifi,
+            false,
+            false,
+            context.shared.bars().into(),
+        ),
         battery: charge.map_or_else(String::new, |(p, _)| format!("{p}%")),
         battery_icon: icons::battery(i64::from(percent), charging),
     };

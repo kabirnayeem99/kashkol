@@ -113,10 +113,10 @@ char *kk_text(KkDoc *doc, const char *start, const char *end);
 /// Where the text between two places is on the current page. Returns how many
 /// there are, and writes no more than max
 int32_t kk_boxes(KkDoc *doc, const char *start, const char *end, KkRect *boxes, int32_t max);
-/// The target of the link at a point, starts with # if it is in the book
-char *kk_link_at(KkDoc *doc, int32_t x, int32_t y);
-/// The page a link in the book leads to, or -1
-int32_t kk_page_of_link(KkDoc *doc, const char *link);
+/// The links of the page shown, each: target, own place, boxes "l,t,r,b;"
+char *kk_links(KkDoc *doc);
+/// What following a link leads to: kind, page, place, note text
+char *kk_follow(KkDoc *doc, const char *source, const char *href);
 /// page, start, end, text before, match, text after, of the matches on the
 /// pages from `from` up to but without `to`
 char *kk_search(KkDoc *doc, const char *text, int32_t max, int32_t from, int32_t to);

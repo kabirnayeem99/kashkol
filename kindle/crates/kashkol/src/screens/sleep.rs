@@ -8,14 +8,14 @@ use std::time::{Duration, Instant};
 
 use kashkol_services::stats::Totals;
 use reading_data::SleepScreen;
-use ui::canvas::{BLACK, DARK, PALE, WHITE as PAPER};
+use ui::canvas::{BLACK, DARK, WHITE as PAPER};
 use ui::draw::Retained;
-use ui::icons::{self, Icon};
-use ui::widgets::{Kind, Look, Node};
+use ui::widgets::Look;
 
 use crate::canvas::{Canvas, WHITE};
 use crate::decorations;
 use crate::screens::Context;
+use crate::screens::logo::{self, ornament_line};
 use crate::screens::nodes::{self, Build, Flat};
 use crate::screens::settings::now;
 use crate::screens::statistics::WEEKDAYS;
@@ -102,34 +102,14 @@ fn pattern(canvas: &mut Canvas, context: &Context, index: usize, cache: Option<&
     });
 }
 
-/// Draws `nodes` on a white screen.
-fn draw_nodes(canvas: &mut Canvas, context: &mut Context, look: Look, list: Vec<Node>) -> bool {
-    canvas.clear();
-    let mut once = Retained::default();
-    !nodes::render(&mut once, canvas, context.shared, look, list).is_empty()
-}
-
 fn screen_look(context: &Context) -> Look {
     let key = context.layout.key;
     Look::new(key.width, key.height, key.dpi)
 }
 
-/// Two short lines with a star between, its middle at `middle`, `y`.
-fn ornament_line(b: &mut Build<()>, middle: i32, y: i32) {
-    b.fill(middle - 158, y - 2, 110, 4, PALE);
-    b.fill(middle + 48, y - 2, 110, 4, PALE);
-    let area = b.area(middle - 28, y - 28, 56, 56);
-    let star = Kind::Icon(Icon(&icons::STAR8), b.look.s(56));
-    b.nodes.push(Node::new(area, star));
-}
-
 /// Kashkol's drawing in the middle of the screen.
 fn drawing(canvas: &mut Canvas, context: &mut Context) -> bool {
-    let mut b: Build<()> = Build::new(screen_look(context), 0);
-    let area = b.area(336, 494, 400, 400);
-    b.nodes.push(Node::new(area, Kind::Art));
-    ornament_line(&mut b, 536, 942);
-    draw_nodes(canvas, context, b.look, b.nodes)
+    logo::draw(canvas, context.shared, context.layout.key)
 }
 
 /// The page of the open book without anything over it, else as it was when the

@@ -88,6 +88,11 @@ impl Words {
         &self.copied
     }
 
+    /// Takes a text as copied, as the Copy of a selection does.
+    pub fn copy(&mut self, text: String) {
+        self.copied = text;
+    }
+
     /// Whether the selection is exactly a highlight, and which.
     fn highlighted(&self) -> Option<&marks::Mark> {
         let selection = &self.selecting.as_ref()?.selection;

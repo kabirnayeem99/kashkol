@@ -31,12 +31,13 @@ impl Language {
 pub const SIZES: [u32; 12] = [18, 20, 22, 24, 26, 28, 30, 33, 36, 40, 44, 50];
 
 /// The text fonts that come with the app.
-pub const FONTS: [&str; 2] = ["Kashkol Serif", "Noto Nastaliq Urdu"];
+pub const FONTS: [&str; 2] = ["Mutala", "Noto Nastaliq Urdu"];
 
-/// Older settings name the font Kashkol Serif is made from.
+/// Older settings name the font by what it was called before, or name the font
+/// it is made from.
 fn family(name: &str) -> String {
     match name {
-        "Literata" => FONTS[0].into(),
+        "Literata" | "Kashkol Serif" => FONTS[0].into(),
         name => name.into(),
     }
 }
@@ -260,7 +261,7 @@ mod tests {
         let mut s = AppSettings::default();
         let none = BookLook::default();
         let en = look(&s, Language::of("en-GB"), &none, 300);
-        assert_eq!((en.font.as_str(), en.font_size), ("Kashkol Serif", 40));
+        assert_eq!((en.font.as_str(), en.font_size), ("Mutala", 40));
         let ur = look(&s, Language::of("urd"), &none, 300);
         assert_eq!((ur.font.as_str(), ur.font_size), ("Noto Nastaliq Urdu", 56));
         let mut bangla = face(&s, Language::Bangla);
@@ -299,6 +300,23 @@ mod tests {
     }
 
     #[test]
+    fn the_fonts_old_names_mean_mutala_for_each_language_and_book() {
+        for old in ["Kashkol Serif", "Literata"] {
+            let mut s = AppSettings::default();
+            (s.english_font, s.bangla_font, s.urdu_font) = (old.into(), old.into(), old.into());
+            for language in [Language::English, Language::Bangla, Language::Urdu] {
+                assert_eq!(face(&s, language).font, "Mutala", "{old}");
+            }
+            let book = BookLook {
+                font_face: Some(old.into()),
+                ..BookLook::default()
+            };
+            let urdu = choice(&AppSettings::default(), Language::Urdu, &book);
+            assert_eq!(urdu.font, "Mutala", "{old}");
+        }
+    }
+
+    #[test]
     fn a_books_own_choices_come_before_the_settings() {
         let s = AppSettings::default();
         let book = BookLook {
@@ -309,7 +327,7 @@ mod tests {
             ..BookLook::default()
         };
         let chosen = choice(&s, Language::English, &book);
-        assert_eq!(chosen.font, "Kashkol Serif");
+        assert_eq!(chosen.font, "Mutala");
         assert_eq!(
             (chosen.size, chosen.spacing, chosen.margins),
             (36, Spacing::Loose, Margins::Narrow)

@@ -57,6 +57,8 @@ NOT_SUPPORTED = "Not supported. Kashkol does not start and changes nothing."
 PROGRAM_TREES = ("kashkol/bin", "kashkol/fonts", "kashkol/licences", "kashkol/hyph")
 PROGRAM_FILES = (
     "kashkol/kashkol.sh",
+    "kashkol/icon-line.png",
+    # The cover of older versions: removed by an install, kept in backups.
     "kashkol/icon.png",
     "extensions/kashkol/config.xml",
     "extensions/kashkol/menu.json",
@@ -70,6 +72,17 @@ REQUIRED = (
     "extensions/kashkol/menu.json",
     "documents/kashkol.sh",
 )
+# In kashkol/fonts the owner may keep fonts too: only these names are Kashkol's.
+# The old ones are those of the font before Mutala and the licence text of its
+# Bangla, which an update takes away.
+OLD_FONTS = tuple(f"kashkol/fonts/KashkolSerif-{style}.ttf"
+                  for style in ("Regular", "Bold", "Italic", "BoldItalic")
+                  ) + ("kashkol/fonts/OFL-NotoSerifBengali.txt",)
+OUR_FONTS = OLD_FONTS + tuple(f"kashkol/fonts/{name}" for name in (
+    "Mutala-Regular.ttf", "Mutala-Bold.ttf", "Mutala-Italic.ttf", "Mutala-BoldItalic.ttf",
+    "NotoNastaliqUrdu-Regular.ttf", "NotoNastaliqUrdu-OFL.txt",
+    "OFL-Literata.txt", "OFL-TiroBangla.txt",
+))
 # The user's own: reading data and settings. Backed up, never part of a package.
 DATA_TREES = ("kashkol/data",)
 DATA_FILES = ("kashkol/settings",)
@@ -284,6 +297,11 @@ def allowed(relative: str, data: bool = False) -> bool:
     trees = PROGRAM_TREES + (DATA_TREES if data else ())
     files = PROGRAM_FILES + (DATA_FILES if data else ())
     return relative in files or any(relative.startswith(t + "/") for t in trees)
+
+
+def owners(relative: str) -> bool:
+    """A font the owner put beside Kashkol's: never deleted."""
+    return relative.startswith("kashkol/fonts/") and relative not in OUR_FONTS
 
 
 def litter(name: str) -> bool:
@@ -613,7 +631,9 @@ def install(package: str | None = None, *, yes: bool = False, untested_model: bo
             source = unpacked
         files = read_package(str(source))
         need_space(root, source, files)
-        old = [f for f in installed(root, data=False) if f not in files]
+        # Of the fonts an update takes away the old font's files and no other.
+        old = [f for f in installed(root, data=False) if f not in files
+               and (not f.startswith("kashkol/fonts/") or f in OLD_FONTS)]
         plan = (
             f"Kindle: {root}\n"
             f"Kashkol: {what}\n"
@@ -642,7 +662,7 @@ def restore(folder: str, *, yes: bool = False, data: bool = False, untested_mode
     files = [f for f in held if data or allowed(f)]
     source = Path(folder) / "files"
     need_space(root, source, files)
-    extra = [f for f in installed(root, data=False) if f not in held]
+    extra = [f for f in installed(root, data=False) if f not in held and not owners(f)]
     plan = (
         f"Kindle: {root}\n"
         f"1. Back up what is there now to {backups}.\n"
@@ -664,7 +684,7 @@ def restore(folder: str, *, yes: bool = False, data: bool = False, untested_mode
 def remove(*, yes: bool = False, data: bool = False, path: str | None = None,
            backups: Path = DEFAULT_BACKUPS) -> str:
     root = the_kindle(path).root
-    files = installed(root, data=data)
+    files = [f for f in installed(root, data=data) if not owners(f)]
     plan = (
         f"Kindle: {root}\n"
         f"1. Back up Kashkol's files and reading data to {backups}.\n"

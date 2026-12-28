@@ -112,8 +112,8 @@ extern "C" {
         boxes: *mut KkRect,
         max: i32,
     ) -> i32;
-    pub fn kk_link_at(doc: *mut KkDoc, x: i32, y: i32) -> *mut c_char;
-    pub fn kk_page_of_link(doc: *mut KkDoc, link: *const c_char) -> i32;
+    pub fn kk_links(doc: *mut KkDoc) -> *mut c_char;
+    pub fn kk_follow(doc: *mut KkDoc, source: *const c_char, href: *const c_char) -> *mut c_char;
     pub fn kk_search(
         doc: *mut KkDoc,
         text: *const c_char,

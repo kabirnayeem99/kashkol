@@ -55,7 +55,7 @@ pub enum Key {
     /// Use the fonts a publisher put in a book.
     BookFonts,
     /// The font for books that bring none, as the row shows it, such as
-    /// "Default · Kashkol Serif".
+    /// "Default · Mutala".
     Font(Language),
     /// How many choices the font list of a language has, the default first.
     FontCount(Language),
@@ -110,6 +110,15 @@ pub enum Key {
     NetworkState(usize),
     NetworkConnected(usize),
     WifiOffAfterUse,
+    /// What happened last, in a line over the list, or none.
+    NetworkNote,
+    /// A network that asks for a password and is not saved.
+    NetworkLocked(usize),
+    NetworkScanning,
+    /// What is wrong with what was typed, under the field, or none.
+    EntryNote,
+    /// What the list cannot show, in small under it, or none.
+    NetworkHint,
 
     // SSH.
     SshPort,
@@ -303,7 +312,8 @@ pub enum Action {
     ChangeTimeZone,
     ChangeClockStyle,
     OpenNetwork(usize),
-    OtherNetwork,
+    ScanNetworks,
+    ForgetNetwork,
     OpenCatalogue(usize),
     AddCatalogue,
     Download(usize),

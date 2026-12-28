@@ -44,8 +44,8 @@ if grep -q -e "${HOME}" -e "${repo}" "${out}/kashkol/bin/kashkol"; then
     exit 1
 fi
 cp launcher/kashkol.sh "${out}/kashkol/"
-cp fonts/KashkolSerif-Regular.ttf fonts/KashkolSerif-Bold.ttf \
-    fonts/KashkolSerif-Italic.ttf fonts/KashkolSerif-BoldItalic.ttf \
+cp fonts/Mutala-Regular.ttf fonts/Mutala-Bold.ttf \
+    fonts/Mutala-Italic.ttf fonts/Mutala-BoldItalic.ttf \
     fonts/NotoNastaliqUrdu-Regular.ttf fonts/*OFL*.txt "${out}/kashkol/fonts/"
 cp crates/engine/hyph/*.pattern "${out}/kashkol/hyph/"
 cp crates/engine/hyph/readme.md "${out}/kashkol/hyph/README.md"
@@ -63,4 +63,4 @@ cp ../vendor/utf8proc/LICENSE.md "${licences}/utf8proc.md"
 cp ../vendor/xxhash/LICENSE "${licences}/xxhash.txt"
 cp kual/extensions/kashkol/config.xml kual/extensions/kashkol/menu.json "${out}/extensions/kashkol/"
 cp scriptlet/kashkol.sh scriptlet/kashkol-no-framework.sh "${out}/documents/"
-cp scriptlet/icon.png "${out}/kashkol/"
+cp scriptlet/icon-line.png "${out}/kashkol/"
