@@ -142,3 +142,31 @@ fn the_back_arrow_stays_put() {
         assert!(back.is_some(), "{name} has no way back");
     }
 }
+
+#[test]
+fn a_search_has_the_arrow_and_the_field_on_one_line() {
+    use ui::data::Purpose;
+    use ui::screens::Page;
+    let mut fonts = fonts();
+    let data = Sample::new();
+    for look in LOOKS {
+        let [library, book] = [Purpose::Search, Purpose::BookSearch].map(|purpose| {
+            let (ui, _) = show(look, Page::TextEntry(purpose), &data, &mut fonts);
+            let area = |wanted: fn(&Node) -> bool| {
+                let node = ui.nodes().iter().find(|n| wanted(n));
+                node.unwrap().area
+            };
+            let back = area(|n| n.act == Some(Act::Back));
+            let field = area(|n| matches!(n.kind, Kind::Panel { .. }));
+            let middles = [back, field].map(|a| a.y + a.h / 2);
+            assert!(
+                (middles[0] - middles[1]).abs() <= 1,
+                "{purpose:?} at {}: {back:?} {field:?}",
+                look.width
+            );
+            (back, field)
+        });
+        // In a book as in the library.
+        assert_eq!(library, book, "at {}", look.width);
+    }
+}

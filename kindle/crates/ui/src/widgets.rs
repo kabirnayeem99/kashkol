@@ -870,20 +870,42 @@ impl Painting<'_> {
                 self.handle(canvas, a.x + a.w / 2, y, self.s(64), false);
             }
         }
-        // The line at home has the larger signs of the design.
+        // The line at home has the larger signs of the design. They are placed
+        // by what they paint, not by their boxes: the battery ends at the
+        // page's margin, the number stands close before it, and Wi-Fi apart.
         let side = self.s(if status.date.is_some() { 48 } else { 56 });
-        let gap = self.s(14);
-        let mut x = a.right() - pad - side;
+        let right = a.right() - self.s(60);
+        // Where the digits have their middle.
+        let level = cy - (style.px / 24.0).round() as i32;
+        // Wi-Fi no taller than the battery.
+        let tall = icons::ink(icons::battery(100, false), side).h;
+        let wifi = side * tall / icons::ink(Icon(&icons::WIFI), side).h.max(1);
+        // Every state of Wi-Fi is put where the whole sign would be.
+        let arcs = icons::ink(Icon(&icons::WIFI), wifi);
+        let put_wifi = |b: &mut Self, canvas: &mut Canvas, end: i32| {
+            let y = level - arcs.y - arcs.h / 2;
+            b.icons
+                .draw(canvas, status.wifi, end - arcs.x - arcs.w, y, wifi);
+        };
         // Where the battery is not known, Wi-Fi takes its place.
         if status.battery.is_empty() {
-            self.icon(canvas, status.wifi, side, x, cy);
+            put_wifi(self, canvas, right);
             return;
         }
-        self.icon(canvas, status.battery_icon, side, x, cy);
+        // All levels of the battery have the case of the full one.
+        let case = icons::ink(icons::battery(100, false), side);
+        let start = right - case.w;
+        self.icons.draw(
+            canvas,
+            status.battery_icon,
+            start - case.x,
+            level - case.y - case.h / 2,
+            side,
+        );
         let width = self.width_of(&status.battery, style);
-        x -= gap + width;
+        let x = start - self.s(7) - width;
         self.line(canvas, &status.battery, style, x, cy, width + 1);
-        self.icon(canvas, status.wifi, side, x - gap - side, cy);
+        put_wifi(self, canvas, x - self.s(30));
     }
 
     /// Two lines of running text with some words in bold, from the side its

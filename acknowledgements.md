@@ -6,7 +6,8 @@
 
 - [crengine](https://github.com/koreader/crengine): Lays out book pages
 - [CoolReader](https://github.com/buggins/coolreader): Where crengine began
-- [MuPDF](https://mupdf.com): Pictures inside books
+- [MuPDF](https://mupdf.com): PDF pages and pictures inside books
+- [URW base 35 fonts](https://github.com/ArtifexSoftware/urw-base35-fonts): Fonts a PDF names but does not hold
 - [FreeType](https://freetype.org): Draws letters
 - [HarfBuzz](https://harfbuzz.github.io): Joins Bengali and Urdu letters
 - [FriBidi](https://github.com/fribidi/fribidi): Right-to-left text

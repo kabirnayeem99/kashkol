@@ -88,7 +88,7 @@ Or get the source and add this server to your MCP client:
 
 The mode without the framework gives Kashkol more memory. It takes longer to start and to exit. The library entries need the jailbreak's scriptlet support.
 
-In a book, tap the right of a page for the next one, the left to go back, and the top for the way out. Hold a book in the list for its details. Kashkol does not open PDF on the Kindle yet.
+In a book, tap the right of a page for the next one, the left to go back, and the top for the way out. Hold a book in the list for its details. A PDF opens as its own pages: the Aa button chooses the whole page or its width, and whether white margins are cut.
 
 ## If the screen hangs
 

@@ -366,8 +366,12 @@ function mark_(pr,inset,w){
 function tagged(k,w,h){
   return '<div'+go(readerOf(k))+'>'+cover(k,w,h,mark_(B[k][4],drawn&&DRAWN[k]!==undefined?14:10,w))+'</div>';
 }
+/* Wi-Fi, charge and battery, spaced by what they paint: the number stands close before the battery, Wi-Fi apart, and Wi-Fi is no taller than the battery. "end" brings the battery's ink to the page's margin. */
+function tray(wifi,percent,battery,end){
+  return '<span style="display:flex;align-items:center;margin-right:'+end+'px"><svg class="ic" style="width:47px;height:47px;margin-right:27px"><use href="#i-'+wifi+'"/></svg>'+percent+'<svg class="ic" style="margin-left:5px"><use href="#i-'+battery+'"/></svg></span>';
+}
 function status(){
-  return '<div class="stat"'+go('light')+'><span data-act="totop" style="align-self:stretch;display:flex;align-items:center;min-width:220px">10:42</span><span style="position:absolute;left:504px;top:34px">'+handle(false,64)+'</span><span style="display:flex;gap:14px;align-items:center">'+ic('wifi')+'76%'+ic('batt80')+'</span></div>';
+  return '<div class="stat"'+go('light')+'><span data-act="totop" style="align-self:stretch;display:flex;align-items:center;min-width:220px">10:42</span><span style="position:absolute;left:504px;top:34px">'+handle(false,64)+'</span>'+tray('wifi','76%','batt80',19)+'</div>';
 }
 function searchRow(){
   return '<div style="display:flex;align-items:center;gap:14px;padding:6px 24px 0 60px"><div class="pill"'+go('libsearch')+'>'+ic('search')+'<span class="grey">Search</span></div>'+hit('dots','libmenu')+'</div>';
@@ -677,13 +681,15 @@ function kb(action){
     '<div class="kbr"><div class="key wide" data-act="key" data-k="sym">'+(k.sym?'ABC':'123')+'</div><div class="key wide" style="width:130px" data-act="key" data-k="next">'+ic('globe',56)+'</div><div class="key sp" data-act="key" data-k="c" data-c=" "></div><div class="key wide on" style="width:220px" data-act="key" data-k="go">'+action+'</div></div>'+list+'</div>';
 }
 /* a field: clear is there only when there is text; the cursor does not blink */
-function field(icon,extra,mask){
+function field(icon,extra,mask,hint){
   var k=kbd, ur=k.layout==='ur', v=mask&&!k.seen?k.text.replace(/./g,'•'):k.text.replace(/&/g,'&amp;').replace(/</g,'&lt;');
-  return '<div class="pill"'+(ur?' dir="rtl"':'')+' data-act="key" data-k="open">'+(icon?ic(icon):'')+'<span style="flex:1;min-width:0;overflow:hidden;white-space:pre"'+(ur?' class="ur"':'')+'>'+v+(k.hidden?'':'<span style="border-left:4px solid #000;margin:0 2px">&#8203;</span>')+'</span>'+(k.text?'<div data-act="key" data-k="clear" style="width:100px;height:100px;margin:0 -24px;display:flex;align-items:center;justify-content:center">'+ic('close',40)+'</div>':'')+(extra||'')+'</div>';
+  return '<div class="pill"'+(ur?' dir="rtl"':'')+' data-act="key" data-k="open">'+(icon?ic(icon):'')+'<span style="flex:1;min-width:0;overflow:hidden;white-space:pre"'+(ur?' class="ur"':'')+'>'+v+(k.hidden?'':'<span style="border-left:4px solid #000;margin:0 2px">&#8203;</span>')+(hint&&!k.text?'<span class="grey" style="font-size:32px;margin-left:16px">'+hint+'</span>':'')+'</span>'+(k.text?'<div data-act="key" data-k="clear" style="width:100px;height:100px;margin:0 -24px;display:flex;align-items:center;justify-content:center">'+ic('close',40)+'</div>':'')+(extra||'')+'</div>';
 }
+/* the back arrow and the field on one line, the same in the library and in a book */
+function searchBar(pill,back){ return '<div style="display:flex;align-items:center;padding:6px 60px 14px 18px">'+hit('prevp',back||'ren')+pill+'</div>'; }
 function searchScr(id){
   var k=kstate(id), found={en:[['Emma','Jane Austen · English'],['Jane Eyre','Charlotte Brontë · English'],['Pride and Prejudice','Jane Austen · English']],bn:[['নদীর ধারের বাড়ি','অনামিকা সেন · বাংলা']],ur:[['دریا کنارے کا گھر','نمونہ مصنف · اردو']]}[k.layout];
-  return status()+'<div style="display:flex;align-items:center;padding:6px 60px 14px 18px">'+hit('prevp','lib')+field('search')+'</div>'+(PAST[id]?pastBlock(id):'')+
+  return status()+searchBar(field('search'),'lib')+(PAST[id]?pastBlock(id):'')+
     (k.text?found.map(function(f){ var u=k.layout==='ur'?' class="ur" dir="rtl" style="text-align:right;line-height:1.9"':''; return row('<div data-clamp="2"'+u+'>'+f[0]+'</div>',{sub:'<div data-clamp="1"'+u+'>'+f[1]+'</div>',go:k.layout==='ur'?'rur':k.layout==='bn'?'rbn':'ren'}); }).join(''):'')+
     (k.hidden?'':'<div class="abs" data-act="key" data-k="hide" style="left:0;right:0;top:620px;height:150px"></div>')+kb('Search');
 }
@@ -735,7 +741,7 @@ function pastBlock(id){
 function libSearch0(){ return searchScr('libsearch0'); }
 function find0(){
   var k=kstate('find0'), v=k.text.replace(/&/g,'&amp;').replace(/</g,'&lt;');
-  return head('Search in book','ren')+'<div data-act="key" data-k="open" style="margin:24px 60px 8px;border:4px solid #000;border-radius:24px;height:112px;display:flex;align-items:center;gap:20px;padding:0 28px">'+ic('search')+'<span style="flex:1;white-space:pre">'+v+(k.hidden?'':'<span style="border-left:4px solid #000;margin:0 2px">&#8203;</span>')+'</span></div>'+pastBlock('find0')+kb('Search');
+  return status()+searchBar(field('search','',false,'Search in book'))+pastBlock('find0')+kb('Search');
 }
 
 /* ---------- reading ---------- */
@@ -836,6 +842,18 @@ function toolbar(id){
     bar+figures+'</div>';
 }
 function rmenu(){ return toolbar('rmenu'); }
+/* books of fixed pages (PDF): the page is the book's own, so only what lies over it is designed */
+function fixedPage(){
+  var lines=''; for(var i=0;i<34;i++) lines+='<div>Boats came in before the rain, page 1, line '+i+'.</div>';
+  return '<div style="position:absolute;left:288px;top:0;font-family:Times,serif;font-size:27.6px;line-height:38.2px;white-space:nowrap"><div style="font:700 36px/44px Courier,monospace;height:82px">Chapter 1</div>'+lines+'</div>'+foot();
+}
+/* the toolbar without search, the others closed up */
+function fixedBar(){
+  return toolbar('rmenu').replace(/<div class="page[\s\S]*?(?=<div class="abs")/,fixedPage().replace(/<div class="foot[\s\S]*$/,'')).replace(hit('search','find'),'');
+}
+function fixedView(){
+  return fixedPage()+'<div class="abs"'+go('rpdf')+' style="left:0;right:0;top:0;height:908px"></div><div class="sheet" style="height:540px;box-sizing:border-box"><div style="padding:30px 60px 0;height:100px;font-size:48px;font-weight:700">Page view</div><div style="padding:30px 60px 24px;display:grid">'+seg(['Whole page','Page width'],1)+'</div>'+row('Cut white margins',{sw:true})+row('Right to left',{sw:false})+'</div>';
+}
 function tbMid(){ return toolbar('tbmid'); }
 function tbLong(){ return toolbar('tblong'); }
 function tbBn(){ return toolbar('tbbn'); }
@@ -884,7 +902,7 @@ function quickOver(o){
   if(notes) notes='<div class="notes">'+rule+notes+((o.notes.length>=3)?'<div class="clearall" style="display:flex;justify-content:flex-end;margin:0 60px"><div class="qlink" data-act="clearall"><span>Clear all</span></div></div>':'')+'</div>';
   var low=(o.notes||[]).some(function(x){return x[0]==='battery-warning';});
   return base+'<div class="abs" data-act="back" style="left:0;right:0;top:0;bottom:0"></div><div class="abs qpanel" style="left:0;right:0;top:0;background:#fff;border-bottom:4px solid #000;display:flex;flex-direction:column'+(o.night?';filter:invert(1)':'')+'">'+
-   '<div class="stat" style="height:100px;padding:0 60px;flex:none"><span><b>10:42</b> · Friday, 25 June</span><span style="display:flex;gap:14px;align-items:center">'+(wifi==='on'?ic('wifi'):wifi==='busy'?ic('wificon'):ic('wifioff'))+(low?'15%':'76%')+ic(low?'battery-warning':'batt80')+'</span></div>'+
+   '<div class="stat" style="height:100px;padding:0 60px;flex:none"><span><b>10:42</b> · Friday, 25 June</span>'+tray(wifi==='on'?'wifi':wifi==='busy'?'wificon':'wifioff',low?'15%':'76%',low?'battery-warning':'batt80',-1)+'</div>'+
    '<div style="display:flex;justify-content:space-between;margin:12px 60px 28px;flex:none">'+buttons+'</div>'+rule+
    '<div style="padding:16px 0;flex:none">'+lightLine('light','light2')+(o.warm?lightLine('warm','warmth'):'')+'</div>'+notes+
    '<div data-act="back" style="margin-top:auto;flex:none;height:106px;display:flex;align-items:center;justify-content:center">'+handle(true,110)+'</div></div>';
@@ -931,11 +949,11 @@ function highlights(){
 }
 function find(){
   function r(a,p){ return row(a,{sub:p,act:'goren',style:'height:150px'}); }
-  return head('Search in book','ren')+'<div style="margin:24px 60px 8px;border:4px solid #000;border-radius:24px;height:112px;display:flex;align-items:center;gap:20px;padding:0 28px">'+ic('search')+'<span style="flex:1">Bennet</span>'+ic('close')+'</div>'+
-  '<div class="small grey" style="padding:10px 60px">24 results. Accents are ignored in English books.</div>'+
+  return status()+searchBar('<div class="pill"'+go('find0')+'>'+ic('search')+'<span style="flex:1">Bennet</span>'+ic('close',40)+'</div>')+
+  '<div class="small grey" style="padding:0 60px">24 results</div>'+
   scroller([r('…“My dear Mr. <b>Bennet</b>,” said his lady…','Chapter 1 · page 1'),r('Mr. <b>Bennet</b> replied that he had not.','Chapter 1 · page 1'),r('Mr. <b>Bennet</b> made no answer.','Chapter 1 · page 1'),
   r('…Mr. <b>Bennet</b> was among the earliest…','Chapter 2 · page 7'),r('Mrs. <b>Bennet</b> deigned not to make any reply…','Chapter 2 · page 8'),r('“…your circumspection,” said Mr. <b>Bennet</b>…','Chapter 2 · page 8'),
-  r('“What can be the meaning of that, Mr. <b>Bennet</b>?”','Chapter 2 · page 9'),r('…Mrs. <b>Bennet</b> was quite disconcerted…','Chapter 3 · page 12'),r('…said Mrs. <b>Bennet</b> to her husband…','Chapter 3 · page 14')],150,340,1108);
+  r('“What can be the meaning of that, Mr. <b>Bennet</b>?”','Chapter 2 · page 9'),r('…Mrs. <b>Bennet</b> was quite disconcerted…','Chapter 3 · page 12'),r('…said Mrs. <b>Bennet</b> to her husband…','Chapter 3 · page 14')],150,280,1168);
 }
 function sleep(){
   return page('')+'<div class="abs" style="left:108px;width:856px;top:360px;background:#fff;border:4px solid #000;border-radius:36px;padding:48px;text-align:center"'+go('ren')+'>'+
@@ -1406,6 +1424,8 @@ var S = [
  ['notewait','Reading','A note not there yet',noteWait,'On a first opening, a note in another file follows when the whole book is there.',''],
  ['noteback','Reading','After a jump',noteBack,'Back returns, several times over. The cross, or six page turns, take it away.',''],
  ['rmenu','Reading','Reading toolbar',rmenu,'Aa, contents, search, highlights and more at the top; position at the bottom.','The three dots open Statistics here.'],
+ ['rpdf','Reading','PDF toolbar',fixedBar,'A book of fixed pages: the toolbar without search, its Aa button opens Page view.',''],
+ ['rpdfview','Reading','PDF: Page view',fixedView,'Whole page, or page width in steps. White margins are cut unless switched off. No font or spacing rows: they mean nothing here.',''],
  ['tbmid','Reading','Toolbar: middle of the book',tbMid,'Tap or lift on the bar to jump there in one step. The side buttons go to the previous or next chapter.',''],
  ['tblong','Reading','Toolbar: long chapter title',tbLong,'One line, then an ellipsis.',''],
  ['tbbn','Reading','Toolbar: Bangla book',tbBn,'The same toolbar over a Bangla page.',''],

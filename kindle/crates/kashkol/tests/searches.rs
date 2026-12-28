@@ -78,8 +78,8 @@ impl Desk {
 }
 
 /// The first chip and "Clear", in the library and in a book.
-const LIBRARY: ((i32, i32), (i32, i32)) = ((100, 346), (962, 256));
-const BOOK: ((i32, i32), (i32, i32)) = ((100, 451), (962, 360));
+/// A chip and "Clear", the same in the library and in a book.
+const PAST: ((i32, i32), (i32, i32)) = ((100, 346), (962, 256));
 
 #[test]
 fn past_searches_are_shown_searched_and_forgotten() {
@@ -136,7 +136,7 @@ fn past_searches_are_shown_searched_and_forgotten() {
     let mut screen = desk.with(None, |_, c| search::open(c)).unwrap();
     desk.draw(None, screen.as_mut());
     assert_ne!(desk.canvas.pixels, shown);
-    let (chip, clear) = LIBRARY;
+    let (chip, clear) = PAST;
     let outcome = desk.with(None, |_, c| screen.tap(chip.0, chip.1, c));
     assert!(matches!(outcome, Outcome::Update(_)), "{outcome:?}");
     assert_eq!(library()[0], "newer");
@@ -163,7 +163,7 @@ fn past_searches_are_shown_searched_and_forgotten() {
     let mut screen = open(&mut desk, &mut reading);
     desk.picture("search-last-book.png");
     assert_eq!(in_books(), ["Netherfield", "دریا", "নদী"]);
-    let (chip, clear) = BOOK;
+    let (chip, clear) = PAST;
     keep_search(&data, Searches::Books, "Bennet").unwrap();
     let mut again = open(&mut desk, &mut reading);
     let outcome = desk.with(Some(&mut reading), |_, c| again.tap(chip.0, chip.1, c));
@@ -199,7 +199,7 @@ fn past_searches_are_shown_searched_and_forgotten() {
         desk.draw(Some(&mut reading), screen.as_mut());
         assert!(screen.busy());
         if stop {
-            let field = desk.with(Some(&mut reading), |_, c| screen.tap(500, 270, c));
+            let field = desk.with(Some(&mut reading), |_, c| screen.tap(500, 153, c));
             assert!(matches!(field, Outcome::Redraw(_)), "{field:?}");
         } else {
             let mut shown = 0;

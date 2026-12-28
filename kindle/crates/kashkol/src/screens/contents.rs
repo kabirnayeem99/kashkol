@@ -91,7 +91,7 @@ impl Contents {
             Tab::Contents => self.chapters.get(i).map(|c| c.page),
             Tab::Bookmarks => {
                 let place = &self.marks.get(i)?.place;
-                context.book.as_deref()?.document()?.page_of_place(place)
+                context.book.as_deref()?.page_of_place(place)
             }
         }
     }
@@ -115,7 +115,7 @@ impl Contents {
             );
             return b;
         }
-        let document = context.book.as_deref().and_then(|b| b.document());
+        let book = context.book.as_deref();
         let (chapters, marks) = (&self.chapters, &self.marks);
         let (tab, current, rtl) = (self.tab, self.current, self.rtl);
         let row = |i: usize| {
@@ -131,7 +131,7 @@ impl Contents {
                 Tab::Bookmarks => {
                     let mark = &marks[i];
                     // Finding a page is work, so only for those on screen.
-                    let page = document.and_then(|d| d.page_of_place(&mark.place));
+                    let page = book.and_then(|b| b.page_of_place(&mark.place));
                     let page = page.map(|p| (p + 1).to_string());
                     let mut row = Row::new(&mark.chapter);
                     if row.title.is_empty() {
@@ -268,10 +268,7 @@ pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
     if let Some(screen) = preparing::instead(book) {
         return Some(screen);
     }
-    let chapters = book
-        .document()
-        .and_then(|d| d.contents().ok())
-        .unwrap_or_default();
+    let chapters = book.contents();
     let current = current(&chapters, book.page());
     let marks = book
         .sidecar()

@@ -348,10 +348,10 @@ fn book_search() {
     steps.extend([
         one("list closed", tap(30, 200)),
         one("hide by the tab", key(Press::Hide)),
-        one("show by the field", tap(400, 300)),
+        one("show by the field", tap(400, 153)),
         one("b", letter('b')),
         one("search by Enter", tap(940, key_y(key(Press::Symbols)))),
-        one("back to typing", tap(400, 270)),
+        one("back to typing", tap(400, 153)),
         one("leave with it up", tap(80, 153)),
     ]);
     check(&folder.run(steps), false);

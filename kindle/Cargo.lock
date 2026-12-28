@@ -382,6 +382,7 @@ dependencies = [
  "evdev",
  "kashkol-cards",
  "kashkol-engine",
+ "kashkol-fixed",
  "kashkol-reading-data",
  "kashkol-services",
  "kashkol-stats",
@@ -434,6 +435,14 @@ dependencies = [
  "kashkol-mupdf",
  "libz-sys",
  "thiserror",
+]
+
+[[package]]
+name = "kashkol-fixed"
+version = "0.1.0"
+dependencies = [
+ "kashkol-engine",
+ "kashkol-mupdf",
 ]
 
 [[package]]

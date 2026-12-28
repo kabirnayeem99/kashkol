@@ -207,6 +207,11 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         });
         app.shared.koreader = arguments.koreader.clone();
         app.beat = arguments.busy.clone();
+        // A file that ends the program must not end it at every start.
+        let data = arguments.data.as_deref();
+        if let Some(said) = data.and_then(kashkol::screens::pages::ended_while_opening) {
+            app.start_with(said);
+        }
     };
 
     if let Some(folder) = arguments.pictures {

@@ -10,7 +10,7 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use kashkol_engine::{Document, Look};
+use kashkol_engine::{Chapter, Document, Look};
 use kashkol_services::Services;
 use reading_data::{AppSettings, Loaded, SleepScreen};
 use ui::quick::Wifi;
@@ -18,6 +18,7 @@ use ui::quick::Wifi;
 use crate::app::Event;
 use crate::canvas::{Canvas, Rect};
 use crate::screens::hardware::{Report, Tools};
+use crate::screens::pages::FixedView;
 use crate::screens::settings_data::LIGHT_MAX;
 use crate::settings::Writer;
 use crate::sleep_pictures::{Next, Wish};
@@ -389,7 +390,28 @@ pub trait Book {
     fn chapter_title(&self) -> &str;
     /// The part of the screen the page fills.
     fn page_area(&self) -> Rect;
+    /// The laid out text; `None` for a book of fixed pages.
     fn document(&self) -> Option<&Document>;
+    /// The contents, of either kind of book.
+    fn contents(&self) -> Vec<Chapter> {
+        self.document()
+            .and_then(|d| d.contents().ok())
+            .unwrap_or_default()
+    }
+    /// The page a bookmark's place is on.
+    fn page_of_place(&self, place: &str) -> Option<u32> {
+        self.document()?.page_of_place(place)
+    }
+    /// How fixed pages are shown; `None` for a laid out book.
+    fn fixed_view(&self) -> Option<FixedView> {
+        None
+    }
+    fn set_fixed_view(&mut self, _view: FixedView) {}
+    /// Takes in what was drawn of fixed pages. True if the page wanted is
+    /// there to be shown.
+    fn page_ready(&mut self) -> bool {
+        false
+    }
     /// The book's place and highlights. Use this one
     /// object, so that saves do not undo each other.
     fn sidecar(&mut self) -> Option<&mut reading_data::Book>;
