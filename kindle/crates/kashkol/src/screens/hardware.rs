@@ -11,6 +11,8 @@ use ui::quick::Wifi;
 use crate::screens::Post;
 
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How long powerd is given to act on the power button.
+const PRESSED: Duration = Duration::from_secs(3);
 pub(crate) const POWERD: &str = "com.lab126.powerd";
 pub(crate) const WIFID: &str = "com.lab126.wifid";
 pub(crate) const CONNECTED: Wifi = Wifi::Connected {
@@ -94,6 +96,23 @@ impl Tools {
         // One that fails shows in what is read back.
         let value = value.to_string();
         self.run(&self.set, &["-i", service, property, &value]);
+    }
+
+    /// Puts the Kindle to sleep as its power button does, and says what came
+    /// of it. The button toggles: it is pressed only when powerd says that the
+    /// Kindle is awake, and once.
+    pub fn press_sleep(&self) -> &'static str {
+        match self.get(POWERD, "state").as_deref() {
+            Some("active") => {}
+            Some(_) => return "the Kindle is not awake, left as it is",
+            None => return "powerd does not answer, left to the Kindle",
+        }
+        self.set(POWERD, "powerButton", 1);
+        std::thread::sleep(PRESSED);
+        match self.get(POWERD, "state").as_deref() {
+            Some("active") => "still awake, left to the Kindle",
+            _ => "asleep",
+        }
     }
 
     pub(crate) fn wifi(&self) -> Option<Wifi> {

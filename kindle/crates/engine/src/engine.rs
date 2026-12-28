@@ -114,7 +114,13 @@ extern "C" {
     ) -> i32;
     pub fn kk_link_at(doc: *mut KkDoc, x: i32, y: i32) -> *mut c_char;
     pub fn kk_page_of_link(doc: *mut KkDoc, link: *const c_char) -> i32;
-    pub fn kk_search(doc: *mut KkDoc, text: *const c_char, max: i32) -> *mut c_char;
+    pub fn kk_search(
+        doc: *mut KkDoc,
+        text: *const c_char,
+        max: i32,
+        from: i32,
+        to: i32,
+    ) -> *mut c_char;
 }
 
 /// What is known about the engine, whose lock every call is made under

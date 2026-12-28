@@ -1,3 +1,5 @@
+//! The checks follow calibre's "Quality Check" plugin by Grant Drake, GPL v3.
+
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};

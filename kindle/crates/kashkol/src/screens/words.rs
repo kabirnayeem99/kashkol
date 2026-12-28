@@ -61,6 +61,8 @@ pub struct Words {
     asking: Option<AnnotationId>,
     /// The words last copied
     copied: String,
+    /// Their meaning was asked for: the card's close ends the selection too
+    looked: bool,
 }
 
 fn sizes(context: &Context) -> Sizes {
@@ -194,7 +196,7 @@ impl Words {
         if text.trim().contains(char::is_whitespace) {
             return Some(Outcome::Nothing);
         }
-        Some(card::open(text, book.language(), context))
+        Some(self.look_up(book.language(), context))
     }
 
     pub fn tap(
@@ -208,6 +210,8 @@ impl Words {
         if let Some(id) = self.asking.take() {
             self.damage
                 .push(overlay::question_area(&context.layout, area));
+            // Whatever the answer, the page is clean after it.
+            self.spoil(area, context);
             if overlay::delete_button(&context.layout, area).contains(x, y) {
                 if let Some(sidecar) = book.sidecar() {
                     marks::delete(sidecar, &id);
@@ -216,19 +220,18 @@ impl Words {
                 }
                 // The lines under the highlight are all over the page
                 self.damage.push(area);
-                self.selecting = None;
             }
+            self.selecting = None;
             return Some(Outcome::Update(Refresh::Partial));
         }
         if self.selecting.is_some() {
             let bar = self.bar(area, context);
-            if bar.contains(x, y) {
+            if overlay::touch(&context.layout, bar).contains(x, y) {
                 return Some(self.choose(overlay::choice(bar, x), book, context));
             }
             let selecting = self.selecting.as_ref()?;
             if selecting.boxes().iter().any(|b| b.contains(x, y)) {
-                let text = &selecting.selection.text;
-                return Some(card::open(text, book.language(), context));
+                return Some(self.look_up(book.language(), context));
             }
             self.unselect(area, context);
             return Some(Outcome::Update(Refresh::Partial));
@@ -249,6 +252,26 @@ impl Words {
         self.selecting = Selecting::of(document, page, selection, sizes(context));
         self.spoil(area, context);
         Some(Outcome::Update(Refresh::Partial))
+    }
+
+    /// Opens the card of the selected words.
+    fn look_up(&mut self, language: &str, context: &mut Context) -> Outcome {
+        let Some(selecting) = &self.selecting else {
+            return Outcome::Nothing;
+        };
+        let outcome = card::open(&selecting.selection.text, language, context);
+        self.looked |= matches!(outcome, Outcome::Push(_));
+        outcome
+    }
+
+    /// The card is gone, if there was one: the selection goes with it, and
+    /// the page has to be drawn again.
+    pub fn end_lookup(&mut self) -> bool {
+        let looked = std::mem::take(&mut self.looked);
+        if looked {
+            self.page_changed();
+        }
+        looked
     }
 
     fn choose(&mut self, choice: Choice, book: &mut dyn Book, context: &mut Context) -> Outcome {
@@ -281,10 +304,7 @@ impl Words {
                 self.unselect(area, context);
                 Outcome::Update(Refresh::Partial)
             }
-            Choice::Dictionary => match &self.selecting {
-                Some(s) => card::open(&s.selection.text, book.language(), context),
-                None => Outcome::Nothing,
-            },
+            Choice::Dictionary => self.look_up(book.language(), context),
             Choice::Search => {
                 let text = self.selecting.as_ref().map(|s| s.selection.text.clone());
                 self.unselect(area, context);

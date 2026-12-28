@@ -1,3 +1,5 @@
+//! Follows calibre's `devices/smart_device_app/driver.py` by Kovid Goyal, GPL v3.
+
 use crate::protocol::{net_error, read_message, write_message, Opcode};
 use crate::server::ServerConfig;
 use crate::sidecar::{parse_sidecar, sidecar_path, ReadingState};

@@ -25,6 +25,8 @@ use crate::screens::{Context, Outcome, Place, Refresh, Screen, ServicesChanged, 
 
 /// Progress is drawn no more often than this.
 const PACE: Duration = Duration::from_secs(1);
+/// Minutes a connection keeps the Kindle awake after the last touch or book.
+const WAITS: u32 = 30;
 
 /// How many titles of a removal are named.
 const NAMED: usize = 6;
@@ -110,6 +112,8 @@ struct Calibre {
     arriving: Option<(String, u64, u64)>,
     received: u32,
     removed: u32,
+    /// When a book last came or went.
+    moved: Option<Instant>,
     refused: Option<(String, &'static str)>,
     ask: Option<DeleteRequest>,
     drawn: Instant,
@@ -293,10 +297,12 @@ impl Calibre {
                 }
                 Notice::Progress { title, done, size } => {
                     self.arriving = Some((plain(&title), done, size));
+                    self.moved = Some(Instant::now());
                     later = true;
                 }
                 Notice::Received { .. } => {
                     self.received += 1;
+                    self.moved = Some(Instant::now());
                     self.arriving = None;
                     context.library.shelf.check(false);
                     later = true;
@@ -312,6 +318,7 @@ impl Calibre {
                 }
                 Notice::Deleted { .. } => {
                     self.removed += 1;
+                    self.moved = Some(Instant::now());
                     context.library.shelf.check(false);
                     later = true;
                 }
@@ -324,6 +331,12 @@ impl Calibre {
         }
         now || later && self.drawn.elapsed() >= PACE
     }
+}
+
+/// Until when a connection keeps the Kindle awake: one that is forgotten
+/// ends with sleep.
+fn waits_until(touched: Instant, moved: Option<Instant>, minute: Duration) -> Instant {
+    moved.map_or(touched, |moved| moved.max(touched)) + minute * WAITS
 }
 
 /// Words over several lines, in dark grey.
@@ -364,6 +377,11 @@ fn removal(b: &mut Build<Tap>, titles: &[String]) {
 }
 
 impl Screen for Calibre {
+    fn stays_awake(&self, touched: Instant, minute: Duration) -> Option<Instant> {
+        self.connection.as_ref()?;
+        Some(waits_until(touched, self.moved, minute))
+    }
+
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         // What came while another screen was in front.
         self.listen(context);
@@ -428,6 +446,7 @@ pub fn screen(server: Server) -> Box<dyn Screen> {
         arriving: None,
         received: 0,
         removed: 0,
+        moved: None,
         refused: None,
         ask: None,
         drawn: Instant::now(),
@@ -458,6 +477,17 @@ mod tests {
         drop(firewall);
         assert!(start.elapsed() < LEAVING * 3);
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn a_connection_waits_from_the_last_touch_or_book() {
+        let (minute, now) = (Duration::from_secs(60), Instant::now());
+        let later = now + minute * 20;
+        assert_eq!(waits_until(now, None, minute), now + minute * 30);
+        assert_eq!(waits_until(now, Some(later), minute), later + minute * 30);
+        assert_eq!(waits_until(later, Some(now), minute), later + minute * 30);
+        // Not connected, it asks for nothing.
+        assert!(screen(Server::Discover).stays_awake(now, minute).is_none());
     }
 
     #[test]

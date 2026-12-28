@@ -7,15 +7,19 @@ use std::fs;
 use std::path::Path;
 
 use common::{fonts_folder, zip};
+use kashkol::app::{App, Device, Event, Limits};
 use kashkol::canvas::Canvas;
 use kashkol::layout::{Key, Layout};
 use kashkol::library::Library;
+use kashkol::log::Log;
 use kashkol::screens::reading::Reading;
 use kashkol::screens::words::overlay;
 use kashkol::screens::{
     Book, Context, Outcome, Refresh, Screen, Shared, Sources, Stats, highlights,
 };
 use kashkol::text::Fonts;
+use kashkol::touch::Gesture;
+use kashkol_services::{Config, Services};
 use reading_data::AppSettings;
 
 fn book(sentence: &str, language: &str) -> Vec<u8> {
@@ -130,6 +134,9 @@ fn words_are_selected_highlighted_and_removed() {
     ] {
         check(&mut desk, &sources, &root, language, sentence);
     }
+    drop(desk);
+    the_bars_words_are_whole_on_every_screen();
+    one_tap_closes_the_dictionary_and_what_is_under_it();
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -220,6 +227,25 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     desk.draw(&mut screen);
     let bar = overlay::bar(&desk.layout, area, &[]);
     let remove = (bar.x + bar.w / 8, bar.y + bar.h / 2);
+    // Not after all: one tap, and nothing lies over the page.
+    desk.tap(&mut screen, remove);
+    let delete = overlay::delete_button(&desk.layout, area);
+    let cancel = (area.x + desk.layout.scale(140) + 20, delete.y + 20);
+    assert_eq!(
+        desk.tap(&mut screen, cancel),
+        Outcome::Update(Refresh::Partial)
+    );
+    assert_eq!(desk.draw(&mut screen), marked, "{language}: cancel");
+    // Copy, and a tap beside the bar and the words, leave as much.
+    let fourth = (bar.x + bar.w * 7 / 8, bar.y + bar.h / 2);
+    for away in [fourth, (500, area.y + area.h - 20)] {
+        desk.tap(&mut screen, from);
+        desk.draw(&mut screen);
+        desk.tap(&mut screen, away);
+        assert_eq!(desk.draw(&mut screen), marked, "{language}: {away:?}");
+    }
+    desk.tap(&mut screen, from);
+    desk.draw(&mut screen);
     desk.tap(&mut screen, remove);
     assert!(kept().contains("underscore"), "not before the answer");
     let delete = overlay::delete_button(&desk.layout, area);
@@ -275,4 +301,155 @@ fn look_at_a_highlight(desk: &mut Desk, sources: &Sources, path: &Path, marked_a
     peek.pause();
     drop(peek);
     assert_eq!(open(desk, sources).page(), 1);
+}
+
+/// The four words are never cut, and the bar is touched over at least the
+/// height it had with icons.
+fn the_bars_words_are_whole_on_every_screen() {
+    let mut fonts = ui::text::Fonts::open(&fonts_folder()).unwrap();
+    for (width, height, dpi) in [
+        (1072, 1448, 300),
+        (1236, 1648, 300),
+        (1264, 1680, 300),
+        (1860, 2480, 300),
+        (600, 800, 167),
+        (758, 1024, 212),
+    ] {
+        let layout = Layout::compute(Key {
+            width,
+            height,
+            dpi,
+            ..Key::PW4
+        });
+        let area = kashkol::canvas::Rect::new(0, 0, width, height - layout.scale(56));
+        let bar = overlay::bar(&layout, area, &[]);
+        assert!(
+            overlay::touch(&layout, bar).h >= layout.scale(148),
+            "{width}"
+        );
+        let style = ui::widgets::Look::new(width, height, dpi)
+            .text(overlay::LABEL_PX)
+            .bold();
+        for label in overlay::labels(false)
+            .into_iter()
+            .chain(overlay::labels(true))
+        {
+            let room = bar.w / 4 - layout.scale(8);
+            let wide = fonts.single(label, style).width;
+            assert!(wide <= room as f32, "{label} at {width}: {wide} in {room}");
+        }
+    }
+}
+
+/// Feeds the app one event after each wait and keeps what it showed.
+struct Shown {
+    shown: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Device for Shown {
+    fn show(&mut self, canvas: &Canvas, _: Refresh) -> std::io::Result<()> {
+        self.shown.lock().unwrap().push(canvas.pixels.clone());
+        Ok(())
+    }
+
+    fn grab(&mut self, _: bool) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The screens shown at the start, then for each of the gestures.
+fn driven(app: &mut App, gestures: Vec<Gesture>) -> Vec<Vec<Vec<u8>>> {
+    let shown = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (sender, events) = std::sync::mpsc::channel();
+    let seen = shown.clone();
+    let player = std::thread::spawn(move || {
+        let pause = std::time::Duration::from_millis(900);
+        let mut steps = Vec::new();
+        std::thread::sleep(pause);
+        steps.push(seen.lock().unwrap().clone());
+        for gesture in gestures {
+            let before = seen.lock().unwrap().len();
+            sender.send(Event::Touch(gesture)).unwrap();
+            std::thread::sleep(pause);
+            steps.push(seen.lock().unwrap()[before..].to_vec());
+        }
+        sender.send(Event::Quit).unwrap();
+        steps
+    });
+    let mut device = Shown { shown };
+    app.run(
+        &mut device,
+        &events,
+        Limits::default(),
+        std::time::Instant::now(),
+        None,
+    )
+    .unwrap();
+    player.join().unwrap()
+}
+
+/// One tap on the card's cross, or outside the card, and one refresh: the
+/// page is as it was before the word was held.
+fn one_tap_closes_the_dictionary_and_what_is_under_it() {
+    let root = std::env::temp_dir().join(format!("kashkol-close-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let layout = Layout::compute(Key::PW4);
+    let path = root.join("en.epub");
+    fs::write(&path, book("The keeper counted the ships again. ", "en")).unwrap();
+    let sources = Sources {
+        fonts: fonts_folder(),
+        cache: Some(root.join("cache")),
+        data: Some(root.join("data")),
+        ..Sources::default()
+    };
+    // The cross of the card, a place above the card, and the page's margin.
+    let (cross, above) = ((1016, 0), (536, 200));
+    for (what, close) in [("cross", cross), ("outside", above)] {
+        let mut app = App::new(
+            Fonts::open(&fonts_folder()).unwrap(),
+            Library::empty(),
+            Stats::default(),
+            Log::default(),
+            layout,
+        );
+        app.shared.sources = sources.clone();
+        app.shared.services = Some(Services::new(Config {
+            dictionaries: root.join("dict"),
+            statistics: root.join(format!("{what}.sqlite3")),
+            statistics_settings: Default::default(),
+            data: root.join("data"),
+            app_version: "0".into(),
+            category_overrides: Vec::new(),
+            covers: std::sync::Arc::new(|_, _, _, _| {}),
+            wake: std::sync::Arc::new(|| {}),
+        }));
+        let screen = Reading::open(&path, &sources, &app.shared.settings, &layout)
+            .unwrap_or_else(|why| panic!("{why}"));
+        let at = word(&screen, 400);
+        // The height of the card.
+        let card_top = 1448 - 751;
+        app.start_with(Box::new(screen));
+        let close = match what {
+            "cross" => (close.0, card_top + 60),
+            _ => close,
+        };
+        let hold = Gesture::Hold { x: at.0, y: at.1 };
+        let tap = Gesture::Tap {
+            x: close.0,
+            y: close.1,
+        };
+        let steps = driven(&mut app, vec![hold, tap]);
+        assert_eq!(steps[2].len(), 1, "{what}: refreshes");
+        // Clear of the clock under the page: nothing of the selection, its
+        // bar or the card is left.
+        let page = 0..1380 * 1072;
+        let opened = steps[0].last().expect("the page");
+        let card = steps[1].last().expect("the card");
+        assert!(
+            card[page.clone()] != opened[page.clone()],
+            "{what}: no card"
+        );
+        assert!(steps[2][0][page.clone()] == opened[page], "{what}");
+    }
+    fs::remove_dir_all(&root).unwrap();
 }

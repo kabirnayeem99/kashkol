@@ -5,11 +5,12 @@
 use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use std::thread;
 use std::time::Duration;
 
 use kashkol_engine::{Document, Look};
 use kashkol_services::Services;
-use reading_data::{AppSettings, Loaded};
+use reading_data::{AppSettings, Loaded, SleepScreen};
 use ui::quick::Wifi;
 
 use crate::app::Event;
@@ -17,6 +18,7 @@ use crate::canvas::{Canvas, Rect};
 use crate::screens::hardware::{Report, Tools};
 use crate::screens::settings_data::LIGHT_MAX;
 use crate::settings::Writer;
+use crate::sleep_pictures::{Next, Wish};
 
 /// Where things are on this device.
 #[derive(Clone, Debug, Default)]
@@ -114,6 +116,11 @@ pub struct Shared {
     pub wifi: bool,
     /// The programs that ask the Kindle; none where there is no Kindle.
     pub tools: Option<Tools>,
+    /// KOReader's folder, whose pictures can be slept on. The storage that
+    /// can be looked through is the folder it lies in.
+    pub koreader: Option<PathBuf>,
+    /// The sleep picture made ready.
+    pub next_sleep: Next,
     /// The light, the Wi-Fi and the free space as last known.
     pub light: Option<u8>,
     pub wifi_state: Option<Wifi>,
@@ -126,6 +133,8 @@ pub struct Shared {
     pub post: Post,
     ui_fonts: Option<ui::text::Fonts>,
     writer: Writer,
+    /// How long a search in a book may hold its first picture back.
+    pub search_wait: Duration,
 }
 
 impl Shared {
@@ -133,6 +142,7 @@ impl Shared {
         Shared {
             settings: load_settings(&sources),
             sources,
+            search_wait: Duration::from_millis(250),
             ..Shared::default()
         }
     }
@@ -163,6 +173,27 @@ impl Shared {
 
     /// Call after changing `settings`. They are written off the event loop;
     /// [`Shared::release`] and dropping wait for it.
+    /// What the next sleep picture is made after, on a screen of this size.
+    pub fn sleep_wish(&self, width: i32, height: i32) -> Wish {
+        Wish::new(
+            &self.settings,
+            self.sources.settings.as_deref(),
+            self.sources.cache.clone(),
+            (width.max(1) as usize, height.max(1) as usize),
+            self.next_sleep.clone(),
+        )
+    }
+
+    /// Makes the next sleep's picture now, so that going to sleep need not.
+    pub fn prepare_sleep(&self, width: i32, height: i32) {
+        if self.settings.sleep_screen != SleepScreen::Pictures {
+            return;
+        }
+        let wish = self.sleep_wish(width, height);
+        // Without a thread it is made on going to sleep.
+        let _ = thread::Builder::new().spawn(move || wish.prepare());
+    }
+
     pub fn save_settings(&self) {
         if let Some(file) = &self.sources.settings {
             self.writer.save(file, &self.settings);

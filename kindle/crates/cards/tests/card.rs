@@ -165,6 +165,24 @@ fn tap(card: &mut Card, source: &dyn Source, fonts: &mut Fonts, label: &str) -> 
     card.tap(source, area.x + area.w / 2, area.y + area.h / 2)
 }
 
+/// The cross at the top right closes the card, whatever it shows.
+fn crossed(card: &mut Card, source: &dyn Source, fonts: &mut Fonts) {
+    let nodes = card.nodes(fonts);
+    let cross = nodes
+        .iter()
+        .find(|n| {
+            matches!(&n.kind, widgets::Kind::Icon(..))
+                && n.act.is_some()
+                && n.area.y < card.area().y + 200
+                && n.area.right() > Look::PW4.width - 40
+        })
+        .expect("a cross")
+        .area;
+    assert!(cross.w >= 100 && cross.h >= 100, "{cross:?}");
+    let outcome = card.tap(source, cross.x + cross.w / 2, cross.y + cross.h / 2);
+    assert_eq!(outcome, Outcome::Close);
+}
+
 #[test]
 fn dictionaries_are_paged_and_nothing_is_asked_of_wikipedia() {
     let source = Made {
@@ -173,7 +191,8 @@ fn dictionaries_are_paged_and_nothing_is_asked_of_wikipedia() {
     };
     let mut fonts = fonts();
     let mut card = open(&source);
-    assert!(shown(&card.nodes(&mut fonts)).contains("Looking up…"));
+    assert!(shown(&card.nodes(&mut fonts)).contains("Looking up Word…"));
+    crossed(&mut card, &source, &mut fonts);
     assert!(card.poll(&source));
     assert!(!card.poll(&source));
     let first = shown(&card.nodes(&mut fonts));
@@ -199,6 +218,7 @@ fn wikipedia_offline_then_matches_summary_and_article() {
     let mut card = open(&source);
     card.poll(&source);
     assert!(shown(&card.nodes(&mut fonts)).contains("No meaning found"));
+    crossed(&mut card, &source, &mut fonts);
     assert_eq!(source.asked.borrow().len(), 1);
 
     tap(&mut card, &source, &mut fonts, "Search Wikipedia");
@@ -229,6 +249,7 @@ fn wikipedia_offline_then_matches_summary_and_article() {
     card.poll(&source);
     assert_eq!(card.area().h, Look::PW4.height);
     assert!(shown(&card.nodes(&mut fonts)).contains("CC BY-SA"));
+    crossed(&mut card, &source, &mut fonts);
     assert_eq!(card.swipe(true), Outcome::Redraw);
     assert!(shown(&card.nodes(&mut fonts)).contains("made-up paragraph"));
     assert_eq!(card.back(), Outcome::Redraw);

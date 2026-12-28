@@ -24,8 +24,6 @@ const NOT_YET: &[Shows] = &[
     Shows::Group(Page::Unreadable),
     Shows::Group(Page::Dictionaries),
     Shows::Group(Page::Keyboard),
-    // Not yet: the Kindle keeps its own sleep timer.
-    Shows::Setting(Key::SleepAfter),
     Shows::Setting(Key::EdgeSwipeLight),
     Shows::Setting(Key::CloseButton),
     // Never: the Kindle always sleeps with its cover and sets its own clock,
@@ -53,7 +51,7 @@ pub fn shows(what: Shows) -> bool {
 
 /// The most either light can be set to.
 pub const LIGHT_MAX: u32 = 24;
-const SLEEP_AFTER: [u32; 4] = [5, 10, 30, 0];
+const SLEEP_AFTER: [u32; 4] = [5, 10, 15, 30];
 const BATTERY_AT: [u32; 4] = [20, 30, 40, 100];
 
 /// What About shows and the hardware has to say.
@@ -275,7 +273,7 @@ impl SettingsData {
             Key::BatteryShownBelow => {
                 choice(BATTERY_AT.iter().position(|&p| p >= s.battery_shown_at))
             }
-            Key::PictureMode => int(s.change_picture_each_time.into()),
+            Key::PictureMode => Value::Bool(s.change_picture_each_time),
             Key::Version => Value::Text(env!("CARGO_PKG_VERSION")),
             Key::StartedWith => Value::Text(&self.facts.started_with),
             Key::HasTestPage => Value::Bool(true),
@@ -366,12 +364,12 @@ impl SettingsData {
                     }
                 }
                 Key::SleepAfter => {
-                    s.sleep_after_minutes = SLEEP_AFTER.get(n).copied().unwrap_or(10);
+                    s.sleep_after_minutes = SLEEP_AFTER.get(n).copied().unwrap_or(5);
                 }
                 Key::BatteryShownBelow => {
                     s.battery_shown_at = BATTERY_AT.get(n).copied().unwrap_or(40);
                 }
-                Key::PictureMode => s.change_picture_each_time = n == 1,
+                Key::PictureMode => s.change_picture_each_time = value.on(),
                 _ => {}
             }
         }
@@ -412,6 +410,7 @@ mod tests {
             Key::WarnAtLow,
             Key::SyncClock,
             Key::SleepOnCover,
+            Key::PictureMode,
             Key::StatsOnPicture,
             Key::WholePicture,
         ];
@@ -426,7 +425,6 @@ mod tests {
             (Key::SleepScreen, SLEEP_SCREENS.len() as i64),
             (Key::SleepAfter, 4),
             (Key::BatteryShownBelow, 4),
-            (Key::PictureMode, 2),
             (Key::Light, 25),
         ] {
             for i in 0..count {

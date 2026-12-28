@@ -314,13 +314,6 @@ fn bar_tap(desk: &mut Desk, reading: &mut Reading, x: i32) -> Outcome {
     read_tap(desk, reading, (36 + x, if foot { 1318 } else { 106 }))
 }
 
-/// One step of the screen's idle work.
-fn work(desk: &mut Desk, reading: &mut Reading, screen: &mut dyn Screen) {
-    assert!(screen.busy());
-    desk.with(reading, |canvas, context| screen.work(canvas, context));
-    assert!(!screen.busy());
-}
-
 fn read_tap(desk: &mut Desk, reading: &mut Reading, (x, y): (i32, i32)) -> Outcome {
     let outcome = desk.with_book(|_, context| reading.tap(x, y, context));
     desk.with_book(|canvas, context| {
@@ -344,10 +337,15 @@ fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     }
     let enter = desk.tap(&mut reading, screen.as_mut(), ENTER.0, ENTER.1);
     assert_eq!(enter, Outcome::Redraw(Refresh::Partial));
+    // A search that takes long says so, and the results follow.
+    let wait = std::mem::take(&mut desk.shared.search_wait);
     desk.draw(&mut reading, screen.as_mut());
     desk.golden("search-working");
-    work(desk, &mut reading, screen.as_mut());
+    while screen.busy() {
+        desk.with(&mut reading, |canvas, context| screen.work(canvas, context));
+    }
     desk.golden("search-results");
+    desk.shared.search_wait = wait;
     // The next screenful, then a result there.
     let turned = desk.tap(&mut reading, screen.as_mut(), DOWN.0, DOWN.1);
     assert!(matches!(turned, Outcome::Update(_)), "{turned:?}");
@@ -414,7 +412,6 @@ fn search_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> Reading) {
     }
     desk.tap(&mut reading, screen.as_mut(), ENTER.0, ENTER.1);
     desk.draw(&mut reading, screen.as_mut());
-    work(desk, &mut reading, screen.as_mut());
     desk.golden("search-none");
     // The field goes back to the keyboard, the arrow to the book.
     desk.tap(&mut reading, screen.as_mut(), 500, 270);
@@ -444,7 +441,6 @@ fn search_selection(
         panic!("{chosen:?}");
     };
     desk.draw(reading, screen.as_mut());
-    work(desk, reading, screen.as_mut());
     desk.golden(name);
 }
 

@@ -2,10 +2,12 @@
 //! each, and on the page a bar that steps through them and leads back to where
 //! the reader was.
 //!
-//! The engine searches in one go, so it is asked in idle time, after the screen
-//! has said that it is searching.
+//! A short search is done before anything is shown. A long one goes through
+//! the book in parts between touches, so that there are first results to see
+//! and the way out stays open.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use kashkol_engine::{Document, Match};
 use reading_data::{Searches, forget_searches, keep_search, searches};
@@ -30,6 +32,14 @@ const MOST: u32 = 1000;
 /// Where the results start, and how high each is, in the design's measure.
 const LIST_FROM: i32 = 400;
 const ROW: i32 = 150;
+/// As long as one part of a long search should take, so that a touch is soon
+/// answered.
+const PART: Duration = Duration::from_millis(150);
+/// The pages of the first part, and of the largest.
+const FIRST_PART: u32 = 4;
+const LARGEST_PART: u32 = 512;
+/// Results enough to fill the screen.
+const SCREENFUL: usize = 6;
 
 /// What was searched for and found, and where the reader is in it.
 #[derive(Clone, Default)]
@@ -291,6 +301,12 @@ struct BookSearch {
     entry: Entry,
     found: Found,
     screen: Retained,
+    /// How far a search has come.
+    next: u32,
+    part: u32,
+    /// A screenful of results has been drawn, and is to be shown now.
+    listed: bool,
+    show: bool,
     taps: Vec<(Area, Tap)>,
     /// Where the searches are kept.
     data: Option<PathBuf>,
@@ -316,6 +332,10 @@ impl BookSearch {
             entry,
             found,
             screen: Retained::default(),
+            next: 0,
+            part: FIRST_PART,
+            listed: false,
+            show: false,
             taps: Vec::new(),
             data: context.shared.sources.data.clone(),
         }
@@ -354,7 +374,38 @@ impl BookSearch {
             let _ = keep_search(data, Searches::Books, &self.found.query);
         }
         self.view = View::Searching;
+        (self.next, self.part) = (0, FIRST_PART);
+        (self.listed, self.show) = (false, false);
         Outcome::Redraw(Refresh::Partial)
+    }
+
+    /// Searches the next part of the book.
+    fn find(&mut self, context: &Context) {
+        let Some(document) = context.book.as_deref().and_then(|b| b.document()) else {
+            self.view = View::Results;
+            return;
+        };
+        if self.next == 0 {
+            let chapters = document.contents().unwrap_or_default();
+            self.found.chapters = chapters.into_iter().map(|c| (c.page, c.title)).collect();
+        }
+        let pages = document.page_count().unwrap_or(0);
+        let wanted = MOST.saturating_sub(self.found.matches.len() as u32);
+        let to = self.next.saturating_add(self.part).min(pages);
+        let start = Instant::now();
+        let found = document.search_pages(&self.found.query, wanted, self.next..to);
+        let took = start.elapsed().max(Duration::from_millis(1));
+        let failed = found.is_err();
+        self.found.matches.extend(found.unwrap_or_default());
+        self.next = to;
+        // As many pages as take the time of a part, going up no faster than
+        // four times.
+        let fits = u128::from(self.part) * PART.as_micros() / took.as_micros();
+        let most = self.part.saturating_mul(4).min(LARGEST_PART);
+        self.part = u32::try_from(fits).unwrap_or(most).clamp(1, most);
+        if failed || to >= pages || self.found.matches.len() >= MOST as usize {
+            self.view = View::Results;
+        }
     }
 
     fn list(&self) -> List {
@@ -381,16 +432,14 @@ impl BookSearch {
             .push(Node::new(glass, Kind::Icon(Icon(&icons::SEARCH), side)));
         b.text(&self.found.query, (164, 216, 820, 112), 40, false, false);
         let count = match (self.view, self.found.matches.len()) {
-            (View::Searching, _) => "Searching…".to_owned(),
+            (View::Searching, 0) => "Searching…".to_owned(),
+            (View::Searching, n) => format!("Searching… {n} so far"),
             (_, 0) => "No results.".to_owned(),
             (_, 1) => "1 result".to_owned(),
             (_, n) if n >= MOST as usize => format!("The first {n} results"),
             (_, n) => format!("{n} results"),
         };
         b.text(&count, (60, 336, 952, 56), 32, false, false);
-        if self.view == View::Searching {
-            return b;
-        }
         let document = context.book.as_deref().and_then(|b| b.document());
         let list = self.list();
         let look = b.look;
@@ -483,6 +532,13 @@ impl BookSearch {
 
 impl Screen for BookSearch {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
+        // A search that is soon done is done before anything is shown, so
+        // that the results take the keyboard's place in the one change.
+        let start = Instant::now();
+        while self.view == View::Searching && start.elapsed() < context.shared.search_wait {
+            self.find(context);
+        }
+        self.listed = self.found.matches.len() >= SCREENFUL;
         self.screen.forget();
         self.ui.forget();
         self.render(canvas, context);
@@ -520,7 +576,7 @@ impl Screen for BookSearch {
     }
 
     fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
-        if self.view != View::Results {
+        if self.view == View::Typing {
             return Outcome::Nothing;
         }
         let look = inbook::look(&context.layout);
@@ -532,17 +588,36 @@ impl Screen for BookSearch {
         self.view == View::Searching
     }
 
+    fn ready(&mut self) -> bool {
+        std::mem::take(&mut self.show)
+    }
+
     fn work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         if self.view != View::Searching {
             return Vec::new();
         }
-        if let Some(document) = context.book.as_deref().and_then(|b| b.document()) {
-            self.found.matches = document.search(&self.found.query, MOST).unwrap_or_default();
-            let chapters = document.contents().unwrap_or_default();
-            self.found.chapters = chapters.into_iter().map(|c| (c.page, c.title)).collect();
+        self.find(context);
+        let first = !self.listed && self.found.matches.len() >= SCREENFUL;
+        if first {
+            (self.listed, self.show) = (true, true);
         }
-        self.view = View::Results;
-        self.render(canvas, context)
+        // Parts that add nothing to see are not drawn.
+        if first || self.view == View::Results {
+            self.render(canvas, context)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// A held finger lists the keyboard's languages, or takes a word.
+    fn hold(&mut self, x: i32, y: i32, _: &mut Context) -> Outcome {
+        if self.view != View::Typing {
+            return Outcome::Nothing;
+        }
+        match self.ui.long_press(x, y, &mut self.entry) {
+            Reply::Nothing => Outcome::Nothing,
+            _ => Outcome::Update(Refresh::Partial),
+        }
     }
 }
 

@@ -1,3 +1,6 @@
+//! Follows `modify.py` and `container.py` of calibre's "Modify ePub" plugin by
+//! Grant Drake, GPL v3.
+
 use std::collections::HashSet;
 
 use crate::book::{Book, Leftover, IMAGE_EXTENSIONS};

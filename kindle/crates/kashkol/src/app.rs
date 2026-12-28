@@ -6,7 +6,10 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
+use kashkol_services::Services;
+
 use crate::canvas::{Canvas, Rect};
+use crate::idle::{self, Idle};
 use crate::layout::Layout;
 use crate::library::Library;
 use crate::loading::Loading;
@@ -58,9 +61,13 @@ pub trait Device {
     }
     /// Called when the screen is complete and there is nothing to do but wait.
     fn idle(&mut self) {}
-    /// The reader touched the screen, which the Kindle does not see by itself.
-    /// It must not wait for anything.
+    /// Starts the Kindle's sleep timer anew: the reader touched the screen,
+    /// which it does not see by itself, or the app means to stay awake longer
+    /// than it. It must not wait for anything.
     fn user_active(&mut self) {}
+    /// Puts the Kindle to sleep, the time without a touch being over. It must
+    /// not wait for anything.
+    fn go_to_sleep(&mut self) {}
     /// Whether everything is shown inverted from now on.
     fn set_night(&mut self, _on: bool) {}
     /// Whether the settings ask for "Faster" page turns, not "Clean" ones.
@@ -108,6 +115,11 @@ pub struct App {
     pub log: Log,
     pub layout: Layout,
     library_screen: LibraryScreen,
+    /// What screens have drawn since the panel was last told, and how to show
+    /// it.
+    unshown: Option<(Rect, Refresh)>,
+    /// When the screen in front draws what it left for a resting finger.
+    rest: Option<Instant>,
     /// Set while the book list is still being read.
     loading: Option<Loading>,
     /// What screens share.
@@ -133,6 +145,9 @@ pub struct App {
     timing: bool,
     /// The statistics were looked at for entries to make one.
     tidied: bool,
+    /// How long a minute of the time before sleep is: shorter in tests.
+    pub minute: Duration,
+    idle: Idle,
 }
 
 struct Layer {
@@ -154,13 +169,12 @@ struct Press {
 /// the app's: the page is drawn once more, as KOReader does.
 const DRAWN_AGAIN: Duration = Duration::from_secs(3);
 
+const MINUTE: Duration = Duration::from_secs(60);
+
 /// How long a finger stays still to be a hold.
 const HOLD: Duration = Duration::from_millis(600);
 
 /// The smallest rectangle holding both.
-/// The most parts of an update that are shown one by one.
-const MOST_PARTS: usize = 3;
-
 fn union(a: Option<Rect>, b: Rect) -> Rect {
     let Some(a) = a else {
         return b;
@@ -172,6 +186,17 @@ fn union(a: Option<Rect>, b: Rect) -> Rect {
         (a.x + a.w).max(b.x + b.w) - x,
         (a.y + a.h).max(b.y + b.h) - y,
     )
+}
+
+/// The cleaner of two ways to show a change.
+fn stronger(a: Refresh, b: Refresh) -> Refresh {
+    let rank = |r| match r {
+        Refresh::Fast => 0,
+        Refresh::Partial => 1,
+        Refresh::Page => 2,
+        Refresh::Full => 3,
+    };
+    if rank(a) >= rank(b) { a } else { b }
 }
 
 impl App {
@@ -188,6 +213,8 @@ impl App {
             down: None,
             timing: false,
             tidied: false,
+            minute: MINUTE,
+            idle: Idle::new(MINUTE, Instant::now()),
             drop_touches: false,
             beat: None,
             beats: 0,
@@ -200,6 +227,8 @@ impl App {
             canvas: Canvas::new(layout.key.width, layout.key.height),
             layout,
             library_screen: LibraryScreen::default(),
+            unshown: None,
+            rest: None,
             loading: None,
         }
     }
@@ -315,6 +344,7 @@ impl App {
         // What was still to be drawn is part of this.
         self.pending = None;
         self.dirty = None;
+        self.unshown = None;
         self.stats.memory = memory();
         self.fonts.start_screen();
         self.compose();
@@ -334,6 +364,12 @@ impl App {
     ) -> io::Result<()> {
         device.set_night(self.shared.settings.night_mode);
         device.set_faster(self.shared.settings.faster_refresh);
+        // What was drawn and not yet shown goes with it: one change of the
+        // panel, not two that wait for each other.
+        let (area, refresh) = match self.unshown.take() {
+            Some((other, how)) => (union(Some(other), area), stronger(how, refresh)),
+            None => (area, refresh),
+        };
         if area == Rect::new(0, 0, self.canvas.width, self.canvas.height) {
             device.show(&self.canvas, refresh)
         } else {
@@ -422,27 +458,13 @@ impl App {
                 let refresh = self.pending.map_or(refresh, |p| p.0);
                 self.redraw(device, refresh)?;
             }
+            // Shown once no touch is waiting: of presses made while the panel
+            // is busy only where they end is shown, all of it in one change.
             Outcome::Update(refresh) => {
                 self.fonts.start_screen();
                 let areas = self.with_screen(|s, canvas, context| s.update(canvas, context));
                 self.fonts.end_screen();
-                if let Some(top) = self.stack.last_mut() {
-                    for &area in &areas {
-                        top.covered = union(Some(top.covered).filter(|c| c.w > 0), area);
-                    }
-                }
-                // Each part is a refresh of its own, which waits for the
-                // one before: many parts, as when the keys change their
-                // letters, go as one.
-                let areas = if areas.len() > MOST_PARTS {
-                    let whole = areas.into_iter().fold(None, |a, b| Some(union(a, b)));
-                    whole.into_iter().collect()
-                } else {
-                    areas
-                };
-                for area in areas {
-                    self.show_part(device, area, refresh)?;
-                }
+                self.drawn(areas, refresh);
             }
             Outcome::Push(screen) => self.push(screen, device, Refresh::Partial)?,
             Outcome::Replace(screen) => {
@@ -474,6 +496,20 @@ impl App {
             }
         }
         Ok(false)
+    }
+
+    /// Notes what the screen in front has drawn, to be shown.
+    fn drawn(&mut self, areas: Vec<Rect>, refresh: Refresh) {
+        let Some(area) = areas.into_iter().fold(None, |a, b| Some(union(a, b))) else {
+            return;
+        };
+        if let Some(top) = self.stack.last_mut() {
+            top.covered = union(Some(top.covered).filter(|c| c.w > 0), area);
+        }
+        self.unshown = Some(match self.unshown {
+            Some((other, how)) => (union(Some(other), area), stronger(how, refresh)),
+            None => (area, refresh),
+        });
     }
 
     fn open_place(&mut self, place: Place, device: &mut dyn Device) -> io::Result<bool> {
@@ -679,6 +715,38 @@ impl App {
         Ok(())
     }
 
+    /// Until when what is under way wants the Kindle awake: something that
+    /// sleep would break.
+    fn wants_awake(&self, now: Instant) -> Option<Instant> {
+        let touched = self.idle.last_touch();
+        let busy = self.loading.is_some()
+            || self.library.shelf.control().is_some()
+            || (self.shared.services.as_ref()).is_some_and(Services::network_busy);
+        let busy = busy.then(|| touched + self.minute * idle::LIMIT);
+        (self.stack.iter())
+            .filter_map(|l| l.screen.stays_awake(touched, self.minute))
+            .chain(busy)
+            .filter(|&until| now < until)
+            .max()
+    }
+
+    /// Puts the Kindle to sleep, or holds its own timer back, whichever is
+    /// due.
+    fn idle_due(&mut self, device: &mut dyn Device) {
+        let after = self.shared.settings.sleep_after_minutes;
+        let now = Instant::now();
+        if self.idle.sleep_at(after).is_some_and(|due| now >= due) {
+            let wanted = self.wants_awake(now);
+            if self.idle.sleeps(now, after, wanted) {
+                self.log.line(&format!("idle, to sleep at {}", clock()));
+                device.go_to_sleep();
+            }
+        }
+        if self.idle.keeps(now, after) {
+            device.user_active();
+        }
+    }
+
     /// Reads the link, which costs one small file.
     fn read_link(&mut self) {
         if let Some(tools) = &self.shared.tools {
@@ -689,6 +757,8 @@ impl App {
     /// Asks the Kindle for what screens show of it, off the event loop: after
     /// the first screen and after waking.
     fn ask_kindle(&self) {
+        let key = self.layout.key;
+        self.shared.prepare_sleep(key.width, key.height);
         let Some(tools) = self.shared.tools.clone() else {
             return;
         };
@@ -709,6 +779,9 @@ impl App {
     /// Draws what is pending.
     fn flush(&mut self, device: &mut dyn Device) -> io::Result<()> {
         let Some((refresh, since)) = self.pending else {
+            if let Some((area, how)) = self.unshown.take() {
+                self.show_part(device, area, how)?;
+            }
             return Ok(());
         };
         let took = self.redraw(device, refresh)?;
@@ -941,6 +1014,7 @@ impl App {
         }
 
         let mut touched = Instant::now();
+        self.idle = Idle::new(self.minute, touched);
         let mut asleep = false;
         // When to draw once more after waking.
         let mut again: Option<Instant> = None;
@@ -958,7 +1032,7 @@ impl App {
             if !asleep && touched.elapsed() >= limits.idle {
                 return Ok(Ended::Idle);
             }
-            if self.pending.is_some() {
+            if self.pending.is_some() || self.unshown.is_some() {
                 let mut next = deferred.take().or_else(|| events.try_recv().ok());
                 if next.is_none() {
                     // Taps made while the panel is busy are taken first.
@@ -976,6 +1050,9 @@ impl App {
                 again = None;
                 self.redraw(device, Refresh::Full)?;
             }
+            if !asleep {
+                self.idle_due(device);
+            }
             self.watch_reading(asleep);
             let busy = !asleep && self.with_screen(|s, _, _| s.busy());
             self.beat(busy);
@@ -988,12 +1065,19 @@ impl App {
                     Err(TryRecvError::Disconnected) => return Ok(Ended::Quit),
                 }
             } else {
+                let rest = (!asleep)
+                    .then(|| self.with_screen(|s, _, _| s.resting()))
+                    .flatten();
+                self.rest = rest.map(|wait| self.rest.unwrap_or_else(|| Instant::now() + wait));
                 if !asleep {
                     // After the screen is shown, so that it delays nothing.
-                    if std::mem::take(&mut self.used) {
+                    if std::mem::take(&mut self.used) && self.idle.touch_reset(Instant::now()) {
                         device.user_active();
                     }
-                    device.idle();
+                    // Not complete while something waits for the finger.
+                    if self.rest.is_none() {
+                        device.idle();
+                    }
                     // Off the way to the first screen, and once KOReader's
                     // data has been taken over.
                     if self.loading.is_none() {
@@ -1015,12 +1099,30 @@ impl App {
                 if let Some(due) = again {
                     wait = wait.min(due.saturating_duration_since(Instant::now()));
                 }
+                if let Some(due) = self.rest {
+                    wait = wait.min(due.saturating_duration_since(Instant::now()));
+                }
+                if !asleep {
+                    let after = self.shared.settings.sleep_after_minutes;
+                    let due = [self.idle.sleep_at(after), self.idle.keep_at(after)];
+                    for due in due.into_iter().flatten() {
+                        wait = wait.min(due.saturating_duration_since(Instant::now()));
+                    }
+                }
                 match events.recv_timeout(wait) {
                     Ok(event) => Some(event),
                     Err(RecvTimeoutError::Timeout) => {
                         let due = |l: &Loading| Instant::now() >= l.due;
                         if !asleep && self.loading.as_ref().is_some_and(due) {
                             self.announce(device)?;
+                        }
+                        if self.rest.is_some_and(|due| Instant::now() >= due) {
+                            self.rest = None;
+                            self.fonts.start_screen();
+                            let areas =
+                                self.with_screen(|s, canvas, context| s.rested(canvas, context));
+                            self.fonts.end_screen();
+                            self.drawn(areas, Refresh::Partial);
                         }
                         continue;
                     }
@@ -1033,7 +1135,7 @@ impl App {
                 self.fonts.start_screen();
                 let (areas, done) = self.with_screen(|s, canvas, context| {
                     let areas = s.work(canvas, context);
-                    (areas, !s.busy())
+                    (areas, s.ready() || !s.busy())
                 });
                 for area in areas {
                     self.dirty = Some(union(self.dirty, area));
@@ -1128,6 +1230,7 @@ impl App {
                     }
                     device.grab(true)?;
                     touched = Instant::now();
+                    self.idle.woke(touched);
                     self.read_link();
                     self.redraw(device, Refresh::Full)?;
                     self.ask_kindle();
@@ -1153,6 +1256,7 @@ impl App {
                 Event::Touch(_) if self.loading.as_ref().is_some_and(|l| !l.shown) => {}
                 Event::Touch(gesture) if !asleep => {
                     touched = Instant::now();
+                    self.idle.touched(touched);
                     self.used = true;
                     if self.gesture(gesture, device)? {
                         return Ok(Ended::Exit);

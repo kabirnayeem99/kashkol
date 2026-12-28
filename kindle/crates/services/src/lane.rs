@@ -141,6 +141,11 @@ impl<S: State> Lane<S> {
         }
     }
 
+    /// Whether a job is running or waits.
+    pub fn busy(&self) -> bool {
+        lock(&self.inner.queue).running
+    }
+
     /// Queues `job`, which runs off the caller's thread.
     pub fn run<R: Send + 'static>(
         &self,

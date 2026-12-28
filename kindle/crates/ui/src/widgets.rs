@@ -55,9 +55,8 @@ pub enum Act {
     Step(Key, i64),
     Do(crate::data::Action),
     Key(Press),
-    /// Move a list, or the strip of pictures, so that row `to` is first.
+    /// Move a list so that row `to` is first.
     Scroll {
-        strip: bool,
         to: usize,
     },
     /// Do it and close the dialog or page.
@@ -227,7 +226,6 @@ pub enum Kind {
     Arrow {
         up: bool,
         on: bool,
-        strip: bool,
     },
     /// The text of a field, the cursor in it, and where else it may go.
     Field {
@@ -243,10 +241,6 @@ pub enum Kind {
         icon: Option<Icon>,
         small: bool,
         dark: bool,
-    },
-    Thumb {
-        index: usize,
-        selected: bool,
     },
     Cover(usize),
     /// The drawing of the bowl of books.
@@ -795,20 +789,6 @@ impl Painting<'_> {
                     self.line(canvas, label, style, x + side + gap, cy, width + 1);
                 }
                 canvas.set_hard(false);
-            }
-            Kind::Thumb { index, selected } => {
-                let edge = if *selected {
-                    self.s(10)
-                } else {
-                    self.s(3).max(1)
-                };
-                if let Some(grey) = data.picture(Picture::Sleep(*index), a.w as usize, a.h as usize)
-                {
-                    canvas.image(a.x, a.y, a.w as u32, grey);
-                } else {
-                    canvas.fill(a, PALE);
-                }
-                canvas.frame(a, edge, BLACK);
             }
             Kind::Cover(index) => {
                 if let Some(grey) = data.picture(Picture::Cover(*index), a.w as usize, a.h as usize)

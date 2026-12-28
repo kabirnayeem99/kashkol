@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use ui::canvas::Canvas;
-use ui::data::{Data, Key, Language, Picture, Purpose, Value};
+use ui::data::{Data, Key, Language, Purpose, Value};
 use ui::screens::Page;
 use ui::text::Fonts;
 use ui::ui::Ui;
@@ -21,7 +21,7 @@ enum Owned {
 
 /// Keeps whatever is set, and starts as the design's screens show things.
 #[derive(Default, Clone)]
-pub struct Sample(HashMap<Key, Owned>, Vec<u8>);
+pub struct Sample(HashMap<Key, Owned>);
 
 impl Sample {
     pub fn put(&mut self, key: Key, value: Value) {
@@ -134,7 +134,8 @@ impl Sample {
         s.int(Key::SleepScreen, 2);
         s.int(Key::SleepAfter, 1);
         s.int(Key::BatteryShownBelow, 2);
-        s.int(Key::PictureCount, 12);
+        s.text(Key::PictureName, "heron.png");
+        s.text(Key::PictureFolder, "Kashkol's pictures");
         s.text(Key::TimeZone, "UTC +6");
         s.text(Key::ClockStyle, "24 hour");
         s.text(Key::Version, "0.1");
@@ -214,16 +215,6 @@ impl Sample {
             s.text(Key::SubfolderName(i), name);
             s.int(Key::SubfolderBooks(i), books);
         }
-        // Stripes, as large as a thumbnail at 300 ppi.
-        s.1 = (0..156 * 208)
-            .map(|i| {
-                if (i / 156 + i % 156) / 24 % 2 == 0 {
-                    0x55
-                } else {
-                    0xee
-                }
-            })
-            .collect();
         s
     }
 
@@ -292,11 +283,6 @@ impl Data for Sample {
             Value::Text(t) => Owned::Text(t.to_owned()),
         };
         self.0.insert(key, owned);
-    }
-
-    fn picture(&self, which: Picture, width: usize, height: usize) -> Option<&[u8]> {
-        let wanted = matches!(which, Picture::Sleep(_)) && width * height == self.1.len();
-        wanted.then_some(&self.1[..])
     }
 }
 

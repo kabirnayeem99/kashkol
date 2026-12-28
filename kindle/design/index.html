@@ -897,9 +897,9 @@ function quickBusy(){ return quickOver({wifi:'busy'}); }
 function quickThree(){ return quickOver({notes:[LOW,ADDED,['dldone','Moby-Dick downloaded']]}); }
 function quickNight(){ return quickOver({night:true,notes:[ADDED]}); }
 function select(){
-  function a(icon,label,to){ return '<div'+go(to)+' style="width:236px;height:140px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:32px">'+ic(icon,56)+label+'</div>'; }
+  function a(label,to,i){ return '<div'+go(to)+' style="flex:1;height:102px;display:flex;align-items:center;justify-content:center;font-size:42px;font-weight:700;position:relative">'+(i?'<i style="position:absolute;left:0;top:24px;bottom:24px;width:3px;background:#ccc"></i>':'')+label+'</div>'; }
   return '<div class="page" lang="en">'+EN.replace('universally','<mark class="sel"'+go('den')+'>universally</mark>')+'</div>'+foot()+
-  '<div class="abs"'+go('ren')+' style="left:0;right:0;top:172px;bottom:0"></div><div class="abs" style="left:62px;width:950px;top:16px;display:flex;background:#fff;border:4px solid #000;border-radius:18px">'+a('marker','Highlight','hl')+a('book','Dictionary','den')+a('search','Search','find')+a('copy','Copy','ren')+'</div>';
+  '<div class="abs"'+go('ren')+' style="left:0;right:0;top:172px;bottom:0"></div><div class="abs" style="left:20px;width:1024px;top:32px;display:flex;background:#fff;border:4px solid #000;border-radius:24px">'+a('Highlight','hl',0)+a('Dictionary','den',1)+a('Search','find',2)+a('Copy','ren',3)+'</div>';
 }
 var ENDEF=['@universally','_adverb','1. By everyone; in every case.','“a truth universally acknowledged”','2. Everywhere in the world.','3. In every part or member of a group.','“The rule was universally observed.”','4. Without exception; always.','_adjective: universal','_noun: universality','From Latin universalis, “of the whole”.','First used in the fourteenth century.'];
 function dict(lang){
@@ -977,7 +977,8 @@ var W={
  ur:{word:'چڑیا',title:'چڑیا',lang:'اردو',sum:'چڑیا ایک چھوٹا پرندہ ہے جو اکثر گھروں اور باغوں کے آس پاس رہتا ہے۔'}};
 function tabs(on,lang){
   return '<div style="display:flex;border-bottom:4px solid #ccc;height:112px">'+[['Dictionary',{en:'den',bn:'dbn',ur:'dur'}[lang]],['Wikipedia','wfind']].map(function(x,i){
-    return '<div'+(i===on?'':go(x[1]))+' style="flex:1;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:'+(i===on?700:400)+';border-bottom:10px solid '+(i===on?'#000':'#fff')+'">'+x[0]+'</div>'; }).join('')+'</div>';
+    return '<div'+(i===on?'':go(x[1]))+' style="flex:1;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:'+(i===on?700:400)+';border-bottom:10px solid '+(i===on?'#000':'#fff')+'">'+x[0]+'</div>'; }).join('')+
+    '<div'+go({en:'ren',bn:'rbn',ur:'rur'}[lang])+' style="width:112px;display:flex;align-items:center;justify-content:center">'+ic('close',56)+'</div></div>';
 }
 /* the page behind, and a card of height h */
 function card(lang,h,on,body){
@@ -1005,7 +1006,7 @@ function dictNone(){
 }
 var ART=[["p", "Universality is the idea that something holds for everyone, everywhere. A claim is universal when it does not depend on who makes it, or where, or when."], ["h", "In philosophy"], ["p", "Philosophers ask whether any truth or moral rule is of this kind. Some hold that reason gives the same answers to all who use it. Others answer that every rule grows out of one way of life, and means little outside it."], ["p", "Between the two lie many positions. One may hold that a few rules are shared by all people, while most customs differ from place to place."], ["h", "In logic"], ["p", "A universal statement speaks of every member of a group. “Every swan is white” is one. A single black swan is enough to show that it is false."], ["h", "In science"], ["p", "A law of nature is meant to hold in all places and at all times. Whether it does is tested again and again, and a law may be narrowed when a new case appears."]];
 function wread(){
-  return status()+'<div class="top">'+hit('prevp','wiki')+'<div class="title">Universality</div></div><div class="small grey" style="padding:0 60px;height:60px">Wikipedia · English · CC BY-SA</div>'+
+  return status()+'<div class="top">'+hit('prevp','wiki')+'<div class="title" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Universality</div><div'+go('ren')+' style="width:106px;display:flex;align-items:center;justify-content:center">'+ic('close',56)+'</div></div><div class="small grey" style="padding:0 60px;height:60px">Wikipedia · English · CC BY-SA</div>'+
     scroller(ART.map(function(x){ return '<div data-desc="'+x[0]+'" data-limit="0" class="serif" style="margin:0 60px;position:relative;font-size:'+(x[0]==='h'?48:40)+'px;line-height:1.55;font-weight:'+(x[0]==='h'?700:400)+'">'+x[1]+'</div>'; }),72,262,1152).replace('class="list abs"','class="list abs" data-auto="1"');
 }
 
@@ -1300,17 +1301,27 @@ function picture(kind,w,h){
 function sleepOwn(){ return '<div'+go('ren')+'>'+picture('land',1072,1448)+'</div>'; }
 function sleepCard(){ return sleepOwn()+'<div class="abs" style="left:60px;right:60px;bottom:60px;background:#fff;border:4px solid #000;border-radius:24px;padding:28px 40px;text-align:center"><div style="font-weight:700;font-size:48px">Pride and Prejudice</div><div style="margin-top:8px">23 pages today · 195 this week</div></div>'; }
 var SL=['Reading statistics','Book cover','My pictures','Current page','Kashkol drawing','Patterns','Blank'];
-function sleeppickWith(empty){
-  var head_=head('Sleep screen','slp')+SL.map(function(x,i){return '<div class="row" data-act="radio" style="min-height:92px;padding:0"><div class="grow">'+x+'</div><div class="radio'+(i===2?' on':'')+'"></div></div>';}).join('');
-  var th=function(k,on){ return '<div style="width:156px;height:208px;border:'+(on?'10px solid #000':'3px solid #000')+';overflow:hidden">'+picture(k,156,208)+'</div>'; };
-  var mid = empty ? '<div style="margin:10px 60px;height:208px;border:4px solid #ccc;border-radius:24px;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 40px">No pictures in the folder yet. Reading statistics is shown until you add one.</div>'
-   : '<div style="position:relative;height:250px">'+scroller([['land','geo','land','geo'],['geo','land','geo','land'],['land','geo','land','geo']].map(function(row_,j){return '<div style="display:flex;justify-content:space-between;padding:8px 90px 0">'+row_.map(function(k,i){return th(k,i===0&&j===0);}).join('')+'</div>';}),222,0,250)+'</div>';
-  return head_+'<div style="display:flex;justify-content:center;padding:16px 0">'+seg(['One picture','Change each time'],0)+'</div>'+mid+
-    row('Show statistics on the picture',{sw:false,style:'min-height:106px'})+row('Show whole picture',{sw:false,style:'min-height:106px'})+
-    '<div style="padding:14px 60px;font-size:32px">Put JPG or PNG files in the folder kashkol/sleep.</div>';
+function sleeppick(){
+  var rows=head('Sleep screen','slp')+SL.map(function(x,i){return '<div class="row" data-act="radio" style="min-height:92px;padding:0"><div class="grow">'+x+'</div><div class="radio'+(i===2?' on':'')+'"></div></div>';}).join('');
+  return rows+row('Choose a picture',{val:'heron.png',go:'sleepfolders',style:'min-height:106px'})+
+    row('A different picture each time',{sub:'From Kashkol\'s pictures',sw:false,style:'min-height:106px'})+
+    row('Show statistics on the picture',{sw:false,style:'min-height:106px'})+row('Show whole picture',{sw:false,style:'min-height:106px'});
 }
-function sleeppick(){ return sleeppickWith(false); }
-function sleeppickEmpty(){ return sleeppickWith(true); }
+/* The chooser of sleep pictures: folders first, then previews. A tap shows a
+   picture as the sleep screen will, holding it chooses it. */
+function sleepFoot(words){ return '<div class="abs" style="left:0;right:0;top:1348px;border-top:3px solid #ccc;padding-top:24px;text-align:center;font-size:32px">'+words+'</div>'; }
+function sleepRow(name,to){ return row(name,{icon:'folder',go:to,style:'min-height:110px'}); }
+function sleepplaces(){
+  return head('Choose a picture','sleeppick')+['Kashkol\'s pictures','KOReader: screensaver','Whole storage'].map(function(n){return sleepRow(n,'sleepfolders');}).join('')+
+    sleepFoot('Hold a picture to use it as the sleep screen');
+}
+function sleepfoldersWith(chosen){
+  var th=function(k,i){ return '<div'+go('sleepown')+' style="display:inline-block;vertical-align:top;width:248px;text-align:center"><div style="margin:0 auto;width:206px;height:275px;border:'+(i===chosen?'12px solid #000':'3px solid #ccc')+';overflow:hidden">'+picture(k,206,275)+'</div><div style="font-size:28px">'+['heron.png','kite.png','sea.jpg'][i]+'</div></div>'; };
+  return head('sleep','sleepplaces')+sleepRow('rivers','sleepfolders')+'<div style="padding:8px 33px">'+['land','geo','land'].map(th).join('')+'</div>'+
+    sleepFoot(chosen<0?'Hold a picture to use it as the sleep screen':'Sleep screen set');
+}
+function sleepfolders(){ return sleepfoldersWith(-1); }
+function sleepset(){ return sleepfoldersWith(0); }
 
 /* ---------- screen list: [id, group, name, draw, what it does, open choice] ---------- */
 var S = [
@@ -1439,7 +1450,9 @@ var S = [
  ['gest','Settings','Gestures',gest,'Your current gestures, each can be turned off.',''],
  ['slp','Settings','Sleep and battery',slp,'Sleep screen, sleep timer and battery display.',''],
  ['sleeppick','Settings','Choose the sleep screen',sleeppick,'Pictures are cropped from the centre, or shown whole on white.',''],
- ['sleeppickempty','Settings','Sleep screen: folder empty',sleeppickEmpty,'With no pictures, Reading statistics is used.',''],
+ ['sleepplaces','Settings','Sleep picture: where to look',sleepplaces,'Kashkol\'s folder, KOReader\'s folders that hold pictures, and the whole storage.',''],
+ ['sleepfolders','Settings','Sleep picture: a folder',sleepfolders,'A tap shows a picture full size; holding it makes it the sleep screen.',''],
+ ['sleepset','Settings','Sleep picture: set',sleepset,'The chosen picture has a thick edge.',''],
  ['time','Settings','Time sync',time,'Sets the clock over Wi-Fi.',''],
  ['usb','Settings','Connect to computer',usb,'USB is paused while the app is open. This closes the book safely, then allows USB.','I put it in Settings, not in the exit dialog. In the mockup it goes back to KUAL; should it instead show a “Connected” screen?'],
  ['about','Settings','About',about,'Version, start mode and storage.',''],
@@ -1462,7 +1475,7 @@ var S = [
 
 /* ---------- page logic ---------- */
 var cur = 0, $ = function(i){return document.getElementById(i);};
-var SUB={sortpop:'5B',libsearch0:'6A',find0:'21B',rdefoff:'33C',fontbn:'33D',startnf2:'2B',startmid:'2C',startscan:'2D',startcov:'2E',closing:'2F',closing2:'2G',restarting:'2H',installing:'2I',bigbook:'2J',startfail:'2K',upchk:'39E',uplat:'39F',upnew:'39G',updl:'39H',uprdy:'39I',upfail:'39J',upnet:'39K',upbat:'39L',upback:'39M',libnight:'3N2',credits:'39B',credend:'39C',lictext:'39D',licences:'39N',delask:'3J',details:'3I',libs:'3S',homenone:'3B',homenew:'3D',homebn:'3E',homeur:'3F',homelong:'3G',homenc:'3H',list:'4B',inside:'4C',libcat:'3K',libmore:'3M',libfilt:'3P',catbn:'3N',lset:'27L',lrun:'27M',lask:'27N',bfolder:'27F',fempty:'27G',fmissing:'3Q',qbusy:'15D',qthree:'15E',qnight:'15F',warm:'15C',tbmid:'12B',tblong:'12C',tbbn:'12D',tbur:'12E',tbwait:'12F',kshift:'6B',ksym:'6C',kbn:'6D',kur:'6E',marks:'3C',mdone:'3C2',klist:'6F',wpass:'28B',artEn:'3X',artBn:'3Y',artUr:'3Z',spat0:'23D',spat1:'23E',spat2:'23F',spat3:'23G',chEn:'9C',chUr:'9D',lrebuild:'27O',dfull:'3R',dnew:'3T',dbook_bn:'3U',dbook_ur:'3V',dopen:'3W',ren9b:'9B',quick0:'15B',stime:'22B',sbooks:'22C',scal:'22D',sday:'22E',book:'22F',sempty:'22G',sleepown:'23B',sleepcard:'23C',sline:'33B',sleeppick:'36B',sleeppickempty:'36C',dnone:'17N',woff:'17O',wready:'17R',wfind:'17S',wiki:'17W',wmany:'17M',wnone:'17E',wcon:'17C',wread:'17X'};
+var SUB={sleepplaces:'36C',sleepfolders:'36D',sleepset:'36E',sortpop:'5B',libsearch0:'6A',find0:'21B',rdefoff:'33C',fontbn:'33D',startnf2:'2B',startmid:'2C',startscan:'2D',startcov:'2E',closing:'2F',closing2:'2G',restarting:'2H',installing:'2I',bigbook:'2J',startfail:'2K',upchk:'39E',uplat:'39F',upnew:'39G',updl:'39H',uprdy:'39I',upfail:'39J',upnet:'39K',upbat:'39L',upback:'39M',libnight:'3N2',credits:'39B',credend:'39C',lictext:'39D',licences:'39N',delask:'3J',details:'3I',libs:'3S',homenone:'3B',homenew:'3D',homebn:'3E',homeur:'3F',homelong:'3G',homenc:'3H',list:'4B',inside:'4C',libcat:'3K',libmore:'3M',libfilt:'3P',catbn:'3N',lset:'27L',lrun:'27M',lask:'27N',bfolder:'27F',fempty:'27G',fmissing:'3Q',qbusy:'15D',qthree:'15E',qnight:'15F',warm:'15C',tbmid:'12B',tblong:'12C',tbbn:'12D',tbur:'12E',tbwait:'12F',kshift:'6B',ksym:'6C',kbn:'6D',kur:'6E',marks:'3C',mdone:'3C2',klist:'6F',wpass:'28B',artEn:'3X',artBn:'3Y',artUr:'3Z',spat0:'23D',spat1:'23E',spat2:'23F',spat3:'23G',chEn:'9C',chUr:'9D',lrebuild:'27O',dfull:'3R',dnew:'3T',dbook_bn:'3U',dbook_ur:'3V',dopen:'3W',ren9b:'9B',quick0:'15B',stime:'22B',sbooks:'22C',scal:'22D',sday:'22E',book:'22F',sempty:'22G',sleepown:'23B',sleepcard:'23C',sline:'33B',sleeppick:'36B',dnone:'17N',woff:'17O',wready:'17R',wfind:'17S',wiki:'17W',wmany:'17M',wnone:'17E',wcon:'17C',wread:'17X'};
 var NUM = (function(){ var n=0; return S.map(function(s){ return SUB[s[0]] || String(++n); }); })();
 function idx(id){ for(var i=0;i<S.length;i++) if(S[i][0]===id) return i; return -1; }
 function scr(i, scale){ return '<div class="scr" style="transform:scale('+scale+')">'+S[i][3]()+'</div>'; }

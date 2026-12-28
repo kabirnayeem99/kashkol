@@ -70,6 +70,11 @@ impl Services {
         }
     }
 
+    /// Whether a dictionary or Wikipedia is being asked.
+    pub fn network_busy(&self) -> bool {
+        self.dictionary.busy() || self.wikipedia.busy()
+    }
+
     /// For low memory. Lookups under way are cancelled, writes are not, and a
     /// calibre connection goes on. Returns what could not be written; it is
     /// kept and tried again.

@@ -1,3 +1,5 @@
+//! Follows calibre's `devices/smart_device_app/driver.py` by Kovid Goyal, GPL v3.
+
 use crate::device::Device;
 use crate::{Error, Result};
 use std::io::ErrorKind;

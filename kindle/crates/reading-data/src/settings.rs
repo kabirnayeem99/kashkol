@@ -238,14 +238,15 @@ settings! {
     slant_swipe_refresh: bool = "gesture.slant_refresh", true;
 
     sleep_screen: SleepScreen = "sleep.screen", SleepScreen::Statistics;
-    /// 0 is never
-    sleep_after_minutes: u32 = "sleep.after_minutes", 10;
+    /// Without a touch; 0 leaves it to the Kindle. Not under the name of the
+    /// setting that did nothing, whose 10 is in the files written so far.
+    sleep_after_minutes: u32 = "sleep.idle_minutes", 5;
     /// 100 is always
     battery_shown_at: u32 = "sleep.battery_shown_at", 40;
     low_battery_warning: bool = "sleep.warn_at_15", true;
     sleep_on_cover: bool = "sleep.on_cover", true;
     change_picture_each_time: bool = "sleep.change_picture", false;
-    /// The picture's file name in `kashkol/sleep`, if one is chosen
+    /// The picture's full path; a name alone is one in `kashkol/sleep`, if one is chosen
     sleep_picture: String = "sleep.picture", String::new();
     statistics_on_picture: bool = "sleep.statistics_on_picture", false;
     show_whole_picture: bool = "sleep.whole_picture", false;

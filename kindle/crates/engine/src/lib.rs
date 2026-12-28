@@ -13,6 +13,7 @@ use std::cell::{RefCell, RefMut};
 use std::ffi::CString;
 use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -1164,13 +1165,21 @@ impl Document {
     }
 
     pub fn search(&self, text: &str, max: u32) -> Result<Vec<Match>> {
+        self.search_pages(text, max, 0..u32::MAX)
+    }
+
+    /// The same on some pages only, for a book too long to search in one go.
+    /// A match is given by the part it starts in, also when it runs on past it.
+    pub fn search_pages(&self, text: &str, max: u32, pages: Range<u32>) -> Result<Vec<Match>> {
         if !self.is_whole() {
             return Err(Error::NotWhole);
         }
         let text = c(text);
+        let page = |n: u32| n.min(i32::MAX as u32) as i32;
+        let (max, from, to) = (page(max), page(pages.start), page(pages.end));
         // SAFETY: see set_look
         let list = self
-            .run(|raw, _| take(unsafe { engine::kk_search(raw, text.as_ptr(), max as i32) }))?
+            .run(|raw, _| take(unsafe { engine::kk_search(raw, text.as_ptr(), max, from, to) }))?
             .unwrap_or_default();
         Ok(entries(&list)
             .into_iter()

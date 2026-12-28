@@ -2,7 +2,6 @@
 //! done with them, and the question before a highlight is deleted.
 
 use ui::data::{Data, Key, Value};
-use ui::icons::{self, Icon};
 use ui::ui::Retained;
 use ui::widgets::{Kind, Node};
 
@@ -67,15 +66,23 @@ pub enum Choice {
     Copy,
 }
 
+/// The bar as it is drawn.
 pub fn bar(layout: &Layout, page: Rect, selected: &[Rect]) -> Rect {
     let s = |v| layout.scale(v);
-    let top = Rect::new(s(62), page.y + s(16), s(950), s(148));
+    let width = layout.key.width - 2 * s(20);
+    let top = Rect::new(s(20), page.y + s(32), width, s(110));
     // With room for the handle under the last line
-    let covered = selected.iter().any(|b| b.y < top.y + top.h + s(12));
+    let covered = selected.iter().any(|b| b.y < top.y + top.h + s(28));
     if !covered {
         return top;
     }
-    Rect::new(top.x, page.y + page.h - s(16) - top.h, top.w, top.h)
+    Rect::new(top.x, page.y + page.h - s(32) - top.h, top.w, top.h)
+}
+
+/// Where a finger counts as on the bar: somewhat more than is drawn.
+pub fn touch(layout: &Layout, bar: Rect) -> Rect {
+    let more = layout.scale(20);
+    Rect::new(bar.x, bar.y - more, bar.w, bar.h + 2 * more)
 }
 
 pub fn choice(bar: Rect, x: i32) -> Choice {
@@ -87,33 +94,32 @@ pub fn choice(bar: Rect, x: i32) -> Choice {
     }
 }
 
+/// What the four cells of the bar say.
+pub fn labels(highlighted: bool) -> [&'static str; 4] {
+    let first = if highlighted { "Remove" } else { "Highlight" };
+    [first, "Dictionary", "Search", "Copy"]
+}
+
+pub const LABEL_PX: i32 = 42;
+
 pub fn draw_bar(canvas: &mut Canvas, context: &mut Context, bar: Rect, highlighted: bool) {
     let layout = context.layout;
     let s = |v| layout.scale(v);
     let panel = Kind::Panel {
-        radius: s(18),
+        radius: s(24),
         border: s(4).max(1),
         ink: ui::canvas::BLACK,
     };
     let mut nodes = vec![Node::new(theirs(bar), panel)];
-    let first = if highlighted {
-        (&icons::CLOSE, "Remove")
-    } else {
-        (&icons::MARKER, "Highlight")
-    };
-    let items = [
-        first,
-        (&icons::BOOK, "Dictionary"),
-        (&icons::SEARCH, "Search"),
-        (&icons::COPY, "Copy"),
-    ];
     let each = bar.w / 4;
-    for (i, (shape, label)) in (0..).zip(items) {
+    for (i, label) in (0..).zip(labels(highlighted)) {
         let x = bar.x + i * each;
-        let icon = Rect::new(x, bar.y + s(22), each, s(56));
-        nodes.push(Node::new(theirs(icon), Kind::Icon(Icon(shape), s(56))));
-        let words = Rect::new(x + s(4), bar.y + s(86), each - s(8), s(46));
-        nodes.push(text(words, label, 32, false));
+        if i > 0 {
+            let line = Rect::new(x, bar.y + s(24), s(3).max(1), bar.h - s(48));
+            nodes.push(Node::new(theirs(line), Kind::Fill(ui::canvas::PALE)));
+        }
+        let cell = Rect::new(x + s(4), bar.y, each - s(8), bar.h);
+        nodes.push(text(cell, label, LABEL_PX, true));
     }
     render(canvas, context, |_| nodes);
 }

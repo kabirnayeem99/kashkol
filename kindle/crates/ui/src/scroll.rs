@@ -78,20 +78,12 @@ pub fn lay(look: Look, body: Rect, blocks: Vec<Block>, top: &mut usize, into: &m
     }
     let wide = look.s(100);
     let column = Rect::new(look.width - wide, body.y, wide, body.h);
-    into.extend(nodes(look, column, &heights, body.h, *top, false));
+    into.extend(nodes(look, column, &heights, body.h, *top));
 }
 
 /// The triangles and the bar in `column`, a strip at the right edge as high as
-/// the list; nothing if everything fits. `strip` marks the bar of the sleep
-/// pictures.
-pub fn nodes(
-    look: Look,
-    column: Rect,
-    heights: &[i32],
-    view: i32,
-    top: usize,
-    strip: bool,
-) -> Vec<Node> {
+/// the list; nothing if everything fits.
+pub fn nodes(look: Look, column: Rect, heights: &[i32], view: i32, top: usize) -> Vec<Node> {
     if heights.iter().sum::<i32>() <= view {
         return Vec::new();
     }
@@ -101,8 +93,8 @@ pub fn nodes(
     let arrow = |up: bool, on: bool, to: usize| {
         let y = if up { column.y } else { column.bottom() - side };
         let area = Rect::new(column.x, y, column.w, side);
-        let mut node = Node::new(area, Kind::Arrow { up, on, strip });
-        node.act = on.then_some(Act::Scroll { strip, to });
+        let mut node = Node::new(area, Kind::Arrow { up, on });
+        node.act = on.then_some(Act::Scroll { to });
         node
     };
     let wide = look.s(10).max(3);
@@ -190,16 +182,6 @@ mod tests {
     fn a_shorter_list_has_nothing_past_its_end() {
         assert_eq!(last_top(&[100; 3], 1000), 0);
         assert_eq!(up(&[100; 3], 1000, 40), 0);
-        assert!(
-            nodes(
-                Look::PW4,
-                Rect::new(972, 0, 100, 1000),
-                &[100; 3],
-                1000,
-                9,
-                false
-            )
-            .is_empty()
-        );
+        assert!(nodes(Look::PW4, Rect::new(972, 0, 100, 1000), &[100; 3], 1000, 9).is_empty());
     }
 }
