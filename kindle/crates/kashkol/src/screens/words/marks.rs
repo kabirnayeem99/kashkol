@@ -125,12 +125,48 @@ impl Marks {
         }
     }
 
+    /// A small mark in the right margin beside the first line of each
+    /// highlight that has a note and begins on this page.
+    pub fn draw_notes(
+        &mut self,
+        canvas: &mut Canvas,
+        pages: &dyn Pages,
+        page: u32,
+        margin: i32,
+        side: i32,
+    ) {
+        let side = side.min(margin - side / 4).max(8);
+        let x = canvas.width - margin / 2 - side / 2;
+        for (_, mark, boxes) in self.on(pages, page) {
+            let begins = mark.pages.is_some_and(|(first, _)| first == page);
+            if let Some(line) = boxes.first()
+                && mark.note.is_some()
+                && begins
+            {
+                note_mark(canvas, x, line.y + (line.h - side) / 2, side);
+            }
+        }
+    }
+
     /// The highlight under a finger; of several, the last made.
     pub fn at(&mut self, pages: &dyn Pages, page: u32, x: i32, y: i32) -> Option<usize> {
         self.on(pages, page)
             .filter(|(_, _, boxes)| boxes.iter().any(|b| b.contains(x, y)))
             .map(|(i, ..)| i)
             .last()
+    }
+}
+
+/// A sheet of paper with two lines of writing.
+fn note_mark(canvas: &mut Canvas, x: i32, y: i32, side: i32) {
+    let thick = (side / 9).max(1);
+    let mut ink = |dx, dy, w, h| canvas.fill(Rect::new(x + dx, y + dy, w, h), BLACK);
+    ink(0, 0, side, thick);
+    ink(0, side - thick, side, thick);
+    ink(0, 0, thick, side);
+    ink(side - thick, 0, thick, side);
+    for line in [side / 3, side * 2 / 3 - thick] {
+        ink(side / 4, line, side - side / 2, thick);
     }
 }
 

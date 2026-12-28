@@ -147,12 +147,17 @@ pub struct ReadingLine {
     pub inset: i32,
 }
 
+/// The cursor of a [`Kind::Field`] that shows none.
+pub const NO_CURSOR: i32 = i32::MIN;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// Words found in a book, `strong` bytes of it in bold.
+    /// Words found in a book, `strong` bytes of it in bold, with where they
+    /// stand under them. See [`excerpt_row`] for the height it needs.
     Excerpt {
         text: String,
         strong: Range<usize>,
+        place: String,
     },
     /// A plain area of one grey.
     Fill(u8),
@@ -351,6 +356,21 @@ pub fn line_height(line: &Line, each: f32) -> f32 {
 
 pub fn height_of(lines: &[Line], each: f32) -> f32 {
     lines.iter().map(|l| line_height(l, each)).sum()
+}
+
+/// The room over a found result's words and under its place, and between the two.
+const ABOVE: i32 = 14;
+const BETWEEN: i32 = 10;
+
+/// The height a row needs for two lines of words in the script of `sample`, and
+/// the place under them.
+pub fn excerpt_row(look: Look, fonts: &mut Fonts, sample: &str, width: i32) -> i32 {
+    let style = look.text(36);
+    let lines = fonts.wrap(sample, style, width as f32, 1);
+    let each = 1.35 * style.px;
+    let line = lines.first().map_or(each, |l| line_height(l, each));
+    let place = 1.35 * look.text(32).px;
+    (2.0 * line + place).ceil() as i32 + look.s(2 * ABOVE + BETWEEN)
 }
 
 /// Lays out a row's texts for a row `width` wide.
@@ -649,8 +669,10 @@ impl Painting<'_> {
                 self.fonts
                     .draw(canvas, &line, (a.x + start) as f32, base, style);
                 let thick = self.s(4).max(1);
-                let x = (a.x + cursor - thick / 2).clamp(a.x, a.right() - thick);
-                canvas.fill(Rect::new(x, cy - self.s(26), thick, self.s(52)), BLACK);
+                if *cursor != NO_CURSOR {
+                    let x = (a.x + cursor - thick / 2).clamp(a.x, a.right() - thick);
+                    canvas.fill(Rect::new(x, cy - self.s(26), thick, self.s(52)), BLACK);
+                }
                 canvas.set_hard(false);
             }
             Kind::Rich {
@@ -806,7 +828,11 @@ impl Painting<'_> {
                 }
                 canvas.round_frame(a, self.s(8), border, BLACK);
             }
-            Kind::Excerpt { text, strong } => self.excerpt(canvas, a, text, strong.clone()),
+            Kind::Excerpt {
+                text,
+                strong,
+                place,
+            } => self.excerpt(canvas, a, text, strong.clone(), place),
             Kind::Credit {
                 name,
                 line,
@@ -913,14 +939,21 @@ impl Painting<'_> {
 
     /// Two lines of running text with some words in bold, from the side its
     /// language starts on.
-    fn excerpt(&mut self, canvas: &mut Canvas, a: Rect, text: &str, strong: Range<usize>) {
+    fn excerpt(
+        &mut self,
+        canvas: &mut Canvas,
+        a: Rect,
+        text: &str,
+        strong: Range<usize>,
+        place: &str,
+    ) {
         let style = self.look.text(36);
         let spans = [(strong.start, 0), (strong.end, BOLD), (text.len(), 0)];
         let mut lines = self.fonts.wrap_flat(text, &spans, style, a.w as f32);
         // Bold words further on are brought into the two lines.
         lines.truncate(2);
         let each = 1.35 * style.px;
-        let mut y = a.y as f32;
+        let mut y = (a.y + self.s(ABOVE)) as f32;
         for line in &lines {
             let height = line_height(line, each);
             let x = if line.rtl {
@@ -932,6 +965,14 @@ impl Painting<'_> {
             self.fonts.draw(canvas, line, x, base, style);
             y += height;
         }
+        // Right after the words, however many lines they took.
+        let small = self.look.text(32).ink(DARK);
+        let shaped = self.fonts.wrap(place, small, a.w as f32, 1);
+        let under = y as i32 + self.s(BETWEEN);
+        let area = Rect::new(a.x, under, a.w, a.bottom() - under);
+        let tall = height_of(&shaped, 1.35 * small.px).ceil() as i32;
+        let area = Rect::new(area.x, area.y, area.w, tall.min(area.h.max(0)));
+        self.block(canvas, &shaped, small, area, 1.35 * small.px, false);
     }
 
     fn row(&mut self, canvas: &mut Canvas, a: Rect, row: &Row) {

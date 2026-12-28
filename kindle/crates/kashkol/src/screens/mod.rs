@@ -24,6 +24,7 @@ mod library_update;
 pub mod links;
 pub mod logo;
 mod nodes;
+pub mod note;
 pub mod opening;
 pub mod overlay;
 pub mod pages;
@@ -95,6 +96,9 @@ pub enum Outcome {
     ReadWhole(PathBuf),
     /// Close this screen.
     Back,
+    /// Close this one too, and give the tap at this place to the one under it,
+    /// with one refresh for both.
+    Under(i32, i32),
     /// Close all of them, back to the library.
     Home,
     /// End the app.
@@ -114,6 +118,7 @@ impl std::fmt::Debug for Outcome {
             Outcome::ReadAt(p, at) => write!(f, "ReadAt({}, {at})", p.display()),
             Outcome::ReadWhole(p) => write!(f, "ReadWhole({})", p.display()),
             Outcome::Back => f.write_str("Back"),
+            Outcome::Under(x, y) => write!(f, "Under({x}, {y})"),
             Outcome::Home => f.write_str("Home"),
             Outcome::Exit => f.write_str("Exit"),
         }
@@ -128,6 +133,7 @@ impl PartialEq for Outcome {
             | (Outcome::Back, Outcome::Back)
             | (Outcome::Home, Outcome::Home)
             | (Outcome::Exit, Outcome::Exit) => true,
+            (Outcome::Under(a, b), Outcome::Under(c, d)) => (a, b) == (c, d),
             (Outcome::Redraw(a), Outcome::Redraw(b)) => a == b,
             (Outcome::Update(a), Outcome::Update(b)) => a == b,
             (Outcome::Open(a), Outcome::Open(b)) => a == b,

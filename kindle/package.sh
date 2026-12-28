@@ -36,7 +36,7 @@ built="${CARGO_TARGET_DIR:-target}/${target}/release/kashkol"
 crates/engine/check-cpu.sh "${built}"
 
 mkdir -p "${out}/kashkol/bin" "${out}/kashkol/fonts" "${out}/kashkol/licences" \
-    "${out}/kashkol/hyph" \
+    "${out}/kashkol/hyph" "${out}/kashkol/sleep" \
     "${out}/extensions/kashkol" "${out}/documents"
 "${llvm_strip}" -o "${out}/kashkol/bin/kashkol" "${built}"
 if grep -q -e "${HOME}" -e "${repo}" "${out}/kashkol/bin/kashkol"; then
@@ -47,6 +47,8 @@ cp launcher/kashkol.sh "${out}/kashkol/"
 cp fonts/Mutala-Regular.ttf fonts/Mutala-Bold.ttf \
     fonts/Mutala-Italic.ttf fonts/Mutala-BoldItalic.ttf \
     fonts/NotoNastaliqUrdu-Regular.ttf fonts/*OFL*.txt "${out}/kashkol/fonts/"
+# Kashkol's own sleep pictures, beside any of the owner's.
+cp crates/kashkol/pictures/sleep/kashkol-*.png "${out}/kashkol/sleep/"
 cp crates/engine/hyph/*.pattern "${out}/kashkol/hyph/"
 cp crates/engine/hyph/readme.md "${out}/kashkol/hyph/README.md"
 # The app's licence, and those of the libraries built into it.

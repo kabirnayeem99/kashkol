@@ -26,6 +26,7 @@ use crate::screens::{
 use crate::screens::{overlay, rows, settings};
 use crate::shelf::Checked;
 use crate::text::{Line, Style};
+pub use crate::view::SORTS;
 use crate::view::{Category, Filter, Grid, Group, Item, Language, Show, Sort, books_count};
 
 /// A full refresh after this many scrolls.
@@ -561,7 +562,10 @@ impl LibraryScreen {
                     let all = Rect::new(area.x, area.y - s(8), area.w + s(10), area.h + s(66));
                     canvas.fill(all, WHITE);
                     Self::draw_stack(canvas, context, area, &name, &covers);
-                    rows::tag(canvas, context, area, &books.to_string());
+                    // On the front sheet, so that nothing sticks out of it.
+                    let front = marks::front(look(&layout), theirs(area));
+                    let front = Rect::new(front.x, front.y, front.w, front.h);
+                    rows::tag(canvas, context, front, &books.to_string());
                     rows::centred(canvas, context, title_line(&layout, area), &name, 28);
                 }
                 true
@@ -766,7 +770,12 @@ impl LibraryScreen {
             None => percent,
         };
         let line = lines[lines.len() - 1];
-        let bar = Rect::new(x, line.y + (line.h - s(10)) / 2, width - room - s(22), s(10));
+        let bar = Rect::new(
+            x,
+            line.y + (line.h - s(10)) / 2,
+            width - room - s(22),
+            s(10),
+        );
         words(canvas, context, &text, style, bar.x + bar.w + s(22), line);
         let done = (bar.w * i32::from(permille) / 1000).max(bar.h).min(bar.w);
         rounded(canvas, context, bar, bar.h / 2, LIGHT);
@@ -878,14 +887,7 @@ impl LibraryScreen {
         let shelf = &context.library.shelf;
         let filter = shelf.filter.clone();
         let (left, right) = (layout.margin(), layout.key.width - layout.margin());
-        let sort = match shelf.sort {
-            Sort::Recent => "Recent",
-            Sort::Title => "Title",
-            Sort::Author => "Author",
-            Sort::Added => "Added",
-            Sort::Series => "Series",
-            Sort::Genres => "Genres",
-        };
+        let sort = SORTS.iter().find(|s| s.0 == shelf.sort).map_or("", |s| s.2);
         // In a folder, only the categories of the books in it.
         let books = &context.library.books;
         let folder = context.library.shelf.folder().join(&filter.folder);
@@ -1490,16 +1492,6 @@ pub fn menu_row(layout: &Layout, at: usize) -> Rect {
     )
 }
 
-/// The orders the sort button offers.
-pub const SORTS: [(Sort, &str); 6] = [
-    (Sort::Recent, "Recently read"),
-    (Sort::Title, "Title"),
-    (Sort::Author, "Author"),
-    (Sort::Added, "Recently added"),
-    (Sort::Series, "Series"),
-    (Sort::Genres, "Genres"),
-];
-
 /// The box under the sort button, drawn like the menu.
 pub struct SortMenu {
     button: Rect,
@@ -1573,7 +1565,7 @@ impl Screen for SortMenu {
                 half,
             );
         }
-        for (at, (sort, label)) in SORTS.iter().enumerate() {
+        for (at, (sort, label, _)) in SORTS.iter().enumerate() {
             let row = Self::row(&layout, self.button, at);
             let current = *sort == context.library.shelf.sort;
             let style = context.style(40);

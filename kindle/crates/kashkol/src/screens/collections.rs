@@ -6,10 +6,16 @@ use ui::widgets::{Kind, Node};
 
 use crate::canvas::{Canvas, Rect};
 use crate::screens::{Context, Outcome, Place, Refresh, STATUS, Screen, components, draw_status};
-use crate::view::{Category, Language, Show, Sort};
+use crate::view::{Category, Language, SORTS, Show, Sort};
 
 /// Rows of category chips on one page: more would push the rest off.
 const CHIP_ROWS: i32 = 5;
+/// From the foot of a group to the next heading's box, which is 40 px of air to
+/// the eye; and from a heading's box to its choices. The category chips are
+/// drawn a little lower in their places than the other choices.
+const AIR: i32 = 27;
+const HEAD: i32 = 58;
+const CHIP_DROP: i32 = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Choice {
@@ -124,15 +130,18 @@ impl SortFilter {
         context: &mut Context,
         y: i32,
         nodes: &mut Vec<Node>,
-        title: &str,
+        title: Option<&str>,
         choices: &[(&str, Choice, bool)],
     ) -> i32 {
         let layout = context.layout;
         let s = |v| layout.scale(v);
         let mut x = layout.margin();
-        let head = Rect::new(x, y, layout.key.width - 2 * x, s(56));
-        nodes.push(Node::new(theirs(head), words(title, 36, false)));
-        let y = y + s(62);
+        let mut y = y;
+        if let Some(title) = title {
+            let head = Rect::new(x, y, layout.key.width - 2 * x, s(56));
+            nodes.push(Node::new(theirs(head), words(title, 36, false)));
+            y += s(HEAD);
+        }
         for (at, (label, choice, chosen)) in choices.iter().enumerate() {
             let style = context.style(40);
             let w = context.fonts.single(label, style).width.ceil() as i32 + s(48);
@@ -163,10 +172,11 @@ impl Screen for SortFilter {
             Node::new(theirs(title), words("Sort and filter", 48, true)),
             Node::new(theirs(close_area(context)), close),
         ];
-        let y = s(STATUS + 112);
+        let y = s(STATUS + 105);
         let head = Rect::new(s(60), y, s(400), s(56));
         nodes.push(Node::new(theirs(head), words("Category", 36, false)));
-        let y = self.categories(context, y + s(62), &mut nodes) + s(18);
+        let y = self.categories(context, y + s(HEAD - CHIP_DROP), &mut nodes);
+        let y = y + s(AIR + CHIP_DROP);
 
         let shelf = &context.library.shelf;
         let (show, language, sort) = (shelf.filter.show, shelf.filter.language, shelf.sort);
@@ -177,7 +187,7 @@ impl Screen for SortFilter {
             ("Read", Show::Read),
         ]
         .map(|(label, v)| (label, Choice::Show(v), v == show));
-        let y = self.segments(context, y, &mut nodes, "Show", &choices) + s(18);
+        let y = self.segments(context, y, &mut nodes, Some("Show"), &choices) + s(AIR);
         let choices = [
             ("All", Language::All),
             ("English", Language::English),
@@ -185,15 +195,14 @@ impl Screen for SortFilter {
             ("اردو", Language::Urdu),
         ]
         .map(|(label, v)| (label, Choice::Language(v), v == language));
-        let y = self.segments(context, y, &mut nodes, "Language", &choices) + s(18);
-        let choices = [
-            ("Recent", Sort::Recent),
-            ("Title", Sort::Title),
-            ("Author", Sort::Author),
-            ("Added", Sort::Added),
-        ]
-        .map(|(label, v)| (label, Choice::Sort(v), v == sort));
-        self.segments(context, y, &mut nodes, "Sort by", &choices);
+        let y = self.segments(context, y, &mut nodes, Some("Language"), &choices) + s(AIR);
+        // Four side by side, the others under them.
+        let choices = SORTS.map(|(v, _, label)| (label, Choice::Sort(v), v == sort));
+        let mut y = y;
+        for (at, row) in choices.chunks(4).enumerate() {
+            let title = (at == 0).then_some("Sort by");
+            y = self.segments(context, y, &mut nodes, title, row) + s(18);
+        }
         components(canvas, context, nodes);
     }
 

@@ -122,7 +122,7 @@ const FONT_FILES: [&str; 2] = ["Mutala-Regular.ttf", "NotoNastaliqUrdu-Regular.t
 fn picture_words(setting: &str, own: Option<&Path>) -> (String, String) {
     let (picture, folder) = sleep_pictures::chosen(setting, own);
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
-    let picture = picture.as_deref().and_then(name);
+    let picture = picture.as_deref().map(sleep_pictures::shown_name);
     let folder = match folder {
         Some(folder) if Some(folder.as_path()) != own => name(&folder),
         _ => None,

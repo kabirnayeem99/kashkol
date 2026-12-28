@@ -26,13 +26,14 @@ use crate::screens::nodes::{self, Build};
 use crate::screens::preparing;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::words::overlay;
-use crate::screens::{Book, Context, Outcome, Place, Refresh, STATUS, Screen};
+use crate::screens::{Book, Context, Outcome, Place, Refresh, STATUS, Screen, Shared};
 
 /// No more results than this are asked for.
 const MOST: u32 = 1000;
-/// Where the results start, and how high each is, in the design's measure.
-const LIST_FROM: i32 = 280;
-const ROW: i32 = 150;
+/// Where the results start, and how high each is at least, in the design's
+/// measure. Six fill the screen; a script with taller lines has fewer.
+const LIST_FROM: i32 = 300;
+const ROW: i32 = 190;
 /// As long as one part of a long search should take, so that a touch is soon
 /// answered.
 const PART: Duration = Duration::from_millis(150);
@@ -40,7 +41,7 @@ const PART: Duration = Duration::from_millis(150);
 const FIRST_PART: u32 = 4;
 const LARGEST_PART: u32 = 512;
 /// Results enough to fill the screen.
-const SCREENFUL: usize = 7;
+const SCREENFUL: usize = 6;
 
 /// What was searched for and found, and where the reader is in it.
 #[derive(Clone, Default)]
@@ -237,8 +238,10 @@ fn invert(canvas: &mut Canvas, area: Rect) {
 
 /// What the keyboard page reads and writes.
 #[derive(Default)]
-struct Entry {
-    text: String,
+pub(super) struct Entry {
+    pub(super) text: String,
+    /// The words the page is about.
+    pub(super) about: String,
     language: i64,
     clock: String,
     date: String,
@@ -251,6 +254,7 @@ impl Data for Entry {
     fn get(&self, key: Key) -> Value<'_> {
         match key {
             Key::Entry => Value::Text(&self.text),
+            Key::ActionName => Value::Text(&self.about),
             Key::PastSearch(i) => self.past.get(i).map_or(Value::None, |s| Value::Text(s)),
             Key::KeyboardLanguage => Value::Int(self.language),
             Key::Clock => Value::Text(&self.clock),
@@ -268,6 +272,21 @@ impl Data for Entry {
             Key::Entry => value.text().clone_into(&mut self.text),
             Key::KeyboardLanguage => self.language = value.int(),
             _ => {}
+        }
+    }
+}
+
+impl Entry {
+    /// An empty one, with the keyboard in the book's `language`.
+    pub(super) fn new(language: &str, shared: &Shared) -> Entry {
+        let (clock, date) = clock_and_date(now(), &shared.settings);
+        Entry {
+            language: keyboard_of(language),
+            clock,
+            date,
+            battery: battery(),
+            wifi: shared.wifi,
+            ..Entry::default()
         }
     }
 }
@@ -304,6 +323,8 @@ struct BookSearch {
     entry: Entry,
     found: Found,
     screen: Retained,
+    /// The height of a result's row, by the lines of what is searched.
+    row: i32,
     /// How far a search has come.
     next: u32,
     part: u32,
@@ -319,22 +340,15 @@ impl BookSearch {
     fn new(view: View, found: Found, context: &Context) -> BookSearch {
         let look = inbook::look(&context.layout);
         let language = context.book.as_deref().map(|b| b.language());
-        let (clock, date) = clock_and_date(now(), &context.shared.settings);
-        let entry = Entry {
-            text: found.query.clone(),
-            language: language.map_or(0, keyboard_of),
-            clock,
-            date,
-            battery: battery(),
-            wifi: context.shared.wifi,
-            past: Vec::new(),
-        };
+        let mut entry = Entry::new(language.unwrap_or_default(), context.shared);
+        entry.text.clone_from(&found.query);
         BookSearch {
             view,
             ui: Ui::new(look),
             entry,
             found,
             screen: Retained::default(),
+            row: ROW,
             next: 0,
             part: FIRST_PART,
             listed: false,
@@ -414,7 +428,7 @@ impl BookSearch {
     fn list(&self) -> List {
         List {
             from: LIST_FROM,
-            each: ROW,
+            each: self.row,
             count: self.found.matches.len(),
         }
     }
@@ -457,9 +471,14 @@ impl BookSearch {
             (_, n) => format!("{n} results"),
         };
         b.text(&count, (60, 218, 952, 56), 32, false, false);
+        // Before the rows are laid out: its lines decide their height.
+        let (look, query) = (b.look, &self.found.query);
+        let high = context.shared.with_ui(canvas, |_, fonts| {
+            ui::widgets::excerpt_row(look, fonts, query, look.s(952))
+        });
+        self.row = high.map_or(ROW, |h| (h * 300 / context.layout.key.dpi).max(ROW));
         let document = context.book.as_deref().and_then(|b| b.document());
         let list = self.list();
-        let look = b.look;
         let mut top = self.found.top;
         let mut places = Vec::new();
         let found = &self.found;
@@ -472,17 +491,14 @@ impl BookSearch {
         list.lay(&mut b, &mut top, row, Tap::Row, Tap::Scroll);
         // The rows only make room and take taps; the words are drawn over them.
         for (n, i) in places.into_iter().enumerate() {
-            let y = LIST_FROM + ROW * n as i32;
             let (text, strong) = found.excerpt(i);
-            let area = b.area(60, y + 4, 952, 100);
-            b.nodes
-                .push(Node::new(area, Kind::Excerpt { text, strong }));
-            let place = Kind::Note {
-                text: found.place(document, i),
-                centred: false,
+            let area = b.area(60, LIST_FROM + self.row * n as i32, 952, self.row - 4);
+            let kind = Kind::Excerpt {
+                text,
+                strong,
+                place: found.place(document, i),
             };
-            let area = Area::new(look.s(60), look.s(y + 92), look.s(952), look.s(50));
-            b.nodes.push(Node::new(area, place));
+            b.nodes.push(Node::new(area, kind));
         }
         self.found.top = top;
         b

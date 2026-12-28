@@ -114,6 +114,7 @@ fn sleep_screen(name: &str) -> Option<SleepScreen> {
         "My pictures" => SleepScreen::Pictures,
         "Current page" => SleepScreen::CurrentPage,
         "Kashkol drawing" => SleepScreen::Drawing,
+        "Drawing over the page" => SleepScreen::Overlay,
         "Patterns" => SleepScreen::Patterns,
         "Blank" => SleepScreen::Blank,
         _ => return None,

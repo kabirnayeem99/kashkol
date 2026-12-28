@@ -79,6 +79,8 @@ pub struct Links {
     text: Vec<Paragraph>,
     counts: Vec<u16>,
     top: usize,
+    /// The note is longer than the card, so a scroll bar stands beside it
+    long: bool,
     /// The places jumped from, the latest last
     back: Vec<String>,
     /// Pages turned since the last jump
@@ -172,6 +174,7 @@ impl Links {
             .retain(|p| p.runs.iter().any(|r| !r.text.trim().is_empty()));
         self.counts.clear();
         self.top = 0;
+        self.long = false;
         self.scrolls.clear();
         self.button = None;
         self.drawn = Rect::default();
@@ -432,15 +435,24 @@ impl Links {
         let foot = if button.is_some() { s(150) } else { s(30) };
         let most = s(900) - head - foot;
         let (paragraphs, counts, top) = (&self.text, &mut self.counts, &mut self.top);
+        let long = &mut self.long;
         let mut nodes = Vec::new();
         let (mut area, mut pressed) = (Rect::default(), None);
         let mut scrolled = Vec::new();
         render(canvas, context, |fonts| {
-            // Room at the right for the scroll bar.
-            let (x, wide) = (s(60), width - s(160));
-            let (blocks, _) =
-                rich::window_large(look, fonts, paragraphs, x, wide, counts, *top, most);
-            let text: i32 = blocks.iter().map(|b| b.height).sum();
+            // As wide as the button, but for a note with a scroll bar.
+            let mut lay = |wide, counts: &mut Vec<u16>, top| {
+                let (blocks, _) =
+                    rich::window_large(look, fonts, paragraphs, s(60), wide, counts, top, most);
+                let text: i32 = blocks.iter().map(|b| b.height).sum();
+                (blocks, text)
+            };
+            if !*long && lay(width - s(120), counts, *top).1 > most {
+                *long = true;
+                counts.clear();
+            }
+            let room = if *long { s(160) } else { s(120) };
+            let (blocks, text) = lay(width - room, counts, *top);
             let body = text.clamp(s(150), most);
             area = Rect::new(0, height - head - body - foot, width, head + body + foot);
             let at = |y, high| Rect::new(0, y, width, high);

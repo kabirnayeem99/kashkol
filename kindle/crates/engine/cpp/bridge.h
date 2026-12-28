@@ -29,6 +29,7 @@ struct KkLook {
     int32_t hyphenation;
     uint32_t paper, ink; // 0xRRGGBB
     int32_t invert;      // colours of the book are inverted, pictures stay
+    int32_t kerning, gamma, hinting, word_expansion;
 };
 
 struct KkRect {

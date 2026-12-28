@@ -61,16 +61,19 @@ fn text(area: Rect, text: &str, px: i32, bold: bool) -> Node {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Highlight,
+    Note,
     Dictionary,
     Search,
     Copy,
 }
 
-/// The bar as it is drawn.
-pub fn bar(layout: &Layout, page: Rect, selected: &[Rect]) -> Rect {
+/// The bar as it is drawn: two rows of words over a highlight, one over other
+/// words.
+pub fn bar(layout: &Layout, page: Rect, selected: &[Rect], highlighted: bool) -> Rect {
     let s = |v| layout.scale(v);
     let width = layout.key.width - 2 * s(20);
-    let top = Rect::new(s(20), page.y + s(32), width, s(110));
+    let high = if highlighted { s(220) } else { s(110) };
+    let top = Rect::new(s(20), page.y + s(32), width, high);
     // With room for the handle under the last line
     let covered = selected.iter().any(|b| b.y < top.y + top.h + s(28));
     if !covered {
@@ -85,42 +88,108 @@ pub fn touch(layout: &Layout, bar: Rect) -> Rect {
     Rect::new(bar.x, bar.y - more, bar.w, bar.h + 2 * more)
 }
 
-pub fn choice(bar: Rect, x: i32) -> Choice {
-    match (x - bar.x) * 4 / bar.w.max(1) {
-        0 => Choice::Highlight,
-        1 => Choice::Dictionary,
-        2 => Choice::Search,
-        _ => Choice::Copy,
+/// The words of the bar, each with its cell.
+pub fn cells(bar: Rect, highlighted: bool, note: bool) -> Vec<(Choice, &'static str, Rect)> {
+    let row = |words: &[(Choice, &'static str)], y: i32, high: i32| {
+        let each = bar.w / words.len() as i32;
+        let cell = |(i, &(choice, word)): (i32, &(Choice, &'static str))| {
+            (choice, word, Rect::new(bar.x + i * each, y, each, high))
+        };
+        (0..).zip(words).map(cell).collect::<Vec<_>>()
+    };
+    let others = [
+        (Choice::Dictionary, "Dictionary"),
+        (Choice::Search, "Search"),
+        (Choice::Copy, "Copy"),
+    ];
+    if !highlighted {
+        let mut all = vec![(Choice::Highlight, "Highlight")];
+        all.extend(others);
+        return row(&all, bar.y, bar.h);
     }
+    let own = [
+        (Choice::Highlight, "Remove"),
+        (Choice::Note, if note { "Edit note" } else { "Add note" }),
+    ];
+    let half = bar.h / 2;
+    let mut all = row(&own, bar.y, half);
+    all.extend(row(&others, bar.y + half, bar.h - half));
+    all
 }
 
-/// What the four cells of the bar say.
-pub fn labels(highlighted: bool) -> [&'static str; 4] {
-    let first = if highlighted { "Remove" } else { "Highlight" };
-    [first, "Dictionary", "Search", "Copy"]
+/// The word under a finger that is on the bar.
+pub fn choice(bar: Rect, highlighted: bool, x: i32, y: i32) -> Choice {
+    let x = x.clamp(bar.x, bar.x + bar.w - 1);
+    let y = y.clamp(bar.y, bar.y + bar.h - 1);
+    cells(bar, highlighted, false)
+        .into_iter()
+        // What rounding leaves at the right is the last word's.
+        .rfind(|(_, _, c)| c.y <= y && y < c.y + c.h && c.x <= x)
+        .map_or(Choice::Copy, |(choice, ..)| choice)
 }
 
 pub const LABEL_PX: i32 = 42;
 
-pub fn draw_bar(canvas: &mut Canvas, context: &mut Context, bar: Rect, highlighted: bool) {
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
-    let panel = Kind::Panel {
-        radius: s(24),
-        border: s(4).max(1),
+fn panel(layout: &Layout, area: Rect, border: i32) -> Node {
+    let kind = Kind::Panel {
+        radius: layout.scale(24),
+        border: layout.scale(border).max(1),
         ink: ui::canvas::BLACK,
     };
-    let mut nodes = vec![Node::new(theirs(bar), panel)];
-    let each = bar.w / 4;
-    for (i, label) in (0..).zip(labels(highlighted)) {
-        let x = bar.x + i * each;
-        if i > 0 {
-            let line = Rect::new(x, bar.y + s(24), s(3).max(1), bar.h - s(48));
-            nodes.push(Node::new(theirs(line), Kind::Fill(ui::canvas::PALE)));
-        }
-        let cell = Rect::new(x + s(4), bar.y, each - s(8), bar.h);
-        nodes.push(text(cell, label, LABEL_PX, true));
+    Node::new(theirs(area), kind)
+}
+
+fn divider(area: Rect) -> Node {
+    Node::new(theirs(area), Kind::Fill(ui::canvas::PALE))
+}
+
+pub fn draw_bar(
+    canvas: &mut Canvas,
+    context: &mut Context,
+    bar: Rect,
+    highlighted: bool,
+    note: bool,
+) {
+    let layout = context.layout;
+    let s = |v| layout.scale(v);
+    let mut nodes = vec![panel(&layout, bar, 4)];
+    if highlighted {
+        let line = Rect::new(bar.x + s(24), bar.y + bar.h / 2, bar.w - s(48), s(3).max(1));
+        nodes.push(divider(line));
     }
+    for (_, label, cell) in cells(bar, highlighted, note) {
+        if cell.x > bar.x {
+            let line = Rect::new(cell.x, cell.y + s(24), s(3).max(1), cell.h - s(48));
+            nodes.push(divider(line));
+        }
+        let inside = Rect::new(cell.x + s(4), cell.y, cell.w - s(8), cell.h);
+        nodes.push(text(inside, label, LABEL_PX, true));
+    }
+    render(canvas, context, |_| nodes);
+}
+
+/// The offer of a note on words just highlighted: where it is drawn, and its
+/// cross.
+pub fn offer(layout: &Layout, bar: Rect) -> (Rect, Rect) {
+    let s = |v| layout.scale(v);
+    let area = Rect::new(bar.x + (bar.w - s(440)) / 2, bar.y, s(440), s(110));
+    let cross = Rect::new(area.x + area.w - s(120), area.y, s(120), area.h);
+    (area, cross)
+}
+
+pub fn draw_offer(canvas: &mut Canvas, context: &mut Context, bar: Rect) {
+    let layout = context.layout;
+    let s = |v| layout.scale(v);
+    let (area, cross) = offer(&layout, bar);
+    let words = Rect::new(area.x + s(4), area.y, area.w - cross.w - s(4), area.h);
+    let line = Rect::new(cross.x, area.y + s(24), s(3).max(1), area.h - s(48));
+    let close = Kind::Icon(ui::icons::Icon(&ui::icons::CLOSE), s(48));
+    let nodes = vec![
+        panel(&layout, area, 4),
+        text(words, "Add note", LABEL_PX, true),
+        divider(line),
+        Node::new(theirs(cross), close),
+    ];
     render(canvas, context, |_| nodes);
 }
 
@@ -146,37 +215,81 @@ pub fn delete_button(layout: &Layout, page: Rect) -> Rect {
     )
 }
 
-pub fn question(canvas: &mut Canvas, context: &mut Context, page: Rect, has_note: bool) {
+/// The three buttons of the question that also offers the note: cancel, note
+/// and delete.
+pub fn three_buttons(layout: &Layout, page: Rect) -> [Rect; 3] {
+    let s = |v| layout.scale(v);
+    let area = question_area(layout, page);
+    let y = cancel_button(layout, page).y;
+    [0, 1, 2].map(|i| Rect::new(area.x + s(30) + i * s(284), y, s(264), s(106)))
+}
+
+fn dialog(
+    canvas: &mut Canvas,
+    context: &mut Context,
+    page: Rect,
+    title: &str,
+    under: Option<&str>,
+    buttons: &[(Rect, &str, bool)],
+) {
     let layout = context.layout;
     let s = |v| layout.scale(v);
     let area = question_area(&layout, page);
-    let panel = Kind::Panel {
-        radius: s(24),
-        border: s(6).max(1),
-        ink: ui::canvas::BLACK,
-    };
     let line = |y, high| Rect::new(area.x + s(30), area.y + y, area.w - s(60), high);
-    let button = |area: Rect, label: &str, filled| {
+    let mut nodes = vec![
+        panel(&layout, area, 6),
+        text(line(s(60), s(70)), title, 46, true),
+    ];
+    for &(at, label, filled) in buttons {
         let kind = Kind::Button {
             label: label.to_owned(),
             filled,
             icon: None,
         };
-        Node::new(theirs(area), kind)
-    };
-    let mut nodes = vec![
-        Node::new(theirs(area), panel),
-        text(line(s(60), s(70)), "Delete this highlight?", 46, true),
-        button(cancel_button(&layout, page), "Cancel", false),
-        button(delete_button(&layout, page), "Delete", true),
-    ];
-    if has_note {
-        nodes.push(text(
-            line(s(140), s(60)),
-            "Its note is deleted too.",
-            36,
-            false,
-        ));
+        nodes.push(Node::new(theirs(at), kind));
+    }
+    if let Some(under) = under {
+        nodes.push(text(line(s(140), s(60)), under, 36, false));
     }
     render(canvas, context, |_| nodes);
+}
+
+pub fn question(canvas: &mut Canvas, context: &mut Context, page: Rect, has_note: bool) {
+    let layout = context.layout;
+    let buttons = [
+        (cancel_button(&layout, page), "Cancel", false),
+        (delete_button(&layout, page), "Delete", true),
+    ];
+    let under = has_note.then_some("Its note is deleted too.");
+    dialog(
+        canvas,
+        context,
+        page,
+        "Delete this highlight?",
+        under,
+        &buttons,
+    );
+}
+
+/// What a held row of the list asks: the note, or away with the highlight.
+pub fn choose_for(canvas: &mut Canvas, context: &mut Context, page: Rect, has_note: bool) {
+    let [cancel, note, delete] = three_buttons(&context.layout, page);
+    let write = if has_note { "Edit note" } else { "Add note" };
+    let buttons = [
+        (cancel, "Cancel", false),
+        (note, write, false),
+        (delete, "Delete", true),
+    ];
+    let under = has_note.then_some("Delete takes its note too.");
+    dialog(canvas, context, page, "This highlight", under, &buttons);
+}
+
+/// "Discard" is where [`delete_button`] is.
+pub fn ask_to_discard(canvas: &mut Canvas, context: &mut Context, page: Rect) {
+    let layout = context.layout;
+    let buttons = [
+        (cancel_button(&layout, page), "Keep writing", false),
+        (delete_button(&layout, page), "Discard", true),
+    ];
+    dialog(canvas, context, page, "Discard changes?", None, &buttons);
 }

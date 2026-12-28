@@ -15,11 +15,13 @@ use luadata::{Limits, Value};
 use reading_data::AppSettings;
 
 use crate::library::hash;
-use crate::picture::{self, Failure, Grey};
+use crate::picture::{self, Failure, Grey, Layers};
 
 const KINDS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 /// The picture made ready, kept for the next start of the app.
-const NEXT: &str = "sleep-next.grey";
+const NEXT: &str = "sleep-next.sheet";
+/// Where it was before transparency was kept.
+const OLD_NEXT: &str = "sleep-next.grey";
 /// The small pictures made before, and how many of them are kept.
 const PREVIEWS: &str = "sleep-previews";
 const PREVIEWS_KEPT: usize = 300;
@@ -73,6 +75,20 @@ pub fn list(folder: &Path) -> Option<Listing> {
     found.folders.sort_by_cached_key(order);
     found.pictures.sort_by_cached_key(order);
     Some(found)
+}
+
+/// What a picture is called where it is chosen: Kashkol's own by what they
+/// show, any other by its file.
+pub fn shown_name(picture: &Path) -> String {
+    let name = picture.file_name().unwrap_or_default().to_string_lossy();
+    match &*name {
+        "kashkol-cup.png" => "Cup and books".to_owned(),
+        "kashkol-frame.png" => "Frame".to_owned(),
+        "kashkol-lantern.png" => "Lantern and book".to_owned(),
+        "kashkol-melon.png" => "Watermelon".to_owned(),
+        "kashkol-moon.png" => "Moon and books".to_owned(),
+        _ => name.into_owned(),
+    }
 }
 
 /// Kashkol's own folder of pictures, beside its settings file.
@@ -172,8 +188,9 @@ fn four_bytes(data: &[u8], at: usize) -> Option<usize> {
 }
 
 /// The picture in greys, to fill at least `width` x `height` where it is large
-/// enough. A file beyond the limits of covers is not tried.
-pub fn decode(file: &Path, width: usize, height: usize) -> Result<Grey, Failure> {
+/// enough, and what of it shows. A file beyond the limits of covers is not
+/// tried.
+pub fn decode(file: &Path, width: usize, height: usize) -> Result<Layers, Failure> {
     let unreadable = |_| Failure::Unreadable;
     let meta = fs::metadata(file).map_err(unreadable)?;
     if !meta.is_file() {
@@ -186,8 +203,11 @@ pub fn decode(file: &Path, width: usize, height: usize) -> Result<Grey, Failure>
     File::open(file)
         .and_then(|f| f.take(picture::MAX_FILE_BYTES + 1).read_to_end(&mut data))
         .map_err(unreadable)?;
-    if data.starts_with(b"\xff\xd8") || data.starts_with(b"\x89PNG") {
-        return picture::decode_for(&data, width, height);
+    if data.starts_with(b"\x89PNG") {
+        return picture::png_layers(&data);
+    }
+    if data.starts_with(b"\xff\xd8") {
+        return Ok((picture::decode_for(&data, width, height)?, None));
     }
     let (w, h) = dimensions(&data).ok_or(Failure::Unreadable)?;
     if w == 0 || h == 0 {
@@ -204,31 +224,144 @@ pub fn decode(file: &Path, width: usize, height: usize) -> Result<Grey, Failure>
         .min(4000.0 / w.max(h) as f64);
     let small = |side: usize| ((side as f64 * scale).round() as usize).max(1);
     let (w, h) = (small(w), small(h));
-    let pixels =
-        kashkol_engine::cover_grey(&data, w as u32, h as u32).ok_or(Failure::Unreadable)?;
-    Ok(Grey {
+    // MuPDF knows no BMP's transparency, and its greys alone are enough.
+    let both = kashkol_engine::grey_alpha(&data, w as u32, h as u32).ok_or(Failure::Unreadable)?;
+    let pixels = both.iter().step_by(2).copied().collect();
+    let alpha: Vec<u8> = both.iter().skip(1).step_by(2).copied().collect();
+    let picture = Grey {
         width: w,
         height: h,
         pixels,
-    })
+    };
+    Ok((picture, alpha.iter().any(|&a| a < 255).then_some(alpha)))
 }
 
 /// The whole screen of `source`: filled, or all of it with white around.
-pub fn screen(source: &Grey, width: usize, height: usize, whole: bool) -> Vec<u8> {
-    if !whole {
-        return picture::cover(source, width, height);
+///
+/// One grey a pixel; a picture with transparency has after them one alpha a
+/// pixel, and nothing around it.
+pub fn screen(source: &Layers, width: usize, height: usize, whole: bool) -> Vec<u8> {
+    let (source, alpha) = source;
+    let (w, h) = if whole {
+        let scale = (width as f64 / source.width as f64).min(height as f64 / source.height as f64);
+        (
+            ((source.width as f64 * scale) as usize).clamp(1, width),
+            ((source.height as f64 * scale) as usize).clamp(1, height),
+        )
+    } else {
+        (width, height)
+    };
+    let centred = |small: Vec<u8>, around: u8| {
+        if (w, h) == (width, height) {
+            return small;
+        }
+        let mut all = vec![around; width * height];
+        let (x, y) = ((width - w) / 2, (height - h) / 2);
+        for (row, line) in small.chunks(w).enumerate() {
+            let at = (y + row) * width + x;
+            all[at..at + w].copy_from_slice(line);
+        }
+        all
+    };
+    let Some(alpha) = alpha else {
+        return centred(picture::cover(source, w, h), crate::canvas::WHITE);
+    };
+    // Scaled with each grey weighed by how much of it shows, so that what
+    // does not show gives no grey to its neighbours.
+    let weighed = source.pixels.iter().zip(alpha);
+    let weighed = Grey {
+        width: source.width,
+        height: source.height,
+        pixels: weighed
+            .map(|(&g, &a)| ((u32::from(g) * u32::from(a) + 127) / 255) as u8)
+            .collect(),
+    };
+    let shown = Grey {
+        width: source.width,
+        height: source.height,
+        pixels: alpha.clone(),
+    };
+    let alpha = picture::shrink(&shown, w, h);
+    let mut pixels = picture::shrink(&weighed, w, h);
+    for (grey, &a) in pixels.iter_mut().zip(&alpha) {
+        let a = u32::from(a);
+        *grey = (u32::from(*grey) * 255 + a / 2)
+            .checked_div(a)
+            .map_or(crate::canvas::WHITE, |g| g.min(255) as u8);
     }
-    let scale = (width as f64 / source.width as f64).min(height as f64 / source.height as f64);
-    let w = ((source.width as f64 * scale) as usize).clamp(1, width);
-    let h = ((source.height as f64 * scale) as usize).clamp(1, height);
-    let mut pixels = vec![crate::canvas::WHITE; width * height];
-    let small = picture::cover(source, w, h);
-    let (x, y) = ((width - w) / 2, (height - h) / 2);
-    for (row, line) in small.chunks(w).enumerate() {
-        let at = (y + row) * width + x;
-        pixels[at..at + w].copy_from_slice(line);
+    picture::dither(&mut pixels, w);
+    let mut sheet = centred(pixels, crate::canvas::WHITE);
+    sheet.extend(centred(alpha, 0));
+    sheet
+}
+
+/// A prepared picture's greys and, for a screen of `pixels` pixels with
+/// transparency in it, its alphas; an opaque one has none.
+pub fn parts(sheet: &[u8], pixels: usize) -> (&[u8], &[u8]) {
+    sheet.split_at(pixels.min(sheet.len()))
+}
+
+/// Lays `greys`, `wide` pixels a line, onto `screen` of `across` pixels a line
+/// at `at`, each as much as its alpha says, or all of it with no `alphas`.
+/// What reaches past the screen is left out. With `night` the panel shows
+/// everything inverted, so the picture is turned round first and looks as it
+/// was drawn.
+pub fn lay(
+    screen: &mut [u8],
+    across: usize,
+    (greys, alphas): (&[u8], &[u8]),
+    wide: usize,
+    (x, y): (usize, usize),
+    night: bool,
+) {
+    let turn = if night { 255 } else { 0 };
+    let shown = wide.min(across.saturating_sub(x));
+    let lines = screen.chunks_mut(across.max(1)).skip(y);
+    for (row, (line, greys)) in lines.zip(greys.chunks_exact(wide.max(1))).enumerate() {
+        let under = &mut line[x..x + shown];
+        let greys = &greys[..shown];
+        if alphas.is_empty() {
+            for (under, &grey) in under.iter_mut().zip(greys) {
+                *under = grey ^ turn;
+            }
+            continue;
+        }
+        let alphas = &alphas[row * wide..][..shown];
+        // Most of such a picture is clear: a stretch of it costs one look.
+        for ((under, greys), alphas) in
+            (under.chunks_mut(32).zip(greys.chunks(32))).zip(alphas.chunks(32))
+        {
+            if alphas.iter().fold(0, |all, &a| all | a) == 0 {
+                continue;
+            }
+            for ((under, &grey), &a) in under.iter_mut().zip(greys).zip(alphas) {
+                let (g, a) = (u32::from(grey ^ turn), u32::from(a));
+                *under = ((g * a + u32::from(*under) * (255 - a) + 127) / 255) as u8;
+            }
+        }
     }
-    pixels
+}
+
+/// The light checks a transparent picture is shown on where there is no page.
+pub fn ground(width: usize, height: usize, side: usize) -> Vec<u8> {
+    let side = side.max(1);
+    (0..width * height)
+        .map(|i| {
+            let odd = (i % width / side + i / width / side) % 2 == 1;
+            if odd { 221 } else { 255 }
+        })
+        .collect()
+}
+
+/// A sheet of this screen as it is looked at: what is clear shows the checks.
+pub fn on_ground(sheet: Vec<u8>, width: usize, height: usize) -> Vec<u8> {
+    if sheet.len() != 2 * width * height {
+        return sheet;
+    }
+    let mut shown = ground(width, height, width / 20);
+    let all = parts(&sheet, width * height);
+    lay(&mut shown, width, all, width, (0, 0), false);
+    shown
 }
 
 /// What tells a changed file from the one read before.
@@ -275,6 +408,8 @@ impl Previews {
     fn file(&self, picture: &Path) -> Option<PathBuf> {
         let size = [self.size.0, self.size.1].map(|s| (s as u32).to_le_bytes());
         let name = hash(&[
+            // Those made before transparent parts showed the ground.
+            b"2",
             picture.as_os_str().as_bytes(),
             &stamp(picture)?.to_le_bytes(),
             &size.concat(),
@@ -299,7 +434,8 @@ impl Previews {
         }
         let (width, height) = self.size;
         let file = self.file(picture);
-        let made = decode(picture, width, height).map(|s| picture::cover(&s, width, height));
+        let made = decode(picture, width, height)
+            .map(|s| on_ground(screen(&s, width, height, false), width, height));
         if let Some(file) = file {
             match &made {
                 Ok(pixels) => keep(&file, pixels),
@@ -453,7 +589,7 @@ impl Wish {
         let mut data = Vec::new();
         File::open(self.cache.as_ref()?.join(NEXT))
             .ok()?
-            .take(pixels as u64 + 8192)
+            .take(2 * pixels as u64 + 8192)
             .read_to_end(&mut data)
             .ok()?;
         let (key, rest) = data.split_first_chunk::<8>()?;
@@ -466,7 +602,8 @@ impl Wish {
             path: PathBuf::from(OsString::from_vec(name.to_vec())),
             pixels: rest.to_vec(),
         };
-        (rest.len() == pixels && self.valid(&ready)).then_some(ready)
+        let whole = rest.len() == pixels || rest.len() == 2 * pixels;
+        (whole && self.valid(&ready)).then_some(ready)
     }
 
     fn save(&self, ready: &Ready) {
@@ -478,11 +615,13 @@ impl Wish {
         let length = (name.len() as u32).to_le_bytes();
         let data = [&head, &length[..], name, &ready.pixels].concat();
         keep(&cache.join(NEXT), &data);
+        let _ = fs::remove_file(cache.join(OLD_NEXT));
     }
 
     /// Keeps a picture already scaled to the screen for the next sleep.
     pub fn hand(&self, path: PathBuf, pixels: Vec<u8>) {
-        if self.change || pixels.len() != self.size.0 * self.size.1 {
+        let screen = self.size.0 * self.size.1;
+        if self.change || (pixels.len() != screen && pixels.len() != 2 * screen) {
             return;
         }
         let Some(stamp) = stamp(&path) else {

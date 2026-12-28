@@ -105,6 +105,11 @@ svg.ic{width:56px;height:56px;color:inherit;flex:none;display:block}
 .seg div{height:106px;min-width:106px;padding:0 24px;display:flex;align-items:center;justify-content:center;font-size:40px;white-space:nowrap}
 .seg div+div{border-left:3px solid #000}
 .seg div.on{background:#000;color:#fff;--t2:#000}
+.aar{display:flex;align-items:center;height:112px;margin:0 60px}
+.aar.g{border-top:4px solid #ccc;height:112px}
+.aar>b{width:308px;font-weight:400}
+.aar .seg{width:644px}
+.aar .seg div{flex:1;min-width:0;height:68px;padding:0}
 .dlg{position:absolute;background:#fff;border:4px solid #000;border-radius:36px;padding:30px 0}
 .flat{height:116px;display:flex;align-items:center;justify-content:center;font-size:48px;font-weight:700}
 
@@ -126,8 +131,16 @@ svg.ic{width:56px;height:56px;color:inherit;flex:none;display:block}
 .stat{height:80px;display:flex;align-items:center;justify-content:space-between;padding:0 40px;font-size:32px;position:relative}
 .stat svg.ic{width:56px;height:56px}
 .pill{height:106px;border:4px solid #000;border-radius:53px;display:flex;align-items:center;gap:22px;padding:0 36px;font-size:40px;flex:1;white-space:nowrap}
-.done,.prog{position:absolute;z-index:1;display:block}.done{width:46px;height:46px}
-.prog{height:8px;background:#ccc;border:3px solid #fff;box-sizing:content-box;direction:ltr}.prog i{display:block;height:8px;min-width:6px;background:#000}
+/* a cover in the library: a thin black edge, round corners and a flat grey shadow */
+.gc{position:relative;flex:none}.gc>.cover,.gc>.box{border-width:3px!important;border-radius:14px!important;box-shadow:10px 10px 0 #999}
+.gc>.cover[style*="border:0"]{border-width:0!important}
+.gc.lc>.cover{border-radius:8px!important;box-shadow:none}
+.gt{margin-top:16px;height:40px;line-height:40px;font-size:28px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gt.ur{font-size:24px}
+.ln{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:36px;line-height:36px;font-size:28px}
+.badge,.prog{position:absolute;z-index:1;display:block}
+/* a badge inside a cover: the number in a series at the top right, a tick at the top left */
+.badge{top:12px;height:48px;min-width:58px;box-sizing:border-box;padding:0 8px;background:#fff;color:#000;border:3px solid #000;border-radius:10px;font-size:28px;font-weight:700;line-height:42px;text-align:center}
+.prog{height:10px;background:#aaa;border:2px solid #fff;border-radius:5px;box-sizing:border-box;direction:ltr}.prog i{display:block;height:6px;border-radius:3px;background:#000}
 .sheet{position:absolute;left:0;right:0;bottom:0;background:#fff;border-top:4px solid #000}
 .tabrow{display:flex;gap:50px;padding:0 60px;border-bottom:4px solid #ccc;height:110px}
 .tabrow div{display:flex;align-items:center;min-width:106px;justify-content:center;font-size:40px;border-bottom:10px solid #fff}
@@ -194,17 +207,17 @@ mark.sel{background:#000;color:#fff;text-decoration:none}
   <section id="dev">
     <h2>Developer note: drawing rules</h2>
     <h3>Greys</h3>
-    <p>#000 #555 #999 #ccc #eee #fff, all exact panel greys. Text is #000 or #555 (white on black). #999 and lighter are for lines, fills and switched-off things. No transparency, shadow, gradient or blur. Covers and pictures keep their 16 greys. In night mode the screen hardware inverts everything. Covers and pictures are inverted once in advance, so they look normal. Interface shapes, the cover marks included, are not: #555 then shows as #aaa, #999 as #666, #ccc as #333 and #eee as #111.</p>
+    <p>#000 #555 #999 #ccc #eee #fff, all exact panel greys. Text is #000 or #555 (white on black). #999 and lighter are for lines, fills and switched-off things. No transparency, gradient or blur, and no shadow but the flat one behind a cover of the grid. Covers and pictures keep their 16 greys. In night mode the screen hardware inverts everything. Covers and pictures are inverted once in advance, so they look normal. Interface shapes, the cover marks included, are not: #555 then shows as #aaa, #999 as #666, #ccc as #333 and #eee as #111.</p>
     <h3>Icon sizes (px)</h3>
     <p>24 (status line under a page), 40 (small), 56 (normal). Large pictures on empty and waiting screens and the folder sign: 128. Scroll triangles (32 × 28), the close cross (32), the panel handle and the cover check mark (46) are drawn shapes, not icons.</p>
     <h3>Interface text sizes (px)</h3>
-    <p>22 (status line, lettering on the smallest marks), 28 (titles under the covers, at most two lines), 32, 36, 40, 48, 60. The book’s own text follows the reader’s Size setting and is not part of this list. Lettering on a drawn cover is part of the cover picture: it is drawn once and saved with the cover.</p>
+    <p>22 (status line, lettering on the smallest marks), 28 (titles under the covers, one line), 32, 36, 40, 48, 60. The book’s own text follows the reader’s Size setting and is not part of this list. Lettering on a drawn cover is part of the cover picture: it is drawn once and saved with the cover.</p>
     <h3>Small controls</h3>
     <p>Button inside a list row: 60 px high, 32 px text, 2 px border, radius 12; its tap area is the full row height and at least 90 px wide. Quiet link: 32 px regular text with a 2 px underline, no border; tap area at least 90 px high and wider than the text. Both turn black with white text the moment they are pressed. Main buttons keep their size.</p>
     <h3>Waiting screens</h3>
     <p>Line 1: 32 px, centred, box y 1332 to 1376. Quiet line 2: #555, y 1376 to 1420. Bar: x 0, y 1440, 1072 × 8, #000 on #ccc, square ends, the same as under a page. One change redraws 0, 1332, 1072 × 116.</p>
     <h3>Cover marks</h3>
-    <p>Progress: 8 px bar with a 3 px white outline, 11 px in from the left, right and bottom of the cover, whole pixels. Finished: 46 px black circle with white check and white ring. Both are drawn over the saved cover.</p>
+    <p>Progress: a 10 px bar with a 2 px white rim, grey with the read part black, inside the cover, 12 px from the left, right and bottom. Finished: a white badge with a tick, 12 px inside the top left corner. In a series: the number on a badge of the same kind in the top right corner. In the list there is nothing on the cover: the bar is under the words, and a tick stands before “Finished”. Nothing sticks out of a cover but its shadow. All are drawn over the saved cover.</p>
     <h3>Lists</h3>
     <p>Triangles, swipe, wheel, keys and scrollbar move to the same fixed stops. A stop shows whole rows only and repeats the last row of the stop before. The cover grid and the sleep picture picker move by whole rows with no repeat. The last stop is the first one that shows the last row.</p>
     <h3>Panels (x, y, width × height in 1072 × 1448)</h3>
@@ -212,7 +225,7 @@ mark.sel{background:#000;color:#fff;text-decoration:none}
     <table>
       <tr><td>Quick panel</td><td>0, 0, 1072 × its content: 543 (plain), 649 (warmth light), 758 (two notices), 964 (three notices); 652 in the night sample</td></tr>
       <tr><td>Reading toolbar</td><td>top 0, 0, 1072 × 180; bottom 0, 1138, 1072 × 310</td></tr>
-      <tr><td>Reading settings (Aa)</td><td>0, 631, 1072 × 817</td></tr>
+      <tr><td>Reading settings (Aa)</td><td>0, 518, 1072 × 930</td></tr>
       <tr><td>Dictionary and Wikipedia card</td><td>0, 697, 1072 × 751</td></tr>
       <tr><td>Selection bar</td><td>62, 16, 950 × 148</td></tr>
       <tr><td>Library menu</td><td>408, 196, 640 × 456</td></tr>
@@ -348,7 +361,7 @@ function cover(k, w, h, extra){
   if(b[2]==='p2') pad=[1,1,1,1].map(function(){return Math.round(w*.08)+6;});
   if(b[2]==='p4') pad[0]=Math.round(h*.16)+8;
   if(b[2]==='p5') pad[2]=Math.round(h*.18)+8;
-  if(w>=200){
+  if(w>=196){
     var avail=w-8-pad[1]-pad[3];
     var fitTo=function(s,max){ var n=Math.max.apply(null,s.split(/[ -]/).map(function(x){return x.length;})); return l==='ur'&&w<260?26:l?max:Math.min(max,Math.floor(avail/(n*.66))); };
     var ts=fitTo(b[0],w>=260?38:32), as=fitTo(b[1],w<260?28:32), lh=l==='ur'?2.2:1.3;
@@ -358,13 +371,19 @@ function cover(k, w, h, extra){
 }
 /* how far a book is, on its cover: a slim bar when started, a check mark when finished, nothing when new */
 function check(size){ return '<svg width="'+size+'" height="'+size+'" viewBox="0 0 46 46" style="flex:none"><circle cx="23" cy="23" r="21.5" fill="#000" stroke="#fff" stroke-width="3"/><path d="M13 24L20 31L33 16" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'; }
-function mark_(pr,inset,w){
+function tickMark(side){ return '<svg width="'+side+'" height="'+side+'" viewBox="0 0 100 100" style="flex:none;vertical-align:middle"><path d="M8 52L38 82L92 20" fill="none" stroke="#000" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/></svg>'; }
+/* what is drawn inside a cover; nothing sticks out of it but its shadow */
+function mark_(pr,w){
   if(!pr) return '';
-  if(pr>=1) return '<span class="done" style="right:'+(inset-3)+'px;bottom:'+(inset-3)+'px">'+check(46)+'</span>';
-  return '<span class="prog" style="left:'+(inset-3)+'px;bottom:'+(inset-3)+'px;width:'+(w-2*14)+'px"><i style="width:'+Math.round((w-28)*pr)+'px"></i></span>';
+  if(pr>=1) return '<span class="badge" style="left:12px;width:58px;display:flex;align-items:center;justify-content:center">'+tickMark(30)+'</span>';
+  return '<span class="prog" style="left:12px;bottom:12px;width:'+(w-24)+'px"><i style="width:'+Math.max(6,Math.round((w-28)*pr))+'px"></i></span>';
 }
+/* the number of a book in its series */
+function tag(n){ return n?'<span class="badge" style="right:12px">'+n+'</span>':''; }
+function framed(inner,w,pr,num){ return '<div class="gc" style="width:'+w+'px;height:'+w*1.5+'px">'+inner+mark_(pr,w)+tag(num)+'</div>'; }
+var SNUM={ag:'#1',aa:'#2',ai:'#3'};
 function tagged(k,w,h){
-  return '<div'+go(readerOf(k))+'>'+cover(k,w,h,mark_(B[k][4],drawn&&DRAWN[k]!==undefined?14:10,w))+'</div>';
+  return '<div'+go(readerOf(k))+'>'+framed(cover(k,w,h),w,B[k][4],SNUM[k])+'</div>';
 }
 /* Wi-Fi, charge and battery, spaced by what they paint: the number stands close before the battery, Wi-Fi apart, and Wi-Fi is no taller than the battery. "end" brings the battery's ink to the page's margin. */
 function tray(wifi,percent,battery,end){
@@ -520,8 +539,8 @@ function delAsk(){
 }
 /* one screen: the book being read, then every folder and book, each with its title */
 function titled(k,cell,w){
-  var l=B[k][3], ur=l==='ur';
-  return '<div'+go(readerOf(k))+' style="width:'+w+'px">'+cell+'<div data-title="1" data-clamp="2" data-min="28" class="'+l+'"'+(ur?' dir="rtl"':'')+' style="margin-top:7px;text-align:center;font-size:28px;line-height:'+(ur?'42px':'38px')+'">'+B[k][0]+'</div></div>';
+  var l=B[k][3], ur=l==='ur', wide=GP.col-8;
+  return '<div'+go(readerOf(k))+' style="width:'+w+'px">'+cell+'<div class="gt '+l+'"'+(ur?' dir="rtl"':'')+' style="width:'+wide+'px;margin-left:'+(w+10-wide)/2+'px">'+B[k][0]+'</div></div>';
 }
 function cellsFor(skip,w){
   var keys=['pp','cp','lt','lb','lu','dg','fr','wa','tm','dk','nd','ti','mm','ji','md','dr','em','hb','ww','ms','ss','lv','bl','ts','ri','sa','gu','se','gi','ki','vi','iv','nc','ai','ag','aa'].filter(function(k){return k!==skip&&shown(k);});
@@ -529,11 +548,11 @@ function cellsFor(skip,w){
 }
 function screenOne(c,opt){
   opt=opt||{};
-  var w=COLS.w, rows=gridRows(opt.keys?opt.keys.map(function(k){ return titled(k,tagged(k,w,w*1.5),w); }):cellsFor(c&&c.k,w),w), ROW=w*1.5+103;
-  if(!c) return homeTop()+filterRow()+scroller(rows,ROW,328,1120,'ABCD');
+  var w=GP.w, rows=gridRows(opt.keys?opt.keys.map(function(k){ return titled(k,tagged(k,w,w*1.5),w); }):cellsFor(c&&c.k,w),w);
+  if(!c) return homeTop()+filterRow()+gridScroller(rows,316,1132,'ABCD');
   var head={h:356,html:current(c)};
   head.sticky=filterRow(false,opt.names); head.sh=136;
-  return homeTop()+scroller(rows,ROW,192,1256,'ABCD',head,opt.k);
+  return homeTop()+gridScroller(rows,192,1256,'ABCD',head,opt.k);
 }
 var NOW={k:'pp',chapter:'Chapter 1',pct:1,left:'5h'};
 function library(){ return screenOne(NOW); }
@@ -600,70 +619,91 @@ function stack(f,w,h){
   return '<div class="stk" style="position:relative;width:'+w+'px;height:'+h+'px;flex:none"><div style="position:absolute;left:14px;top:0;width:'+fw+'px;height:'+fh+'px;border:4px solid #000;border-radius:10px"></div><div style="position:absolute;left:0;top:14px;width:'+fw+'px;height:'+fh+'px;border:4px solid #000;border-radius:10px;background:#fff;overflow:hidden">'+inner+'</div></div>';
 }
 function count(n){ return n+(n===1?' book':' books'); }
-function cell(f,w){ var d=F[f]; return '<div data-caption="1"'+go('inside')+' style="width:'+w+'px;text-align:center">'+stack(f,w,w*1.5)+'<div style="margin-top:7px;font-size:28px;line-height:38px;white-space:nowrap;display:flex;justify-content:center"><b data-clamp="1" data-min="24" style="display:block;max-width:'+(w-60)+'px">'+d[0]+'</b>'+(d[2]?'&nbsp;· '+d[2]:'')+'</div></div>'; }
+function cell(f,w){ var d=F[f]; return '<div data-caption="1"'+go('inside')+' style="width:'+w+'px;text-align:center">'+stack(f,w,w*1.5)+'<div class="gt" style="width:'+(w+40)+'px;margin-left:-15px;display:flex;justify-content:center"><b data-clamp="1" data-min="24" style="display:block;max-width:'+(w-20)+'px">'+d[0]+'</b>'+(d[2]?'&nbsp;· '+d[2]:'')+'</div></div>'; }
 /* columns = floor((width - 2 x margin + gap) / (minimum cover + gap)), at 300 ppi scaled by dpi, never under 3 */
 function columns(width,dpi){ var s=dpi/300, m=60*s, g=32*s, min=214*s, n=Math.max(3,Math.floor((width-2*m+g)/(min+g))); return {n:n,w:Math.floor((width-2*m-(n-1)*g)/n)}; }
 var COLS=columns(1072,300);
-function gridRows(cells,w){ var n=COLS.n, out=[], hs=[]; for(var i=0;i<cells.length;i+=n){ var row=cells.slice(i,i+n); hs.push(w*1.5+103); out.push('<div style="display:grid;grid-template-columns:repeat('+n+','+w+'px);justify-content:space-between;align-items:start;margin:0 60px">'+row.join('')+'</div>'); } out.hs=hs; return out; }
+/* the grid: covers a little smaller than the columns allow; rows stand as far apart with the strip as without */
+var GP={w:196,row:386,col:248,slack:28};
+function gridRows(cells,w){ var n=COLS.n, out=[], hs=[]; for(var i=0;i<cells.length;i+=n){ var row=cells.slice(i,i+n); hs.push(GP.row); out.push('<div style="display:grid;grid-template-columns:repeat('+n+','+w+'px);column-gap:'+(GP.col-w)+'px;align-items:start;margin:0 60px;padding-top:8px">'+row.join('')+'</div>'); } out.hs=hs; return out; }
+/* the last row on the screen needs no room under its title */
+function gridScroller(rows,top,height,letters,head,start){
+  var fit=Math.floor((height-(head?head.sh:0)+GP.slack)/GP.row);
+  return scroller(rows,GP.row,top,height,letters,head,start).replace(/data-fit="\d+"/,'data-fit="'+fit+'" data-slack="'+GP.slack+'"');
+}
 function gridOf(items){ return '<div style="display:grid;grid-template-columns:repeat(3,236px);grid-auto-rows:438px;gap:6px 80px;justify-content:center;padding-top:4px">'+items+'</div>'; }
 function cropped(k,w){
   var wide=k==='pp', W=wide?480:300, H=wide?450:600, words=wide?['Pride and','Prejudice']:['Frankenstein'];
   var pic='<svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid slice" style="display:block;width:100%;height:100%" class="serif"><rect width="'+W+'" height="'+H+'" fill="#fff"/><rect x="22" y="22" width="'+(W-44)+'" height="'+(H-44)+'" fill="none" stroke="#000" stroke-width="12"/><circle cx="'+W/2+'" cy="'+(H/2-95)+'" r="44" fill="#ccc"/>'+words.map(function(x,i){return '<text x="'+W/2+'" y="'+(H/2+20+i*54)+'" font-size="'+(wide?46:30)+'" font-weight="700" text-anchor="middle">'+x+'</text>';}).join('')+'</svg>';
   var pr=B[k][4];
-  return '<div'+go(readerOf(k))+' style="isolation:isolate;position:relative;width:'+w+'px;height:'+w*1.5+'px;border:4px solid #000;border-radius:8px;overflow:hidden">'+pic+mark_(pr,10,w)+'</div>';
+  return '<div'+go(readerOf(k))+'>'+framed('<div class="box" style="isolation:isolate;width:'+w+'px;height:'+w*1.5+'px;box-sizing:border-box;border:3px solid #000;overflow:hidden">'+pic+'</div>',w,pr,SNUM[k])+'</div>';
 }
 /* a busy picture, to try the marks on */
-function busy(w,pr){
+function busyCover(w,pr){
   var s='', n=0; for(var y=0;y<15;y++) for(var x=0;x<10;x++){ n=(n*73+41)%97; var g=['#000','#555','#555','#999','#eee','#fff'][n%6];
     s+=n%3?'<rect x="'+x*21+'" y="'+y*21+'" width="22" height="22" fill="'+g+'"/>':'<rect x="'+x*21+'" y="'+y*21+'" width="22" height="22" fill="'+g+'"/><circle cx="'+(x*21+11)+'" cy="'+(y*21+11)+'" r="9" fill="'+(n%2?'#fff':'#000')+'"/>'; }
-  return '<div style="isolation:isolate;position:relative;width:'+w+'px;height:'+w*1.5+'px;border:4px solid #000;border-radius:8px;overflow:hidden"><svg viewBox="0 0 208 312" preserveAspectRatio="none" style="display:block;width:100%;height:100%">'+s+'</svg>'+mark_(pr,10,w)+'</div>';
+  return framed('<div class="box" style="isolation:isolate;width:'+w+'px;height:'+w*1.5+'px;box-sizing:border-box;border:3px solid #000;overflow:hidden"><svg viewBox="0 0 208 312" preserveAspectRatio="none" style="display:block;width:100%;height:100%">'+s+'</svg></div>',w,pr);
 }
 function marks(){
   var w=COLS.w;
   function row_(label,pr){
-    function c(k,art){ drawn=!!art; var h=cover(k,w,w*1.5,mark_(pr,art?14:10,w)); drawn=false; return h; }
-    return '<div class="hd">'+label+'</div><div style="display:flex;justify-content:space-between;margin:0 60px 14px">'+c('wa')+c('md')+c('fr')+c('dg',1)+'</div><div style="display:flex;justify-content:space-between;margin:0 60px 24px">'+busy(w,pr)+c('pp',1)+c('gi',1)+'<div style="width:'+w+'px"></div></div>';
+    function c(k,art){ drawn=!!art; var h=framed(cover(k,w,w*1.5),w,pr); drawn=false; return h; }
+    return '<div class="hd">'+label+'</div><div style="display:flex;justify-content:space-between;margin:0 60px 14px">'+c('wa')+c('md')+c('fr')+c('dg',1)+'</div><div style="display:flex;justify-content:space-between;margin:0 60px 24px">'+busyCover(w,pr)+c('pp',1)+c('gi',1)+'<div style="width:'+w+'px"></div></div>';
   }
-  return head('Progress on covers','lib')+row_('45%',0.45)+'<div class="hd">Just started, 1%</div><div style="display:flex;justify-content:space-between;margin:0 60px">'+['wa','md','fr'].map(function(k){ return cover(k,w,w*1.5,mark_(0.01,10,w)); }).join('')+busy(w,0.01)+'</div>';
+  return head('Progress on covers','lib')+row_('45%',0.45)+'<div class="hd">Just started, 1%</div><div style="display:flex;justify-content:space-between;margin:0 60px">'+['wa','md','fr'].map(function(k){ return framed(cover(k,w,w*1.5),w,0.01); }).join('')+busyCover(w,0.01)+'</div>';
 }
 function marksDone(){
   var w=COLS.w;
-  function c(k,pr,art){ drawn=!!art; var h=cover(k,w,w*1.5,mark_(pr,art?14:10,w)); drawn=false; return h; }
-  return head('Progress on covers','lib')+'<div class="hd">Finished</div><div style="display:flex;justify-content:space-between;margin:0 60px 14px">'+c('wa',1)+c('md',1)+c('fr',1)+c('dg',1,1)+'</div><div style="display:flex;justify-content:space-between;margin:0 60px 24px">'+busy(w,1)+c('pp',1,1)+c('gi',1,1)+'<div style="width:'+w+'px"></div></div>'+
-    '<div class="hd">New: nothing</div><div style="display:flex;justify-content:space-between;margin:0 60px">'+c('wa',0)+c('fr',0)+c('dg',0,1)+busy(w,0)+'</div>';
+  function c(k,pr,art){ drawn=!!art; var h=framed(cover(k,w,w*1.5),w,pr); drawn=false; return h; }
+  return head('Progress on covers','lib')+'<div class="hd">Finished</div><div style="display:flex;justify-content:space-between;margin:0 60px 14px">'+c('wa',1)+c('md',1)+c('fr',1)+c('dg',1,1)+'</div><div style="display:flex;justify-content:space-between;margin:0 60px 24px">'+busyCover(w,1)+c('pp',1,1)+c('gi',1,1)+'<div style="width:'+w+'px"></div></div>'+
+    '<div class="hd">New: nothing</div><div style="display:flex;justify-content:space-between;margin:0 60px">'+c('wa',0)+c('fr',0)+c('dg',0,1)+busyCover(w,0)+'</div>';
 }
 function folderScr(){
   return '<div class="abs" style="left:100px;right:100px;top:600px;text-align:center"><p style="font-weight:700;font-size:48px">Removed</p><p style="margin-top:24px">The Library is now part of screen 3 (scrolled: 3S).</p><div class="btn" style="margin-top:60px"'+go('lib')+'>Go to screen 3</div></div>';
 }
 function inside(){
-  var cells=['md','dr','em','ki','se','vi','gu','iv','md','dr','em','ki'].filter(function(k){return !fpick||FCAT[fpick].indexOf(k)>=0;}).map(function(k){return titled(k,tagged(k,COLS.w,COLS.w*1.5),COLS.w);});
+  var cells=['md','dr','em','ki','se','vi','gu','iv','md','dr','em','ki'].filter(function(k){return !fpick||FCAT[fpick].indexOf(k)>=0;}).map(function(k){return titled(k,tagged(k,GP.w,GP.w*1.5),GP.w);});
   return status()+'<div style="display:flex;align-items:center;gap:14px;padding:0 18px;height:112px">'+hit('prevp','lib')+'<div style="flex:1;font-size:48px;font-weight:600;margin-left:-23px">Classics</div>'+hit('search','libsearch')+hit('dots','libmenu')+'</div>'+filterRow(true)+
-    scroller(gridRows(cells,COLS.w),COLS.w*1.5+103,328,1120,'ABCD');
+    gridScroller(gridRows(cells,GP.w),316,1132,'ABCD');
 }
+/* a row of the list: cover, then title, author with the series, the start of the description, and how long the book is and how far */
+var LR=176;
+function listLine(text,css){ var ur=/^[^A-Za-z\u0980-\u09ff]*[\u0600-\u06ff]/.test(text), bn=/[\u0980-\u09ff]/.test(text); return '<div class="ln '+(ur?'ur':bn?'bn':'')+'"'+(ur?' dir="rtl"':'')+' style="'+(ur?'font-size:24px;line-height:40px;height:40px;text-align:right;':'')+css+'">'+text+'</div>'; }
+function listFrame(open,pic,words){ return '<div'+open+' style="display:flex;align-items:center;gap:32px;height:'+LR+'px;box-sizing:border-box;border-bottom:2px solid #999;margin:0 60px">'+pic+'<div style="flex:1;min-width:0">'+words+'</div></div>'; }
+function listRow(k){
+  var b=B[k], d=D[k]||{}, pr=b[4], pages=d.pages, percent=Math.max(1,Math.round(pr*100))+'%';
+  var words=pr>=1?'Finished':pr?percent+(pages?' of '+pages+' pages':''):pages?pages+' pages':'';
+  var long=pages?Math.min(1,Math.max(0,(pages-50)/950)):.5;
+  var bar=pr&&pr<1?'<div style="width:'+Math.round(140+420*long)+'px;height:12px;border-radius:6px;background:#ccc;overflow:hidden"><div style="height:12px;border-radius:6px;background:#000;width:'+Math.max(3,pr*100)+'%"></div></div>':'';
+  var pic='<div class="gc lc" style="width:100px;height:150px">'+cover(k,100,150)+'</div>';
+  var by=b[1]+(SNUM[k]?' · Anne of Green Gables '+SNUM[k]:'');
+  return listFrame(go(readerOf(k)),pic,listLine(b[0],'font-size:34px;font-weight:700;line-height:44px;height:44px')+listLine(by,'font-style:italic')+(d.desc?listLine(d.desc.join(' '),''):'')+
+    (words?'<div style="display:flex;justify-content:space-between;align-items:center;height:36px;font-size:28px;direction:ltr">'+(bar||'<span></span>')+'<span style="display:flex;align-items:center;gap:10px">'+(pr>=1?tickMark(26):'')+words+'</span></div>':''));
+}
+function listFolder(f){ var d=F[f]; return listFrame(go('inside'),stack(f,100,150),listLine(d[0],'font-size:34px;font-weight:700;line-height:44px;height:44px')+(d[2]?listLine(count(d[2]),''):'')); }
 function listScr(){
-  var unused=['cl','bn'].map(function(f){ var d=F[f]; return '<div'+go('inside')+' style="display:flex;align-items:center;gap:36px;height:200px;border-top:4px solid #ccc">'+stack(f,108,162)+'<div style="flex:1"><div style="font-size:40px;font-weight:700">'+d[0]+'</div><div style="font-size:32px">'+count(d[2])+'</div></div>'+ic('nextp')+'</div>'; }).join('');
-  return status()+searchRow()+filterRow()+scroller((pick||filt?[]:['cl','bn','po']).map(function(f){ var d=F[f]; return '<div'+go('inside')+' style="display:flex;align-items:center;gap:36px;height:200px;margin:0 60px;border-top:4px solid #ccc">'+stack(f,108,162)+'<div style="flex:1"><div style="font-size:40px;font-weight:700">'+d[0]+'</div><div style="font-size:32px">'+count(d[2])+'</div></div>'+ic('nextp',40)+'</div>'; }).concat(['pp','lt','lb','lu','dg','fr','wa','tm','dk','ti','mm','ji','hb','ww','ms','ss','ts','gi','ai','ag','aa','em','se'].filter(shown).map(function(k){
-    var b=B[k], l=b[3], pr=b[4], ur=l==='ur';
-    return '<div'+go(readerOf(k))+' style="display:flex;align-items:center;gap:36px;height:200px;border-top:4px solid #ccc;margin:0 60px">'+cover(k,108,162)+
-     '<div class="'+l+'" style="flex:1;min-width:0;direction:ltr;text-align:'+(ur?'right':'left')+';line-height:'+(ur?2:1.3)+'"><div data-clamp="2" data-min="28"'+(ur?' dir="rtl" data-drop="0"':'')+' style="font-size:'+(ur?36:40)+'px;line-height:'+(ur?1.8:1.2)+';font-weight:'+(ur?400:700)+'">'+b[0]+'</div><div data-clamp="1" data-author="1" data-min="26" style="font-size:32px">'+b[1]+'</div>'+
-     (pr?'<div style="display:flex;align-items:center;gap:20px;font-size:32px;line-height:40px;margin-top:4px;direction:ltr">'+(pr>=1?check(46):'<div style="width:300px;height:8px;background:#ccc"><div style="height:8px;background:#000;width:'+Math.max(2,pr*100)+'%"></div></div>'+Math.max(1,Math.round(pr*100))+'%')+'</div>':'')+'</div></div>';
-  })),200,328,1120,'ABCD');
+  var rows=(pick||filt?[]:['cl','bn','po']).map(listFolder).concat(['cp','lt','lb','lu','dg','fr','wa','tm','dk','ti','mm','ji','hb','ww','ms','ss','ts','gi','ag','aa','ai','em','se'].filter(shown).map(listRow));
+  var head={h:356,html:current(NOW)};
+  head.sticky=filterRow(); head.sh=136;
+  return homeTop()+scroller(rows,LR,192,1256,'ABCD',head);
 }
 function sortScr(){
-  function sg(h,items,on){ return '<div class="hd">'+h+'</div><div style="padding:0 60px 10px;display:flex" data-group="'+h+'">'+seg(items,on||0)+'</div>'; }
-  var lang=['All','English','<span class="bn">বাংলা</span>','<span class="ur">اردو</span>'], st=['All','Unread','Reading','Read'], sorts=['Recent','Title','Author','Added'];
+  /* the same clear air above every heading, and the heading close to its choices */
+  function hd(h){ return '<div class="hd" style="padding:30px 60px 6px">'+h+'</div>'; }
+  function sg(h,items,on){ return hd(h)+'<div style="padding:0 60px;display:flex" data-group="'+h+'">'+seg(items,on||0)+'</div>'; }
+  var lang=['All','English','<span class="bn">বাংলা</span>','<span class="ur">اردو</span>'], st=['All','Unread','Reading','Read'], sorts=['Recent','Title','Author','Added','Series','Genres'];
   var keys=Object.keys(CAT).sort(function(a,b){return CAT[b].length-CAT[a].length;});
   var chips=[['All','',0]].concat(keys.map(function(k){return [k,k,CAT[k].length];}),[['No category','No category',NOCAT.length]]);
   return status()+'<div class="top"><div class="title" style="margin:0;padding-left:32px">Sort and filter</div>'+hit('close','lib')+'</div>'+
-   '<div class="hd">Category</div><div style="display:flex;flex-wrap:wrap;gap:16px;padding:6px 60px 14px">'+chips.map(function(c){ return '<div class="chip'+((pick||'')===c[1]?' on':'')+'" data-act="cat" data-cat="'+c[1]+'">'+c[0]+(c[2]?' · '+c[2]:'')+'</div>'; }).join('')+'</div>'+
-   sg('Show',st,Math.max(0,st.indexOf(filt)))+sg('Language',lang,filt==='বাংলা'?2:filt==='اردو'?3:filt==='English'?1:0)+sg('View',['Grid','List'])+sg('Sort by',sorts,Math.max(0,sorts.indexOf(sortBy)));
+   hd('Category').replace('30px','6px')+'<div style="display:flex;flex-wrap:wrap;gap:16px;padding:0 60px">'+chips.map(function(c){ return '<div class="chip'+((pick||'')===c[1]?' on':'')+'" data-act="cat" data-cat="'+c[1]+'">'+c[0]+(c[2]?' · '+c[2]:'')+'</div>'; }).join('')+'</div>'+
+   sg('Show',st,Math.max(0,st.indexOf(filt)))+sg('Language',lang,filt==='বাংলা'?2:filt==='اردو'?3:filt==='English'?1:0)+sg('Sort by',sorts.slice(0,4),sorts.indexOf(sortBy))+'<div style="padding:18px 60px 0;display:flex" data-group="Sort by">'+seg(sorts.slice(4),sorts.indexOf(sortBy)-4)+'</div>';
 }
 /* the keyboard: the same rows as the ui crate */
 var KB={en:{label:'EN',rows:['qwertyuiop','asdfghjkl','⇧zxcvbnm⌫'],up:['QWERTYUIOP','ASDFGHJKL','⇧ZXCVBNM⌫']},
  bn:{label:'বাং',rows:['কখগঘঙচছজঝঞ','টঠডঢণতথদধন','পফবভমযরলশষ','⇧সহািীুে্⌫'],up:['অআইঈউঊঋএঐও','ঔূৃৈোৌংঃঁৎ','\u09dc,\u09dd,\u09df,০,১,২,৩,৪,৫,৬','⇧৭৮৯।,.?⌫']},
  ur:{label:'اردو',rows:['قوعرتےءیہپ','اسدفگھجکل','⇧زشچطبنم⌫'],up:['آؤئڈٹڑںحثة','ظغذضصخژۃ۔،','⇧ؐأَِّ؟ۂ⌫']}};
 var SYM=['1234567890','-/:;()&@"\'','#%*+=_.,⌫','?!<>[]{}$'];
-var TYPED={libsearch:['en','jane'],kshift:['en','Jane ',1],ksym:['en','jane 2',0,1],kbn:['bn','নদী'],kur:['ur','دریا'],libsearch0:['en',''],find0:['en',''],wpass:['en','kitab1234'],klist:['en','jane',0,0,1]};
+var TYPED={libsearch:['en','jane'],kshift:['en','Jane ',1],ksym:['en','jane 2',0,1],kbn:['bn','নদী'],kur:['ur','دریا'],libsearch0:['en',''],find0:['en',''],wpass:['en','kitab1234'],klist:['en','jane',0,0,1],noteed:['en','Compare this with the map on page three.\nThe stone channel is still there.']};
 var kbd=null, kbdFor='';
 function kstate(id){ if(kbdFor!==id){ var p=TYPED[id]; kbdFor=id; kbd={layout:p[0],text:p[1],shift:!!p[2],sym:!!p[3],hidden:false,seen:false,list:!!p[4]}; } return kbd; }
 function kb(action){
@@ -678,7 +718,7 @@ function kb(action){
   var list=k.list?'<div style="position:absolute;left:170px;bottom:120px;width:300px;background:#fff;border:4px solid #000;border-radius:24px;overflow:hidden">'+[['en','English'],['bn','বাংলা'],['ur','اردو']].map(function(x,i){return '<div data-act="key" data-k="lang" data-c="'+x[0]+'" style="height:104px;display:flex;align-items:center;justify-content:center;'+(i?'border-top:3px solid #ccc;':'')+(x[0]===k.layout?'font-weight:700':'')+'">'+x[1]+'</div>';}).join('')+'</div>':'';
   return '<div class="kb"><div class="kbhide" data-act="key" data-k="hide">'+ic('downk',56)+'</div>'+
     rows.map(function(r){ return '<div class="kbr">'+(r.indexOf(',')>0&&r.length>15&&r.charCodeAt(0)===0x9dc?r.split(','):Array.from(r)).map(key).join('')+'</div>'; }).join('')+
-    '<div class="kbr"><div class="key wide" data-act="key" data-k="sym">'+(k.sym?'ABC':'123')+'</div><div class="key wide" style="width:130px" data-act="key" data-k="next">'+ic('globe',56)+'</div><div class="key sp" data-act="key" data-k="c" data-c=" "></div><div class="key wide on" style="width:220px" data-act="key" data-k="go">'+action+'</div></div>'+list+'</div>';
+    '<div class="kbr"><div class="key wide" data-act="key" data-k="sym">'+(k.sym?'ABC':'123')+'</div><div class="key wide" style="width:130px" data-act="key" data-k="next">'+ic('globe',56)+'</div><div class="key sp" data-act="key" data-k="c" data-c=" "></div><div class="key wide on" style="width:220px" data-act="key" data-k="'+(action==='New line'?'c" data-c="&#10;':'go')+'">'+action+'</div></div>'+list+'</div>';
 }
 /* a field: clear is there only when there is text; the cursor does not blink */
 function field(icon,extra,mask,hint){
@@ -727,9 +767,11 @@ function libMenu(){
 }
 
 function sortPop(){
-  var items=[['Recently read','Recent'],['Title','Title'],['Author','Author'],['Recently added','Added']];
+  var items=[['Recently read','Recent'],['Title','Title'],['Author','Author'],['Recently added','Added'],['Series','Series'],['Genres','Genres']];
   var tick='<svg width="44" height="44" viewBox="0 0 46 46" style="flex:none"><path d="M8 24L19 35L39 12" fill="none" stroke="#000" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  return library()+'<div class="abs"'+go('lib')+' style="left:0;right:0;top:0;bottom:0"></div><div class="abs" style="right:24px;top:528px;width:560px;box-sizing:border-box;background:#fff;border:4px solid #000;border-radius:36px;overflow:hidden">'+items.map(function(x,i){return '<div data-act="sortpick" data-v="'+x[1]+'" style="height:112px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;padding:0 40px 0 44px;cursor:pointer;'+(i?'border-top:4px solid #ccc;':'')+(sortBy===x[1]?'font-weight:700':'')+'">'+x[0]+(sortBy===x[1]?tick:'')+'</div>';}).join('')+'</div>';
+  function half(label,to,on){ return '<div'+go(to)+' style="flex:1;margin:16px;height:80px;border-radius:40px;display:flex;align-items:center;justify-content:center;cursor:pointer;'+(on?'background:#000;color:#fff;font-weight:700':'')+'">'+label+'</div>'; }
+  return library()+'<div class="abs"'+go('lib')+' style="left:0;right:0;top:0;bottom:0"></div><div class="abs" style="right:24px;top:528px;width:560px;box-sizing:border-box;background:#fff;border:4px solid #000;border-radius:36px;overflow:hidden"><div style="display:flex;height:112px">'+half('Grid','lib',true)+half('List','list',false)+'</div>'+
+    items.map(function(x){return '<div data-act="sortpick" data-v="'+x[1]+'" style="height:112px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;padding:0 40px 0 44px;cursor:pointer;border-top:4px solid #ccc;'+(sortBy===x[1]?'font-weight:700':'')+'">'+x[0]+(sortBy===x[1]?tick:'')+'</div>';}).join('')+'</div>';
 }
 /* searches kept from before: at most three */
 var PAST={libsearch0:['jane','নদী','austen'],find0:['Bennet','Netherfield','ball']};
@@ -801,7 +843,7 @@ function setK(el,k){
     el.querySelector('.arr.up path').setAttribute('fill',k>0?'#000':'#fff'); el.querySelector('.arr.dn path').setAttribute('fill',k<max?'#000':'#fff'); }
 }
 /* a row is shown only when all of it is on the screen */
-function fits(el,x,off){ return x.top>=off+(off?el.__stuck:0)-1&&x.bottom<=off+el.clientHeight+1; }
+function fits(el,x,off){ return x.top>=off+(off?el.__stuck:0)-1&&x.bottom<=off+el.clientHeight+(+el.dataset.slack||0)+1; }
 function ren9b(){
   var rows=[[ic('clock',56),'10:42'],['<span style="width:56px;flex:none"></span>','1% of the book read'],[ic('page',56),'6 minutes left in chapter'],[ic('closedbook',56),'5 hours left in book']];
   return page('')+closeX()+'<div class="abs"'+go('ren')+' style="left:0;right:0;top:160px;bottom:0"></div><div class="dlg" style="left:60px;right:60px;bottom:70px;padding:14px 40px">'+rows.map(function(x){return '<div style="display:flex;align-items:center;gap:30px;height:96px">'+x[0]+x[1]+'</div>';}).join('')+'</div>';
@@ -866,18 +908,21 @@ function toc(){
   '<div class="tabrow"><div class="on">Contents</div><div>Bookmarks</div><div'+go('hl')+'>Highlights</div></div>'+scroller(rows,106,302,1146);
 }
 function bars(n,of){ var s=''; for(var i=1;i<=of;i++) s+='<i style="display:block;flex:1;height:22px;border:4px solid #000;'+(i<=n?'background:#000':'')+'"></i>'; return '<div style="display:flex;gap:8px;flex:1">'+s+'</div>'; }
-function stepper(label,n,of){ return '<div style="display:flex;align-items:center;gap:10px;height:130px;margin:0 60px;border-top:4px solid #ccc"><div style="width:170px">'+label+'</div><div class="hit round">'+ic('minus',56)+'</div>'+bars(n,of)+'<div class="hit round">'+ic('plus',56)+'</div></div>'; }
+function stepper(label,n,of){ return '<div style="display:flex;align-items:center;gap:10px;height:112px;margin:0 60px;border-top:4px solid #ccc"><div style="width:170px">'+label+'</div><div class="hit round">'+ic('minus',56)+'</div>'+bars(n,of)+'<div class="hit round">'+ic('plus',56)+'</div></div>'; }
 function opt(label,on,act){ return '<div data-act="'+(act||'seg')+'" class="'+(on?'on':'')+'">'+label+'</div>'; }
-function picks(label,list,on){ return '<div style="margin:0 60px;padding:14px 0;border-top:4px solid #ccc;display:flex;align-items:center"><div style="width:230px">'+label+'</div><div class="seg">'+list.map(function(x,i){return '<div data-act="seg" style="min-width:140px"'+(i===on?' class="on"':'')+'>'+x+'</div>';}).join('')+'</div></div>'; }
+function aar(label,body,g){ return '<div class="aar'+(g?' g':'')+'"><b>'+label+'</b>'+body+'</div>'; }
+function aas(label,list,on,g){ return aar(label,seg(list,on),g); }
+function aav(label,v){ return aar(label,'<div style="width:172px"></div><div class="hit round">'+ic('minus',56)+'</div><div style="flex:1;text-align:center">'+v+'</div><div class="hit round">'+ic('plus',56)+'</div>'); }
 var AA = {
- Themes:function(){ return '<div style="padding:30px 60px;display:grid;grid-template-columns:1fr 1fr;gap:30px">'+['My settings','Standard','Compact','Large'].map(function(x,i){return '<div class="btn'+(i?'':' fill')+'">'+x+'</div>';}).join('')+'</div>'+row('Save current settings',{act:'none'})+row('Manage themes',{act:'none'}); },
- Font:function(){ return '<div style="padding:20px 60px 4px">Font family</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:0 40px;padding:0 60px 12px">'+[['Mutala',1],['Noto Nastaliq Urdu']].map(function(x){return '<div class="row" data-act="radio" style="margin:0;min-height:106px;border:0;font-size:36px"><div class="radio'+(x[1]?' on':'')+'"></div>'+x[0]+'</div>';}).join('')+'</div>'+stepper('Bold',1,5)+stepper('Size',5,12)+'<div style="padding:14px 60px 10px">Use the book’s fonts</div><div style="padding:0 60px;display:flex">'+seg(['Same as Settings','On','Off'],0)+'</div>'; },
- Layout:function(){ return picks('Margins',[ic('m1'),ic('m2'),ic('m3')],1)+picks('Spacing',[ic('s1'),ic('s2'),ic('s3'),ic('s4')],1)+picks('Alignment',['Justified','Left'],0)+row('Hyphenation',{sw:true}); },
- More:function(){ return row('Status line',{go:'sline'})+row('Ignore the publisher’s style',{sw:true})+row('Reading defaults',{go:'rdef'}); }
+ Themes:function(){ return '<div style="padding:30px 60px;display:grid;grid-template-columns:1fr 1fr;gap:30px">'+['My settings','Standard','Compact','Large'].map(function(x,i){return '<div class="btn'+(i?'':' fill')+'">'+x+'</div>';}).join('')+'</div>'+row('Save current settings',{act:'none'}); },
+ Font:function(){ return aas('Font',['Mutala','Nastaliq'],0)+stepper('Size',6,12)+aav('Fine size','28')+aas('Weight',['−1','−½','0','+½','+1','+1½','+3'],2,1)+aav('Fine weight','0'); },
+ Layout:function(){ return aas('Spacing',['Tight','Normal','Loose','Wider'],1)+aav('Line height','100 %')+aas('Margins',['Narrow','Normal','Wide'],1,1)+aav('Left and right','70')+aav('Top and bottom','60')+row('Same top and bottom',{sw:true,on:true}); },
+ Text:function(){ return aas('Kerning',['Off','Fast','Good','Best'],3)+aas('Word spacing',['Small','Medium','Large'],1)+aas('Expansion',['None','Some','More'],0)+aav('Contrast','1.0').replace('class="aar"','class="aar g"')+aas('Hinting',['Off','Native','Auto'],2)+aas('Alignment',['Justified','Left'],0,1)+row('Hyphenation',{sw:true,on:true}); },
+ More:function(){ return row('Status line',{go:'sline'})+row('Ignore the publisher’s style',{sw:true})+'<div style="padding:14px 60px 10px">Use the book’s fonts</div><div style="padding:0 60px;display:flex">'+seg(['Same as Settings','On','Off'],0)+'</div>'+row('Reading defaults',{go:'rdef'}); }
 };
 function aaBody(n){ return '<div class="tabrow">'+Object.keys(AA).map(function(k){return opt(k,k===n,'aa');}).join('')+'</div>'+AA[n](); }
 function fontScr(){
-  return page('')+'<div class="abs"'+go('ren')+' style="left:0;right:0;top:0;height:640px"></div><div class="sheet" id="aa" style="height:817px">'+aaBody('Font')+'</div>';
+  return page('')+'<div class="abs"'+go('ren')+' style="left:0;right:0;top:0;height:640px"></div><div class="sheet" id="aa" style="height:930px">'+aaBody('Font')+'</div>';
 }
 
 /* quick panel: drawn over the screen it was opened from */
@@ -917,7 +962,7 @@ function quickNight(){ return quickOver({night:true,notes:[ADDED]}); }
 function select(){
   function a(label,to,i){ return '<div'+go(to)+' style="flex:1;height:102px;display:flex;align-items:center;justify-content:center;font-size:42px;font-weight:700;position:relative">'+(i?'<i style="position:absolute;left:0;top:24px;bottom:24px;width:3px;background:#ccc"></i>':'')+label+'</div>'; }
   return '<div class="page" lang="en">'+EN.replace('universally','<mark class="sel"'+go('den')+'>universally</mark>')+'</div>'+foot()+
-  '<div class="abs"'+go('ren')+' style="left:0;right:0;top:172px;bottom:0"></div><div class="abs" style="left:20px;width:1024px;top:32px;display:flex;background:#fff;border:4px solid #000;border-radius:24px">'+a('Highlight','hl',0)+a('Dictionary','den',1)+a('Search','find',2)+a('Copy','ren',3)+'</div>';
+  '<div class="abs"'+go('ren')+' style="left:0;right:0;top:172px;bottom:0"></div><div class="abs" style="left:20px;width:1024px;top:32px;display:flex;background:#fff;border:4px solid #000;border-radius:24px">'+a('Highlight','hloffer',0)+a('Dictionary','den',1)+a('Search','find',2)+a('Copy','ren',3)+'</div>';
 }
 var ENDEF=['@universally','_adverb','1. By everyone; in every case.','“a truth universally acknowledged”','2. Everywhere in the world.','3. In every part or member of a group.','“The rule was universally observed.”','4. Without exception; always.','_adjective: universal','_noun: universality','From Latin universalis, “of the whole”.','First used in the fourteenth century.'];
 function dict(lang){
@@ -938,7 +983,7 @@ function highlights(){
   function h(q,m,cls){ return '<div class="row" style="height:210px;align-items:flex-start;padding-top:24px"'+go('ren')+'><div class="grow"><div class="'+(cls||'')+'" style="'+(cls==='ur'?'line-height:2.1;text-align:right':'')+'">'+q+'</div><div class="sub" style="margin-top:8px">'+m+'</div></div></div>'; }
   return head('Highlights','ren')+'<div style="padding:20px 60px;display:flex">'+seg(['This book','All books'],1)+'</div>'+
   scroller([
-  h('“Netherfield Park is let at last”','Pride and Prejudice · Chapter 1 · page 1'),
+  h('“Netherfield Park is let at last”','Pride and Prejudice · Chapter 1 · page 1<br>Note: find it on the map'),
   h('আর বাতাসে ভেজা মাটির গন্ধ।','নদীর ধারের বাড়ি · page 1','bn'),
   h('ہوا میں گیلی مٹی کی خوشبو تھی۔','<span style="display:block;direction:ltr;text-align:right;line-height:1.8" class="ur">دریا کنارے کا گھر · page 1</span>','ur'),
   h('“Mr. Bennet made no answer.”','Pride and Prejudice · Chapter 1 · page 1'),
@@ -948,12 +993,12 @@ function highlights(){
   h('“What a fine thing for our girls!”','Pride and Prejudice · Chapter 1 · page 3')],210,246,1202);
 }
 function find(){
-  function r(a,p){ return row(a,{sub:p,act:'goren',style:'height:150px'}); }
+  function r(a,p){ return row(a,{sub:p,act:'goren',style:'height:190px'}); }
   return status()+searchBar('<div class="pill"'+go('find0')+'>'+ic('search')+'<span style="flex:1">Bennet</span>'+ic('close',40)+'</div>')+
   '<div class="small grey" style="padding:0 60px">24 results</div>'+
   scroller([r('…“My dear Mr. <b>Bennet</b>,” said his lady…','Chapter 1 · page 1'),r('Mr. <b>Bennet</b> replied that he had not.','Chapter 1 · page 1'),r('Mr. <b>Bennet</b> made no answer.','Chapter 1 · page 1'),
   r('…Mr. <b>Bennet</b> was among the earliest…','Chapter 2 · page 7'),r('Mrs. <b>Bennet</b> deigned not to make any reply…','Chapter 2 · page 8'),r('“…your circumspection,” said Mr. <b>Bennet</b>…','Chapter 2 · page 8'),
-  r('“What can be the meaning of that, Mr. <b>Bennet</b>?”','Chapter 2 · page 9'),r('…Mrs. <b>Bennet</b> was quite disconcerted…','Chapter 3 · page 12'),r('…said Mrs. <b>Bennet</b> to her husband…','Chapter 3 · page 14')],150,280,1168);
+  r('“What can be the meaning of that, Mr. <b>Bennet</b>?”','Chapter 2 · page 9'),r('…Mrs. <b>Bennet</b> was quite disconcerted…','Chapter 3 · page 12'),r('…said Mrs. <b>Bennet</b> to her husband…','Chapter 3 · page 14')],190,300,1148);
 }
 function sleep(){
   return page('')+'<div class="abs" style="left:108px;width:856px;top:360px;background:#fff;border:4px solid #000;border-radius:36px;padding:48px;text-align:center"'+go('ren')+'>'+
@@ -1003,6 +1048,41 @@ function noteCard(title,body,button,lang){
 function noteOpen(){ return noteCard('Note','1. A mill stood here when the road was new. Its wheel was taken down long ago, and only the stone channel is left.','Go to note'); }
 function noteWeb(){ return noteCard('Web address','https://example.org/river/long-walk-notes','Copy'); }
 function noteWait(){ return noteCard('Note','Looking for the note…',''); }
+/* notes on highlights */
+var HLQ='universally acknowledged';
+function hlPage(extra){
+  return '<div class="page">'+EN.replace('universally','<mark class="sel">universally</mark>')+'</div>'+foot()+'<div class="abs"'+go('ren')+' style="left:0;right:0;top:172px;bottom:0"></div>'+extra;
+}
+function hlWord(label,to,i,h){ return '<div'+go(to)+' style="flex:1;height:'+h+'px;display:flex;align-items:center;justify-content:center;font-size:42px;font-weight:700;position:relative">'+(i?'<i style="position:absolute;left:0;top:24px;bottom:24px;width:3px;background:#ccc"></i>':'')+label+'</div>'; }
+function hlBar(){
+  return hlPage('<div class="abs" style="left:20px;width:1024px;top:32px;height:212px;background:#fff;border:4px solid #000;border-radius:24px"><div style="display:flex">'+hlWord('Remove','hlgone',0,106)+hlWord('Add note','noteed',1,106)+'</div><i style="position:absolute;left:24px;right:24px;top:106px;height:3px;background:#ccc"></i><div style="display:flex">'+hlWord('Dictionary','den',0,106)+hlWord('Search','find',1,106)+hlWord('Copy','ren',2,106)+'</div></div>');
+}
+function hlGone(){ return select(); }
+function hlOffer(){
+  return hlPage('<div class="abs" style="left:316px;width:432px;top:32px;display:flex;background:#fff;border:4px solid #000;border-radius:24px;height:102px">'+hlWord('Add note','noteed',0,102)+'<div'+go('ren')+' style="width:120px;display:flex;align-items:center;justify-content:center;position:relative"><i style="position:absolute;left:0;top:24px;bottom:24px;width:3px;background:#ccc"></i>'+ic('close',48)+'</div></div>');
+}
+function noteEdit(){
+  var k=kstate('noteed');
+  function b(label,x,to,filled){ return '<div'+go(to)+' class="abs" style="'+x+':40px;top:92px;width:260px;height:106px;box-sizing:border-box;border:4px solid #000;border-radius:24px;display:flex;align-items:center;justify-content:center;font-weight:700;'+(filled?'background:#000;color:#fff':'')+'">'+label+'</div>'; }
+  var v=k.text.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  return status()+b('Cancel','left','noteask')+b('Save','right','hlmark',1)+
+    '<div class="abs" style="left:300px;right:300px;top:92px;height:106px;display:flex;align-items:center;justify-content:center;font-size:46px;font-weight:700">Note</div>'+
+    '<div class="abs serif" style="left:60px;right:60px;top:212px;height:96px;font-size:34px;line-height:48px;overflow:hidden">“'+HLQ+'”</div>'+
+    '<div class="abs" data-act="key" data-k="open" style="left:40px;right:40px;top:320px;'+(k.hidden?'bottom:12px':'height:520px')+';box-sizing:border-box;border:4px solid #000;border-radius:24px;padding:14px 28px;font-size:40px;line-height:66px;white-space:pre-wrap;overflow:hidden">'+v+(k.hidden?'':'<span style="border-left:4px solid #000;margin:0 2px">&#8203;</span>')+'</div>'+
+    kb('New line');
+}
+function noteAsk(){
+  return noteEdit()+'<div class="abs"'+go('noteed')+' style="left:0;right:0;top:0;bottom:0"></div><div class="dlg" style="left:90px;width:880px;top:520px;height:368px;text-align:center"><div style="font-weight:700;font-size:46px;padding:40px 0">Discard changes?</div><div style="display:flex;justify-content:space-between;padding:40px 30px 0"><div class="btn"'+go('noteed')+' style="width:360px;display:flex;justify-content:center">Keep writing</div><div class="btn"'+go('hlmark')+' style="width:360px;display:flex;justify-content:center;background:#000;color:#fff">Discard</div></div></div>';
+}
+/* a highlight with a note: a small sheet in the margin beside its first line */
+function hlMark(){
+  return '<div class="page">'+EN.replace('universally','<mark class="sel"'+go('hlbar')+' style="background:none;color:inherit;border-bottom:4px solid #000">universally</mark>')+'</div>'+foot()+
+    '<svg class="abs" viewBox="0 0 28 28" width="28" height="28" style="right:20px;top:166px" fill="none" stroke="#000" stroke-width="3"><rect x="1.5" y="1.5" width="25" height="25"/><path d="M7 10h14M7 17h14"/></svg>';
+}
+function hlHeld(){
+  function b(label,to,filled){ return '<div class="btn"'+go(to)+' style="width:264px;display:flex;justify-content:center;'+(filled?'background:#000;color:#fff':'')+'">'+label+'</div>'; }
+  return highlights()+'<div class="abs"'+go('hl')+' style="left:0;right:0;top:0;bottom:0"></div><div class="dlg" style="left:90px;width:892px;top:534px;height:380px;text-align:center"><div style="font-weight:700;font-size:46px;padding:36px 0 8px">This highlight</div><div style="font-size:36px;height:60px">Delete takes its note too.</div><div style="display:flex;justify-content:space-between;padding:34px 30px 0">'+b('Cancel','highlights')+b('Edit note','noteed')+b('Delete','highlights',1)+'</div></div>';
+}
 /* after a jump: the way back takes the left end of the status line */
 function noteBack(){
   return '<div class="page">'+EN+'</div>'+foot().replace(/<span>[\s\S]*(?=<span style="font-weight:600)/,'')+
@@ -1402,7 +1482,10 @@ function picture(kind,w,h){
 }
 function sleepOwn(){ return '<div'+go('ren')+'>'+picture('land',1072,1448)+'</div>'; }
 function sleepCard(){ return sleepOwn()+'<div class="abs" style="left:60px;right:60px;bottom:60px;background:#fff;border:4px solid #000;border-radius:24px;padding:28px 40px;text-align:center"><div style="font-weight:700;font-size:48px">Pride and Prejudice</div><div style="margin-top:8px">23 pages today · 195 this week</div></div>'; }
-var SL=['Reading statistics','Book cover','My pictures','Current page','Kashkol drawing','Patterns','Blank'];
+var SL=['Reading statistics','Book cover','My pictures','Current page','Kashkol drawing','Drawing over the page','Patterns','Blank'];
+/* the line drawing as a sticker: the page stays around it (pictures/draw.py) */
+var STICKER='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAjYAAAHyCAQAAABSLkyBAAA1CklEQVR42u19+5WjuvZ0nVlOQF8IdAh0CDgEHAIOwQ7BDsGEYEJoQmiF0ArhpxDu9wcyfgA2DwESVJ11z5k1d8ZtY1TsR+3a//0PhCMQvAQfoXkJ/MWGl2BWegkRAhDQiBDygnyERA4BDUBCknr8wn+MbGaLYg5IGM0MinJSnBntkGyI91TzC0GisUI4Gt+kGz/wj5dgcsT4Q0CqsUTbAf4Q8UKQbIhXRPjBlURjmXB+cOJlYBpFPB+LPxLNSMix5UVgZEPcqIYxzbgxI68uyYYAACSsLYxMNwkvAsmGACJSDa8xyYbgQeA1Jkg2iwH1wbzKJBuCz1xeZ4JksxQceAl4pUGdDYHxm97/x4swGf4fxxcY2YDWCASvNMmGIAiCZMOnLUGQbAi0mvOmkJ4g2fASYPzy8IUXYcKrzaEFkg1BYBqtDUGyIYhJyIZJK8mGIMByPLhdgYDriwUUlPmVXszDW0OYgaYAAUebSDbE3AcyQwq52M+X4T5HmbB1B44rEJjDDFRhB7WqzEAgwBXBEG7+YioF1myIbkixXd0uNg2JLVJ++UyjCExWo0lXe+QU9tAc4CbZENM833emHLxWHKGohmQaRYyP/cqppkgi97wRSDYERl6ClPEiAEiR8yKQbAiMWLE48iI8JFOU9YE1G2Ks57l80xYWEIiGtIYdI1Zp/q0by+Snrr3zEzSEY5STkgZJNnCxD4UGp4rTYkimLprLOl0N+OVDfDCluHy9hENRH1wT9Ul81/xugMvix5nzhrL475LGGDTStWbJrNk4mETVUc3PCpwTIvzURm7psh49B/yQbAhnk6jDYtOnV1JN7CRS7rOqINkQs0fZqubejFfz+ZOalGmBs2ER/kg2BFysLYoVFbhOa/mgP2tz1CDZeHBXhiv7vFiLo+AJJBsCM1Zs9OrJtZpaahqYkmwITNCLWhvZiJqm+EJxWRPdkGz4+HOObKL1kE28pkCWZEMQmLH5GJFsCIKYRuJHsiEIYpIsOSLZEATBDZ4kG4IAl+qRbAiCYGRDsiEIahtINgTBNAp06iPgobOfq+BGbzy3vxOcSTaE8zgj9W7pS4CEC+hWOHtKsvGcao7ebo8g3YCG54Q/yf7ZY5pMPHmga9wszXSZsGoECM2uC1ZtSDZYw34p7bUjYej0+9NQ0Diaa6wbV+uchveuI6RrIBySDdsYfPflO5LIoaAN1bT7G9vhNahoHbENyQY+24Pz3WPg8pgbtRTEoXrXoOQQaxqNaA17hkk2Xh9Xf+/RuXZ6agDK/KMtblTPoPqvTBAkG8J5XLH1ctFJiOvkJV4J4GwKvRhF7bTtTzcJzstPpUg28N2iP4f0yLlYIEQ4iUK/qMDkZZKECcSVW1xXsuGLZLNKuolXtFUKH2sw0nSR5rGOl0jXtjKBZENgNYMaChoKCoByIKVMV7Xli2RDYOkN/4JWsomqqqJMAKOH+Ek3Ci1PFPaRbAj/I5kj5GQns6CXe99MlNVcDSDHvvZ99IptVtGPItkQ8KEypZAhH/08FuXrAALi7TCCABAjxLGmea4h+2iKSTYE4QIyZCNFMwFCwNCK6Kj+CXCprROd+5DNCprfJBsC6xptEGbrZoB4sE2ewBXflXeXQ9Kzh2RDrDkVixAhNLGLsBYZXbBDdYCBZEOyIVZFLyFChKYCI0ZqSccIKjNVmhefZENg8dNiKIllqvmrKtnkSGgOSrIhlha93DpHEQSCWYYFgtppco4tkGyIxaRIsWlTz40YKSyUtCNGNgThWKp0cIRk7iwRv+htdJ9+VASx7GIPyYbwCgcnZ49ETT8KHFgg2YD+l96mTgdHdzJw9NJ/shEP+kpfz4ceree6Qu+e0JvFT5rL6jwimwjRA8XwuIIrsUOPtsxpBkiekM0B0fD9GMSyEHo2n667cwdnoyZ/gB1INETdsAE82hShOLJQwT/nqOaHVEOgZig69CzFy5lGOU02V/zwWBE+JlFWyCYByWYyqqFzN7EYMtRLyxWxnJpNRKrBAreRL6Hvf1uVE7+ZdwrsVHvDJfv1bRzSaxFYmr/eHkH/xW0zNmpu+xo0JGTpxXfGqTHTqWt+9+hHLXo+auNQs5tYGNXsTFRg46uVExCMNmbqWcPOKY09VMPuBGErvl/wfNTGmWYDsbAEam8OYWBtQ9Q4kyQ5UrN9qk38dG6YzRIVluhlfM5BTIxfr6FCGMvaTHlbcxJYI5vcUvArkRtiUVCN+5/e0WhYSzZBhRAlw3UHyYb1mkXhjGP565PFWKn/3yxIRUNBmhjGfvUoqpBN1ufG1iQbrFYcSnTE7sHbJZjpq9Xl5sy87CWNPeFdre2q7iXiRS+r2zhiwsA0aiHYPp2Vw6ROHRoKGmfTRxprz1TQ2LW2Utsl2RBEu6jm8aRcrNb99YfULbccwdQzwaXDc7FX83vBy+o2NJciYKmm8ryM9mC5xfiuZnMcWZ4SIECIoPMnou25a2TDXtQiqGb7RAeh9aq/bDy6qXWqEbi37UNECFvcoqImjVK8MRwjG/ai4L/z6TPVRCNM1KpGspFWdzYIhCaCEYP3R0lG+k6RDXtRWIKq5plqrvBphDI02xqGbs2s1nZlv/OQk2zYiyJqk5g9niucp5G+0CaRXPcIpNj4LcyCXoxmodXr5g5JNgTRgmpOI2bFsqfXjTDEUkQv7Sow/cjmtWqjOIy5TLLRuGst4IBRZLAC87XshWouow65qcaNlIea8ylMiiR6VmD6JWT5yz3ZY+v3YocxN8vohKQPRgDaKcf9oty4zLLUc8M5wGXkz9msWzkhQoqs7B0FpvoifNyywAKxu2F8bgbr3I20MkQIkSxMc/FKNdfRrTv1h80/cnb7UEERGfwxPO8Y0eywR+bBF5rjjO3LPmjfDSTOL63u0Im+0kKW1ZFsXDvAfh1fhd1CKn8KW6QvVBNMEitKwJMVruA23+WQzfZFRuZL6rHzPrB+FfAlE67EyD30LyY8J5uzt1KEzHu6OT5RzQmXSaNZeLZjQfahG02ycehpcYTP6d/Ra2Os9GnS5DBxAqe920ee93kZko07Nzw8V6cob9/58YlqTsCC5700VOdeZ2AjkVropvuNj1STfRymC2Z+Asq39tkaW/x5efz2k7a653L4U8hKiin2RV07JFKZjZxokfNRGx/TkKZnygHh4GE6mzetRtYQhSlID4/qvdoUTNR/qvPiC0f4rqSx3tK1D4kMu9Z0Y0lpQwUxnGi7ygaDs4NDojlRyuUjZE9Vjjtlht5VyvKHTcnBbN9/aOWBpcz4gyx/9Wks40JZ39rIpt4z8eKsDipChKCmJHxG4pmcIn+o1YQzvou491xVsYZOQXfUZwmI1iOVljZjCpKNo0nUwXHJ5aGGIrVnW4VUGZ/Fs5aFZedkVpoir+41ThuZKXHRu0Dc65tepBPxxr8OQV2txnVcsGvtzgLHO2jJ7Mlc1OpO+X4o8fbz2rsg7uWVw2V1CyGbuoPsfswZ19yC2lMlrC8RftCqoROYGfFbF/P7gW76tRq4rG4xaZSuaXTDC/NJ6fU0VF5+jsCLZRwC1yfieF6Ue6OXqpGWGFwfCmuliFxWt4jIxg/4XfG7b2SafxWGan3Ff8opLmGqKTe3m3rzTo3UwiMhtNVZINmA2uEVjuhlXj5wAvyYCs8nIy0BjTPSl9fWPR8rVoz2Flgi9j6y8WXpVNhhD5KLaZSf76XdWjmFtHaERDssRQRnozBDGdDX96m5wmxgSmeHCFJszX7w8cY++U0vgmx8BjfY9F1WZ9MGbN/4ev1+kqh5sOT82kg2RFd1k1jUbojvD5Uz2VPoQAstkg2xiC5gbuU1vlrYmKXzxbALdCIm2RAeJlIY3NXcjVhHqeqOZZ+fJkg2BOE12SjscWwZq+lBCwoHWrUnS6Mbkg2xqqTujK+3yVH81KTW7EeRbAhQatBrL8TxbSjxhyuuTwGFtiZ0oIUWyYbwrpCgenV3FLZvSsshrrggMKOZQ097YKdEHFFBDJ8EYNOYi2sECJe6yNDI+V2KULr7HErs31BUgtMDHYQPpGRL5S05H7Vssskn3tGkFrttQHuvqNk3foYApxdlTPhU44ksvYMertNMo/w5IFOvgztb02XAse6Pdmabdp/B0P2bOyHBb0WEF1gY2SZWRTZyhgeDXGiE6Jr4o9vUUtxIH6eP1mv97qLQ1v4oQbJh6L+qBqfy/IndtPOtaZ+nGKqQqbV060U2mmQD9k2wotFK8Wbqxxe6qf9ceYOXnyPNb72sfGzBZBM6c1OTwKcwvn+fSNXFMEds8VUzjPncc9aWrpReffN70ZHNZXKqiRdpeCUGGYDDiepY8wpDiW98vQwwRCPQMmV9ixb1Jbi+KQ7aJbYIhxft6dyduO/SgXco0jI1EN5Ofr9/9CicsXvoJYaDSVsMjsbA7Qp+IUbcs8Q3vCA471HMAOQ4W4jujuVxO3jt4Bx9kCbmyJGbbZ/Bw5+Vlmo2qo85qCDZeJZOrU/1kFu6VzXOpcl84FSSKHuI5E7Y45N+J8PphVT7eUWHNct7eux3X5TtOWejFq+M6Y89vh72WYSOjX/qHmn1CSFChG8FLEekL92o3FKDIlt51WbDg4kF23hmvQcoMqQvhyyelWzs7D64K2sKf2EJDVUhgeOLlE/1bBekXFZHssGKbKbSjuOhGjlyyEoKEM9KNtr6I78wuIrKas0j5egXmhBzmnGQbAhftNN7KBw+HBeNm1a2eUo+WbBCvFAY5417FvScmqQFVW1INosenASK8dAAQFKrfs9KFa1+W1qNZi7yVztJ0rpK6hcau5rXVZbes+6eRoHdKMKzSEcCHzsx747hwYGOYlYzIimsU9oPssrKOns/SXrtdAh2o4hxxRkBrnDRjlSNUswQSHB9+Wn2ltVJWkwQWJhPsLBKNcKJSTcx2Yx9iJ+XxnVuaVIuJ9kQRDPVhM5owaf83L9PVJFbkyKqFS+rI9ksMo0KLR25H4fGMMTEercrTgMrLImt2W+SDeEubMy7H/DjeDlTj0xuB/wYf2JlLZ3VK15Wx27UQtOfw8OgQZ/IKHHOKEvMoOQPcACQ9vxJmsvq1k02usMNrT2ObE9AL7oRSD6KAF3pR+nJrEr6t9IXvjCBZNOM3YdSX4Cf8gY5vzmsJw+qdidEOHZotoY4IHTKIAsfx01zxyf6g5U3u1dMNhr5hyfLo3zrna++9MR59wcZZIPT7i1hKggmdMyRp74Coj2LE6pSxLy7QFIgGZATk2x8T7h8efoXfVMNWRPRRRC1wjM46yldjROUd5vRe7njsEAMD1vCwduNQ+IliWh2dhPe2YdFi7Cwl8PjBB97aJqtbw/xi7/GtnCCP/w+0MgVvzVC/Qgn/Hp4i2OR+zKUB9FY3ZzaOpfVbdYneEtQN5R4qhBIkWQkT94ml+XIOeFjQ7/OJkw4Lq9UwwlyIcvqVinqq1NJxW/mpUk1rpLNSt7zQpbV/WPp993vPbqbXEk1s8cJ/ulWuKyO4wotdy/lD1QT85I46tSzeLIB06iF38bbB6q5kGocHTCVM3siZm9UTGjUcq1zGJM6m8aoRrJWA/dEcnnF1vQ0uTC0kE9oKEMc4mFrA8ZZVqdJNqtIoEg1cLr5rUYtHN9oRQNQkLWONBpH6AbSi+wsq4t6T4OSbFirIfr69emJWggKCgrnlmHFuVE4aUWKuIjmN8mGVLPoOX50qsAUq2y0iWfQcSw0ahmN6X7N75xks1iqEcY4iYBTRWKbw5gaOaQRB6q3oyz9Sc+KFFEgJNksOKpJWKvxQmmjOn3D6mFbguzjCdzB3txq8zvyf/KbZIP2bjcEHHSIyT8+FHRpNX4ebZoqGDsKjiYqV5FsMIERU/pCNWeETKPgvkOMepuUKOygRu8dv9utFdRsxpTdJcEsEC8Hx9rfC1e9wRBeNL/lm6ObYzc6zYQIEb+5T0RtNBaBTn3E01Px6MQ2SOKRbMLWFlpyFKop/B4C8+827g9xDdmAZEPgRZ8qnbfLxOqrNmjUvmiL800BIoS9ZiLrpIg9+lHem4OSbD5gi7/lbAlbbASKkTpfkSGYYeNJlqSIgpHNokJ0XblxNVL68sHtOer2xeR2FZgAQY1JLKyKLHrMRyXWQjWSzdw44ASJ71ohOlMpH00b4hat7mKrhDD/TOe/qVmzWS8SnACELzagt9jmwgsEd73vmhfVnLBrWIorECJ6I8WznZBpkg3J5nXr4QWq0itIETvcqlTeLUIbJiioqtual9XF+C07UvcKjJiBIBUttEg2bTxTgCN+HX23+0ok5ge1XyYjtr/yjM5XYY1rfHji7v0oz4cx6dRXc2PUCcf2pBqLSAdcT1G7+u1TGjPvWmFhp4MW0RZ0cTWBS+3xkA4OjqbeXuX+XlDumYP2K2qvr2pDsqkNvZPaMU3Xbg+/l9ZLq/uj3Df9qppbWNlBRLLxHafawPfMC+Pssjr/rNoZ2RDm5rjW0M25s0hs6qFEv0cql0s24EDvepfU6Y8Fu3pH2b1TdCM8tvc6WM0I3K+ABHaW1SUkG6+Ipj4dOlf2+UQNXn47SOOzPz983fyQDFrAIjxcVgc7/ShBnQ388uLTteXKbwgED3qapIGWMmQQ0BD4dSA4vuAAidybCoBANNglKKgRnPjnENNj8hucjfIoqnl/KDXk0w1wMHbYTduEpBOZeDC+JSXcq/fMvazOhumXWtnM3T+u/Wj+EwLXt7cDrScwm8rbt6pN3TBvvrI06t+6ekwxBIJSUfr8TwBR0UME+GmQlQdIOAvukG7FT0NT9B3hYxrlPq4fnn8CdU1wjfSpehPisEoPWcKBfpTH81EbuqG0+TuHp0cK0yc3u4zhGqSIJBuSFDH1sjpdSUrChZh+LbUfRQUxsZCkRC5CXAp2owgCjhmBoNLb0d6lUXJVNhMkGwLLmKxy3bEwsNP8jvzN6Ek2hKdkEyxAHZSzZkMQoNHEBGSjur9nj4cxSTYEuKzOK5sJplEEAR9byRM37GFjZF6QbAhiVrIRXkoRwdY3QcC7cqte4GgwyYYg4FoFJHc8Tli7EzHJhmDVZsZoLAXJhiDgutImXsTIAsmGIDxMpJTzQxai8o7VapQ2C5/6lsgmuQE1gobVdsSUUYH7OxaCl+irl7nsYcBCUZLNOMgn3mKpHPfBBWs2oBSRadQoz72pF+aeV1Xug4PDmJpDFiSbeVIoze3bWNvAgn/L6npIET2t2vxb8yYFhsTLS6O4rI5ksxIjT5qHTptGWTFtmPkOkavpmP9bU0aPGURbxLTfcU7TL5LNHM+Qy+RUE/P8z350tePvOKzZ08o0ynskuCKexNFNIMIBV6ZRK4he7c9HqZUsq9ss3RY7nqRoKLgd05mVLquoJXq5rG6zhhuSlRSsSFWsHY8vxWqX1XE2isDS9FXgsjqSDUGMn7762PzWq1Ba/OOMPQEuq4N3y+qEf2dnM6sAWkDbcoEmwH4UgMK0IXS8+S0rBBn17Uf5QDhmRn1jik3s2hLw09PGv35UVEM2PR7UB28+8AE75EUaJUg1BDxufvuWmYfr+5KuEMA/CPySaoglzcApD20m9NK/pF+If5weJMB5f5p+TfCh2fomwJGFuVM/vYqmLMmGwNKW1WXUU5BsCGKamo2mFJFkQxAYofkN7/tRGcmGINwnm9iGQwwdHUk2BIHF9aOSCt3IFfhXk2wIcH/U/O9Zk2wIgtb2jMZINgThqYZYrFLYR7IhwGV14GZMkg1BoEUjWSxgPQprNgThAdn4J5ILVri6mWRDLHI+SnrnMLj8ZXUkG2Khfn2uRzaBd1JEkg1B1PZ2/JuP0iQbgqDSZoqqDUg2BMHIBpT1YYaNmLfcMlwhNxP+rOGVjt+fwsvm962MHfWIJjuTTYa9+VoFAhxqquoEMUcFJK80v2MPfXhcTggznEu5pMCl8/XddOW1Y/kE0ZDYIUKIkJRDYG6/vtwzpU1Yicbc3XiVQUI+XVGNY+fcZtMtgdpWQr0cOYAYEWI6pxMOmYNqx+OEEEFFWZM5RzYKOfJaay+FbcfFLP/slLAy7PGNdCXGzQS88OsDpYgYUq7WSLHFvtFFUM/XjVLY4wtfOPPOJ5w4LIp7IXrjjC98YW/1Gm66L+f+FPkckSJCsr69fwTmLbhqz1rJgYP9KIUUquXohBiTbAR+aqo29W84RYgIMSmHmM0hRtZUctxXB82XDkpkyFoTXoCfju/1X1cuPrX+ARJnfOOInHUcgnPULSODec6KRo4jvnFuTTUCp846pn/dp1X/OhAOcMYWX9itwK2DgHNz1Nq7zZhyhsRphy9sO9RaBU746yF3+dfnEh3whx8cWlOORoYvfOPMGIeg/N+ZZXUaZ3zjq8MGUYEDfvDX4exj2LhC8UMjRIiRG51Nu7RKIkNECSCBsXQryhOR3Px7ITJI5J3iqAgRokHXczPUIe2AFBlky4skIQFESHrNVhAE3tRswhrJaeg4QWaTk42CRNopghIIESPBDIOYqCzcSqCRIm1dl8mRQyBGRMohVr6s7rW0IEfsR2mjBtadqkpJzUq92cjmlsslUEhN7NLmg6dIIRDixPY4sdpldXVSxHCUtvaxdf5xS5sShLWSgpnJ5hZsXQCkUEhbfiyNHN+IECKwEKYRbH5jAWto7JJNCvUyRPn5JCejnMcNRggNgdh8RN06rQIyRAiYWBGr6keJ0d6jRm7GKLsFDMFo6v8NRip8XYysr72kr7gsAgfEVoM3Yr2Qjk9+o9JBs0GQGhpZZ6GJQITDqCWNf+PW2q/4w6VTeKtxxDe+sFvBHh0Clm0mlrCsTg782zt84fvBd6od5V3wh+vI1dMNRg8UE8TIITtMXWgAGXKECBBRlUN0kGJULbQix99zbolsMuQdShd3mokRTlS82GCSzDRGjAQZZKM3RpPXcYoIEQJDOUyuCN/mqPFhyOJcE42FHWmma23m9rNDxBOW1TdT3ggHADnOHdn35gWYzDI5QvhtR6U9WFanKvNRYQeBXtbhAf5YCD5MHvNtMHleHUFDIe0kLkKvS0qAShvn33G1RKxaz2mrXllGMpOv4WauAbQLDpDGqmdt68kIks271E98dIvKe0y0B0gQzLqAaTP3tuPEOIPlvctiCQmHeEM2yrv9UbrRO6Hw0FOds4kAgQPnZDP/pT6UaVIfmy2JHWKEXhpeE+OL5NwnG3woamujAJa9kqYQiTP93A2cqcrHpRSpG+VQDEg8Tn7nldjXN3NQOUicd68FXRx7BP9z67In+MMvfnrcHhpHfOELW6TsWYH7o/xZVhfV+PWlyLDFF746ivNur/iDX/widOzRu4GTzcDIhI1Zx0utTZxTjHZybR7Y/PZgWd1rNKax761nCxA6G8lt4CzfRwASZL1KYnkpCAwQ0sJiZcvq9Oqm1QPzcHX7Tt/AeQH6zfum+7bNm7dOsVSGJWSssh8FpyMbPVCqatfeCu7VbGRriyx7Has//OGnJ3NLY+z83TktI7AAmwnt6PvK8I0vfPU+SyF+8Nfbfhy9Rz37nv5NH8ev/CFeCCeknAi/yJG3tuaqrsnYITA1IfrmrKX5jc6zRuPvaMqhoAbIWRMzpIzJl9jdTNKjHg6bnclmX7KahERqZkaDSWs5MXITfsoeGgYFIEVgpE4kHSyuRFy1PU8cIZlCvqoGlRWCgTsO0Ev5U/g26IdrusfvuGSzfTneGmmpcQkmruTAjHWqXoGyQlrGS6F5RdLOMsgmc8hCS5eJx5DNsAICwQyjk8XVy2u1PhJb/IxHNrpBs6BxxNFYl4sZelYaqpMn4GvmnBmiCWb4BMT4JWI1y9ZvDWlGJfXA4sFhpuaGhnrIZFDT8+1G4puuH12/YcAtgln4VyDEFdooc/IBT6AtBALzFAl4buHnGt7zrC42ykTbQ5f/RkY1M8/Dr8gZlNUh6I3tC62QG292MTnl3JU5qnff6daILOzXBcSkFSlijA3a06x+K+qIalC6BFP+FTPujS1WTqaYWWcjcMWuxaVMAaQIEc9Sfi2+pAOkuWy6d2PyHjcVxolU6sDb9SjjJRoaOWRnO856khQQM1VmbmWS9rsyBa4dz8Oma2h3wLF1jJMhwGWmQDAwVqKFydAQrUXRqjwbv9aIpWS4r8iVI0c22hROMys0JiBwmrkvqiGx7/RpupNi5zTqgAjn1q55CtuZNY7CzJMXcY4cnI2fTSk5xGExa9GW70QsLEZIZzM+oy31VeOZmxJ99Plxr6Uvm34LWnLI1hbLGhpHZIhM72geyil+djHeqQYFvbdmZmbip8AkWox23MUQizVtkqSbDE9baWgEToxM5shLmV77/m/f973p33I+dDK8kpA4Iza7EjDreCegkBnaGU4691G40NR1BCMeuOYQ022pbVHruwlHlUW/4WDijQbvCtp5J19vgQjxoLL1ZqjhlcK5Q+en0LQkszeWA+MPqEyENnx+pqhR3a9MgsDc9ox45nCI0Z2rNtr8rzDjt90fi4ztCZwol587dpsEYgtndjP82F5wgkLa4e2nSBEiccD84V5GtlHTqe6CEIDJypWH1gfwVkNcLRG/k/VJ8+3bLyS7UJOp5heqYyPe1jaGjb1tCUnZbG73sfflpFPgQOBdJFgSyhCPtta1aKpt0cJ0TLr51I8qvhU9cCCyOQ4oUurQoeZ/1nGRXWC8vUMX/WxChEigkEK2/lDFDHdsJpRc8c8BEuQmNZKjxSMaR0SmWMjVNGP3ozKEppukzdEbQ8debAyJnJoyL6ayujXpI4SmEACXzbMCnABkRrLdNoMsDrg7Aec9wdOQSAeIAz8nWzeNcogQqiaRI/30iyhf77LdiIrloiggnLsKElnn6kyAw0jq5f/+J/A3zlXqs7NPODoMeW93q8krLzGuK6OKXSXuaHMN9Ev9ZYpdlrGjfgG3IVDdOVAYTVqo8TUi2dwSpazznEXhM+Om1aEqqzrTLa2/jeOtZTi0SjYJLm+iYmU6SXqCKagAKCsygZMxXWp8c9CxDByPq/qZgmxuWaPsnCUHDtVymmMdbabN9UTPUlG21G/TNBrCmTVkdrCvPJ6K1bG6TGa1oZjprnto0iV3h1X61GZgqHOCUzYV2dxinLSHQEqYFrnbz/SbOZJ+OBCYVFkSQEOUCeit0xV4UvfRD+MAqnPyPVYlRhiFjOv7OZRxzdQ9IuZkKhXztGRzC/L6bfg7IPGkWayRlpal2gktrSiV0+LjsRGjlmmrOt1bT1JPZAXx+dMXSvDEk3utOFH9lghM+hmnJ5v77uI+JleFa1noUUdEGUtI6fSqk9eUoVl1/SxMFNBvJGKfUxzt1MqgW/zsS/dP9nSnjIx+Rkx9HOYgGzyY9HS3GhJGaJQAHjVipXFKls4vg+2+kwneanHi0t3XrzHaohwhO5+cyExmzXQI5iQblN2qPgXWyAjifNt2mZpI4F7d4Wby6Rbz3uswPo7LFg2JvPMDSxiSieZ94s5PNrd3cu65DSoyc+T+St9ycwvdW+mcobIbhwmEHqXf9YWHvAfJ3BosBxdOhztkc3vWn3t6nwojSMICdK8aWRn/EN1HBmA2mYlFaLDzHuK8u0QvdKep4hbZoGzjqZ6H7WZI5L+RlX6Icm6/tumsgsXMQN0S6ZuPkFjIuIUsjd76XJXEvfWLLpLNc/s475mdF/WcCEub+MmfvOIUNAT0iMOiLkUshXzxUTm0xH2mt6Ra9tRbOdu21/j6739A1NkmHdN1rNIBRylGbGw7sfDdAbIkI13TdtaedbqKCKX4DMLEqsHiR0cL+7VsAB0n7irJNXbI//sfABxwcvtrOA/YxiOMGalY7dRzMUEkntIw7QSxBAiha6a+1vVdFQad2sOdma1xxBkoyKbY0RK5/fRWkAMKp8Koc0KA1guNIxXNoxbNvZBmG/um4uT999dtnyGNYkb3rlglpYeO05nhubh5bmRzS/gi1yknGySNu+1BiGlJbm34gH47fe/i/gWCyI+7ODdrWHDzs0HNYijn2znZQJvyWyWAC1iIaXtM0pSAh1mnx360086v5ln1n+niQ5HjNoSmLRggkXSIcUlmmPGaKIeRvShC7es+aj3Z3GWXkQ/BvTb2FRhoKBCuxp6KmGplihxsOlLYQHiyFCg3Hxn1tqCfpwE8oVNpBjuVBdNq4dWgJwHH5t+0BbP8wAxOehJ1nz8XUz+RzWOBI/LjaXJ3k8Gg50lkfPFCnh4CbXpLykwxSQsmsIE/TYzWu7jbkA1KjdzFn+aDRN55Xfr7RWPsuxBN9rB2FhwKCCSe2HaVH37fXofYhWyK0xbh4tPVUMh6zpPXebglK9CyEu1126klP0aBBLFfWneNvdnzh3HIxqvS8etwZ25phqhwOQsRM9JZZSRTbH1VVnyIhEnXPXuEvS0D2yUb+CIBrBNT2dtyGZZzxgHjncXHMLddDtoayQQ+1WUaZHpTkc19zME7kcrdA1lbnEqOHpxdGfMsw1lIDRTh1dchYh8fTtqYHmPIRkxYSTgP/p0vbcrIudXtQ6LcBUHS8ZVkbvsKtNXNU5HZziR8vCxnG4VPG2RzHzqK/LSQUaaiIy2TjjB7EyMqlD3Q1iuTJtklmdBUZQJf7XUsHgxbZINysgq+Ug7MrocxdiAEJsUSZqEc4cJ3ffNBtO+AGJmKnsffdaGcOdt8Sdtk86g79jiLyExyNcZ6V2GMLu47F4mpPK7vGy3SUb7ZwCRMsd+ZZNrTXX0WsrnlERffPat06aKjR9wjXfQkQhaXRynyyrIPOeZ3mMyx+M3+Bcuxx2jOauORzfMWDbGEuV05wC+wfZ0nMO6CbKf37zTq0hp13O8rMps0hf/MXCw2GdXAcWyyuWcOwicd9nvL8UKXPI3JN8qVsIIywlqJnS5XHWMi8/e4TJfEEi5hav43OqYhm4VRDsweyxvxqIkcfUNzk9+MNUWZeAWLj1f0g22pLiMXNdE+UWG8AAJEZrcmSDNOk8099rwsqzShjF5Hz2YlniCCKmMheOvxqyv1Fo0Aec/VhTYUU8LoY4KllbP2I9cEnCCb+1TjYWnyE13aWOue68Vs7y8IAGjjRuheDKTKK5ZBQTiygPjmZxQusVxf6IDlPJd4HrJ5TqwOy90DpCzOYtlKB/BARO03IhRe/qgxilJvWs31FPNKNm4swQvKfxZaGTtPmzS5RjZ42AWSLLf6KR8EZLnHn6MaiOqJaiZj3Xh3oWW45Cp6CoyjnPGPbJ7LxwsXmkgzHKEeKhPElDWYm+Hm4j0YtXEoTV25xdwhm/sdkZjESqxjD1OG3EQIpJ2xyoPiQdUr1qFmnEA34zvZvI5OizXpXW9y+lvko8gV6F7evUUu92EQsSbhkf2R9YWTzbNNDJZZQm5jgCEfaEiSfBrtwUUZw6zWK/oMWLXeWR3Z4GmINlm3gFabcYn7HiIFQFgxdfchHRLQZQ/tFrWs3rzjVpeRPnQe/CCbxzgn4azia9Wn2JgloJFDm0Ppa+n5LkfUEIggoM32JG4Wr3z5DtZllkI2ixYE2iYglBGQgERq/qsdfH5oAIn577PGhV+we8K8dZHNylrlsOxIeJccfiIr1GiFmnLc91EKKnUW8aDWJXxtZa+HbB5b5SQdTGHdJmpPQMRLMxXJeK6O8J1snkkn4uJKYmENydx/klka2TDSIRjJkGxmLCNHa2+XE95J8vLlismXSjbPuzQEtL87HwgsvRiWQxjn2UVLppZONnhaMyO4O45wbB+etrsuhWTjmmaM4kBi7lUpcn0j/2sjm2pVJ6Q8kJhsQUe+5vH+9ZLNqzyQVR0CI1ZkUjqIkGzwsjy4oB3qdYih+hhh5pcIkk1rkSBLykT7mdh8efoYks20Q8jF6CdJh6iLYs6lFTNJhmRjtaSs6a1D8R00xLrLvSSbacWCdwIisPhCr3wwUCTBkGwwr5MgrVhmDzmEbVsgj5zwSDbrq+8A9w0RJB5MtyRnB40I1+EEc37a98sohmTjDfXcPC3ZUB81pvk2hmD/1+US3yeS5MO+PdILyWYhJeawNNmNqF6GJQ/CneEKgb/2l/TOUATJZhWF5lt/q52nJvGGaoAIP13imi9GMSSbdVd8AIFf0k13qgF+uyzVJdlMig0vgXNrEQh0KwurSnmMcBH/eAkIeLwGcvtUdKHgiZENQYyA48uUY7jGPc0kG4IYG/snMQwAnFjmYhpFEAU92Oo0a2wrVPPDJIqRDUEUSU8KYIdfK1QjK1ENqYaRDUEASE19RQ1uu8kaqjmwWsPIhiAKgtjDjlYxx65CVydSDcmGIIq0Z1/+OhhENzm2ld8j1TCNIgiTOD2mPdEgVc2OVMPIhiDQ2IOST1qY/lRzxOuExwUxLzDJhiAA4PjkOhX0Jps6qrmyA8U0iiDqNb6HnhWbKtVE+CXVMLIhCDy1u2+IKz4aaFXz2Vc8OSNcqRZmZEMQBbKXaCTApaeBxCvVJKQaRjYEcaea185RH4LQT141t1TsxMtLsiEIlNK7Z1x6lIbrXDvZ6ibZEMRT6oPB1Rr94lXD/hNYsyEIvMwu6Zdy7qVXJ0uSakg2BIE3Ij5VKQyLHs3udHyqYZWZaRQBj5U1suIzEwzW1QS9XgWfS0t0fmZkQyxDxAdcepCErth9/o5BNai8WYJkQ8BLER9w6iXj2z8FHOFYqhrN/d0kGwJ+truPViytcmQvVBNgJG4kwJoNAf/a3fuXAkjSS3z3nEIF+BmripsziWJkQ8BHe6xXTUzcq90N5A+5jRiPaoAzi8MkG8JD7Cryuwv6qnQeqSYY7w2zXkOyIfyLal5Pbv/k57FmG423Svf4VBYiSDYEPOlBZZWoJuz9WtKCpx8+zYiyWkOyIeBhYTi1uMHpsV4TjRGEAccaI2OCZEPAu2rNpZey5k5dww1E8W484cyoBmx9E/DezBxIBlGNfiCbcLylnATJhsAk0rsMCpEVVxj5cnbD3j0oVKYHRuhDbdmBItkQmLJzpAHkCAfXRPRL8SPAdeDrpS/llVFbZgRYsyEwZjlXV0qx6N3UUS+F4QDOhnNfpBqSDYFpnYFhKqUJhoYK2cscVNz4M7f4riiM61tFI1HNlmphplEEpvXQO5dkEwymrfypWnP6aHy+xeVt6qbHYYS69eAEIxtibLKxF0dkLy56n3csKGzfCnf1GCZ6pBqSDTFHTqEejrIY+EqyhUFWdZ3Lbto5gYxUQ7IhPiGyP+6sLR50+cCGSUO1RlX8bQDU/l41VoIdvSG1wiQb4iPV/IzxmFew7zvVXGo+1v481Ri0SVhW1XDYkmRDfMRh3CRqaEVEPxBD0qD1bYqjJmqPU8BHsiHweX7nZ5z1SMrakX/sG4WNHyNsIBsxhZMXqYZkQ3xEMtYmNjVKV6uZOuo5U9pOl6pUQwEfyYZAm2rNYawzqCxKV9rESKIx7Ni3aLYF/ctJFPCRbIhWhWExlsZGW+us561a6PuGAEMjNRNa78hJcD0LyYaAZ4XhuiRKDKIt1cp8In1LV7tx9MOCZEOyIWYrDNeHUOPWfvYfjWPylz9hqZaTc383yYbAXIVh1EjmbJ3Iut6SbkE1AHB8E8v09unj9m6SDTFXYdh+L+p5NS5qKrTpKCTWuVFGgFPfxCSKYYwSy+BDoVnP6bzJ8jAjGwKzFYYxuU+Vap03NhNgOD+nEiSbBeI6XWF4/IQsbHnew7ebwENqbEg2hHXEjRZ3cNP7Qn6otlxrBXni5U9d3lJY6JAxB0GywUKqNdc5DHK0JSWyaChAhZU88ffhz4Y1f0I/vaoY7phOkGyIVhZ31qlmFB+8hvwvwM9DdCNwwQkBfs3vHcpfOVsDJ8BuFBZXrRHzZG6RpdMdNf4/v9hCAohKH78AP1CN0+CwUZtmGkWyIRqimmiuHz3sb+uWHy97sdYKWkY0Sb93yLY3yYZAfbs7gpebp1RrYd6hZ48rGaNyTYA1m7XGNQm839AwzusG/So6HMEk2RA2MwUsdsmMGtr25ggm0yii9il84EUAzpAQOCBAVtaBeod8LA+TbIjlxjUackDhSZq1Ljnih5n00M9SFkGygatSvoUg7fRRJFIEJZ3scSsNn2FBO0xBH8mGqKGaaPoYRDuwqnNvysARDshrS82Br3VzgmTjJMJ1fuxjSS95Y+Mo6ast5ggmyYZwMYkSo7+SKk9/gAghFNKnZKnp1WKndqMTJBt43onymmx0C7sJhd1DkiQQt3S5OfWNa1ixIdkQtZkC5u8iwZKbjYSuUJd+opr2TBD1vzRU2ICiPsLBuMbmqru6GYF9L5XxIK8NamxINkTNafWabKqTURley8AZ+gyKDRqA56AC0yii5gGu5wj6Vcc/XYQKAsELN2Y1bSCBA4SJcrJOxZMIgQn2IjcHtgiSjddkI+YZDOhycrcPWUnyZOCZ1r52hgMEzp3OvMDJVvmKOxVINgS8HIncPhVAUqCkm6bSiCrVwPjQbYqQQaIwXhY2K2Gs2ZBsCL+MJRR2lXOb4oDAdJkwQMl4QjSOopGCPpINAQ9nnVSt9vcKhX2HMx3gCgkJCYUQAYIxZ09JNSQbwr8UKm3YE757cpxpYwkamhhm9Ho4BX0kG8LlbA4N00tNQULWsZEdUm9HgDobooEAlKUOcjytMxjZjJENAcu1lLD3mKJulQIdrRQ/qrsuR0bGmg3JhoA9lczRrJmKreh+xSCxSgLxRrcz8Sos3bLrTjCNItpK8kRHad672GOIXveEi1EM1+EytVkPkyiSDWFbRqIxruuWapWNnHAw+y7DWqqZXEbEEUySDTHGqEFiKbIRPcUqp7L0G+DnpeeU4GcOxSIHFcCaDQHbG5UCS5FN2CsfiZA8VYwETgAkMmjjxjdT2EeQbAjbpynGmBbIwdsBo6ShxxTOa6jMJIppFDGGpteWEU7QOIUNl+0Fhw6zEyQbol1JYkgSpVu2tE9+NX1yVmyYRhGwP2MYDDjwuiVxHBAaa/JnNXHQ14iccQ1BsvExssGIvajX/Xn5k9WEk0nUjnEN0ygC9jtRwyo26il6ER0tYpw04cl6WR0TJBvi09iPsNb1iVoFDdlT2iXcC/h2vDtINoTVyAZlizmw8jqfiUO9UI2D24KP2PLeAGs2BEbZiRAMCgOyB+IQH2hpVxnaPLkV05xZq2FkQ4xYsbGl6E8+VGq2lZ8Zu9OJyrHFllTDyIYYMYmytzMqfOvVkNX0rg5gREOQbLD08jAst22ao5Qcx1pyO7kQ15BoSDYEJttiqQdUUz/FNQppwzaUeP5dwRrp00cgSDYERvWFyqF6xRjyqcic1FLNtqE2FOM6N9GcuRMKLBAT05+7ftst8WTnWY17vmqpRuAyL9VoHPGFM6mGkQ0xwWlTjUlVv+2W1SRqX2sHEyOeayU5IxqSDQEHelPd1r2pF8VMtf7yupJOIEQ4YIcDiYYg2Swk0tnhpwM1PVONqDG/ChCYPyMARPN3nkg0YM2GgBtSk2OHWo1qUYBOICBwwi/+cJ2balijYWRDwCEDF4XLh2QqQwpZObP1s94HxG6MWVJJswr89z9eA0zYzf5re7Y1vmof8yFiCMQ1L5Mjh64t+Yb4dTlgI9GQbIg5yQb4fjOwEBo1sDA7pRTkmxN7nbfoS6IhmEbB496U7LDDMibREGCBmECzIzCsmGUlLhIN57eZRhHupFFoUPeik+Pwr2s+e4xoGNkQ7mF4M/rqFtUwoiHZEG4iHpyIhW6Nd5FoSDaEm0gG0c3BHUPPYqySVhEkGwILLBKfXKEazm8TJBsfEPY0eji4YedJoiFINvCobnPt3PJyIoEi0RAkGx/pRnT407/zUw2JhiDZ+Eo3P636ShF+5p/e5vw2AYr64Juo7zlYyKCQNfoFh27s5KZkjyDZ+E4292UDEvphB7iAcGELAomGINksi2xAowgCnPomsFrH0r2ljXoEyYYgGiOanL7BBMmGGJ9ozrwMBMmGYI2GINkQJBqCZEMQJBqCZENgzp5TipxEQ5BsCO6qJEg2BImGIDiIOX0q4tf75VAlQbKBrwVWEg0BzkYRU+DHjalJpk4EIxvGNoxoCEY2BGxMfl+djW0Y0RAkm0Uhwo+jxWvGMwTJhnQzui5YkmgIkg3phgMIBMmG8JpuSDQEyWYldHOd0SSUREOQbLCmzlSCCOHElKORQtP2iiDZrJNyptnDIpFDshRMkGzWTjlTxDQEMRv+P5lTy/UgmZD0AAAAAElFTkSuQmCC';
+function sleepOver(){ return '<div'+go('ren')+'>'+reader('')+'</div><img src="'+STICKER+'" alt="" style="position:absolute;left:253px;top:475px;width:566px;height:498px">'; }
 function sleeppick(){
   var rows=head('Sleep screen','slp')+SL.map(function(x,i){return '<div class="row" data-act="radio" style="min-height:92px;padding:0"><div class="grow">'+x+'</div><div class="radio'+(i===2?' on':'')+'"></div></div>';}).join('');
   return rows+row('Choose a picture',{val:'heron.png',go:'sleepfolders',style:'min-height:106px'})+
@@ -1439,7 +1522,7 @@ var S = [
  ['installing','Start','Installing an update',function(){ return busy({say:'Installing version 0.2',done:1,of:3,to:'restarting'}); },'Saving your place, installing, restarting.',''],
  ['bigbook','Start','Opening a big book',function(){ return busy({say:'Opening the book',done:1,of:2,to:'ren',top:'<div style="display:flex;justify-content:center">'+cover('pp',420,630)+'</div>'}); },'First opening only: the book’s cover, or its title, instead of the logo.',''],
  ['startfail','Start','Start failed',function(){ return busy({say:'Kashkol could not start.',more:'Going back to your Kindle.',done:2,of:4,to:'kual'}); },'What went wrong, then what happens next. The bar stays where it stopped.',''],
- ['lib','Library','Home',library,'The whole strip of the current book opens it (the Continue button is its sign); a long press on the strip shows its details. The current book is not repeated in the grid. In the grid a tap opens a book, a long press its details. Swipe up to scroll. Columns = floor((width − 2 × 60 + 32) / (214 + 32)) at 300 ppi, scaled by dpi, at least 3; covers then fill the width. The Paperwhite 4 gets 4.','The top line shows the battery all the time, like the Kindle. Show it only when low?'],
+ ['lib','Library','Home',library,'The whole strip of the current book opens it (the Continue button is its sign); a long press on the strip shows its details. The current book is not repeated in the grid. In the grid a tap opens a book, a long press its details. Swipe up to scroll. Columns = floor((width − 2 × 60 + 32) / (214 + 32)) at 300 ppi, scaled by dpi, at least 3. The Paperwhite 4 gets 4; its covers are 196 × 294, and its rows stand 386 apart.','The top line shows the battery all the time, like the Kindle. Show it only when low?'],
  ['libs','Library','Scrolled',libScrolled,'The current book has scrolled away; search and the chip row stay, with two full rows. Tap the clock to go back to the top.',''],
  ['homenone','Library','No books',homeNone,'Before any book is on the Kindle.',''],
  ['homenew','Library','Nothing read yet',homeNew,'First start: no current book, so the chips and the grid move up.',''],
@@ -1458,7 +1541,7 @@ var S = [
  ['dopen','Library','Book details: description opened',dOpen,'Read more shows the whole text in one step; the page scrolls with the bar. Paragraphs, bold, italic, small headings, lists, quotations and a divider line are kept from the book’s description.',''],
  ['delask','Library','Delete: ask first',delAsk,'The dialog names the book. Cancel is the filled, safe choice; tapping outside cancels too.',''],
  ['folder','Library','removed, now part of 3',folderScr,'Removed: the Library is now part of screen 3. Scrolled, it is 3S.',''],
- ['list','Library','List view',listScr,'The same books as a list.',''],
+ ['list','Library','List view',listScr,'The same books as rows: cover, title, author and series, the start of the description, and how long the book is. The bar is longer for a longer book. The view is chosen at the top of the sort popup or in the settings of the library.',''],
  ['libcat','Library','Category chosen',libCat,'One chip at a time. The grid shows only its books; All, or the same chip again, shows everything. The row holds as many of the largest categories as the width allows.',''],
  ['libmore','Library','Category chosen from More',libMore,'A category that is not in the row takes the place after All, so the choice stays visible.',''],
  ['libfilt','Library','Filter from the sheet',libFilt,'A status or language filter shows its name on the More chip, filled.',''],
@@ -1469,8 +1552,8 @@ var S = [
  ['kbn','Library','Keyboard: Bangla',kBn,'Four letter rows. Shift has the vowels and digits.',''],
  ['kur','Library','Keyboard: Urdu',kUr,'The field reads right to left.',''],
  ['klist','Library','Keyboard: languages',kList,'A long press on the globe lists the languages by their own names; a tap switches to the next one.',''],
- ['marks','Library','Sample: progress on covers',marks,'On white, grey, black, drawn and busy covers. No number on a cover; the exact percent is in the details and beside the current book.',''],
- ['mdone','Library','Sample: finished and new covers',marksDone,'Finished: a black circle with a white check. New: nothing.',''],
+ ['marks','Library','Sample: progress on covers',marks,'On white, grey, black, drawn and busy covers. No percent on a cover; the exact percent is in the details and beside the current book.',''],
+ ['mdone','Library','Sample: finished and new covers',marksDone,'Finished: a tick badge in the top left corner. New: nothing.',''],
  ['sort','Library','Sort and filter',sortScr,'One full sheet, opened by More: categories with counts, status, language, view and sort.',''],
  ['sortpop','Library','Sort popup',sortPop,'Opened by the sort control at the end of the chip row. A check mark shows the current order; a tap chooses and closes, a tap outside only closes.',''],
  ['libsearch','Library','Search',libSearch,'Finds title, author, series or file name. Bengali and Urdu letter variants match.',''],
@@ -1485,6 +1568,12 @@ var S = [
  ['noteweb','Reading','A web address',noteWeb,'There is no browser: the address can be copied.',''],
  ['notewait','Reading','A note not there yet',noteWait,'On a first opening, a note in another file follows when the whole book is there.',''],
  ['noteback','Reading','After a jump',noteBack,'Back returns, several times over. The cross, or six page turns, take it away.',''],
+ ['hloffer','Reading','After highlighting',hlOffer,'A note is offered where the bar was. The cross, or any tap elsewhere, takes it away.',''],
+ ['hlbar','Reading','A highlight tapped',hlBar,'Two rows: what is its own, then what any words have.',''],
+ ['noteed','Reading','Writing a note',noteEdit,'Several lines; a tap places the cursor. Unsaved words are kept through sleep, USB and a crash. Emptied and saved, the note goes and the highlight stays.',''],
+ ['noteask','Reading','Leaving with changes',noteAsk,'Asked once. Unchanged, Cancel leaves at once.',''],
+ ['hlmark','Reading','A highlight with a note',hlMark,'A small mark in the right margin, drawn with the page.',''],
+ ['hlheld','Reading','A row of the list held',hlHeld,'Of a highlight in the open book.',''],
  ['rmenu','Reading','Reading toolbar',rmenu,'Aa, contents, search, highlights and more at the top; position at the bottom.','The three dots open Statistics here.'],
  ['rpdf','Reading','PDF toolbar',fixedBar,'A book of fixed pages: the toolbar without search, its Aa button opens Page view.',''],
  ['rpdfview','Reading','PDF: Page view',fixedView,'Whole page, or page width in steps. White margins are cut unless switched off. No font or spacing rows: they mean nothing here.',''],
@@ -1494,7 +1583,7 @@ var S = [
  ['tbur','Reading','Toolbar: Urdu book',tbUr,'The bar runs from the right and the chapter buttons are mirrored.',''],
  ['tbwait','Reading','Toolbar: position being worked out',tbWait,'Shown until pages and times are known.',''],
  ['toc','Reading','Contents',toc,'Chapters, with bookmarks and highlights as tabs. The list scrolls with a swipe.',''],
- ['font','Reading','Aa sheet',fontScr,'Themes, Font, Layout and More. The tabs work.','Only fonts that come with the app are offered.'],
+ ['font','Reading','Aa sheet',fontScr,'Themes, Font, Layout, Text and More. The tabs work. Holding − or + goes ten steps, holding a name explains it. Bangla and Urdu books have no kerning, expansion or hyphenation.','Only fonts that come with the app are offered.'],
  ['light','Reading','Quick panel',light,'Swipe down from the top, or tap the top line. A filled circle is a switch that is on; USB, Sleep and Settings are actions. Notices show only when there are any. If Wi-Fi fails to connect, its circle shows the crossed icon.','No warm light: the Paperwhite 4 has none.'],
  ['quick0','Reading','Quick panel: all off, no notices',quickNone,'With nothing to report there is no notices part and the panel is shorter.',''],
  ['warm','Reading','Quick panel with warmth',quickWarm,'For Kindles with a warm light: a second line under the light. Not on the Paperwhite 4.',''],
@@ -1514,7 +1603,7 @@ var S = [
  ['wnone','Reading','Wikipedia: nothing found',function(){return wstate('dictno','Nothing found','','');},'The book’s language is asked first, then English.',''],
  ['wcon','Reading','Wikipedia: no answer',function(){return wstate('nonet','No connection','Try again','wfind');},'Wi-Fi is on, but Wikipedia could not be reached. It tries again only when you tap.',''],
  ['wread','Reading','Wikipedia: article',wread,'Plain text, no pictures; scrolls in whole lines. Loaded when you tapped Read more, not before.','The text is a made-up sample. Back returns to the card.'],
- ['hl','Reading','Highlights',highlights,'Highlights from this book or all books. Tap one to jump to it.','No notes, because you hide “Add note” now. Want notes?'],
+ ['hl','Reading','Highlights',highlights,'Highlights from this book or all books. Tap one to jump to it; hold one of the open book for its note.',''],
  ['find','Reading','Search in book',find,'Each result shows the words around it.',''],
  ['find0','Reading','Search in book: empty field',find0,'The last three searches in this book or any other, as chips, with Clear.',''],
  ['stats','Statistics','Statistics: overview',stats,'Four figures, this week in pages or minutes, and last week. All numbers are made up.',''],
@@ -1527,6 +1616,7 @@ var S = [
  ['sempty','Statistics','Statistics: no data yet',sempty,'What a new reader sees.',''],
  ['sleep','Other','Sleep screen',sleep,'The page stays visible behind a small card with your pages.','Month, year and last covers could be added to the card.'],
  ['sleepown','Statistics','Sleep screen: own picture',sleepOwn,'Your picture, full screen, in 16 greys.',''],
+ ['sleepover','Statistics','Sleep screen: drawing over the page',sleepOver,'The page as it was, with the line drawing and its white edge. Transparent pictures of your own lie over the page the same way.',''],
  ['sleepcard','Statistics','Sleep screen: picture and figures',sleepCard,'A small solid card at the bottom.',''],
  ['sleepnone','Other','Sleep screen, no book open',sleepNone,'The default sleep screen when no book is open.',''],
  ['spat0','Other','Sample: sleep pattern 1',pattern(0),'Full screen, nothing else on it.',''],
@@ -1566,7 +1656,7 @@ var S = [
  ['usb','Settings','Connect to computer',usb,'USB is paused while the app is open. This closes the book safely, then allows USB.','I put it in Settings, not in the exit dialog. In the mockup it goes back to KUAL; should it instead show a “Connected” screen?'],
  ['about','Settings','About',about,'Version, start mode and storage.',''],
  ['libnight','Library','Library: night mode',function(){ var i=S.map(function(s){return s[0];}).indexOf('lib');
-   return '<style>.night{filter:invert(1);background:#fff;position:absolute;left:0;top:0;width:1072px;height:1448px}.night .cover{filter:invert(1)}.night .prog,.night .done{filter:invert(1)}</style><div class="night">'+S[i][3]()+'</div>'; },'The hardware inverts the whole screen. Covers and pictures are inverted once in advance, so they look normal.',''],
+   return '<style>.night{filter:invert(1);background:#fff;position:absolute;left:0;top:0;width:1072px;height:1448px}.night .cover{filter:invert(1)}.night .prog,.night .badge{filter:invert(1)}</style><div class="night">'+S[i][3]()+'</div>'; },'The hardware inverts the whole screen. Covers and pictures are inverted once in advance, so they look normal.',''],
  ['upchk','Settings','Update: checking',function(){ return about('checking'); },'Busy is plain text. In this mock, tap the text to see the answer.',''],
  ['uplat','Settings','Update: up to date',function(){ return about('latest'); },'Kashkol’s own update, on About. Nothing happens without a tap.',''],
  ['upnew','Settings','Update: a new version',function(){ return about('found'); },'Kashkol’s own update, on About. Nothing happens without a tap.',''],
@@ -1584,7 +1674,7 @@ var S = [
 
 /* ---------- page logic ---------- */
 var cur = 0, $ = function(i){return document.getElementById(i);};
-var SUB={syear:'YB',note:'11B',noteweb:'11C',notewait:'11D',noteback:'11E',sleepplaces:'36C',sleepfolders:'36D',sleepset:'36E',sortpop:'5B',libsearch0:'6A',find0:'21B',rdefoff:'33C',fontbn:'33D',startnf2:'2B',startmid:'2C',startscan:'2D',startcov:'2E',closing:'2F',closing2:'2G',restarting:'2H',installing:'2I',bigbook:'2J',startfail:'2K',upchk:'39E',uplat:'39F',upnew:'39G',updl:'39H',uprdy:'39I',upfail:'39J',upnet:'39K',upbat:'39L',upback:'39M',libnight:'3N2',credits:'39B',credend:'39C',lictext:'39D',licences:'39N',delask:'3J',details:'3I',libs:'3S',homenone:'3B',homenew:'3D',homebn:'3E',homeur:'3F',homelong:'3G',homenc:'3H',list:'4B',inside:'4C',libcat:'3K',libmore:'3M',libfilt:'3P',catbn:'3N',lset:'27L',lrun:'27M',lask:'27N',bfolder:'27F',fempty:'27G',fmissing:'3Q',qbusy:'15D',qthree:'15E',qnight:'15F',warm:'15C',tbmid:'12B',tblong:'12C',tbbn:'12D',tbur:'12E',tbwait:'12F',kshift:'6B',ksym:'6C',kbn:'6D',kur:'6E',marks:'3C',mdone:'3C2',klist:'6F',wpass:'28B',artEn:'3X',artBn:'3Y',artUr:'3Z',spat0:'23D',spat1:'23E',spat2:'23F',spat3:'23G',chEn:'9C',chUr:'9D',lrebuild:'27O',dfull:'3R',dnew:'3T',dbook_bn:'3U',dbook_ur:'3V',dopen:'3W',ren9b:'9B',quick0:'15B',stime:'22B',sbooks:'22C',scal:'22D',sday:'22E',book:'22F',sempty:'22G',sleepown:'23B',sleepcard:'23C',sline:'33B',sleeppick:'36B',dnone:'17N',woff:'17O',wready:'17R',wfind:'17S',wiki:'17W',wmany:'17M',wnone:'17E',wcon:'17C',wread:'17X'};
+var SUB={hloffer:'11F',hlbar:'11G',noteed:'11H',noteask:'11I',hlmark:'11J',hlheld:'11K',syear:'YB',note:'11B',noteweb:'11C',notewait:'11D',noteback:'11E',sleepplaces:'36C',sleepfolders:'36D',sleepset:'36E',sortpop:'5B',libsearch0:'6A',find0:'21B',rdefoff:'33C',fontbn:'33D',startnf2:'2B',startmid:'2C',startscan:'2D',startcov:'2E',closing:'2F',closing2:'2G',restarting:'2H',installing:'2I',bigbook:'2J',startfail:'2K',upchk:'39E',uplat:'39F',upnew:'39G',updl:'39H',uprdy:'39I',upfail:'39J',upnet:'39K',upbat:'39L',upback:'39M',libnight:'3N2',credits:'39B',credend:'39C',lictext:'39D',licences:'39N',delask:'3J',details:'3I',libs:'3S',homenone:'3B',homenew:'3D',homebn:'3E',homeur:'3F',homelong:'3G',homenc:'3H',list:'4B',inside:'4C',libcat:'3K',libmore:'3M',libfilt:'3P',catbn:'3N',lset:'27L',lrun:'27M',lask:'27N',bfolder:'27F',fempty:'27G',fmissing:'3Q',qbusy:'15D',qthree:'15E',qnight:'15F',warm:'15C',tbmid:'12B',tblong:'12C',tbbn:'12D',tbur:'12E',tbwait:'12F',kshift:'6B',ksym:'6C',kbn:'6D',kur:'6E',marks:'3C',mdone:'3C2',klist:'6F',wpass:'28B',artEn:'3X',artBn:'3Y',artUr:'3Z',spat0:'23D',spat1:'23E',spat2:'23F',spat3:'23G',chEn:'9C',chUr:'9D',lrebuild:'27O',dfull:'3R',dnew:'3T',dbook_bn:'3U',dbook_ur:'3V',dopen:'3W',ren9b:'9B',quick0:'15B',stime:'22B',sbooks:'22C',scal:'22D',sday:'22E',book:'22F',sempty:'22G',sleepown:'23B',sleepover:'23H',sleepcard:'23C',sline:'33B',sleeppick:'36B',dnone:'17N',woff:'17O',wready:'17R',wfind:'17S',wiki:'17W',wmany:'17M',wnone:'17E',wcon:'17C',wread:'17X'};
 var NUM = (function(){ var n=0; return S.map(function(s){ return SUB[s[0]] || String(++n); }); })();
 function idx(id){ for(var i=0;i<S.length;i++) if(S[i][0]===id) return i; return -1; }
 function scr(i, scale){ return '<div class="scr" style="transform:scale('+scale+')">'+S[i][3]()+'</div>'; }

@@ -1,0 +1,97 @@
+Kerning other than HarfBuzz must not break Bangla or Arabic text in a book:
+such a run is shaped in full all the same.
+
+diff -ru a/crengine/src/lvfntman.cpp b/crengine/src/lvfntman.cpp
+--- a/crengine/src/lvfntman.cpp	2026-12-28 13:53:44
++++ b/crengine/src/lvfntman.cpp	2026-12-28 13:53:44
+@@ -1649,6 +1649,20 @@
+ }
+ #endif
+ 
++// Scripts whose letters only read right when HarfBuzz shapes them in full,
++// which is then done for such text whatever the kerning mode says
++bool lvNeedsShaping( const lChar32 * text, int len ) {
++    for ( int i=0; i<len; i++ ) {
++        const lChar32 c = text[i];
++        if ( c < 0x0590 )
++            continue;
++        if ( c <= 0x109F || (c >= 0x1780 && c <= 0x18AF) || c == 0x200C || c == 0x200D
++                || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFE) )
++            return true;
++    }
++    return false;
++}
++
+ class LVFreeTypeFace : public LVFont
+ {
+ protected:
+@@ -3036,7 +3050,7 @@
+         // measure character widths
+ 
+     #if USE_HARFBUZZ==1
+-        if (_kerningMode == KERNING_MODE_HARFBUZZ) {
++        if (_kerningMode == KERNING_MODE_HARFBUZZ || lvNeedsShaping(text, len)) {
+ 
+             /** from harfbuzz/src/hb-buffer.h
+              * hb_glyph_info_t:
+@@ -3136,7 +3150,8 @@
+             // cf in *some* minikin repositories: libs/minikin/Layout.cpp
+ 
+             // Shape
+-            hb_shape(_hb_font, _hb_buffer, _hb_features.ptr(), (unsigned int)_hb_features.length());
++            hb_shape(_hb_font, _hb_buffer, _hb_features.ptr(),
++                    _kerningMode == KERNING_MODE_HARFBUZZ ? (unsigned int)_hb_features.length() : 0);
+ 
+             // Harfbuzz has guessed and set a direction even if we did not provide one.
+             #ifdef DEBUG_MEASURE_TEXT
+@@ -4426,7 +4441,7 @@
+         int x0 = x;
+ 
+     #if USE_HARFBUZZ==1
+-        if (_kerningMode == KERNING_MODE_HARFBUZZ) {
++        if (_kerningMode == KERNING_MODE_HARFBUZZ || lvNeedsShaping(text, len)) {
+             // See measureText() for more comments on how to work with Harfbuzz,
+             // as we do and must work the same way here.
+             int glyph_count;
+@@ -4492,7 +4507,8 @@
+             }
+ 
+             // Shape
+-            hb_shape(_hb_font, _hb_buffer, _hb_features.ptr(), (unsigned int)_hb_features.length());
++            hb_shape(_hb_font, _hb_buffer, _hb_features.ptr(),
++                    _kerningMode == KERNING_MODE_HARFBUZZ ? (unsigned int)_hb_features.length() : 0);
+ 
+             // If direction is RTL, hb_shape() has reversed the order of the glyphs, so
+             // they are in visual order and ready to be iterated and drawn. So,
+diff -ru a/crengine/src/lvtextfm.cpp b/crengine/src/lvtextfm.cpp
+--- a/crengine/src/lvtextfm.cpp	2026-12-28 13:53:44
++++ b/crengine/src/lvtextfm.cpp	2026-12-28 13:56:57
+@@ -410,6 +410,8 @@
+     //   width) and can better apply values in %
+ }
+ 
++bool lvNeedsShaping( const lChar32 * text, int len );
++
+ class LVFormatter {
+ public:
+     //LVArray<lUInt16>  widths_buf;
+@@ -2038,7 +2040,8 @@
+             FriBidiLevel newBidiLevel;
+         #endif
+         #if (USE_HARFBUZZ==1)
+-            bool usingHarfbuzz = m_kerning_mode == KERNING_MODE_HARFBUZZ;
++            bool usingHarfbuzz = m_kerning_mode == KERNING_MODE_HARFBUZZ
++                                    || lvNeedsShaping(m_text, m_length);
+             // Unicode script change (note: hb_script_t is uint32_t)
+             lUInt32 prevScript = HB_SCRIPT_COMMON;
+             hb_unicode_funcs_t* _hb_unicode_funcs = hb_unicode_funcs_get_default();
+@@ -4206,7 +4209,8 @@
+                         // If not using Harfbuzz, procede to mirror parens & al (don't
+                         // do that if Harfbuzz is used, as it does that by itself, and
+                         // would mirror back our mirrored chars!)
+-                        if ( m_kerning_mode != KERNING_MODE_HARFBUZZ ) {
++                        if ( m_kerning_mode != KERNING_MODE_HARFBUZZ
++                                && !lvNeedsShaping(srcline->t.text + word->t.start, word->t.len) ) {
+                             lChar32 * str = (lChar32*)(srcline->t.text + word->t.start);
+                             FriBidiChar mirror;
+                             for (int i=0; i < word->t.len; i++) {

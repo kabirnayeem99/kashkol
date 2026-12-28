@@ -313,7 +313,14 @@ fn wifi_after(was: Option<Wifi>, off_after_use: bool, wanted: Option<u32>) -> St
     )
     .unwrap();
     player.join().unwrap();
-    let set = fs::read_to_string(folder.join("sets")).unwrap_or_default();
+    let sets = || fs::read_to_string(folder.join("sets")).unwrap_or_default();
+    // It is switched off on a thread, by two commands: a busy computer may
+    // still be at the second.
+    let late = Instant::now() + Duration::from_secs(10);
+    while sets().lines().count() == 1 && Instant::now() < late {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let set = sets();
     fs::remove_dir_all(folder).unwrap();
     set
 }

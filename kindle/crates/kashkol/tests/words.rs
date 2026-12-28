@@ -165,10 +165,17 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
 
     // The first choice of the bar marks them.
     let area = screen.page_area();
-    let bar = overlay::bar(&desk.layout, area, &[]);
+    let bar = overlay::bar(&desk.layout, area, &[], false);
     let highlight = (bar.x + bar.w / 8, bar.y + bar.h / 2);
     assert_eq!(
         desk.tap(&mut screen, highlight),
+        Outcome::Update(Refresh::Partial)
+    );
+    // A note is offered, and its cross takes the offer away.
+    desk.draw(&mut screen);
+    let cross = overlay::offer(&desk.layout, bar).1;
+    assert_eq!(
+        desk.tap(&mut screen, (cross.x + 20, cross.y + 20)),
         Outcome::Update(Refresh::Partial)
     );
     assert!(kept().contains("underscore"), "{language}: {}", kept());
@@ -225,8 +232,8 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     let on = (500, from.1 + 90);
     assert_eq!(desk.tap(&mut screen, on), Outcome::Update(Refresh::Partial));
     desk.draw(&mut screen);
-    let bar = overlay::bar(&desk.layout, area, &[]);
-    let remove = (bar.x + bar.w / 8, bar.y + bar.h / 2);
+    let bar = overlay::bar(&desk.layout, area, &[], true);
+    let remove = (bar.x + bar.w / 4, bar.y + bar.h / 4);
     // Not after all: one tap, and nothing lies over the page.
     desk.tap(&mut screen, remove);
     let delete = overlay::delete_button(&desk.layout, area);
@@ -237,7 +244,7 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     );
     assert_eq!(desk.draw(&mut screen), marked, "{language}: cancel");
     // Copy, and a tap beside the bar and the words, leave as much.
-    let fourth = (bar.x + bar.w * 7 / 8, bar.y + bar.h / 2);
+    let fourth = (bar.x + bar.w * 5 / 6, bar.y + bar.h * 3 / 4);
     for away in [fourth, (500, area.y + area.h - 20)] {
         desk.tap(&mut screen, on);
         desk.draw(&mut screen);
@@ -256,11 +263,12 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     // The same from the list, after holding its row.
     desk.hold(&mut screen, from);
     desk.with(|_, context| screen.lift(from.0, from.1, context));
-    let bar = overlay::bar(&desk.layout, area, &[]);
+    let bar = overlay::bar(&desk.layout, area, &[], false);
     desk.tap(&mut screen, (bar.x + bar.w / 8, bar.y + bar.h / 2));
     assert!(kept().contains("underscore"), "one word: {}", kept());
     over(&mut screen, desk, row, true);
-    let delete = overlay::delete_button(&desk.layout, kashkol::canvas::Rect::new(0, 0, 1072, 1448));
+    let whole = kashkol::canvas::Rect::new(0, 0, 1072, 1448);
+    let [.., delete] = overlay::three_buttons(&desk.layout, whole);
     over(&mut screen, desk, (delete.x + 20, delete.y + 20), false);
     assert!(!kept().contains("underscore"), "{language}: {}", kept());
     // KOReader's place for it stays empty.
@@ -322,7 +330,7 @@ fn the_bars_words_are_whole_on_every_screen() {
             ..Key::PW4
         });
         let area = kashkol::canvas::Rect::new(0, 0, width, height - layout.scale(56));
-        let bar = overlay::bar(&layout, area, &[]);
+        let bar = overlay::bar(&layout, area, &[], false);
         assert!(
             overlay::touch(&layout, bar).h >= layout.scale(148),
             "{width}"
@@ -330,13 +338,18 @@ fn the_bars_words_are_whole_on_every_screen() {
         let style = ui::widgets::Look::new(width, height, dpi)
             .text(overlay::LABEL_PX)
             .bold();
-        for label in overlay::labels(false)
-            .into_iter()
-            .chain(overlay::labels(true))
-        {
-            let room = bar.w / 4 - layout.scale(8);
-            let wide = fonts.single(label, style).width;
-            assert!(wide <= room as f32, "{label} at {width}: {wide} in {room}");
+        for (highlighted, note) in [(false, false), (true, false), (true, true)] {
+            let bar = overlay::bar(&layout, area, &[], highlighted);
+            for (choice, label, cell) in overlay::cells(bar, highlighted, note) {
+                let room = cell.w - layout.scale(8);
+                let wide = fonts.single(label, style).width;
+                assert!(wide <= room as f32, "{label} at {width}: {wide} in {room}");
+                let middle = (cell.x + cell.w / 2, cell.y + cell.h / 2);
+                assert_eq!(
+                    overlay::choice(bar, highlighted, middle.0, middle.1),
+                    choice
+                );
+            }
         }
     }
 }

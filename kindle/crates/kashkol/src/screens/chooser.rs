@@ -277,7 +277,7 @@ impl Chooser {
             if let Some(note) = note {
                 b.text(note, (x, y + 110, PREVIEW.0, 50), 32, false, true);
             }
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let name = sleep_pictures::shown_name(path);
             b.text(
                 &name,
                 (x - 8, y + PREVIEW.1 + 12, PREVIEW.0 + 16, 44),
@@ -589,8 +589,8 @@ impl Screen for Full {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let size = (canvas.width as usize, canvas.height as usize);
         match &self.pixels {
-            Some(Ok(pixels)) if pixels.len() == size.0 * size.1 => {
-                canvas.pixels.clone_from(pixels);
+            Some(Ok(pixels)) if pixels.len() % (size.0 * size.1) == 0 => {
+                canvas.pixels = sleep_pictures::on_ground(pixels.clone(), size.0, size.1);
                 return;
             }
             _ => {}

@@ -23,6 +23,17 @@ pub enum Sort {
     Genres,
 }
 
+/// The orders there are to choose from, as every place that offers them lists
+/// them: with the name in full and the short one.
+pub const SORTS: [(Sort, &str, &str); 6] = [
+    (Sort::Recent, "Recently read", "Recent"),
+    (Sort::Title, "Title", "Title"),
+    (Sort::Author, "Author", "Author"),
+    (Sort::Added, "Recently added", "Added"),
+    (Sort::Series, "Series", "Series"),
+    (Sort::Genres, "Genres", "Genres"),
+];
+
 /// A tile that was opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Group {
