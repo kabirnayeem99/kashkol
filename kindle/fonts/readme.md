@@ -18,7 +18,7 @@ authors. Neither licence declares a Reserved Font Name.
     ./build-fonts path/to/fonts     # holds literata/ and tirobangla/
 
 `tirobangla/` is `ofl/tirobangla` of the Google Fonts repository (version 1.52).
-Needs Python, fontTools 4.68, freetype-py 2.5.1 and skia-pathops 0.9.2, and no
+Needs Python 3.11 or later, fontTools 4.68, freetype-py 2.5.1 and skia-pathops 0.9.2, and no
 uharfbuzz; the script stops otherwise. It needs no network. The same input gives the same bytes.
 
 ## What is in it

@@ -1,0 +1,79 @@
+# Only the settings of the Python checks that check.sh runs: the Python here is
+# helper tools for a computer, not a package. check.sh finds the files and names
+# them to the tools, so that no list here can miss a new one.
+#
+# All of it is checked as Python 3.9: the installer, its tests and limits.py must
+# run on macOS's /usr/bin/python3, and the other tools need nothing newer.
+#
+# What the tools import from outside the standard library is described by the
+# stubs in typings/. They take the place of whatever is installed, so the result
+# is the same on every machine.
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+# Where the tools import each other from
+src = ["kindle", "kindle/crates/kashkol/pictures"]
+extend-include = ["kindle/fonts/build-fonts"]
+extend-exclude = ["vendor", "kindle/crates/mupdf/source"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "PTH", "RET", "ARG",
+    "ANN", "D", "TRY", "PL", "S", "RUF",
+]
+ignore = [
+    "D401", # docstrings here say what a thing is or returns, not only give an order
+    "S603", # every command run is a fixed list, never through a shell
+    "S607", # ioreg, mount, git and sh are the system's, found on PATH
+    "SIM905", # a long list of names is easier to read as one string that is split
+    "PLR2004", # a size or a count reads better where it is used
+    "PTH123", # open() is as clear, and a file's name stays the string it was given
+    "TRY003", # the message is made where the error is raised: it is what the user reads
+    "RUF001", # the fonts' and installer's texts name Bengali letters
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.lint.pylint]
+max-args = 8 # as kindle/clippy.toml allows
+max-branches = 14
+
+[tool.ruff.lint.per-file-ignores]
+"typings/*" = [
+    "A", "N", "D", # the names are the libraries' own
+]
+"kindle/tests/*" = [
+    "D", # the names of the tests say what they test
+    "S", # tests run this repository's own scripts, on their own temporary folders
+    "SIM117", # one patch inside another reads as what happens
+    "C420", # the tests are kept as they were written
+    "PLC0206",
+]
+
+[tool.mypy]
+strict = true
+python_version = "3.9"
+mypy_path = "typings:kindle:kindle/crates/kashkol/pictures"
+no_site_packages = true
+warn_unreachable = true
+# So that two scripts without an ending are not both "__main__"
+scripts_are_modules = true
+
+[tool.pyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.9"
+pythonPlatform = "All"
+stubPath = "typings"
+# A stub is enough: the library need not be installed where the check runs.
+reportMissingModuleSource = false
+# For editors: check.sh names the files
+exclude = ["vendor", "**/target", "kindle/crates/mupdf/source", "**/__pycache__"]
+extraPaths = ["kindle", "kindle/crates/kashkol/pictures"]
+executionEnvironments = [
+    # The tests reach into the installer's own search for a Kindle.
+    { root = "kindle/tests", reportPrivateUsage = false, extraPaths = ["kindle"] },
+]

@@ -21,8 +21,9 @@ description: Install, update, restore or remove Kashkol on a jailbroken Kindle t
 
 You need Python 3.9 or later on macOS or Linux. You do not need build tools.
 
-1. Get `install.py` into a new, empty folder. Do not clone the whole repository:
+1. Get `install.py` and `kashkol_package.py`, which it needs, into one new, empty folder. Do not clone the whole repository:
    `curl -fsSLO https://raw.githubusercontent.com/kabirnayeem99/kashkol/main/kindle/install.py`
+   `curl -fsSLO https://raw.githubusercontent.com/kabirnayeem99/kashkol/main/kindle/kashkol_package.py`
 2. Ask the person to connect the Kindle with a data cable.
 3. In that folder, run `python3 install.py check`.
 4. Explain the result: the support state, the problems, the free space, and if Kashkol is already there.

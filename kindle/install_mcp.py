@@ -8,121 +8,196 @@ Tools: kindle_check, kindle_install, kindle_restore. Standard library only.
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import install  # noqa: E402
+import install
+from kashkol_package import Problem, json_object
 
-PROTOCOL = "2025-06-18"
-ASK = (
+PROG: Final = "install_mcp.py"
+VERSION: Final = "0.1.0"
+PROTOCOL: Final = "2025-06-18"
+ASK: Final = (
     "First call it without confirm: it then changes nothing and returns the plan. "
     "Show the plan to the person, ask them, and set confirm=true only after their clear yes."
 )
 
 
-def schema(properties, required=()):
-    return {"type": "object", "properties": properties, "required": list(required),
-            "additionalProperties": False}
+def schema(properties: dict[str, object], required: Sequence[str] = ()) -> dict[str, object]:
+    """The JSON Schema of a tool's arguments."""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(required),
+        "additionalProperties": False,
+    }
 
 
-YES = {"type": "boolean", "description": "The person has agreed to the plan."}
-UNTESTED = {"type": "boolean",
-            "description": "The person accepts a Kindle that is not tested."}
-TOOLS = [
+def described(kind: str, text: str) -> dict[str, object]:
+    """One argument of a tool."""
+    return {"type": kind, "description": text}
+
+
+YES: Final = described("boolean", "The person has agreed to the plan.")
+UNTESTED: Final = described("boolean", "The person accepts a Kindle that is not tested.")
+TOOLS: Final = (
     {
         "name": "kindle_check",
         "description": "Looks at the Kindle connected with USB and changes nothing. "
-                       "Stop if it reports a PROBLEM. Never jailbreak a Kindle.",
+        "Stop if it reports a PROBLEM. Never jailbreak a Kindle.",
         "inputSchema": schema({}),
     },
     {
         "name": "kindle_install",
         "description": "Copies Kashkol to the Kindle, after a backup on this computer. "
-                       "Without 'package' it downloads the newest release from GitHub. " + ASK,
+        "Without 'package' it downloads the newest release from GitHub. " + ASK,
         "inputSchema": schema(
-            {"package": {"type": "string",
-                         "description": "A release zip or package folder. Leave out "
-                                        "to download."},
-             "release": {"type": "string",
-                         "description": "With confirm: the release the plan named."},
-             "pre": {"type": "boolean", "description": "Take pre-releases too."},
-             "confirm": YES, "untested_model": UNTESTED},
+            {
+                "package": described(
+                    "string", "A release zip or package folder. Leave out to download."
+                ),
+                "release": described("string", "With confirm: the release the plan named."),
+                "pre": described("boolean", "Take pre-releases too."),
+                "confirm": YES,
+                "untested_model": UNTESTED,
+            }
         ),
     },
     {
         "name": "kindle_restore",
         "description": "Puts back what a backup holds. Reading data is replaced only "
-                       "with data=true. " + ASK,
+        "with data=true. " + ASK,
         "inputSchema": schema(
-            {"backup": {"type": "string", "description": "The backup folder."},
-             "confirm": YES, "data": {"type": "boolean"}, "untested_model": UNTESTED},
+            {
+                "backup": described("string", "The backup folder."),
+                "confirm": YES,
+                "data": {"type": "boolean"},
+                "untested_model": UNTESTED,
+            },
             ["backup"],
         ),
     },
-]
+)
 
 
-def call(name, arguments):
-    # Only a real true counts, not "yes" or 1.
-    flag = lambda key: arguments.get(key) is True
+def call(name: object, arguments: dict[str, object]) -> str:
+    """Runs one tool and returns its text."""
+
+    def flag(key: str) -> bool:
+        # Only a real true counts, not "yes" or 1.
+        return arguments.get(key) is True
+
+    def text(key: str) -> str | None:
+        return str(arguments[key]) if arguments.get(key) else None
+
     if name == "kindle_check":
         return install.report(install.check())
     if name == "kindle_install":
-        text = lambda key: str(arguments[key]) if arguments.get(key) else None
-        return install.install(text("package"), yes=flag("confirm"), pre=flag("pre"),
-                               release=text("release"),
-                               untested_model=flag("untested_model"))
+        return install.install(
+            text("package"),
+            yes=flag("confirm"),
+            pre=flag("pre"),
+            release=text("release"),
+            untested_model=flag("untested_model"),
+        )
     if name == "kindle_restore":
-        return install.restore(str(arguments["backup"]), yes=flag("confirm"),
-                               data=flag("data"), untested_model=flag("untested_model"))
-    raise install.Problem(f"There is no tool {name}.")
+        return install.restore(
+            str(arguments["backup"]),
+            yes=flag("confirm"),
+            data=flag("data"),
+            untested_model=flag("untested_model"),
+        )
+    raise Problem(f"There is no tool {name}.")
 
 
-def answer(message):
+def object_or_empty(value: object) -> dict[str, object]:
+    """`value` if it is a JSON object, else an empty one."""
+    try:
+        return json_object(value)
+    except ValueError:
+        return {}
+
+
+def tool_result(params: dict[str, object]) -> dict[str, object]:
+    """The result of tools/call, with a failure told in its text."""
+    failed = True
+    try:
+        text = call(params.get("name"), object_or_empty(params.get("arguments")))
+        failed = False
+    except Problem as problem:
+        text = str(problem)
+    except KeyError as missing:
+        text = f"The argument {missing} is missing."
+    except (OSError, subprocess.CalledProcessError) as error:
+        text = f"Stopped: {error}"
+    return {"content": [{"type": "text", "text": text}], "isError": failed}
+
+
+def answer(message: object) -> dict[str, object] | None:
     """The reply to one message, or None if it needs none."""
-    if not isinstance(message, dict) or "id" not in message or "method" not in message:
+    request = object_or_empty(message)
+    if "id" not in request or "method" not in request:
         return None
-    method, params = message["method"], message.get("params") or {}
-    reply = {"jsonrpc": "2.0", "id": message["id"]}
+    method, params = request["method"], object_or_empty(request.get("params"))
+    reply: dict[str, object] = {"jsonrpc": "2.0", "id": request["id"]}
     if method == "initialize":
         reply["result"] = {
             "protocolVersion": params.get("protocolVersion") or PROTOCOL,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "kashkol-kindle", "version": "0.1.0"},
+            "serverInfo": {"name": "kashkol-kindle", "version": VERSION},
         }
     elif method == "ping":
         reply["result"] = {}
     elif method == "tools/list":
         reply["result"] = {"tools": TOOLS}
     elif method == "tools/call":
-        failed = False
-        try:
-            text = call(params.get("name"), params.get("arguments") or {})
-        except install.Problem as problem:
-            text, failed = str(problem), True
-        except KeyError as missing:
-            text, failed = f"The argument {missing} is missing.", True
-        except (OSError, subprocess.CalledProcessError) as error:
-            text, failed = f"Stopped: {error}", True
-        reply["result"] = {"content": [{"type": "text", "text": text}], "isError": failed}
+        reply["result"] = tool_result(params)
     else:
         reply["error"] = {"code": -32601, "message": f"Unknown method {method}"}
     return reply
 
 
-def main():
+def serve() -> None:
+    """Answers one message per line until the input ends or nobody listens."""
     for line in sys.stdin:
         try:
-            reply = answer(json.loads(line))
+            message: object = json.loads(line)
         except ValueError:
-            reply = {"jsonrpc": "2.0", "id": None,
-                     "error": {"code": -32700, "message": "Not JSON"}}
-        if reply is not None:
-            print(json.dumps(reply), flush=True)
+            error = {"code": -32700, "message": "Not JSON"}
+            reply: dict[str, object] | None = {"jsonrpc": "2.0", "id": None, "error": error}
+        else:
+            reply = answer(message)
+        if reply is not None and not install.emit(json.dumps(reply)):
+            return
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Runs the command line and returns the exit status."""
+    parser = argparse.ArgumentParser(
+        prog=PROG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="An MCP server for install.py. It reads JSON-RPC messages, one per\n"
+        "line, from standard input and writes the replies to standard output.",
+        epilog=f"example: python3 {PROG}  (an MCP client starts it)",
+    )
+    parser.add_argument("--version", action="version", version=f"{PROG} {VERSION}")
+    try:
+        parser.parse_args(argv)
+        serve()
+    except KeyboardInterrupt as stop:
+        if str(stop):  # The Kindle was being changed.
+            print(f"{PROG}: {stop}", file=sys.stderr)
+        return 130
+    finally:
+        install.emit()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -26,6 +26,8 @@ A Paperwhite 4 with other firmware is also not tested, but Kashkol shows no warn
     python3 kindle/install.py install dist             # shows the plan
     python3 kindle/install.py install dist --yes       # installs
 
+The script is two files, `kindle/install.py` and `kindle/kashkol_package.py`. If you download them without the source, keep them in one folder. `python3 kindle/install.py install --help` shows the options of a command.
+
 `dist` is a [package that you built](build.md). A release zip works in its place. Without either, `install` downloads the newest release, when there is one.
 
 - A download is checked against its checksum. The script sends nothing about you or the Kindle. Add `--pre` for a pre-release.
