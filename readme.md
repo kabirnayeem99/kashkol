@@ -28,16 +28,20 @@ An ebook library. Books stay plain files.
 
 ## Install on a Kindle
 
-Your Kindle must be jailbroken, with KUAL and KOReader. There is no download yet: see the [install guide](docs/INSTALL.md), or [build it](docs/BUILD.md).
+Your Kindle must be jailbroken, with KUAL and KOReader. There is no download yet: see the [install guide](docs/install.md), or [build it](docs/build.md).
 
-| Paperwhite 4 | Other grey Kindles with KOReader | Colour Kindles |
-|---|---|---|
-| Main device, tested | Not tested | Not supported |
+| Kindle | Status |
+|---|---|
+| Paperwhite 4 | Main device, tested |
+| Paperwhite 5 and 6, Basic (10th generation and later), Oasis 2 and 3, Scribe | Experimental: should start, not tried yet |
+| Paperwhite 2 and 3, Voyage, Oasis 1, Basic (7th and 8th generation) | Experimental: may not start, not tried yet |
+| Colorsoft, Scribe Colorsoft | Not supported yet |
+| Touch, Paperwhite 1, Kindle 4 and older | Not supported |
 
 Kashkol is not connected with Amazon. Kindle is a trademark of Amazon.
 
 ## Thanks
 
-Kashkol owes the most to KOReader and its contributors: see the [acknowledgements](ACKNOWLEDGEMENTS.md).
+Kashkol owes the most to KOReader and its contributors: see the [acknowledgements](acknowledgements.md).
 
-[GPL v3](LICENSE), with AGPL v3 parts in the Kindle app.
+[AGPL v3](LICENSE).

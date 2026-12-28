@@ -2,15 +2,19 @@
 
 **Your Kindle must be jailbroken.** Kashkol does not jailbreak a Kindle and gives no instructions for it. See the [Kindle Modding Wiki](https://kindlemodding.org/). You also need KUAL and KOReader, and the device passcode off. Use Kashkol at your own risk. KOReader stays as it is.
 
-There is no download yet. The first download will be on the [releases page](https://github.com/kabirnayeem99/kashkol/releases). Until then, [build the package](BUILD.md) yourself.
+There is no download yet. The first download will be on the [releases page](https://github.com/kabirnayeem99/kashkol/releases). Until then, [build the package](build.md) yourself.
 
 ## Supported Kindles
 
 | Kindle | Support |
 |---|---|
 | Paperwhite 4 (2018, 10th generation), firmware 5.18.1 | **Main device.** Tested. |
-| Other jailbroken Kindles with a grey 8-bit screen on which KOReader runs | **Not tested.** Kashkol says so at the start and lets you continue or exit. |
-| Colour Kindles, and screens Kashkol does not understand | **Not supported.** Kashkol does not start and changes nothing. |
+| Paperwhite 5, 5 Signature Edition and 6, Basic (10th generation and later), Oasis 2 and 3, Scribe | **Experimental, not tried yet.** Should start. Page buttons, rotation and warm light do not work yet. |
+| Paperwhite 2 and 3, Voyage, Oasis 1, Basic (7th and 8th generation) | **Experimental, not tried yet.** May not start, because the system on them is older than the program expects. |
+| Colorsoft, Scribe Colorsoft | **Not supported yet.** Kashkol does not start and changes nothing. |
+| Touch, Paperwhite 1, Kindle 4, Kindle Keyboard, DX and older | **Not supported.** The system or processor is too old. |
+
+Experimental means that it may be unstable. Kashkol says so at the start and lets you continue or exit.
 
 A Paperwhite 4 with other firmware is also not tested, but Kashkol shows no warning there. If you try another Kindle, [open an issue](https://github.com/kabirnayeem99/kashkol/issues) with the model, the firmware and what worked. Do not send the serial number.
 
@@ -22,7 +26,7 @@ A Paperwhite 4 with other firmware is also not tested, but Kashkol shows no warn
     python3 kindle/install.py install dist             # shows the plan
     python3 kindle/install.py install dist --yes       # installs
 
-`dist` is a [package that you built](BUILD.md). A release zip works in its place. Without either, `install` downloads the newest release, when there is one.
+`dist` is a [package that you built](build.md). A release zip works in its place. Without either, `install` downloads the newest release, when there is one.
 
 - A download is checked against its checksum. The script sends nothing about you or the Kindle. Add `--pre` for a pre-release.
 - `check` reads the model code from the USB serial number. It does not keep or print the number.

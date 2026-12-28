@@ -57,7 +57,8 @@ fn page(title: &str, tab: &str, content: &str) -> Response {
     }
     out += "</nav><main>";
     out += content;
-    out += "</main></body></html>";
+    out += "</main><footer><a href=\"https://github.com/kabirnayeem99/kashkol\">\
+            Kashkol source code (AGPL v3)</a></footer></body></html>";
     html(200, out)
 }
 

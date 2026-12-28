@@ -20,6 +20,13 @@ KOReader's copy of CREngine says "GNU GPL license, version 2" in its README. Mos
 version. CoolReader, the project it comes from, says "either version 2 of the License, or (at your option) any
 later version" in its README and source files. Kashkol uses CREngine under GPL 3 on that basis.
 
+## Libraries fetched by Cargo and the Kindle build
+
+The Rust libraries are under the MIT, Apache 2.0, ISC, BSD, zlib, Unicode or MPL 2.0 (UniFFI, in the Mac app)
+licences, and the root certificates in `webpki-roots` under CDLA-Permissive-2.0. MuPDF, fetched by
+`kindle/crates/mupdf/fetch.sh`, is AGPL v3, and SQLite is in the public domain. The licence texts that go into the
+Kindle package are listed in `kindle/crates/ui/licences/package.txt`, with those in `kindle/crates/ui/licences/rust/`.
+
 ## Changes
 
 - `crengine/src/lvimg.cpp`: `LVImageIOSource`, macOS decodes all pictures but

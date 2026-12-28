@@ -74,7 +74,7 @@ for about 40 seconds.
 
 LICENCES AND SOURCE
 
-Kashkol is GPL v3. Some of its parts are AGPL v3. The licence texts are in
+Kashkol is AGPL v3. The licence texts are in
 kashkol/licences. The source of this version is the tag {tag}:
 {source}/tree/{tag}
 kindle/crates/mupdf/fetch.sh in the tag names and gets the source of MuPDF.

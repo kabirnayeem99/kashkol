@@ -249,7 +249,7 @@ struct AboutView: View {
             WrittenName(write: true, height: 76)
             Text("Kashkol").font(.title2.bold())
             Text(Self.version).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-            Text("Free software under the GNU General Public License v3").font(.caption).foregroundStyle(.secondary)
+            Text("Free software under the GNU Affero General Public License v3").font(.caption).foregroundStyle(.secondary)
             Link("github.com/kabirnayeem99/kashkol", destination: Self.source).font(.caption)
         }
         .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 22)

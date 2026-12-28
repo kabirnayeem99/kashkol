@@ -47,11 +47,12 @@ cp launcher/kashkol.sh "${out}/kashkol/"
 cp fonts/KashkolSerif-Regular.ttf fonts/KashkolSerif-Bold.ttf \
     fonts/KashkolSerif-Italic.ttf fonts/KashkolSerif-BoldItalic.ttf \
     fonts/NotoNastaliqUrdu-Regular.ttf fonts/*OFL*.txt "${out}/kashkol/fonts/"
-cp crates/engine/hyph/*.pattern crates/engine/hyph/README.md "${out}/kashkol/hyph/"
+cp crates/engine/hyph/*.pattern "${out}/kashkol/hyph/"
+cp crates/engine/hyph/readme.md "${out}/kashkol/hyph/README.md"
 # The app's licence, and those of the libraries built into it.
 licences="${out}/kashkol/licences"
-cp ../LICENSE "${licences}/GPL-3.0.txt"
-cp crates/mupdf/LICENSE-AGPL-3.0 "${licences}/AGPL-3.0.txt"
+cp crates/ui/licences/gpl-3.0.txt "${licences}/GPL-3.0.txt"
+cp ../LICENSE "${licences}/AGPL-3.0.txt"
 cp ../vendor/freetype/FTL.TXT "${licences}/freetype.txt"
 cp ../vendor/fribidi/COPYING "${licences}/fribidi.txt"
 cp ../vendor/harfbuzz/COPYING "${licences}/harfbuzz.txt"

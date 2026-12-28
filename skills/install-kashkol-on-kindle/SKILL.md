@@ -32,7 +32,7 @@ You need Python 3.9 or later on macOS or Linux. You do not need build tools.
 8. After a clear yes, run the command that the plan names, with `--yes` and `--release`.
 9. Tell the person the backup folder.
 
-If there is no release yet, tell the person. Build the package only if the person asks. Then follow [the build guide](https://github.com/kabirnayeem99/kashkol/blob/main/docs/BUILD.md) and run `python3 install.py install PACKAGE_FOLDER`.
+If there is no release yet, tell the person. Build the package only if the person asks. Then follow [the build guide](https://github.com/kabirnayeem99/kashkol/blob/main/docs/build.md) and run `python3 install.py install PACKAGE_FOLDER`.
 
 Use `--pre` only if the person asks for a pre-release.
 

@@ -281,6 +281,13 @@ pub enum Kind {
     Mark(crate::marks::Mark),
     /// The sheets of a folder; its name or covers are nodes of their own.
     Stack,
+    /// One line of the credits: a name in bold, what it is for and, where
+    /// there is room, its address at the right.
+    Credit {
+        name: String,
+        line: String,
+        address: String,
+    },
     /// Small dark grey words that explain the rows by them.
     Note {
         text: String,
@@ -814,6 +821,11 @@ impl Painting<'_> {
                 canvas.round_frame(a, self.s(8), border, BLACK);
             }
             Kind::Excerpt { text, strong } => self.excerpt(canvas, a, text, strong.clone()),
+            Kind::Credit {
+                name,
+                line,
+                address,
+            } => self.credit(canvas, a, name, line, address),
             Kind::Note { text, centred } => {
                 let style = self.look.text(32).ink(DARK);
                 let shaped = self.fonts.wrap(text, style, a.w as f32, 3);
@@ -827,6 +839,22 @@ impl Painting<'_> {
             }
             Kind::Art => art(canvas, a),
             Kind::ReadingLine(line) => self.reading_line(canvas, a, line),
+        }
+    }
+
+    fn credit(&mut self, canvas: &mut Canvas, a: Rect, name: &str, line: &str, address: &str) {
+        let cy = a.y + a.h / 2;
+        let bold = self.look.text(32).bold();
+        let width = self.width_of(name, bold);
+        self.line(canvas, name, bold, a.x, cy, width);
+        let grey = self.look.text(28).ink(DARK);
+        let x = a.x + width + self.s(18);
+        let width = self.width_of(line, grey).min(a.right() - x);
+        self.line(canvas, line, grey, x, cy, width);
+        let small = self.look.text(22).ink(DARK);
+        let wide = self.width_of(address, small);
+        if wide <= a.right() - x - width - self.s(24) {
+            self.line(canvas, address, small, a.right() - wide, cy, wide);
         }
     }
 

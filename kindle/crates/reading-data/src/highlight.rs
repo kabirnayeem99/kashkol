@@ -1,6 +1,6 @@
 //! The plain view of highlights and the reading status. Copied, in the part
 //! used here, from the `sidecar.rs` of Kashkol's `koreader` crate on the Mac
-//! (same owner, GPL-3.0), so that this crate stands alone.
+//! (same owner), so that this crate stands alone.
 
 use crate::lua::{Key, Table, Value};
 use crate::Annotation;

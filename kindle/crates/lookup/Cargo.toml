@@ -4,7 +4,7 @@ description = "Dictionary lookup for the e-reader: cleaning as KOReader does, St
 version = "0.1.0"
 edition = "2024"
 # Follows KOReader's code (selection cleaning, Urdu base forms).
-license = "AGPL-3.0-or-later"
+license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]

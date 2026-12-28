@@ -1,202 +1,384 @@
-//! Whom Kashkol owes: the "Credits and licences" page's lines.
+//! Whom Kashkol owes: the "Credits and licences" page, and the groups of
+//! acknowledgements.md, which a test writes from here (`tests/credits.rs`).
 //!
 //! The licence texts are files in the installed package, in `licences/`; the
 //! app reads one when its page asks for [`Key::LicenceText`](crate::data::Key)
 //! and drops it when the page is left. `licences/package.txt` lists what goes
-//! there. The Rust libraries are written by a test from Cargo's own record of
-//! what the program links (`tests/credits.rs`).
+//! there. The Rust libraries are written by the same test from Cargo's own
+//! record of what the program links.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub name: &'static str,
-    /// What it gave us, in a line.
+    /// What it is used for, in a few words.
     pub line: &'static str,
+    /// Its own repository or site, or nothing where none is known.
+    pub url: &'static str,
     /// The licence's short name, or nothing where none is claimed.
     pub licence: &'static str,
     /// The text's file in the package's `licences/`, or nothing.
     pub file: &'static str,
 }
 
-const fn entry(
+const fn link(name: &'static str, line: &'static str, url: &'static str) -> Entry {
+    text(name, line, url, "", "")
+}
+
+const fn text(
     name: &'static str,
     line: &'static str,
+    url: &'static str,
     licence: &'static str,
     file: &'static str,
 ) -> Entry {
     Entry {
         name,
         line,
+        url,
         licence,
         file,
     }
 }
 
-pub const KOREADER: Entry = entry(
+pub const KOREADER: Entry = text(
     "KOReader",
-    "Kashkol owes it the most. It showed what a good reader on a Kindle is. Kashkol follows \
-     how it and its contributors keep places, highlights, statistics and dictionaries, and \
-     lays out books with the same engine.",
+    "Reading, places, highlights, dictionaries",
+    "https://koreader.rocks",
     "AGPL 3",
     "agpl-3.0.txt",
 );
 
-const BUILT_ON: &[Entry] = &[
-    entry(
+const ENGINE: &[Entry] = &[
+    text(
         "crengine",
-        "Begun as CoolReader; lays out book pages",
+        "Lays out book pages",
+        "https://github.com/koreader/crengine",
         "GPL 2",
         "crengine.txt",
     ),
-    entry(
-        "Qt image scaling",
-        "Scales pictures in books",
-        "BSD",
-        "qimagescale.txt",
+    link(
+        "CoolReader",
+        "Where crengine began",
+        "https://github.com/buggins/coolreader",
     ),
-    entry(
+    text(
         "MuPDF",
-        "Draws the pictures inside books",
+        "Pictures inside books",
+        "https://mupdf.com",
         "AGPL 3",
         "mupdf.txt",
     ),
-    entry(
-        "FBInk",
-        "Refreshes the screen, shows start-up messages",
-        "",
-        "",
-    ),
-    entry(
+    text(
         "FreeType",
-        "Draws the letters on book pages",
+        "Draws letters",
+        "https://freetype.org",
         "FTL",
         "freetype.txt",
     ),
-    entry(
+    text(
         "HarfBuzz",
         "Joins Bengali and Urdu letters",
+        "https://harfbuzz.github.io",
         "MIT",
         "harfbuzz.txt",
     ),
-    entry(
+    text(
         "FriBidi",
-        "Puts right-to-left text in order",
+        "Right-to-left text",
+        "https://github.com/fribidi/fribidi",
         "LGPL 2.1",
         "fribidi.txt",
     ),
-    entry(
+    text(
         "libunibreak",
-        "Finds where a line may break",
+        "Line breaks",
+        "https://github.com/adah1972/libunibreak",
         "zlib",
         "libunibreak.txt",
     ),
-    entry("utf8proc", "Handles Unicode text", "MIT", "utf8proc.txt"),
-    entry(
+    text(
+        "utf8proc",
+        "Unicode text",
+        "https://github.com/JuliaStrings/utf8proc",
+        "MIT",
+        "utf8proc.txt",
+    ),
+    text(
         "xxHash",
-        "Quick fingerprints of data",
+        "Fingerprints of data",
+        "https://github.com/Cyan4973/xxHash",
         "BSD 2-Clause",
         "xxhash.txt",
     ),
-    entry(
+    text(
         "NanoSVG",
-        "Draws SVG pictures in books",
+        "SVG pictures",
+        "https://github.com/memononen/nanosvg",
         "zlib",
         "nanosvg.txt",
     ),
-    entry("SRELL", "Search patterns", "BSD 2-Clause", "srell.txt"),
-    entry("zlib", "Unpacks compressed data", "zlib", "zlib.txt"),
-    entry(
+    text(
+        "SRELL",
+        "Search patterns",
+        "https://www.akenotsuki.com/misc/srell/en/",
+        "BSD 2-Clause",
+        "srell.txt",
+    ),
+    text(
+        "Qt image scaling",
+        "Scales pictures",
+        "https://www.qt.io",
+        "BSD",
+        "qimagescale.txt",
+    ),
+    text(
+        "zlib",
+        "Compressed data",
+        "https://zlib.net",
+        "zlib",
+        "zlib.txt",
+    ),
+    text(
         "libwebp",
-        "Reads WebP pictures",
+        "WebP pictures",
+        "https://chromium.googlesource.com/webm/libwebp",
         "BSD 3-Clause",
         "libwebp.txt",
     ),
-    entry(
+    text(
         "OpenJPEG",
-        "Reads JPEG 2000 pictures",
+        "JPEG 2000 pictures",
+        "https://github.com/uclouvain/openjpeg",
         "BSD 2-Clause",
         "openjpeg.txt",
     ),
-    entry("jbig2dec", "Reads scanned pages", "AGPL 3", "jbig2dec.txt"),
-    entry(
+    text(
+        "jbig2dec",
+        "Scanned pages",
+        "https://github.com/ArtifexSoftware/jbig2dec",
+        "AGPL 3",
+        "jbig2dec.txt",
+    ),
+    text(
         "libjpeg",
-        "Reads JPEG pictures; based in part on the work of the Independent JPEG Group",
+        "JPEG pictures",
+        "https://ijg.org",
         "IJG",
         "libjpeg.txt",
     ),
-    entry(
-        "SQLite",
-        "Keeps the library and statistics",
-        "Public domain",
-        "",
+];
+
+const KINDLE: &[Entry] = &[
+    link(
+        "FBInk",
+        "Draws on the screen",
+        "https://github.com/NiLuJe/FBInk",
     ),
-    entry("sdcv", "Dictionary lookup, rewritten in Rust", "", ""),
+    link("KUAL", "Starts Kashkol", ""),
+];
+
+const WORDS: &[Entry] = &[
+    link(
+        "sdcv",
+        "Dictionary lookup, in Rust",
+        "https://github.com/Dushistov/sdcv",
+    ),
+    link(
+        "Wikipedia",
+        "Word articles, CC BY-SA",
+        "https://www.wikipedia.org",
+    ),
+];
+
+const DATA: &[Entry] = &[
+    link("SQLite", "Library and statistics", "https://sqlite.org"),
+    link(
+        "rustls",
+        "Secure connections",
+        "https://github.com/rustls/rustls",
+    ),
+    link(
+        "webpki-roots",
+        "Root certificates",
+        "https://github.com/rustls/webpki-roots",
+    ),
+    link(
+        "calibre",
+        "Sends books from computers",
+        "https://calibre-ebook.com",
+    ),
+    link(
+        "Rust libraries",
+        "The many smaller ones",
+        "https://github.com/kabirnayeem99/kashkol/blob/main/kindle/crates/ui/src/credits_rust.rs",
+    ),
+];
+
+const MAC: &[Entry] = &[
+    link(
+        "calibre plugins",
+        "Book tools and checks",
+        "https://github.com/kiwidude68/calibre_plugins",
+    ),
+    link("K2pdfopt", "PDF reflow", "https://www.willus.com/k2pdfopt/"),
+    link(
+        "SmartyPants",
+        "Curly quotes",
+        "https://daringfireball.net/projects/smartypants/",
+    ),
+    link(
+        "UniFFI",
+        "Rust from Swift",
+        "https://github.com/mozilla/uniffi-rs",
+    ),
+    link(
+        "ICU4X",
+        "Word breaks",
+        "https://github.com/unicode-org/icu4x",
+    ),
+    link("lopdf", "PDF files", "https://github.com/J-F-Liu/lopdf"),
 ];
 
 const FONTS: &[Entry] = &[
-    entry(
+    text(
         "Literata",
-        "English text, on screens and pages",
+        "English text",
+        "https://github.com/googlefonts/literata",
         "OFL 1.1",
         "literata.txt",
     ),
-    entry(
+    text(
         "Noto Serif Bengali",
         "Bengali text",
+        "https://github.com/notofonts/bengali",
         "OFL 1.1",
         "noto-bengali.txt",
     ),
-    entry(
+    text(
         "Noto Nastaliq Urdu",
         "Urdu text",
+        "https://github.com/notofonts/nastaliq",
         "OFL 1.1",
         "noto-nastaliq.txt",
     ),
-    entry("Phosphor Icons", "Icons", "MIT", "phosphor.txt"),
+    text(
+        "Phosphor Icons",
+        "Icons",
+        "https://phosphoricons.com",
+        "MIT",
+        "phosphor.txt",
+    ),
+    link(
+        "tex-hyphen",
+        "Hyphenation patterns",
+        "https://github.com/hyphenation/tex-hyphen",
+    ),
 ];
 
 const IDEAS: &[Entry] = &[
-    entry("Inkwell", "Ideas for preparing the next page", "", ""),
-    entry("inkread", "Ideas for clean screen refreshes", "", ""),
-    entry(
-        "CrossPoint Reader",
-        "Ideas for fast taps and safe saving",
-        "",
-        "",
+    link(
+        "Inkwell",
+        "Preparing the next page",
+        "https://github.com/Dintan/inkwell",
     ),
-    entry("Plato", "Ideas from a Rust reader for e-ink", "", ""),
-    entry("Project: Title", "Ideas for a library with covers", "", ""),
+    link(
+        "inkread",
+        "Clean screen refreshes",
+        "https://github.com/j-raghavan/inkread",
+    ),
+    link(
+        "CrossPoint Reader",
+        "Fast taps, safe saving",
+        "https://github.com/crosspoint-reader/crosspoint-reader",
+    ),
+    link(
+        "Plato",
+        "A Rust e-ink reader",
+        "https://github.com/baskerville/plato",
+    ),
+    link(
+        "Project: Title",
+        "A library with covers",
+        "https://github.com/joshuacant/ProjectTitle",
+    ),
 ];
 
-const WORKS_WITH: &[Entry] = &[
-    entry("calibre", "Sends books from your computer", "", ""),
-    entry("KUAL", "Starts Kashkol from the Kindle", "", ""),
-    entry(
-        "Wikipedia",
-        "Looks up a word when you ask; articles are CC BY-SA",
-        "",
-        "",
+const PICTURES: &[Entry] = &[
+    link(
+        "Standard Ebooks",
+        "Books and paintings shown",
+        "https://standardebooks.org",
     ),
+    link(
+        "Urdu Wikisource",
+        "Ghalib's verses shown",
+        "https://ur.wikisource.org",
+    ),
+];
+
+/// Licences with no name of their own in the groups: Kashkol's, and the GPL
+/// under which crengine is used.
+const OWN: &[Entry] = &[
+    text(
+        "Kashkol",
+        "",
+        "https://github.com/kabirnayeem99/kashkol",
+        "AGPL 3",
+        "agpl-3.0.txt",
+    ),
+    text("GNU GPL", "", "", "GPL 3", "gpl-3.0.txt"),
 ];
 
 mod rust {
-    use super::{Entry, entry};
+    use super::{Entry, text};
+    const fn entry(
+        name: &'static str,
+        line: &'static str,
+        licence: &'static str,
+        file: &'static str,
+    ) -> Entry {
+        text(name, line, "", licence, file)
+    }
     include!("credits_rust.rs");
 }
 
-/// The groups under KOReader's card, each with its heading.
-pub const GROUPS: [(&str, &[Entry]); 5] = [
-    ("Built on", BUILT_ON),
-    ("Rust libraries", rust::RUST),
+/// The groups after KOReader, each with its heading.
+pub const GROUPS: [(&str, &[Entry]); 8] = [
+    ("Book engine and pictures", ENGINE),
+    ("Kindle", KINDLE),
+    ("Words", WORDS),
+    ("Data and network", DATA),
+    ("Mac app", MAC),
     ("Fonts and icons", FONTS),
-    ("Ideas from", IDEAS),
-    ("Works with", WORKS_WITH),
+    ("Ideas", IDEAS),
+    ("Books in the pictures", PICTURES),
 ];
 
-pub const CLOSING: &str = "Kashkol is free software under the GPL 3;\nsome parts are AGPL 3.\n\
-     Not connected with Amazon.\ngithub.com/kabirnayeem99/kashkol";
+/// Where the source is, shown on About.
+pub const SOURCE: &str = "github.com/kabirnayeem99/kashkol";
 
-/// The entry numbered `i`: KOReader is 0, then the groups' in order.
+/// What the licences ask to be said, under their list.
+pub const CLOSING: &str =
+    "This software is based in part on the work of the Independent JPEG Group.";
+
+/// The entry numbered `i`: KOReader is 0, then the groups' in order, the two
+/// of [`licensed`] that are in no group, and the Rust libraries.
 pub fn get(i: usize) -> Option<&'static Entry> {
-    let mut all = std::iter::once(&KOREADER).chain(GROUPS.iter().flat_map(|g| g.1));
+    let mut all = std::iter::once(&KOREADER)
+        .chain(GROUPS.iter().flat_map(|g| g.1))
+        .chain(OWN)
+        .chain(rust::RUST);
     all.nth(i)
+}
+
+/// The entries with a licence text, with their numbers for [`get`]: Kashkol's
+/// own first.
+pub fn licensed() -> impl Iterator<Item = (usize, &'static Entry)> {
+    let grouped = 1 + GROUPS.iter().map(|g| g.1.len()).sum::<usize>();
+    let numbers = (grouped..grouped + OWN.len())
+        .chain(0..grouped)
+        .chain(grouped + OWN.len()..);
+    numbers
+        .map_while(|i| get(i).map(|e| (i, e)))
+        .filter(|(_, e)| !e.file.is_empty())
 }

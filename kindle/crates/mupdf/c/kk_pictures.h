@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-or-later
+/* SPDX-License-Identifier: AGPL-3.0-only
  * Pictures and PDF pages through MuPDF. MuPDF reports errors with longjmp, so
  * every call of it stays in kk_pictures.c, and these functions return a code.
  */

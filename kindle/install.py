@@ -435,7 +435,7 @@ def newest_release(pre: bool = False, tag: str | None = None) -> tuple[str, str,
         raise Problem(f"There is no release {tag}. Nothing was changed.")
     raise Problem(
         "There is no release of Kashkol yet, so there is nothing to download. "
-        "Nothing was changed. You can build the package, see docs/BUILD.md."
+        "Nothing was changed. You can build the package, see docs/build.md."
     )
 
 

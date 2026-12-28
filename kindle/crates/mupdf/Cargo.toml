@@ -3,7 +3,7 @@ name = "kashkol-mupdf"
 version = "0.1.0"
 edition = "2021"
 # MuPDF is AGPL, so is what links it
-license = "AGPL-3.0-or-later"
+license = "AGPL-3.0-only"
 publish = false
 links = "mupdf"
 

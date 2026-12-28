@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 # Download MuPDF and libwebp in the versions KOReader v2026.07.1 uses, check
 # them and put what is compiled into source/, with KOReader's patches applied
 set -euo pipefail
