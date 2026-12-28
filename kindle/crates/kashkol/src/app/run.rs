@@ -354,7 +354,6 @@ impl App {
     /// Nothing to answer: one more cover or page. What was drawn is shown once
     /// all of it is there.
     fn work(&mut self, device: &mut dyn Device) -> io::Result<()> {
-        self.fonts.start_screen();
         let (areas, done) = self.with_screen(|s, canvas, context| {
             let areas = s.work(canvas, context);
             (areas, s.ready() || !s.busy())

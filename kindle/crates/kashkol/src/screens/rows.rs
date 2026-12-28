@@ -8,8 +8,8 @@ use crate::canvas::{BLACK, Canvas, LIGHT, Rect, WHITE};
 use crate::catalog::{Book, Progress};
 use crate::layout::Layout;
 use crate::library::Card;
-use crate::screens::Context;
 use crate::screens::library::{put_cover, rounded, theirs};
+use crate::screens::{Context, with_ui};
 use crate::view::counted;
 
 /// The flat shadow of a cover in the grid.
@@ -93,7 +93,7 @@ fn framed(
         }
     }
     let edge = layout.scale(3).max(1);
-    context.shared.with_ui(canvas, |c, _| {
+    with_ui(canvas, context.fonts, |c, _| {
         c.round_frame(theirs(area), radius, edge, BLACK);
     });
     done
@@ -108,7 +108,7 @@ const BADGE_INSET: i32 = 12;
 fn badge(canvas: &mut Canvas, context: &mut Context, area: Rect) {
     let layout = context.layout;
     let (radius, edge) = (layout.scale(10), layout.scale(3).max(1));
-    context.shared.with_ui(canvas, |c, _| {
+    with_ui(canvas, context.fonts, |c, _| {
         c.round(theirs(area), radius, WHITE);
         c.round_frame(theirs(area), radius, edge, BLACK);
     });
@@ -123,7 +123,7 @@ fn tick(canvas: &mut Canvas, context: &mut Context, x: i32, y: i32, side: i32) {
         (x + side * 0.92, y + side * 0.2),
     ];
     let wide = (side * 0.16).max(2.0);
-    context.shared.with_ui(canvas, |c, _| {
+    with_ui(canvas, context.fonts, |c, _| {
         icons::Painter::default().line_in(c, &points, wide, BLACK);
     });
 }
@@ -183,7 +183,7 @@ pub(super) fn tag(canvas: &mut Canvas, context: &mut Context, cover: Rect, text:
     let s = |v| layout.scale(v);
     let style = Style::new(s(28) as f32).bold();
     let mut line = None;
-    context.shared.with_ui(canvas, |_, fonts| {
+    with_ui(canvas, context.fonts, |_, fonts| {
         line = Some(fonts.single(text, style));
     });
     let Some(line) = line else {
@@ -198,7 +198,7 @@ pub(super) fn tag(canvas: &mut Canvas, context: &mut Context, cover: Rect, text:
         s(BADGE_TALL),
     );
     badge(canvas, context, area);
-    context.shared.with_ui(canvas, |c, fonts| {
+    with_ui(canvas, context.fonts, |c, fonts| {
         let x = area.x as f32 + (area.w as f32 - line.width) / 2.0;
         let y = ui::text::Fonts::middle(&line, area.y as f32 + area.h as f32 / 2.0, style);
         fonts.draw(c, &line, x, y, style);
@@ -285,7 +285,7 @@ fn cut(fonts: &mut ui::text::Fonts, text: &str, style: Style, italic: bool, widt
 /// One line, centred in `area`.
 pub(super) fn centred(canvas: &mut Canvas, context: &mut Context, area: Rect, text: &str, px: i32) {
     let style = Style::new(context.layout.scale(px) as f32);
-    context.shared.with_ui(canvas, |c, fonts| {
+    with_ui(canvas, context.fonts, |c, fonts| {
         let line = cut(fonts, text, style, false, area.w as f32);
         let x = area.x as f32 + (area.w as f32 - line.width) / 2.0;
         let y = ui::text::Fonts::middle(&line, area.y as f32 + area.h as f32 / 2.0, style);
@@ -387,7 +387,7 @@ fn row_words(
     let mut ticked = None;
     let height: i32 = lines.iter().map(|l| s(l.tall)).sum::<i32>() + foot.map_or(0, |_| s(36));
     let mut top = row.y + (row.h - height).max(0) / 2;
-    context.shared.with_ui(canvas, |c, fonts| {
+    with_ui(canvas, context.fonts, |c, fonts| {
         for words in lines {
             let style = Style::new(s(words.px) as f32);
             let style = if words.bold { style.bold() } else { style };
@@ -526,9 +526,9 @@ pub(super) fn folder_row(
     let layout = context.layout;
     let area = list_cover(context, row);
     let look = ui::widgets::Look::new(layout.key.width, layout.key.height, layout.key.dpi);
-    context
-        .shared
-        .with_ui(canvas, |c, _| ui::marks::folder(c, look, theirs(area)));
+    with_ui(canvas, context.fonts, |c, _| {
+        ui::marks::folder(c, look, theirs(area))
+    });
     let count = crate::view::books_count(books);
     let lines = [
         Words {

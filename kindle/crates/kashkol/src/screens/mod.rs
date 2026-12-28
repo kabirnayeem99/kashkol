@@ -51,6 +51,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 pub use registry::Place;
+pub(crate) use shared::with_ui;
 pub use shared::{Book, Fixed, Message, Post, Preparation, ServicesChanged, Shared, Sources};
 
 use ui::icons::{self, Icon};
@@ -170,7 +171,7 @@ pub struct Context<'a> {
 impl Context<'_> {
     /// A text style whose size is given for 300 ppi.
     pub fn style(&self, px: i32) -> Style {
-        Style::new(self.layout.scale(px) as f32)
+        Style::own(self.layout.scale(px) as f32)
     }
 
     pub fn whole(&self) -> Rect {
@@ -318,7 +319,7 @@ fn theirs(area: Rect) -> ui::canvas::Rect {
 pub fn components(canvas: &mut Canvas, context: &mut Context, nodes: Vec<Node>) {
     let key = context.layout.key;
     let look = Look::new(key.width, key.height, key.dpi);
-    nodes::render(&mut Default::default(), canvas, context.shared, look, nodes);
+    nodes::render(&mut Default::default(), canvas, context.fonts, look, nodes);
 }
 
 /// A button as the app's own screens have them: bold, the filled one larger.

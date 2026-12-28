@@ -13,6 +13,7 @@ use crate::screens::words::Pages;
 use crate::screens::words::marks::{self, Mark, Marks};
 use crate::screens::words::overlay;
 use crate::screens::{Context, Outcome, Refresh, STATUS, Screen, components, head_back_area};
+use crate::text::Placing;
 
 /// In the design's measure: where the list starts, and the height of a row.
 const LIST: i32 = 252;
@@ -239,8 +240,7 @@ impl Screen for Highlights {
                     text,
                     style,
                     (s(SIDE), y + s(down)),
-                    width,
-                    1,
+                    (width, 1),
                     false,
                 );
             }

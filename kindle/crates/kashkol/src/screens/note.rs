@@ -15,7 +15,7 @@ use super::book_search::Entry;
 use super::words::{now, overlay};
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
-use crate::screens::{Context, Outcome, Place, Refresh, Screen, Shared};
+use crate::screens::{Context, Outcome, Place, Refresh, Screen, Shared, with_ui};
 
 /// How long the finger rests before the words are put in their file.
 const REST: Duration = Duration::from_secs(1);
@@ -190,13 +190,12 @@ impl Screen for NoteEditor {
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         let (ui, entry) = (&mut self.ui, &self.entry);
-        let damage = context.shared.with_ui(canvas, |c, fonts| {
+        with_ui(canvas, context.fonts, |c, fonts| {
             ui.render(c, fonts, entry)
                 .iter()
                 .map(|d| overlay::ours(d.area))
                 .collect()
-        });
-        damage.unwrap_or_default()
+        })
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {

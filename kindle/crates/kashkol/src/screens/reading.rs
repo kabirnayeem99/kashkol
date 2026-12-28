@@ -29,7 +29,7 @@ use crate::screens::links::Links;
 use crate::screens::pages::Pages;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::words::Words;
-use crate::screens::{Context, Outcome, Refresh, Screen, toolbar};
+use crate::screens::{Context, Outcome, Refresh, Screen, toolbar, with_ui};
 
 pub use open::{LAYOUT_CACHE, NOT_OPENABLE, openable};
 
@@ -264,7 +264,7 @@ impl Reading {
         }
         let look = widgets::Look::new(width, height, layout.key.dpi);
         let area = ui::canvas::Rect::new(0, top, width, height - top);
-        context.shared.with_ui(canvas, |canvas, fonts| {
+        with_ui(canvas, context.fonts, |canvas, fonts| {
             let nodes = vec![Node::new(area, Kind::ReadingLine(line))];
             Retained::default().render(look, canvas, fonts, &(), nodes, Ink::Normal);
         });

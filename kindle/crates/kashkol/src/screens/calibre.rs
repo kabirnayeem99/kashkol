@@ -21,7 +21,7 @@ use ui::widgets::{Kind, Look, Node};
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
 use crate::screens::nodes::{self, Build};
-use crate::screens::{Context, Outcome, Place, Refresh, Screen, ServicesChanged, Shared};
+use crate::screens::{Context, Outcome, Place, Refresh, Screen, ServicesChanged};
 
 /// Progress is drawn no more often than this.
 const PACE: Duration = Duration::from_secs(1);
@@ -235,11 +235,17 @@ impl Calibre {
         b
     }
 
-    fn render(&mut self, canvas: &mut Canvas, layout: Layout, shared: &mut Shared) -> Vec<Rect> {
-        let built = self.build(layout, shared.wifi);
+    fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        let built = self.build(context.layout, context.shared.wifi);
         self.taps = built.taps;
         self.drawn = Instant::now();
-        nodes::render(&mut self.screen, canvas, shared, built.look, built.nodes)
+        nodes::render(
+            &mut self.screen,
+            canvas,
+            context.fonts,
+            built.look,
+            built.nodes,
+        )
     }
 
     fn connect(&mut self, context: &mut Context) {
@@ -388,11 +394,11 @@ impl Screen for Calibre {
         // What came while another screen was in front.
         self.listen(context);
         self.screen.forget();
-        self.render(canvas, context.layout, context.shared);
+        self.render(canvas, context);
     }
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
-        self.render(canvas, context.layout, context.shared)
+        self.render(canvas, context)
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {

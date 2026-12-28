@@ -330,7 +330,7 @@ impl Chooser {
         let look = built.look;
         // The previews are drawn over the nodes: all is painted again.
         self.screen.forget();
-        nodes::render(&mut self.screen, canvas, context.shared, look, built.nodes);
+        nodes::render(&mut self.screen, canvas, context.fonts, look, built.nodes);
         let size = (look.s(PREVIEW.0) as usize, look.s(PREVIEW.1) as usize);
         for (i, x, y) in self.shown() {
             let made = self.previews.iter().find(|p| p.0 == self.pictures[i]);
@@ -608,7 +608,7 @@ impl Screen for Full {
         nodes::render(
             &mut Retained::default(),
             canvas,
-            context.shared,
+            context.fonts,
             look,
             b.nodes,
         );

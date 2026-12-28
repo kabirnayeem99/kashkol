@@ -169,7 +169,7 @@ impl Contents {
         nodes::render(
             &mut self.screen,
             canvas,
-            context.shared,
+            context.fonts,
             built.look,
             built.nodes,
         )

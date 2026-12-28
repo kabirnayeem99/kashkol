@@ -376,7 +376,6 @@ dependencies = [
 name = "kashkol"
 version = "0.1.0"
 dependencies = [
- "ab_glyph_rasterizer",
  "book-library",
  "book-meta",
  "evdev",
@@ -391,10 +390,8 @@ dependencies = [
  "png",
  "ring",
  "rustix",
- "rustybuzz",
  "tempfile",
  "ui",
- "unicode-bidi",
  "zeroize",
  "zune-core",
  "zune-jpeg",

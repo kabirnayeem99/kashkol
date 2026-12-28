@@ -17,7 +17,7 @@ use crate::layout::Layout;
 use crate::library::Kept;
 use crate::screens::nodes::{self, Build, Flat};
 use crate::screens::settings::now;
-use crate::screens::{Context, Outcome, Refresh, Screen, Shared};
+use crate::screens::{Context, Outcome, Refresh, Screen, Shared, with_ui};
 use crate::statistics::{
     self, BookPage, BookRow, Books, Calendar, Day, Overview, Times, after, weekday,
 };
@@ -877,17 +877,17 @@ impl Page {
         b
     }
 
-    fn render(&mut self, canvas: &mut Canvas, layout: Layout, shared: &mut Shared) -> Vec<Rect> {
-        let built = self.build(layout);
+    fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        let built = self.build(context.layout);
         self.taps = built.taps;
         let look = built.look;
         // Covers, day numbers and labels are drawn over the nodes, which know
         // nothing of them: all is painted again, and what differs is shown.
         let old = canvas.pixels.clone();
         self.screen.forget();
-        nodes::render(&mut self.screen, canvas, shared, look, built.nodes);
+        nodes::render(&mut self.screen, canvas, context.fonts, look, built.nodes);
         let rows = rows_of(self.view, self.covers.len());
-        let (width, height) = cover_size(&layout, rows);
+        let (width, height) = cover_size(&context.layout, rows);
         for (i, cover) in self.covers.iter().enumerate() {
             let y = rows.top + rows.pitch * i as i32 + 5 - HEADROOM;
             // Only the size the cover was made at.
@@ -895,18 +895,18 @@ impl Page {
                 canvas.image(look.s(COVER_X), look.s(y), width as u32, cover);
             }
         }
-        self.draw_day_numbers(canvas, look, shared);
-        self.draw_margin_labels(canvas, look, shared);
+        self.draw_day_numbers(canvas, look, context);
+        self.draw_margin_labels(canvas, look, context);
         changed(&old, canvas).into_iter().collect()
     }
 
     /// The days of the month over their squares: white where the square is
     /// dark.
-    fn draw_day_numbers(&self, canvas: &mut Canvas, look: Look, shared: &mut Shared) {
+    fn draw_day_numbers(&self, canvas: &mut Canvas, look: Look, context: &mut Context) {
         let Some(Figures::Calendar(month)) = &self.figures else {
             return;
         };
-        shared.with_ui(canvas, |canvas, fonts| {
+        with_ui(canvas, context.fonts, |canvas, fonts| {
             for (i, day) in month.days.iter().enumerate() {
                 let (x, y) = square_at(month.blanks + i);
                 let ink = if day.shade >= 2 { WHITE } else { BLACK };
@@ -919,7 +919,7 @@ impl Page {
     }
 
     /// What stands at the right of a heading ends at the margin.
-    fn draw_margin_labels(&self, canvas: &mut Canvas, look: Look, shared: &mut Shared) {
+    fn draw_margin_labels(&self, canvas: &mut Canvas, look: Look, context: &mut Context) {
         let labels = match &self.figures {
             Some(Figures::Time(t)) => vec![
                 (format!("Minutes by hour, {}", month_name(t.month)), 325),
@@ -934,7 +934,7 @@ impl Page {
             }
             _ => return,
         };
-        shared.with_ui(canvas, |canvas, fonts| {
+        with_ui(canvas, context.fonts, |canvas, fonts| {
             let style = look.text(32);
             for (text, top) in labels {
                 let line = fonts.single(&text, style);
@@ -978,12 +978,12 @@ fn duration_short(seconds: u64) -> String {
 impl Screen for Page {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         self.load_covers(context);
-        self.render(canvas, context.layout, context.shared);
+        self.render(canvas, context);
     }
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         self.load_covers(context);
-        self.render(canvas, context.layout, context.shared)
+        self.render(canvas, context)
     }
 
     fn busy(&self) -> bool {
@@ -992,7 +992,7 @@ impl Screen for Page {
 
     fn work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         self.read_cover(context);
-        self.render(canvas, context.layout, context.shared)
+        self.render(canvas, context)
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {

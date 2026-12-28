@@ -27,7 +27,7 @@ use crate::screens::nodes::{self, Build};
 use crate::screens::reading::FORCED_FONTS;
 use crate::screens::settings_data::shows;
 use crate::screens::view_sheet;
-use crate::screens::{Context, Outcome, Refresh, Screen, Shared, settings};
+use crate::screens::{Context, Outcome, Refresh, Screen, settings};
 
 /// How long after the last tap the book is laid out.
 const PAUSE: Duration = Duration::from_millis(600);
@@ -543,12 +543,12 @@ impl Sheet {
         sheet
     }
 
-    fn render(&mut self, canvas: &mut Canvas, layout: Layout, shared: &mut Shared) -> Vec<Rect> {
-        let built = self.build(layout, &shared.settings);
+    fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        let built = self.build(context.layout, &context.shared.settings);
         self.names = built.names;
-        let built = built.b;
-        self.taps = built.taps;
-        nodes::render(&mut self.screen, canvas, shared, built.look, built.nodes)
+        let b = built.b;
+        self.taps = b.taps;
+        nodes::render(&mut self.screen, canvas, context.fonts, b.look, b.nodes)
     }
 
     /// The look the open book should have now.
@@ -772,7 +772,7 @@ impl Sheet {
 impl Screen for Sheet {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         self.screen.forget();
-        self.render(canvas, context.layout, context.shared);
+        self.render(canvas, context);
         // A screen above may have changed the settings.
         self.settle(context);
     }
@@ -784,7 +784,7 @@ impl Screen for Sheet {
     }
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
-        self.render(canvas, context.layout, context.shared)
+        self.render(canvas, context)
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {

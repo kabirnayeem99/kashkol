@@ -15,7 +15,7 @@ use crate::layout::Layout;
 pub use crate::screens::hardware::Tools;
 use crate::screens::hardware::{CONNECTED, POWERD, Report, WIFID};
 use crate::screens::settings::{battery, clock_and_date, now};
-use crate::screens::{Context, Outcome, Place, Post, Refresh, Screen, Shared, registry};
+use crate::screens::{Context, Outcome, Place, Post, Refresh, Screen, Shared, registry, with_ui};
 
 /// The brightest the Paperwhite 4's light goes.
 const LIGHT_MAX: u8 = 24;
@@ -152,14 +152,11 @@ pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
 impl QuickPanel {
     fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         let (panel, look, drawn) = (&self.panel, self.look, &mut self.drawn);
-        let result = context.shared.with_ui(canvas, |canvas, fonts| {
+        let (nodes, damage) = with_ui(canvas, context.fonts, |canvas, fonts| {
             let nodes = quick::panel(look, fonts, panel);
             let damage = drawn.render(look, canvas, fonts, &(), nodes.clone(), Ink::Normal);
             (nodes, damage)
         });
-        let Some((nodes, damage)) = result else {
-            return Vec::new();
-        };
         self.nodes = nodes;
         damage
             .into_iter()

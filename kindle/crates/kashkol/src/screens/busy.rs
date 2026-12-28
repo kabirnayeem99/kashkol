@@ -4,6 +4,7 @@
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
 use crate::screens::{Context, Outcome, Screen, button_node, components, exit_area, top_bar};
+use crate::text::Placing;
 
 pub struct Busy {
     pub message: String,
@@ -70,8 +71,7 @@ impl Screen for Busy {
             &self.message,
             style,
             (layout.margin(), bottom - layout.scale(200)),
-            layout.key.width - 2 * layout.margin(),
-            bottom,
+            (layout.key.width - 2 * layout.margin(), bottom),
             true,
         );
         self.draw_detail(canvas, context);

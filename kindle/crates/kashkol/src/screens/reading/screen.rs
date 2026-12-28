@@ -19,6 +19,7 @@ use crate::screens::pages;
 use crate::screens::preparing::Prepared;
 use crate::screens::settings::now;
 use crate::screens::{Book, Context, Outcome, Refresh, Screen, toolbar};
+use crate::text::Placing;
 
 impl Reading {
     fn page_area(layout: &Layout) -> usize {
@@ -61,8 +62,7 @@ fn draw_notice(canvas: &mut Canvas, context: &mut Context, words: &str) {
         words,
         style,
         (margin + inner, top + inner),
-        width - 2 * inner,
-        top + height - inner,
+        (width - 2 * inner, top + height - inner),
         true,
     );
 }

@@ -13,8 +13,9 @@ use ui::widgets::{Act, Kind, Look};
 use crate::canvas::{Canvas, DARK, Rect};
 use crate::screens::details::Details;
 use crate::screens::settings::{battery, clock_and_date, now};
-use crate::screens::{Context, Outcome, Place, Refresh, Screen};
+use crate::screens::{Context, Outcome, Place, Refresh, Screen, with_ui};
 use crate::search::Index;
+use crate::text::Placing;
 
 /// A book as a row shows it.
 struct Entry {
@@ -165,15 +166,12 @@ impl Search {
             canvas.fill(context.whole(), crate::canvas::WHITE);
         }
         let (ui, found) = (&mut self.ui, &self.found);
-        let mut areas: Vec<Rect> = context
-            .shared
-            .with_ui(canvas, |c, fonts| {
-                ui.render(c, fonts, found)
-                    .iter()
-                    .map(|d| ours(d.area))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut areas: Vec<Rect> = with_ui(canvas, context.fonts, |c, fonts| {
+            ui.render(c, fonts, found)
+                .iter()
+                .map(|d| ours(d.area))
+                .collect()
+        });
         self.shown = (self.ui.nodes().iter())
             .filter_map(|node| match node.act {
                 Some(Act::Do(Action::OpenFound(i))) => Some((i, found.found(i)?.path.clone())),

@@ -26,7 +26,7 @@ use crate::screens::nodes::{self, Build};
 use crate::screens::preparing;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::words::overlay;
-use crate::screens::{Book, Context, Outcome, Place, Refresh, STATUS, Screen, Shared};
+use crate::screens::{Book, Context, Outcome, Place, Refresh, STATUS, Screen, Shared, with_ui};
 
 /// No more results than this are asked for.
 const MOST: u32 = 1000;
@@ -435,7 +435,7 @@ impl BookSearch {
 
     /// The status line, the arrow and the field are those of the keyboard's
     /// page, so that nothing moves between typing and the results.
-    fn header(&mut self, canvas: &mut Canvas, context: &mut Context) -> Build<Tap> {
+    fn header(&mut self, context: &mut Context) -> Build<Tap> {
         self.entry.text.clone_from(&self.found.query);
         let look = inbook::look(&context.layout);
         let entry = &self.entry;
@@ -443,11 +443,9 @@ impl BookSearch {
             hidden: true,
             ..State::new(Page::TextEntry(Purpose::BookSearch))
         };
-        let nodes = context.shared.with_ui(canvas, |_, fonts| {
-            ui::screens::build(look, fonts, entry, &state).fixed
-        });
+        let nodes = ui::screens::build(look, context.fonts, entry, &state).fixed;
         let mut b = Build::new(look, 0);
-        b.nodes = nodes.unwrap_or_default();
+        b.nodes = nodes;
         for node in &b.nodes {
             let tap = match (&node.act, &node.kind) {
                 (Some(Act::Back), _) => Tap::Back,
@@ -460,8 +458,8 @@ impl BookSearch {
         b
     }
 
-    fn build(&mut self, canvas: &mut Canvas, context: &mut Context) -> Build<Tap> {
-        let mut b = self.header(canvas, context);
+    fn build(&mut self, context: &mut Context) -> Build<Tap> {
+        let mut b = self.header(context);
         let count = match (self.view, self.found.matches.len()) {
             (View::Searching, 0) => "Searching…".to_owned(),
             (View::Searching, n) => format!("Searching… {n} so far"),
@@ -473,10 +471,8 @@ impl BookSearch {
         b.text(&count, (60, 218, 952, 56), 32, false, false);
         // Before the rows are laid out: its lines decide their height.
         let (look, query) = (b.look, &self.found.query);
-        let high = context.shared.with_ui(canvas, |_, fonts| {
-            ui::widgets::excerpt_row(look, fonts, query, look.s(952))
-        });
-        self.row = high.map_or(ROW, |h| (h * 300 / context.layout.key.dpi).max(ROW));
+        let high = ui::widgets::excerpt_row(look, context.fonts, query, look.s(952));
+        self.row = (high * 300 / context.layout.key.dpi).max(ROW);
         let document = context.book.as_deref().and_then(|b| b.document());
         let list = self.list();
         let mut top = self.found.top;
@@ -507,20 +503,19 @@ impl BookSearch {
     fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         if self.view == View::Typing {
             let (ui, entry) = (&mut self.ui, &self.entry);
-            let damage = context.shared.with_ui(canvas, |c, fonts| {
+            return with_ui(canvas, context.fonts, |c, fonts| {
                 ui.render(c, fonts, entry)
                     .iter()
                     .map(|d| overlay::ours(d.area))
                     .collect()
             });
-            return damage.unwrap_or_default();
         }
-        let built = self.build(canvas, context);
+        let built = self.build(context);
         self.taps = built.taps;
         nodes::render(
             &mut self.screen,
             canvas,
-            context.shared,
+            context.fonts,
             built.look,
             built.nodes,
         )

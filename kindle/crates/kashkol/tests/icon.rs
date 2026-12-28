@@ -11,7 +11,7 @@ use std::path::Path;
 use common::fonts_folder;
 use kashkol::canvas::{BLACK, Canvas, Rect, WHITE};
 use kashkol::desktop::write_png;
-use kashkol::text::{Fonts, Style};
+use kashkol::text::{Fonts, Placing, Style};
 
 const WIDTH: i32 = 400;
 const HEIGHT: i32 = 600;

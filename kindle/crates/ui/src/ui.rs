@@ -140,6 +140,8 @@ impl Ui {
         self.wanted = None;
         let Some(top) = self.page() else {
             self.forget();
+            // A screen with nothing on it.
+            fonts.start_screen();
             fonts.end_screen();
             return &self.damage;
         };

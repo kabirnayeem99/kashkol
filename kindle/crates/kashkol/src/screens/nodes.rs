@@ -7,7 +7,8 @@ use ui::widgets::{Kind, Look, Node, Row};
 
 use crate::canvas::Canvas;
 use crate::canvas::Rect;
-use crate::screens::Shared;
+use crate::screens::with_ui;
+use crate::text::Fonts;
 use ui::draw::{Refresh, Retained};
 
 /// Which corners of a [`Build::rounded`] box stay square.
@@ -182,21 +183,19 @@ impl<T: Copy> Build<T> {
 pub(super) fn render(
     screen: &mut Retained,
     canvas: &mut Canvas,
-    shared: &mut Shared,
+    fonts: &mut Fonts,
     look: Look,
     nodes: Vec<Node>,
 ) -> Vec<Rect> {
-    shared
-        .with_ui(canvas, |c, fonts| {
-            fonts.start_screen();
-            let damage = screen.render(look, c, fonts, &NoData, nodes, Refresh::Normal);
-            fonts.end_screen();
-            damage
-                .iter()
-                .map(|d| Rect::new(d.area.x, d.area.y, d.area.w, d.area.h))
-                .collect()
-        })
-        .unwrap_or_default()
+    with_ui(canvas, fonts, |c, fonts| {
+        fonts.start_screen();
+        let damage = screen.render(look, c, fonts, &NoData, nodes, Refresh::Normal);
+        fonts.end_screen();
+        damage
+            .iter()
+            .map(|d| Rect::new(d.area.x, d.area.y, d.area.w, d.area.h))
+            .collect()
+    })
 }
 
 #[cfg(test)]
@@ -209,15 +208,13 @@ mod tests {
     fn drawn(box_: (i32, i32, i32, i32), flat: Flat) -> impl Fn(i32, i32) -> u8 {
         let mut b: Build<()> = Build::new(Look::PW4, 0);
         b.rounded(box_, 10, BLACK, flat);
-        let mut shared = Shared::new(crate::screens::Sources {
-            fonts: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts"),
-            ..Default::default()
-        });
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
+        let mut fonts = Fonts::open(&folder).expect("the fonts");
         let mut canvas = Canvas::new(200, 200);
         render(
             &mut Retained::default(),
             &mut canvas,
-            &mut shared,
+            &mut fonts,
             b.look,
             b.nodes,
         );

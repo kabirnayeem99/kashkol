@@ -125,11 +125,11 @@ pub fn categories(catalog: &Catalog) -> Categories {
 
 /// The language a book is in: what it says, else what its title is written in.
 fn language(book: &Book) -> Language {
-    let code = book.language.get(..2).unwrap_or("").to_ascii_lowercase();
-    match code.as_str() {
-        "en" => Language::English,
-        "bn" => Language::Bangla,
-        "ur" => Language::Urdu,
+    let code = book.language.trim().to_ascii_lowercase();
+    match code.split(['-', '_']).next().unwrap_or_default() {
+        "en" | "eng" | "english" => Language::English,
+        "bn" | "ben" | "bangla" | "bengali" => Language::Bangla,
+        "ur" | "urd" | "urdu" => Language::Urdu,
         _ if !code.is_empty() => Language::All,
         _ => {
             let first = book.title.chars().find(|c| c.is_alphabetic());
@@ -452,6 +452,24 @@ mod tests {
         };
         // Two books do not make a category.
         assert_eq!(show(&filter, Sort::Recent), ["0", "1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_book_says_its_language_in_two_letters_or_three() {
+        let said = |code: &str| {
+            let mut book = book("a.epub", "Zebra", "");
+            book.language = code.into();
+            language(&book)
+        };
+        for code in ["bn", "ben", "BN-BD", "bn_IN", " ben "] {
+            assert_eq!(said(code), Language::Bangla, "{code}");
+        }
+        assert_eq!(said("eng"), Language::English);
+        assert_eq!(said("urd"), Language::Urdu);
+        assert_eq!(said(""), Language::English);
+        for code in ["be", "de"] {
+            assert_eq!(said(code), Language::All, "{code}");
+        }
     }
 
     #[test]

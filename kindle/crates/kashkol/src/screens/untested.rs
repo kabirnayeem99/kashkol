@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Rect};
 use crate::layout::Layout;
 use crate::screens::{Context, Outcome, Screen, button_node, components, exit_area, top_bar};
+use crate::text::Placing;
 
 #[derive(Default)]
 pub struct Untested;
@@ -27,8 +28,7 @@ impl Screen for Untested {
             "Kashkol has not been tested on this Kindle.\nTap Continue to try it, or Exit to go back.",
             style,
             (layout.margin(), layout.key.height / 4),
-            layout.key.width - 2 * layout.margin(),
-            continue_area(&layout).y,
+            (layout.key.width - 2 * layout.margin(), continue_area(&layout).y),
             true,
         );
         let go = button_node(continue_area(&layout), "Continue", false);
