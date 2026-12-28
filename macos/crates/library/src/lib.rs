@@ -1,5 +1,7 @@
 mod calibre;
+mod copies;
 mod database;
+mod deleted;
 mod epub;
 mod error;
 mod fold;
@@ -7,6 +9,7 @@ mod fsops;
 mod fulltext;
 mod hardcover;
 mod library;
+mod lookup;
 mod model;
 mod names;
 mod originals;
@@ -21,6 +24,7 @@ pub use calibre::{
     ImportOptions, ImportPhase, ImportProgress, ImportProgressFn, ImportReport, SkipKind,
     SkippedItem,
 };
+pub use copies::SentCopy;
 pub use database::{check_database, local_time};
 pub use error::{Error, Result};
 pub use fold::fold;

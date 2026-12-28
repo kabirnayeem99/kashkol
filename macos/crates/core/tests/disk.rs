@@ -1,0 +1,161 @@
+//! A Kindle that is a disk, with KOReader and no Kashkol
+
+use kashkol_core::{sync_disk, SyncReport};
+use kashkol_library::{Library, ReadingStatus};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+struct Kindle {
+    dir: tempfile::TempDir,
+    library: Library,
+}
+
+impl Kindle {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::create(dir.path().join("Books")).unwrap();
+        Self { dir, library }
+    }
+
+    fn disk(&self) -> PathBuf {
+        self.dir.path().join("Kindle")
+    }
+
+    fn put(&self, place: &str, contents: &str) {
+        let path = self.disk().join(place);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+
+    /// A book in the library, under the name it has on the Kindle too
+    fn book(&self, name: &str, contents: &str) -> i64 {
+        let file = self.dir.path().join(name);
+        fs::write(&file, contents).unwrap();
+        self.library.add(file).unwrap().book_id
+    }
+
+    fn percent(&self, id: i64) -> Option<f64> {
+        self.library.book(id).unwrap().reading.percent
+    }
+}
+
+fn record(percent: u32) -> String {
+    format!(
+        r#"return {{ ["percent_finished"] = 0.{percent}, ["summary"] = {{ ["status"] = "complete" }},
+        ["annotations"] = {{ {{ ["drawer"] = "lighten", ["text"] = "words", ["pos0"] = "/a.0", ["pos1"] = "/a.5" }} }} }}"#
+    )
+}
+
+fn all_of(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(all_of(&path));
+        } else {
+            found.push((path.clone(), fs::read(&path).unwrap()));
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn koreader_records_are_read_from_all_three_places() {
+    let kindle = Kindle::new();
+    let beside = kindle.book("A - X.epub", "x");
+    let by_path = kindle.book("B - Y.epub", "y");
+    let by_hash = kindle.book("C - Z.epub", "z");
+    let unopened = kindle.book("D - W.epub", "w");
+    kindle.put("books/A - X.epub", "x");
+    kindle.put("documents/B - Y.epub", "y");
+    kindle.put("books/Urdu/C - Z.epub", "z");
+    kindle.put("books/D - W.epub", "w");
+    kindle.put("books/A - X.sdr/metadata.epub.lua", &record(20));
+    kindle.put(
+        "koreader/docsettings/mnt/us/documents/B - Y.sdr/metadata.epub.lua",
+        &record(30),
+    );
+    // By the file's partial MD5, which for so small a file is that of "z"
+    kindle.put(
+        "koreader/hashdocsettings/fb/fbade9e36a3f36d3d676c1b808451dd7.sdr/metadata.epub.lua",
+        &record(40),
+    );
+    let before = all_of(&kindle.disk());
+
+    let report = sync_disk(&kindle.library, &kindle.disk()).unwrap();
+
+    assert_eq!(report.updated.len(), 3, "{report:?}");
+    assert_eq!(
+        [beside, by_path, by_hash, unopened].map(|id| kindle.percent(id)),
+        [Some(20.0), Some(30.0), Some(40.0), None]
+    );
+    let book = kindle.library.book(by_hash).unwrap();
+    assert_eq!(book.reading.status, ReadingStatus::Finished);
+    assert_eq!(book.highlight_count, 1);
+    assert_eq!(all_of(&kindle.disk()), before);
+}
+
+#[test]
+fn a_disk_without_koreader_is_left_alone() {
+    let kindle = Kindle::new();
+    let id = kindle.book("A - X.epub", "x");
+    kindle.put("documents/A - X.epub", "x");
+    kindle.put("documents/A - X.sdr/metadata.epub.lua", &record(20));
+    let report = sync_disk(&kindle.library, &kindle.disk()).unwrap();
+    assert_eq!(report, SyncReport::default());
+    assert_eq!(kindle.percent(id), None);
+}
+
+#[test]
+fn calibres_list_names_a_book_and_its_path_stays_whole() {
+    let kindle = Kindle::new();
+    kindle.put("books/inbox/1.epub", "x");
+    kindle.put("books/inbox/1.sdr/metadata.epub.lua", &record(20));
+    kindle.put("koreader/settings.reader.lua", "return {}");
+    kindle.put(
+        "books/metadata.calibre",
+        r#"[{"lpath": "inbox/1.epub", "uuid": "u", "title": "A Name", "authors": ["Writer"]}]"#,
+    );
+    let found = kashkol_koreader::read_disk(&kindle.disk());
+    let [book] = found.as_slice() else {
+        panic!("{found:?}")
+    };
+    assert_eq!(book.book.path, "books/inbox/1.epub");
+    assert_eq!(book.book.title, "A Name");
+}
+
+/// 5000 bytes that differ from the others only at `at`
+fn long_book(at: usize, byte: char) -> String {
+    let mut text = "a".repeat(5000);
+    text.replace_range(at..=at, &byte.to_string());
+    text
+}
+
+#[test]
+fn a_renamed_book_is_known_by_its_contents() {
+    let kindle = Kindle::new();
+    let id = kindle.book("A - X.epub", &long_book(10, 'b'));
+    kindle.put("koreader/settings.reader.lua", "return {}");
+    kindle.put("books/from a catalogue.epub", &long_book(10, 'b'));
+    kindle.put("books/from a catalogue.sdr/metadata.epub.lua", &record(20));
+    let report = sync_disk(&kindle.library, &kindle.disk()).unwrap();
+    assert_eq!((report.updated.len(), report.unknown), (1, 0), "{report:?}");
+    assert_eq!(kindle.percent(id), Some(20.0));
+}
+
+#[test]
+fn contents_that_two_books_share_tell_nothing() {
+    let kindle = Kindle::new();
+    // KOReader's partial MD5 does not read byte 3000, so both have the same
+    let ids = [
+        kindle.book("A - X.epub", &long_book(3000, 'b')),
+        kindle.book("B - Y.epub", &long_book(3000, 'c')),
+    ];
+    kindle.put("koreader/settings.reader.lua", "return {}");
+    kindle.put("books/copy.epub", &long_book(3000, 'd'));
+    kindle.put("books/copy.sdr/metadata.epub.lua", &record(20));
+    let report = sync_disk(&kindle.library, &kindle.disk()).unwrap();
+    assert_eq!((report.updated.len(), report.unknown), (0, 1), "{report:?}");
+    assert_eq!(ids.map(|id| kindle.percent(id)), [None, None]);
+}

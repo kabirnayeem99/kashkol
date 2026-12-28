@@ -914,6 +914,7 @@ dependencies = [
  "kashkol-koreader",
  "kashkol-library",
  "kashkol-tools",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -975,6 +976,7 @@ dependencies = [
 name = "kashkol-koreader"
 version = "0.1.0"
 dependencies = [
+ "md-5 0.10.6",
  "serde",
  "serde_json",
  "sha1",

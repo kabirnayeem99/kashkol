@@ -602,3 +602,137 @@ fn kashkol_data_is_read_too() {
         "version 1\n"
     );
 }
+
+/// Makes a file on the e-reader, last changed `age` seconds ago
+fn put_aged(us: &Path, place: &str, contents: &str, age: u64) {
+    let path = us.join(place);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, contents).unwrap();
+    let then = std::time::SystemTime::now() - Duration::from_secs(age);
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(then).unwrap();
+}
+
+fn percent_read(percent: u32) -> String {
+    format!(r#"return {{ ["percent_finished"] = 0.{percent} }}"#)
+}
+
+#[test]
+fn the_record_that_koreader_would_open_is_read() {
+    let Some(kindle) = Kindle::new("records") else {
+        return;
+    };
+    let us = kindle.dir.join("us");
+    let names = ["A - X.epub", "B - Y.epub", "C - Z.epub"];
+    let (library, ids) = library(&kindle.dir, &names);
+    put_aged(&us, "books/A - X.epub", "x", 0);
+    put_aged(&us, "books/B - Y.epub", "y", 0);
+    put_aged(&us, "books/C - Z.epub", "z", 0);
+    let central = format!("koreader/docsettings{}/books", us.display());
+    // The newer one, though not beside the book
+    let beside = "books/A - X.sdr/metadata.epub.lua";
+    put_aged(&us, beside, &percent_read(20), 1000);
+    let elsewhere = format!("{central}/A - X.sdr/metadata.epub.lua");
+    put_aged(&us, &elsewhere, &percent_read(70), 10);
+    // Only by the file's hash, which is the MD5 of "y"
+    let by_hash = "koreader/hashdocsettings/41/415290769594460e2e485922904f345d.sdr";
+    put_aged(
+        &us,
+        &format!("{by_hash}/metadata.epub.lua"),
+        &percent_read(40),
+        10,
+    );
+    // An empty one is passed over, for the copy kept of an earlier one
+    let empty = "books/C - Z.sdr/metadata.epub.lua";
+    put_aged(&us, empty, "return {}", 10);
+    put_aged(&us, &format!("{empty}.old"), &percent_read(30), 1000);
+
+    kindle.allow(&make_ssh_key(&kindle.config().key).unwrap());
+    let service = DeviceService::start_ssh(
+        library.clone(),
+        kindle.config(),
+        kindle.backups(),
+        Arc::new(Listener::default()),
+    );
+    let state = connected(&service);
+    assert_eq!(state.error, None);
+    let read: Vec<Option<f64>> = ids
+        .iter()
+        .map(|id| library.book(*id).unwrap().reading.percent)
+        .collect();
+    assert_eq!(read, [Some(70.0), Some(40.0), Some(30.0)]);
+}
+
+/// Sends one book and waits until it has gone and the list is read anew
+fn send(service: &DeviceService, listener: &Listener, id: i64) {
+    let gone = || {
+        let states = listener.0.lock().unwrap();
+        let finished = states
+            .iter()
+            .filter(|s| s.sending.as_ref().is_some_and(|b| b.finished));
+        finished.count()
+    };
+    let before = gone();
+    service.send_books(vec![id]).unwrap();
+    wait(service, "sending", |s| {
+        s.phase == DevicePhase::Connected && gone() > before
+    });
+}
+
+fn files_in(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+fn retitle(library: &Library, id: i64, title: &str) -> String {
+    let update = kashkol_library::BookUpdate {
+        title: Some(title.into()),
+        ..Default::default()
+    };
+    library.update(id, update).unwrap().files.remove(0).name
+}
+
+#[test]
+fn a_book_sent_again_replaces_the_copy_sent_before() {
+    let Some(kindle) = Kindle::new("resend") else {
+        return;
+    };
+    // Of two folders there is only the one for books
+    fs::remove_dir(kindle.books().join("Urdu")).unwrap();
+    let (library, ids) = library(&kindle.dir, &["First - Writer.fb2"]);
+    kindle.allow(&make_ssh_key(&kindle.config().key).unwrap());
+    let listener = Arc::new(Listener::default());
+    let service = DeviceService::start_ssh(
+        library.clone(),
+        kindle.config(),
+        kindle.backups(),
+        listener.clone(),
+    );
+    connected(&service);
+    send(&service, &listener, ids[0]);
+
+    retitle(&library, ids[0], "Second");
+    send(&service, &listener, ids[0]);
+    assert_eq!(files_in(&kindle.books()), ["First - Writer.fb2"]);
+    let state = service.state();
+    assert_eq!(state.error, None);
+    assert_eq!(state.books[0].book_id, Some(ids[0]));
+
+    // Something else is under that name now, which was not sent from here
+    let theirs = kindle.books().join("First - Writer.fb2");
+    fs::write(&theirs, "a file of the reader's own").unwrap();
+    let name = retitle(&library, ids[0], "Third");
+    send(&service, &listener, ids[0]);
+    assert_eq!(
+        fs::read_to_string(&theirs).unwrap(),
+        "a file of the reader's own"
+    );
+    assert_eq!(
+        files_in(&kindle.books()),
+        ["First - Writer.fb2", name.as_str()]
+    );
+}
