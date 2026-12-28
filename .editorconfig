@@ -1,0 +1,22 @@
+# For shfmt and editors: the style of the shell scripts.
+root = true
+
+[*.sh]
+indent_style = space
+indent_size = 4
+switch_case_indent = true
+
+# Not our code, so shfmt leaves it alone
+[{vendor,kindle/crates/mupdf/source,kindle/crates/mupdf/download}/**]
+ignore = true
+
+# Scripts without an ending, told by their first line
+[[shell]]
+indent_style = space
+indent_size = 4
+switch_case_indent = true
+
+[[bash]]
+indent_style = space
+indent_size = 4
+switch_case_indent = true

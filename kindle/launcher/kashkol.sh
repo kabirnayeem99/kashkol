@@ -10,6 +10,11 @@
 # environment, working folder and open files: none of those is relied on.
 # The KASHKOL_* variables exist for the tests.
 
+# No "set -e" or "set -u": after a command that failed or a variable that is
+# unset, the rest must still run and give the Kindle its interface back.
+# So the status that "$(...)" hides changes nothing either:
+# shellcheck disable=SC2312
+
 PATH="${PATH:-/bin}:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
 # Nothing the starter left open is kept, or handed to the app.
@@ -67,6 +72,8 @@ bounded() {
 # failure or a hang turns messages off and nothing else. The first call draws
 # the whole screen, later ones only the bottom. fbink is not asked to wait for
 # the panel.
+# ${night} is one word or nothing, so it stays unquoted here and in draw_screen.
+# shellcheck disable=SC2248
 say() {
     [ -x "${RUN}/fbink" ] && [ -z "${MUTE:-}" ] || return 0
     height="$(cat "${RUN}/height" 2>/dev/null)"
@@ -94,6 +101,7 @@ say() {
 }
 
 # As say, with Kashkol's font. Figures are for a screen 1448 high.
+# shellcheck disable=SC2248
 draw_screen() {
     px=$((height * 32 / 1448))
     top=$((height * 1332 / 1448))
@@ -512,7 +520,7 @@ say "Loading fonts" "${NOTICE}" 300
 # For the guard: an app that hangs before its first screen is noticed too.
 echo "starting" >"${RUN}/busy"
 # Each flag is one word or nothing.
-# shellcheck disable=SC2086
+# shellcheck disable=SC2086,SC2248
 "${RUN}/kashkol" \
     --books "${KASHKOL_BOOKS:-/mnt/us/books}" \
     --fonts "${KASHKOL_HOME}/fonts" \

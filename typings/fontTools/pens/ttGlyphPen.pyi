@@ -1,0 +1,6 @@
+from fontTools.pens.basePen import AbstractPen
+from fontTools.ttLib.tables._g_l_y_f import Glyph
+
+class TTGlyphPen(AbstractPen):
+    def __init__(self, glyphSet: None) -> None: ...
+    def glyph(self) -> Glyph: ...

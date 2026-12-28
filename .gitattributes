@@ -3,3 +3,4 @@
 *.sh linguist-detectable=false
 *.py linguist-detectable=false
 kindle/fonts/build-fonts linguist-detectable=false
+*.pyi linguist-detectable=false
