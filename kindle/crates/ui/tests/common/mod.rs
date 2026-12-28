@@ -304,7 +304,7 @@ pub fn fonts() -> Fonts {
     Fonts::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts")).expect("the fonts")
 }
 
-pub const PAGES: [(&str, Page); 30] = [
+pub const PAGES: [(&str, Page); 31] = [
     ("settings", Page::Settings),
     ("wifi", Page::Wifi),
     ("ssh", Page::Ssh),
@@ -337,6 +337,7 @@ pub const PAGES: [(&str, Page); 30] = [
     ("rebuild", Page::Rebuild),
     ("languages", Page::Languages),
     ("credits", Page::Credits),
+    ("licences", Page::Licences),
     ("licence", Page::Licence(1)),
 ];
 

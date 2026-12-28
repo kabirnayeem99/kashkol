@@ -1,4 +1,4 @@
-//! Licence: AGPL-3.0-or-later. Parts follow (translate) KOReader's code, which
+//! Licence: AGPL-3.0-only. Parts follow (translate) KOReader's code, which
 //! is AGPL-3.0: `frontend/docsettings.lua`, `luasettings.lua`, `dump.lua`,
 //! `util.lua` (partialMD5, file names) and `readerannotation.lua`. The table
 //! parser follows the `luadata` crate of the KOReader fork.

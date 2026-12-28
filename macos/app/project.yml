@@ -32,7 +32,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.books
-        NSHumanReadableCopyright: GNU General Public License v3
+        NSHumanReadableCopyright: GNU Affero General Public License v3
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: org.kashkol.book
             UTTypeDescription: Book in Kashkol

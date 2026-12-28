@@ -1,6 +1,6 @@
 # name in the package's licences/    source, from kindle/
-agpl-3.0.txt crates/mupdf/LICENSE-AGPL-3.0
-gpl-3.0.txt ../LICENSE
+agpl-3.0.txt ../LICENSE
+gpl-3.0.txt crates/ui/licences/gpl-3.0.txt
 crengine.txt crates/ui/licences/crengine.txt
 qimagescale.txt ../vendor/crengine/qimagescale/QIMAGETRANSFORM_LICENSE.txt
 mupdf.txt crates/mupdf/source/mupdf/COPYING

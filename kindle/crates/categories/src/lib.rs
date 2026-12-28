@@ -1,4 +1,4 @@
-//! Licence: GPL-3.0-only.
+//! Licence: AGPL-3.0-only.
 //!
 //! Turns the raw tags of books into a short list of categories for filtering.
 //! Books are never changed.

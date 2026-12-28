@@ -1099,57 +1099,75 @@ function usb(){
   '<div style="margin-top:70px;display:flex;flex-direction:column;gap:30px;align-items:center"><div class="btn fill" style="width:700px"'+go('kual')+'>Close book and allow USB</div></div></div>';
 }
 
-/* credits: a full screen of its own, KOReader first */
+/* credits: a full screen of its own, KOReader first, one line a project; the licence texts are one page further */
 var LIC=['Phosphor Icons','MIT'];
 function credits(start){
-  function group(x){ return '<div style="margin:0 60px;padding:44px 0 10px;border-bottom:4px solid #000;font-size:36px;font-weight:700">'+x+'</div>'; }
-  function item(name,line,lic){ return '<div'+(lic?go('lictext')+' data-lic="'+name+'|'+lic+'"':'')+' style="display:flex;align-items:center;gap:20px;margin:0 60px;min-height:128px;padding:14px 0;border-bottom:4px solid #ccc">'+
-    '<div style="flex:1;min-width:0"><div>'+name+'</div><div style="font-size:32px;line-height:1.35;color:#555">'+line+'</div></div>'+(lic?'<div style="font-size:32px;white-space:nowrap;color:#555">'+lic+'</div>'+ic('nextp',40):'')+'</div>'; }
-  var first='<div'+go('lictext')+' data-lic="KOReader|AGPL 3" style="margin:12px 60px 0;border:4px solid #000;border-radius:24px;padding:36px 40px">'+
-    '<div style="display:flex;align-items:center;gap:20px"><div style="flex:1;font-size:60px;font-weight:700">KOReader</div><div style="font-size:32px;color:#555">AGPL 3</div>'+ic('nextp',40)+'</div>'+
-    '<div style="font-size:40px;line-height:1.45;margin-top:16px">Kashkol owes it the most. It showed what a good reader on a Kindle is. Kashkol reads its saved places and highlights, and lays out books with the same engine.</div></div>';
-  var items=[first,
-    group('Built on'),
-    item('crengine','Lays out and draws EPUB pages','GPL 2'),
-    item('MuPDF','Draws the pictures inside books','AGPL 3'),
-    item('FBInk','Refreshes the screen, shows start-up messages','GPL 3'),
-    item('FreeType','Draws the letters on book pages','FTL'),
-    item('HarfBuzz','Joins Bengali and Urdu letters','MIT'),
-    item('FriBidi','Puts right-to-left text in order','LGPL 2.1'),
-    item('libunibreak','Finds where a line may break','zlib'),
-    item('utf8proc','Handles Unicode text','MIT'),
-    item('xxHash','Quick fingerprints of data','BSD 2-Clause'),
-    item('NanoSVG','Draws SVG pictures in books','zlib'),
-    item('SRELL','Search patterns','BSD 2-Clause'),
-    group('Rust libraries'),
-    item('rustybuzz','Shapes the text of the screens','MIT'),
-    item('ttf-parser','Reads font files','MIT or Apache 2'),
-    item('ab_glyph_rasterizer','Draws letter shapes','Apache 2'),
-    item('unicode-bidi','Right-to-left order on the screens','MIT or Apache 2'),
-    item('unicode-normalization','Matches accented words in search','MIT or Apache 2'),
-    item('png','Reads and writes PNG pictures','MIT or Apache 2'),
-    item('zune-jpeg','Reads JPEG covers','MIT or Apache 2'),
-    item('miniz_oxide','Unpacks EPUB files','MIT or Apache 2'),
-    item('rusqlite','Keeps the library database','MIT'),
-    item('serde','Reads and writes saved data','MIT or Apache 2'),
-    item('evdev','Reads touch and buttons','MIT or Apache 2'),
+  function group(x){ return '<div style="margin:0 60px;padding:20px 0 0;border-bottom:4px solid #000;font-size:36px;font-weight:700;line-height:56px">'+x+'</div>'; }
+  function cr(name,use,at){ return '<div style="display:flex;align-items:center;gap:18px;margin:0 60px;height:64px;font-size:32px;white-space:nowrap"><b>'+name+'</b><span style="font-size:28px;color:#555">'+use+'</span>'+
+    (at&&name.length*17+use.length*13+at.length*11<880?'<span style="margin-left:auto;font-size:22px;color:#555">'+at+'</span>':'')+'</div>'; }
+  var items=[
+    cr('KOReader','Reading, places, highlights, dictionaries','koreader.rocks'),
+    group('Book engine and pictures'),
+    cr('crengine','Lays out book pages','github.com/koreader/crengine'),
+    cr('CoolReader','Where crengine began','github.com/buggins/coolreader'),
+    cr('MuPDF','Pictures inside books','mupdf.com'),
+    cr('FreeType','Draws letters','freetype.org'),
+    cr('HarfBuzz','Joins Bengali and Urdu letters','harfbuzz.github.io'),
+    cr('FriBidi','Right-to-left text','github.com/fribidi/fribidi'),
+    cr('libunibreak','Line breaks','github.com/adah1972/libunibreak'),
+    cr('utf8proc','Unicode text','github.com/JuliaStrings/utf8proc'),
+    cr('xxHash','Fingerprints of data','github.com/Cyan4973/xxHash'),
+    cr('NanoSVG','SVG pictures','github.com/memononen/nanosvg'),
+    cr('SRELL','Search patterns','akenotsuki.com/misc/srell/en'),
+    cr('Qt image scaling','Scales pictures','qt.io'),
+    cr('zlib','Compressed data','zlib.net'),
+    cr('libwebp','WebP pictures','chromium.googlesource.com/webm/libwebp'),
+    cr('OpenJPEG','JPEG 2000 pictures','github.com/uclouvain/openjpeg'),
+    cr('jbig2dec','Scanned pages','github.com/ArtifexSoftware/jbig2dec'),
+    cr('libjpeg','JPEG pictures','ijg.org'),
+    group('Kindle'),
+    cr('FBInk','Draws on the screen','github.com/NiLuJe/FBInk'),
+    cr('KUAL','Starts Kashkol',''),
+    group('Words'),
+    cr('sdcv','Dictionary lookup, in Rust','github.com/Dushistov/sdcv'),
+    cr('Wikipedia','Word articles, CC BY-SA','wikipedia.org'),
+    group('Data and network'),
+    cr('SQLite','Library and statistics','sqlite.org'),
+    cr('rustls','Secure connections','github.com/rustls/rustls'),
+    cr('webpki-roots','Root certificates','github.com/rustls/webpki-roots'),
+    cr('calibre','Sends books from computers','calibre-ebook.com'),
+    cr('Rust libraries','The many smaller ones','github.com/kabirnayeem99/kashkol/blob/main/kindle/crates/ui/src/credits_rust.rs'),
+    group('Mac app'),
+    cr('calibre plugins','Book tools and checks','github.com/kiwidude68/calibre_plugins'),
+    cr('K2pdfopt','PDF reflow','willus.com/k2pdfopt'),
+    cr('SmartyPants','Curly quotes','daringfireball.net/projects/smartypants'),
+    cr('UniFFI','Rust from Swift','github.com/mozilla/uniffi-rs'),
+    cr('ICU4X','Word breaks','github.com/unicode-org/icu4x'),
+    cr('lopdf','PDF files','github.com/J-F-Liu/lopdf'),
     group('Fonts and icons'),
-    item('Literata','English text, on screens and pages','OFL 1.1'),
-    item('Noto Serif Bengali','Bengali text','OFL 1.1'),
-    item('Noto Nastaliq Urdu','Urdu text','OFL 1.1'),
-    item('Phosphor Icons','Icons','MIT'),
-    group('Ideas from'),
-    item('Inkwell','Ideas for preparing the next page'),
-    item('inkread','Ideas for clean screen refreshes'),
-    item('CrossPoint Reader','Ideas for fast taps and safe saving'),
-    item('Plato','A Rust reader for e-ink'),
-    item('Project: Title','A library with covers, for KOReader'),
-    group('Works with'),
-    item('calibre','Sends books from your computer','GPL 3'),
-    item('KUAL','Starts Kashkol from the Kindle'),
-    item('Wikipedia','Looks up a word when you ask','CC BY-SA'),
-    '<div style="margin:0 60px;padding:44px 0 30px;text-align:center;font-size:36px;line-height:1.5">Kashkol is free software under the GPL 3;<br>some parts are AGPL 3.<br>Not connected with Amazon.</div>'];
+    cr('Literata','English text','github.com/googlefonts/literata'),
+    cr('Noto Serif Bengali','Bengali text','github.com/notofonts/bengali'),
+    cr('Noto Nastaliq Urdu','Urdu text','github.com/notofonts/nastaliq'),
+    cr('Phosphor Icons','Icons','phosphoricons.com'),
+    cr('tex-hyphen','Hyphenation patterns','github.com/hyphenation/tex-hyphen'),
+    group('Ideas'),
+    cr('Inkwell','Preparing the next page','github.com/Dintan/inkwell'),
+    cr('inkread','Clean screen refreshes','github.com/j-raghavan/inkread'),
+    cr('CrossPoint Reader','Fast taps, safe saving','github.com/crosspoint-reader/crosspoint-reader'),
+    cr('Plato','A Rust e-ink reader','github.com/baskerville/plato'),
+    cr('Project: Title','A library with covers','github.com/joshuacant/ProjectTitle'),
+    group('Books in the pictures'),
+    cr('Standard Ebooks','Books and paintings shown','standardebooks.org'),
+    cr('Urdu Wikisource','Ghalib\'s verses shown','ur.wikisource.org'),
+    '<div style="text-align:center;font-size:28px;line-height:48px;padding-top:24px">Not connected with Amazon</div>',
+    '<div style="display:flex;justify-content:center"><div class="qlink"'+go('licences')+'><span>Licences</span></div></div>'];
   return head('Credits and licences','about')+scroller(items,100,192,1256,'',null,start).replace('class="list abs"','class="list abs" data-auto="1"');
+}
+function licences(){
+  var items=[['Kashkol','AGPL 3'],['GNU GPL','GPL 3'],['KOReader','AGPL 3'],['crengine','GPL 2'],['MuPDF','AGPL 3'],['FreeType','FTL'],['HarfBuzz','MIT'],['FriBidi','LGPL 2.1'],['libunibreak','zlib'],['utf8proc','MIT'],['Literata','OFL 1.1'],['Phosphor Icons','MIT']].map(function(x){
+    return '<div'+go('lictext')+' data-lic="'+x[0]+'|'+x[1]+'" style="display:flex;align-items:center;gap:20px;margin:0 60px;height:100px;border-bottom:4px solid #ccc"><div style="flex:1">'+x[0]+'</div><div style="font-size:32px;color:#555">'+x[1]+'</div>'+ic('nextp',40)+'</div>'; });
+  items.push('<div style="margin:0 60px;padding:30px 0;text-align:center;font-size:28px;line-height:1.35">This software is based in part on the work of the Independent JPEG Group.</div>');
+  return head('Licences','credits')+scroller(items,100,192,1256,'').replace('class="list abs"','class="list abs" data-auto="1"');
 }
 function lictext(){
   var n=LIC[0], l=LIC[1];
@@ -1158,7 +1176,7 @@ function lictext(){
     'The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.',
     'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.']
     :['The app shows the full text of the '+l+' licence of '+n+' here. This design page holds only one sample text, for Phosphor Icons.'];
-  return head(n,'credits')+scroller(text.map(function(x){ return '<div style="margin:0 60px;padding:14px 0;font-size:36px;line-height:1.5">'+x+'</div>'; }),100,192,1256,'').replace('class="list abs"','class="list abs" data-auto="1"');
+  return head(n,'licences')+scroller(text.map(function(x){ return '<div style="margin:0 60px;padding:14px 0;font-size:36px;line-height:1.5">'+x+'</div>'; }),100,192,1256,'').replace('class="list abs"','class="list abs" data-auto="1"');
 }
 function rbtn(text,attrs){ return '<div class="rhit"'+attrs+'><span class="rbtn">'+text+'</span></div>'; }
 /* the app's own update: nothing is checked or downloaded without a tap, and Wi-Fi is never turned on for it */
@@ -1186,7 +1204,8 @@ function about(state){
   var h={style:'min-height:96px'};
   function line(label,val,sub){ return row(label,{style:'min-height:96px',val:val,sub:sub}); }
   return head('About','set')+'<div style="padding:0">'+art(220)+orn()+'</div>'+updateRow(state)+line('Started with','<b style="color:#000">'+mode+'</b>','Chosen in the KUAL menu')+line('Device','Paperwhite 4')+line('Screen','1072 × 1448, 300 ppi')+line('Storage free','5.2 GB')+line('Books','91')+line('Battery',state==='lowbat'?'14%':'76%')+
-    '<div style="display:flex;justify-content:center;padding-top:8px"><div class="qlink"'+go('credits')+'><span>Credits and licences</span></div></div>';
+    '<div style="display:flex;justify-content:center;padding-top:8px"><div class="qlink"'+go('credits')+'><span>Credits and licences</span></div></div>'+
+    '<div style="text-align:center;font-size:28px;line-height:48px">github.com/kabirnayeem99/kashkol</div>';
 }
 
 /* ---------- reading statistics: one invented data set, used on every page ---------- */
@@ -1435,14 +1454,15 @@ var S = [
  ['upnet','Settings','Update: no internet',function(){ return about('nonet'); },'Kashkol never turns Wi-Fi on by itself.',''],
  ['upbat','Settings','Update: battery low',function(){ return about('lowbat'); },'Kashkol’s own update, on About. Nothing happens without a tap.',''],
  ['upback','Settings','Update: the earlier version is back',function(){ return about('back'); },'Kashkol’s own update, on About. Nothing happens without a tap.',''],
- ['credits','Settings','Credits and licences',function(){ return credits(); },'Everything Kashkol is built from. Triangles and swipe move by whole screenfuls. A row with a licence opens its text.',''],
+ ['credits','Settings','Credits and licences',function(){ return credits(); },'Everything Kashkol is built from, a line each. Triangles and swipe move by whole screenfuls. Licences opens the list of the texts.',''],
+ ['licences','Settings','Licences',function(){ return licences(); },'Every licence text the package holds. A row opens it.',''],
  ['credend','Settings','Credits: last screenful',function(){ return credits(99); },'The same screen at its last stop.',''],
  ['lictext','Settings','Licence text',lictext,'One licence text.','']
 ];
 
 /* ---------- page logic ---------- */
 var cur = 0, $ = function(i){return document.getElementById(i);};
-var SUB={sortpop:'5B',libsearch0:'6A',find0:'21B',rdefoff:'33C',fontbn:'33D',startnf2:'2B',startmid:'2C',startscan:'2D',startcov:'2E',closing:'2F',closing2:'2G',restarting:'2H',installing:'2I',bigbook:'2J',startfail:'2K',upchk:'39E',uplat:'39F',upnew:'39G',updl:'39H',uprdy:'39I',upfail:'39J',upnet:'39K',upbat:'39L',upback:'39M',libnight:'3N2',credits:'39B',credend:'39C',lictext:'39D',delask:'3J',details:'3I',libs:'3S',homenone:'3B',homenew:'3D',homebn:'3E',homeur:'3F',homelong:'3G',homenc:'3H',list:'4B',inside:'4C',libcat:'3K',libmore:'3M',libfilt:'3P',catbn:'3N',lset:'27L',lrun:'27M',lask:'27N',bfolder:'27F',fempty:'27G',fmissing:'3Q',qbusy:'15D',qthree:'15E',qnight:'15F',warm:'15C',tbmid:'12B',tblong:'12C',tbbn:'12D',tbur:'12E',tbwait:'12F',kshift:'6B',ksym:'6C',kbn:'6D',kur:'6E',marks:'3C',mdone:'3C2',klist:'6F',wpass:'28B',artEn:'3X',artBn:'3Y',artUr:'3Z',spat0:'23D',spat1:'23E',spat2:'23F',spat3:'23G',chEn:'9C',chUr:'9D',lrebuild:'27O',dfull:'3R',dnew:'3T',dbook_bn:'3U',dbook_ur:'3V',dopen:'3W',ren9b:'9B',quick0:'15B',stime:'22B',sbooks:'22C',scal:'22D',sday:'22E',book:'22F',sempty:'22G',sleepown:'23B',sleepcard:'23C',sline:'33B',sleeppick:'36B',sleeppickempty:'36C',dnone:'17N',woff:'17O',wready:'17R',wfind:'17S',wiki:'17W',wmany:'17M',wnone:'17E',wcon:'17C',wread:'17X'};
+var SUB={sortpop:'5B',libsearch0:'6A',find0:'21B',rdefoff:'33C',fontbn:'33D',startnf2:'2B',startmid:'2C',startscan:'2D',startcov:'2E',closing:'2F',closing2:'2G',restarting:'2H',installing:'2I',bigbook:'2J',startfail:'2K',upchk:'39E',uplat:'39F',upnew:'39G',updl:'39H',uprdy:'39I',upfail:'39J',upnet:'39K',upbat:'39L',upback:'39M',libnight:'3N2',credits:'39B',credend:'39C',lictext:'39D',licences:'39N',delask:'3J',details:'3I',libs:'3S',homenone:'3B',homenew:'3D',homebn:'3E',homeur:'3F',homelong:'3G',homenc:'3H',list:'4B',inside:'4C',libcat:'3K',libmore:'3M',libfilt:'3P',catbn:'3N',lset:'27L',lrun:'27M',lask:'27N',bfolder:'27F',fempty:'27G',fmissing:'3Q',qbusy:'15D',qthree:'15E',qnight:'15F',warm:'15C',tbmid:'12B',tblong:'12C',tbbn:'12D',tbur:'12E',tbwait:'12F',kshift:'6B',ksym:'6C',kbn:'6D',kur:'6E',marks:'3C',mdone:'3C2',klist:'6F',wpass:'28B',artEn:'3X',artBn:'3Y',artUr:'3Z',spat0:'23D',spat1:'23E',spat2:'23F',spat3:'23G',chEn:'9C',chUr:'9D',lrebuild:'27O',dfull:'3R',dnew:'3T',dbook_bn:'3U',dbook_ur:'3V',dopen:'3W',ren9b:'9B',quick0:'15B',stime:'22B',sbooks:'22C',scal:'22D',sday:'22E',book:'22F',sempty:'22G',sleepown:'23B',sleepcard:'23C',sline:'33B',sleeppick:'36B',sleeppickempty:'36C',dnone:'17N',woff:'17O',wready:'17R',wfind:'17S',wiki:'17W',wmany:'17M',wnone:'17E',wcon:'17C',wread:'17X'};
 var NUM = (function(){ var n=0; return S.map(function(s){ return SUB[s[0]] || String(++n); }); })();
 function idx(id){ for(var i=0;i<S.length;i++) if(S[i][0]===id) return i; return -1; }
 function scr(i, scale){ return '<div class="scr" style="transform:scale('+scale+')">'+S[i][3]()+'</div>'; }

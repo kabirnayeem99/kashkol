@@ -3,7 +3,7 @@ name = "kashkol-reading-data"
 version = "0.1.0"
 edition = "2021"
 # Follows KOReader's code (AGPL-3.0), see src/lib.rs
-license = "AGPL-3.0-or-later"
+license = "AGPL-3.0-only"
 publish = false
 
 [lints.rust]

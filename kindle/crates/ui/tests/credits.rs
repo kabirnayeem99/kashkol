@@ -1,6 +1,7 @@
 //! The credits' list of Rust libraries and their licence texts are written from
 //! what Cargo says the program links, and this fails when they are out of date.
-//! `KASHKOL_BLESS=1` writes them again.
+//! `KASHKOL_BLESS=1` writes them again, and the groups of acknowledgements.md
+//! from the credits page's.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -174,8 +175,46 @@ fn every_text_the_page_opens_is_in_the_package() {
             entry.name
         );
     }
-    // What vendor/README.md says about crengine, word for word.
+    // What vendor/readme.md says about crengine, word for word.
     let read = |p: &str| std::fs::read_to_string(kindle.join(p)).expect(p);
     let said = read("crates/ui/licences/crengine.txt");
-    assert!(read("../vendor/README.md").contains(said.trim()));
+    assert!(read("../vendor/readme.md").contains(said.trim()));
+}
+
+/// The file's lines are the credits page's, as links.
+#[test]
+fn the_acknowledgements_are_the_credits() {
+    let named = |e: &ui::credits::Entry| {
+        if e.url.is_empty() {
+            e.name.to_owned()
+        } else {
+            // The list of libraries is a file of the repository itself.
+            let url = e
+                .url
+                .trim_start_matches("https://github.com/kabirnayeem99/kashkol/blob/main/");
+            format!("[{}]({url})", e.name)
+        }
+    };
+    let first = &ui::credits::KOREADER;
+    let mut wanted = format!(
+        "# Acknowledgements\n\n**{}**: {}\n",
+        named(first),
+        first.line
+    );
+    for (heading, entries) in ui::credits::GROUPS {
+        wanted += &format!("\n## {heading}\n\n");
+        for entry in entries {
+            wanted += &format!("- {}: {}\n", named(entry), entry.line);
+        }
+    }
+    let path = here().join("../../../acknowledgements.md");
+    let kept = std::fs::read_to_string(&path).expect("the file");
+    let at = kept.find("\n## Licences").expect("the licences");
+    if std::env::var_os("KASHKOL_BLESS").is_some() {
+        std::fs::write(&path, wanted + &kept[at..]).expect("written");
+        return;
+    }
+    assert!(kept[..at] == wanted, "run with KASHKOL_BLESS=1");
+    // A licence asks for this sentence.
+    assert!(kept.contains("based in part on the work of the Independent JPEG Group"));
 }

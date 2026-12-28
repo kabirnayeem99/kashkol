@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Pictures and PDF pages as greys, through MuPDF. A damaged or huge file
 //! gives None.
 

@@ -1,4 +1,4 @@
-//! Licence: GPL-3.0-only.
+//! Licence: AGPL-3.0-only.
 //!
 //! Looks a word up on Wikipedia, only when asked: every [`Wikipedia`] call is
 //! one tap of the reader. Nothing about a lookup is written to disk or logged,

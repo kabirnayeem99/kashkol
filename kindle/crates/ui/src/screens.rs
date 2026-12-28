@@ -33,6 +33,8 @@ pub enum Page {
     Usb,
     About,
     Credits,
+    /// The list of licence texts.
+    Licences,
     /// The licence text of one of [`credits::get`]'s entries.
     Licence(usize),
     /// The fonts to choose from for one language.
@@ -1079,6 +1081,16 @@ impl Build<'_> {
             let open = Act::Open(Page::Credits);
             self.link("Credits and licences", open, 12);
         }
+        // The licence asks that the source can be found from the program.
+        let words = Kind::Text {
+            text: credits::SOURCE.into(),
+            px: 28,
+            bold: false,
+            centred: true,
+            lines: 1,
+        };
+        let area = Rect::new(0, 0, self.wide, self.s(48));
+        self.push(area.bottom(), vec![Node::new(area, words)]);
     }
 
     /// The app's row on About and, once a check was asked for, the line under
@@ -1205,10 +1217,9 @@ impl Build<'_> {
         // Rows from 60 to 60 from the edges, narrower beside the scroll bar.
         let x = self.s(60);
         let width = self.wide - x - self.s(48);
-        self.koreader(x, width);
-        let mut number = 1;
+        self.credit(&credits::KOREADER, x, width);
         for (heading, entries) in credits::GROUPS {
-            let (above, high) = (self.s(30), self.s(60));
+            let (above, high) = (self.s(20), self.s(56));
             let title = Kind::Text {
                 text: heading.into(),
                 px: 36,
@@ -1222,79 +1233,65 @@ impl Build<'_> {
             let nodes = vec![title, Node::new(line, Kind::Fill(BLACK))];
             self.push(above + high + rule, nodes);
             for entry in entries {
-                let mut row = Row::new(entry.name);
-                row.sub = entry.line.into();
-                row.value = entry.licence.into();
-                row.quiet = true;
-                row.chevron = !entry.file.is_empty();
-                let act = row.chevron.then_some(Act::Open(Page::Licence(number)));
-                let text = row_text(self.look, self.fonts, &row, width);
-                let inner = (text.title_height + text.sub_height).ceil() as i32 + self.s(32);
-                let height = inner.max(self.s(128));
-                let mut node = Node::new(Rect::new(x, 0, width, height), Kind::Row(row));
-                node.act = act;
-                self.push(height, vec![node]);
-                number += 1;
+                self.credit(entry, x, width);
             }
         }
-        let style = self.look.text(36);
-        let lines = self.fonts.wrap(credits::CLOSING, style, width as f32, 8);
+        let words = Kind::Text {
+            text: "Not connected with Amazon".into(),
+            px: 28,
+            bold: false,
+            centred: true,
+            lines: 1,
+        };
+        let above = self.s(24);
+        let area = Rect::new(x, above, width, self.s(48));
+        self.push(area.bottom(), vec![Node::new(area, words)]);
+        self.link("Licences", Act::Open(Page::Licences), 0);
+    }
+
+    fn credit(&mut self, entry: &credits::Entry, x: i32, width: i32) {
+        let address = entry.url.trim_start_matches("https://");
+        let address = address.trim_start_matches("www.").trim_end_matches('/');
+        let kind = Kind::Credit {
+            name: entry.name.into(),
+            line: entry.line.into(),
+            address: address.into(),
+        };
+        let high = self.s(64);
+        let node = Node::new(Rect::new(x, 0, width, high), kind);
+        self.push(high, vec![node]);
+    }
+
+    /// Every licence text, and what the licences ask to be said.
+    fn licences(&mut self) {
+        self.head("Licences", true);
+        let top = self.layout.body.y;
+        self.layout.body = Rect::new(0, top, self.w(), self.look.height - top);
+        let x = self.s(60);
+        let width = self.wide - x - self.s(48);
+        for (number, entry) in credits::licensed() {
+            let mut row = Row::new(entry.name);
+            row.value = entry.licence.into();
+            row.quiet = true;
+            row.chevron = true;
+            let height = self.s(100);
+            let mut node = Node::new(Rect::new(x, 0, width, height), Kind::Row(row));
+            node.act = Some(Act::Open(Page::Licence(number)));
+            self.push(height, vec![node]);
+        }
+        let style = self.look.text(28);
+        let lines = self.fonts.wrap(credits::CLOSING, style, width as f32, 4);
         let high = height_of(&lines, 1.35 * style.px).ceil() as i32 + self.s(8);
         let words = Kind::Text {
             text: credits::CLOSING.into(),
-            px: 36,
+            px: 28,
             bold: false,
             centred: true,
-            lines: 8,
+            lines: 4,
         };
         let above = self.s(30);
         let node = Node::new(Rect::new(x, above, width, high), words);
         self.push(high + 2 * above, vec![node]);
-    }
-
-    /// The card that thanks KOReader.
-    fn koreader(&mut self, x: i32, width: i32) {
-        let entry = &credits::KOREADER;
-        let pad = self.s(40);
-        let inner = width - 2 * pad;
-        let style = self.look.text(40);
-        let lines = self.fonts.wrap(entry.line, style, inner as f32, 12);
-        let words = height_of(&lines, 1.35 * style.px).ceil() as i32 + self.s(8);
-        let (above, head) = (self.s(12), self.s(100));
-        let card = Rect::new(x, above, width, self.s(28) + head + words + self.s(36));
-        let frame = Kind::Panel {
-            radius: self.s(24),
-            border: self.s(4).max(1),
-            ink: BLACK,
-        };
-        let y = card.y + self.s(28);
-        let name = Kind::Text {
-            text: entry.name.into(),
-            px: 60,
-            bold: true,
-            centred: false,
-            lines: 1,
-        };
-        let side = self.s(40);
-        let right = card.right() - pad;
-        let chevron = Rect::new(right - side, y + (head - side) / 2, side, side);
-        let licence = self.fonts.single(entry.licence, self.look.text(32));
-        let wide = licence.width.ceil() as i32 + 1;
-        let licence = Rect::new(chevron.x - self.s(20) - wide, y, wide, head);
-        let nodes = vec![
-            Node::new(card, frame).act(Act::Open(Page::Licence(0))),
-            Node::new(
-                Rect::new(x + pad, y, licence.x - x - pad - self.s(20), head),
-                name,
-            ),
-            Node::new(licence, label_text(entry.licence, 32, 1)),
-            Node::new(chevron, Kind::Icon(Icon(&icons::NEXTP), side)),
-            Node::new(
-                Rect::new(x + pad, y + head, inner, words),
-                label_text(entry.line, 40, 12),
-            ),
-        ];
-        self.push(card.bottom(), nodes);
     }
 
     fn licence(&mut self, i: usize, state: &State) {
@@ -2087,6 +2084,7 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
         Page::Usb => b.usb(),
         Page::About => b.about(),
         Page::Credits => b.credits(),
+        Page::Licences => b.licences(),
         Page::Licence(i) => b.licence(i, state),
         Page::TextEntry(purpose) => {
             b.text_entry(purpose, state);

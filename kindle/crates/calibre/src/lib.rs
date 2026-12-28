@@ -1,4 +1,4 @@
-//! Licence: AGPL-3.0-or-later. Follows (translates) `calibre.koplugin` of
+//! Licence: AGPL-3.0-only. Follows (translates) `calibre.koplugin` of
 //! KOReader, which is AGPL-3.0: `metadata.lua` and `wireless.lua`. The other
 //! side of the protocol is calibre's `devices/smart_device_app/driver.py`.
 //!
