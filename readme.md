@@ -4,7 +4,9 @@
 
 # Kashkol (کشکول)
 
-An ebook library. Books stay plain files.
+**Your books. Fast, calm and yours.**
+
+A reader for Mac and jailbroken Kindles. No account needed, no ads.
 
 <img src="docs/hero-mac-kindle.png" width="830" alt="Kashkol on a Mac and on a Kindle: the same library of books">
 
@@ -21,10 +23,20 @@ An ebook library. Books stay plain files.
 
 ## Kindle app
 
+**Large books. Short waits.** Your chapter shows first, the rest gets ready while you read.
+
+| On a Paperwhite 4 | KOReader | Kashkol | Less waiting |
+|---|---|---|---|
+| Start to library | 4 to 6 s | **1.4 s** | **65 to 77%** |
+| Open a book | about 2 s | **0.6 to 1.8 s** | **11 to 68%** |
+
+- Beautiful English, Bangla and Urdu
 - Covers, search and collections
-- Highlights, dictionary and Wikipedia
-- Reading statistics and sleep screen
+- Highlights, footnotes, dictionary and Wikipedia
+- Reading statistics and sleep screens
 - Books from calibre over Wi-Fi
+
+<sub>From both apps' logs on one Kindle: 59 openings in KOReader (with plugins, whole seconds only), two so far in Kashkol, and the books may differ. Pausing the Kindle interface is not counted. The very first start takes longer.</sub>
 
 ## Install on a Kindle
 

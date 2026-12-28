@@ -6,6 +6,7 @@ use std::any::Any;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use ui::data::{Action, Data, Key, Purpose, Shows, Value};
 use ui::quick::Wifi;
@@ -15,6 +16,8 @@ use ui::widgets::{Act, Look};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::canvas::{Canvas, Rect};
+use crate::idle;
+use crate::screens::hardware::Report;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::{Context, Outcome, Place, Post, Refresh, Screen, Shared, settings_data};
 use crate::wifi::{self, Joined, Known, Network, Radio, Security};
@@ -22,6 +25,7 @@ use crate::wifi::{self, Joined, Known, Network, Radio, Security};
 /// The longest text the password field takes.
 const LONGEST: usize = 128;
 
+const STOPPED: &str = "Turned off: no known network nearby";
 const UNFIT: &str = "8 to 63 characters";
 const HINT: &str = "Tap the connected network, or hold another, to forget one added here.";
 
@@ -125,6 +129,10 @@ struct View {
     added: Vec<String>,
     note: String,
     scanning: bool,
+    joining: bool,
+    /// The setting on the page.
+    off_after_use: bool,
+    stop_searching: bool,
     /// What was entered cannot be a password.
     unfit: bool,
     password: Zeroizing<String>,
@@ -210,6 +218,8 @@ impl Data for View {
         let row = |i: usize| self.rows.get(i);
         match key {
             Key::WifiOn => Value::Bool(known.on),
+            Key::WifiOffAfterUse => Value::Bool(self.off_after_use),
+            Key::WifiStopSearching => Value::Bool(self.stop_searching),
             Key::WifiBars => Value::Int(known.connected.as_ref().map_or(3, |c| c.1.into())),
             Key::NetworkCount => Value::Int(self.rows.len() as i64),
             Key::NetworkName(i) => row(i).map_or(Value::None, |r| Value::Text(&r.title)),
@@ -249,6 +259,8 @@ impl Data for View {
             }
             Key::KeyboardLanguage => self.language = value.int(),
             Key::WifiOn => self.seen.known.on = value.on(),
+            Key::WifiOffAfterUse => self.off_after_use = value.on(),
+            Key::WifiStopSearching => self.stop_searching = value.on(),
             _ => {}
         }
     }
@@ -273,6 +285,7 @@ impl WifiScreen {
         self.cancel = Arc::default();
         self.job += 1;
         self.view.scanning = matches!(job, Job::Look | Job::Scan | Job::Switch(true));
+        self.view.joining = matches!(job, Job::Join(..));
         let (radio, data) = (self.radio.clone(), self.data.clone());
         let (post, cancel, number) = (self.post.clone(), self.cancel.clone(), self.job);
         let started = std::thread::Builder::new()
@@ -341,11 +354,19 @@ impl WifiScreen {
     }
 
     fn reply(&mut self, reply: Reply, context: &mut Context) -> Outcome {
+        context.shared.search_anew();
+        if !matches!(reply, Reply::Nothing) {
+            context.shared.network_in_use();
+        }
         match reply {
             Reply::Nothing => return Outcome::Nothing,
             Reply::Closed(_) => return Outcome::Back,
             Reply::Changed(Key::WifiOn) => {
                 let on = self.view.seen.known.on;
+                // Only a Wi-Fi the Kindle said was off is Kashkol's to
+                // switch off again.
+                let was = context.shared.wifi_state.unwrap_or(Wifi::Unknown);
+                context.shared.wifi_chosen(on, was);
                 // What was asked before this is out of date.
                 context.shared.changes += 1;
                 context.shared.wifi = false;
@@ -355,6 +376,11 @@ impl WifiScreen {
                 self.view.seen.known.connected = None;
                 self.view.lay();
                 self.start(Job::Switch(on));
+            }
+            Reply::Changed(Key::WifiOffAfterUse | Key::WifiStopSearching) => {
+                context.shared.settings.wifi_off_after_use = self.view.off_after_use;
+                context.shared.settings.wifi_stop_searching = self.view.stop_searching;
+                context.shared.save_settings();
             }
             Reply::Do(Action::OpenNetwork(i)) => self.open_network(i),
             Reply::Do(Action::ScanNetworks) if !self.view.scanning => {
@@ -407,6 +433,7 @@ impl WifiScreen {
     }
 
     fn answer(&mut self, answer: &Answer, context: &mut Context) {
+        context.shared.network_in_use();
         match &answer.said {
             Said::Known(Some(known)) => {
                 // A list that could not be read leaves the one shown.
@@ -438,7 +465,10 @@ impl WifiScreen {
                     None => self.view.note = Joined::Failed.words().into(),
                 }
             }
-            Said::Joined(result) => self.view.note = result.words().into(),
+            Said::Joined(result) => {
+                self.view.joining = false;
+                self.view.note = result.words().into();
+            }
         }
         self.view.lay();
     }
@@ -485,7 +515,35 @@ impl Screen for WifiScreen {
         self.reply(reply, context)
     }
 
+    fn stays_awake(&self, touched: Instant, minute: Duration) -> Option<Instant> {
+        let busy = self.view.scanning || self.view.joining;
+        busy.then(|| touched + minute * idle::LIMIT)
+    }
+
+    fn needs_wifi(&self) -> bool {
+        let entering = matches!(
+            self.ui.page(),
+            Some(Page::TextEntry(_) | Page::ForgetNetwork)
+        );
+        entering || self.view.scanning || self.view.joining
+    }
+
     fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
+        // Switched off as unused while the page was open.
+        let off = event
+            .downcast_ref::<Report>()
+            .is_some_and(|report| report.wifi == Some(Wifi::Off) && context.shared.accepts(report));
+        if off && self.view.seen.known.on {
+            self.view.seen.known.on = false;
+            self.view.seen.known.connected = None;
+            if context.shared.wifi_paused {
+                self.view.scanning = false;
+                self.view.seen.found = None;
+                self.view.note = STOPPED.into();
+            }
+            self.view.lay();
+            return Outcome::Update(Refresh::Partial);
+        }
         match event.downcast_ref::<Answer>() {
             Some(answer) if answer.job == self.job => {
                 self.answer(answer, context);
@@ -499,6 +557,7 @@ impl Screen for WifiScreen {
     fn pause(&mut self) {
         self.stop();
         self.view.password.zeroize();
+        self.view.joining = false;
         if std::mem::take(&mut self.view.scanning) {
             self.view.lay();
         }
@@ -529,6 +588,13 @@ fn create(context: &mut Context) -> WifiScreen {
     let data = shared.sources.data.clone();
     let mut view = View {
         seen,
+        off_after_use: shared.settings.wifi_off_after_use,
+        stop_searching: shared.settings.wifi_stop_searching,
+        note: if shared.wifi_paused {
+            STOPPED.to_owned()
+        } else {
+            String::new()
+        },
         added: data.as_deref().map_or_else(Vec::new, wifi::added),
         battery: shared.fixed.map_or_else(battery, |f| f.battery),
         ..View::default()

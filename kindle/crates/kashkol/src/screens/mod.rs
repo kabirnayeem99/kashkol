@@ -30,6 +30,7 @@ pub mod panel;
 pub mod preparing;
 pub mod reading;
 pub mod registry;
+mod rows;
 pub mod search;
 pub mod settings;
 pub mod settings_data;
@@ -233,6 +234,11 @@ pub trait Screen {
     /// Whether something is under way that the Kindle's sleep would break.
     fn stays_awake(&self, _touched: Instant, _minute: Duration) -> Option<Instant> {
         None
+    }
+
+    /// Whether something is under way for which Wi-Fi must stay as it is.
+    fn needs_wifi(&self) -> bool {
+        false
     }
     fn is_quick_panel(&self) -> bool {
         false

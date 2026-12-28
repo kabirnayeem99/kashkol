@@ -374,6 +374,25 @@ impl Book {
 
     /// The chapter the place is in, for lists of books. It is saved with the
     /// place; an empty title takes it out.
+    /// How many pages the book has: as printed if the book tells, else as
+    /// last laid out.
+    pub fn pages(&self) -> Option<u32> {
+        let stats = self.table.table("stats");
+        self.table
+            .number("pagemap_doc_pages")
+            .or_else(|| self.table.number("doc_pages"))
+            .or_else(|| stats.and_then(|s| s.number("pages")))
+            .filter(|&n| n >= 1.0 && n <= f64::from(u32::MAX))
+            .map(|n| n as u32)
+    }
+
+    /// Keeps the number of pages of the whole book as laid out.
+    pub fn set_pages(&mut self, pages: u32) {
+        if pages > 0 {
+            self.table.set("doc_pages", Some(f64::from(pages).into()));
+        }
+    }
+
     pub fn set_chapter_title(&mut self, title: &str) {
         let known = self.table.str("chapter_title");
         if known.as_deref().unwrap_or_default() == title {

@@ -17,6 +17,18 @@ pub enum Sort {
     Title,
     Author,
     Added,
+    /// A tile for each series, then the other books.
+    Series,
+    /// A tile for each category.
+    Genres,
+}
+
+/// A tile that was opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Group {
+    Series(String),
+    Genre(String),
+    NoGenre,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,6 +66,8 @@ pub struct Filter {
     pub language: Language,
     pub author: Option<String>,
     pub series: Option<String>,
+    /// The series or genre looked into.
+    pub group: Option<Group>,
 }
 
 impl Filter {
@@ -77,6 +91,12 @@ pub enum Item {
         covers: Vec<u32>,
     },
     Book(u32),
+    Group {
+        group: Group,
+        books: usize,
+        /// Up to four of them.
+        covers: Vec<u32>,
+    },
 }
 
 /// The categories of the books, the largest first.
@@ -120,7 +140,7 @@ fn newest(book: &Book, sort: Sort) -> i64 {
 
 fn order(catalog: &Catalog, books: &mut [u32], filter: &Filter, sort: Sort) {
     let book = |i: u32| &catalog.books[i as usize];
-    if filter.series.is_some() {
+    if filter.series.is_some() || matches!(filter.group, Some(Group::Series(_))) {
         books.sort_by(|&a, &b| book(a).series_index.total_cmp(&book(b).series_index));
         return;
     }
@@ -131,7 +151,9 @@ fn order(catalog: &Catalog, books: &mut [u32], filter: &Filter, sort: Sort) {
                 (at, std::cmp::Reverse(book(i).modified), i)
             });
         }
-        Sort::Title => books.sort_by_cached_key(|&i| (fold(&book(i).title), i)),
+        Sort::Title | Sort::Series | Sort::Genres => {
+            books.sort_by_cached_key(|&i| (fold(&book(i).title), i))
+        }
         Sort::Author => books.sort_by_cached_key(|&i| {
             let b = book(i);
             // Books without an author last.
@@ -165,6 +187,21 @@ pub fn items(catalog: &Catalog, categories: &Categories, filter: &Filter, sort: 
         wanted.sort_unstable();
     }
     let picks = filter.picks();
+    let group = match &filter.group {
+        Some(Group::Genre(name)) => Some(
+            categories
+                .categories()
+                .into_iter()
+                .find(|c| c.name == *name)
+                .map_or_else(Vec::new, |c| c.books),
+        ),
+        Some(Group::NoGenre) => Some(categories.without_category()),
+        _ => None,
+    };
+    let group = group.map(|mut g| {
+        g.sort_unstable();
+        g
+    });
     let mut folders: BTreeMap<&Path, Vec<u32>> = BTreeMap::new();
     let mut books = Vec::new();
     for (i, book) in catalog.books.iter().enumerate() {
@@ -185,13 +222,21 @@ pub fn items(catalog: &Catalog, categories: &Categories, filter: &Filter, sort: 
                 .author
                 .as_ref()
                 .is_none_or(|a| book.authors.split(", ").any(|name| name == a))
-            && filter.series.as_ref().is_none_or(|s| *book.series == **s);
+            && filter.series.as_ref().is_none_or(|s| *book.series == **s)
+            && match &filter.group {
+                Some(Group::Series(s)) => *book.series == **s,
+                Some(Group::Genre(_) | Group::NoGenre) => group
+                    .as_ref()
+                    .is_some_and(|g| g.binary_search(&(i as u64)).is_ok()),
+                None => true,
+            };
         if !shown {
             continue;
         }
         let mut parts = below.components();
+        let grouped = matches!(sort, Sort::Series | Sort::Genres) || filter.group.is_some();
         match (parts.next(), parts.next()) {
-            (Some(first), Some(_)) if !picks => {
+            (Some(first), Some(_)) if !picks && !grouped => {
                 folders
                     .entry(Path::new(first.as_os_str()))
                     .or_default()
@@ -201,6 +246,13 @@ pub fn items(catalog: &Catalog, categories: &Categories, filter: &Filter, sort: 
         }
     }
     order(catalog, &mut books, filter, sort);
+    match sort {
+        Sort::Series if filter.group.is_none() => return by_series(catalog, books),
+        Sort::Genres if filter.group.is_none() => {
+            return by_genre(catalog, categories, filter, &books);
+        }
+        _ => {}
+    }
     let stacks = folders.into_iter().map(|(name, mut inside)| {
         order(catalog, &mut inside, filter, sort);
         Item::Folder {
@@ -211,6 +263,72 @@ pub fn items(catalog: &Catalog, categories: &Categories, filter: &Filter, sort: 
         }
     });
     stacks.chain(books.into_iter().map(Item::Book)).collect()
+}
+
+/// A tile for every series of two books or more, by name; then the rest.
+fn by_series(catalog: &Catalog, books: Vec<u32>) -> Vec<Item> {
+    let mut series: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
+    for &i in &books {
+        let name = &*catalog.books[i as usize].series;
+        if !name.is_empty() {
+            series.entry(name).or_default().push(i);
+        }
+    }
+    series.retain(|_, inside| inside.len() > 1);
+    let rest: Vec<Item> = books
+        .into_iter()
+        .filter(|&i| !series.contains_key(&*catalog.books[i as usize].series))
+        .map(Item::Book)
+        .collect();
+    let mut tiles: Vec<Item> = series
+        .into_iter()
+        .map(|(name, mut inside)| {
+            inside.sort_by(|&a, &b| {
+                let at = |i: u32| catalog.books[i as usize].series_index;
+                at(a).total_cmp(&at(b))
+            });
+            Item::Group {
+                group: Group::Series(name.to_owned()),
+                books: inside.len(),
+                covers: inside.into_iter().take(4).collect(),
+            }
+        })
+        .collect();
+    tiles.extend(rest);
+    tiles
+}
+
+/// A tile for every category of the books shown, and one for those in none.
+fn by_genre(
+    catalog: &Catalog,
+    categories: &Categories,
+    filter: &Filter,
+    books: &[u32],
+) -> Vec<Item> {
+    let mut shown = vec![false; catalog.books.len()];
+    for &i in books {
+        shown[i as usize] = true;
+    }
+    let tile = |group, all: Vec<u64>| {
+        let mut inside: Vec<u32> = all
+            .into_iter()
+            .filter(|&i| shown.get(i as usize) == Some(&true))
+            .map(|i| i as u32)
+            .collect();
+        order(catalog, &mut inside, filter, Sort::Recent);
+        (!inside.is_empty()).then(|| Item::Group {
+            group,
+            books: inside.len(),
+            covers: inside.into_iter().take(4).collect(),
+        })
+    };
+    let mut tiles: Vec<Item> = categories
+        .categories()
+        .into_iter()
+        .filter_map(|c| tile(Group::Genre(c.name), c.books))
+        .collect();
+    tiles.extend(tile(Group::NoGenre, categories.without_category()));
+    tiles
 }
 
 /// "1 book", "2 books".
@@ -282,6 +400,7 @@ mod tests {
         items
             .iter()
             .map(|i| match i {
+                Item::Group { group, .. } => format!("{group:?}"),
                 Item::Folder { name, books, .. } => format!("{name}/{books}"),
                 Item::Book(i) => i.to_string(),
             })

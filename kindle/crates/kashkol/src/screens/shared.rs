@@ -8,7 +8,7 @@ use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kashkol_engine::{Document, Look};
 use kashkol_services::Services;
@@ -21,6 +21,9 @@ use crate::screens::hardware::{Report, Tools};
 use crate::screens::settings_data::LIGHT_MAX;
 use crate::settings::Writer;
 use crate::sleep_pictures::{Next, Wish};
+
+/// Minutes without use of the network after which Wi-Fi is switched off.
+const WIFI_UNUSED: u32 = 10;
 
 /// Where things are on this device.
 #[derive(Clone, Debug, Default)]
@@ -130,6 +133,15 @@ pub struct Shared {
     /// How often the light or the Wi-Fi was chosen here: an answer to a
     /// question asked before that is out of date.
     pub changes: u32,
+    /// Set when Wi-Fi was switched on from Kashkol: when the network was last
+    /// used since. Only then is it switched off again.
+    wifi_ours: Option<Instant>,
+    /// Since when Wi-Fi has been on without a network; none while connected.
+    pub searching_since: Option<Instant>,
+    /// Whether Wi-Fi was on when Kashkol started, once the Kindle has said.
+    wifi_at_start: Option<bool>,
+    /// Switched off here as no known network was near.
+    pub wifi_paused: bool,
     /// The Kindle shows its own sleep screen, so the app's is never seen.
     pub system_sleeps: bool,
     pub post: Post,
@@ -167,6 +179,99 @@ impl Shared {
         report.asked.is_none_or(|asked| asked == self.changes)
     }
 
+    /// Wi-Fi was switched on or off here; `was` is how it stood before. One
+    /// that was on already stays the Kindle's.
+    pub fn wifi_chosen(&mut self, on: bool, was: Wifi) {
+        self.first_seen(was);
+        // Back on after it was stopped here: the Kindle's own again.
+        let restoring = self.wifi_paused && self.wifi_at_start == Some(true);
+        match (on, was) {
+            (true, _) if restoring => self.wifi_ours = None,
+            (true, Wifi::Off) => self.wifi_ours = Some(Instant::now()),
+            (true, _) => self.network_in_use(),
+            (false, _) => self.wifi_ours = None,
+        }
+        // Chosen by hand: nothing is left to put right.
+        self.wifi_paused = false;
+        if let Some(note) = self.wifi_note() {
+            let _ = std::fs::remove_file(note);
+        }
+        if on {
+            self.search_anew();
+        }
+    }
+
+    fn first_seen(&mut self, wifi: Wifi) {
+        if self.wifi_at_start.is_none() && wifi != Wifi::Unknown {
+            self.wifi_at_start = Some(wifi != Wifi::Off);
+        }
+    }
+
+    /// The count towards stopping the search for a network starts again.
+    pub fn search_anew(&mut self) {
+        self.searching_since = Some(Instant::now());
+    }
+
+    /// Whether Wi-Fi is on, as far as is known, so that it may be searching.
+    pub fn wifi_may_search(&self) -> bool {
+        let state = self.wifi_state;
+        self.wifi || state.is_some_and(|s| !matches!(s, Wifi::Off | Wifi::TurningOff))
+    }
+
+    /// Where it is noted that Wi-Fi is to be on again after Kashkol: the
+    /// launcher does that, also after a crash.
+    fn wifi_note(&self) -> Option<PathBuf> {
+        Some(self.sources.data.as_ref()?.join("wifi-off"))
+    }
+
+    /// Switches off Wi-Fi that finds no network, also one that was on before.
+    pub fn stop_searching(&mut self) {
+        if self.wifi_at_start == Some(true)
+            && let Some(note) = self.wifi_note()
+        {
+            // Without the note it is not switched off: it could not be put back.
+            let _ = note.parent().map(std::fs::create_dir_all);
+            if std::fs::write(note, "").is_err() {
+                return;
+            }
+        }
+        self.wifi_paused = true;
+        self.searching_since = None;
+        self.wifi = false;
+        self.switch_wifi_off();
+        self.wifi_state = Some(Wifi::Off);
+    }
+
+    /// The network is being used: Wi-Fi is not switched off for a while.
+    pub fn network_in_use(&mut self) {
+        if let Some(at) = &mut self.wifi_ours {
+            *at = Instant::now();
+        }
+    }
+
+    /// When Wi-Fi is to be switched off as unused, with minutes this long.
+    pub fn wifi_off_at(&self, minute: Duration) -> Option<Instant> {
+        let ours = self
+            .wifi_ours
+            .filter(|_| self.settings.wifi_off_after_use)?;
+        Some(ours + minute * WIFI_UNUSED)
+    }
+
+    /// Switches the unused Wi-Fi off, off the event loop; the report that
+    /// follows has the icons drawn again.
+    pub fn switch_wifi_off(&mut self) {
+        self.wifi_ours = None;
+        let Some(tools) = self.tools.clone() else {
+            return;
+        };
+        self.changes += 1;
+        let post = self.post.clone();
+        // Without a thread it stays on.
+        let _ = thread::Builder::new()
+            .name("wifi".into())
+            .spawn(move || tools.wifi_off(&post));
+    }
+
     /// Remembers what the Kindle said.
     pub fn note(&mut self, report: &Report) {
         if !self.accepts(report) {
@@ -179,6 +284,7 @@ impl Shared {
             self.wifi_bars = bars;
         }
         if let Some(wifi) = report.wifi {
+            self.first_seen(wifi);
             self.wifi_state = Some(wifi);
             self.wifi = matches!(wifi, Wifi::Connected { .. });
         }
@@ -230,10 +336,13 @@ impl Shared {
         }
         let fonts = self.ui_fonts.as_mut()?;
         let mut lent = Lent {
-            theirs: ui::canvas::Canvas::new(canvas.width as u32, canvas.height as u32),
+            theirs: ui::canvas::Canvas::over(
+                std::mem::take(&mut canvas.pixels),
+                canvas.width as u32,
+                canvas.height as u32,
+            ),
             ours: canvas,
         };
-        lent.theirs.pixels = std::mem::take(&mut lent.ours.pixels);
         Some(draw(&mut lent.theirs, fonts))
     }
 

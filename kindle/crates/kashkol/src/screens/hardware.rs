@@ -98,6 +98,13 @@ impl Tools {
         self.run(&self.set, &["-i", service, property, &value]);
     }
 
+    /// Switches Wi-Fi off and reports how it stands.
+    pub(crate) fn wifi_off(&self, post: &Post) {
+        self.set(WIFID, "enable", 0);
+        self.set("com.lab126.cmd", "wirelessEnable", 0);
+        post.send(Report::done(self.wifi().unwrap_or(Wifi::Failed)));
+    }
+
     /// Puts the Kindle to sleep as its power button does, and says what came
     /// of it. The button toggles: it is pressed only when powerd says that the
     /// Kindle is awake, and once.

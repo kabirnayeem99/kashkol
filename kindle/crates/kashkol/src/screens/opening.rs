@@ -165,7 +165,8 @@ impl Opening {
     }
 
     fn cover_size(layout: &Layout) -> (usize, usize) {
-        (layout.cover_width as usize, layout.cover_height as usize)
+        let (width, height) = layout.grid_cover();
+        (width as usize, height as usize)
     }
 
     /// The book's cover, or a pattern for a book without one.
@@ -183,8 +184,8 @@ impl Opening {
             )
         });
         let cover = Cover {
-            width: layout.cover_width,
-            height: layout.cover_height,
+            width: size.0 as i32,
+            height: size.1 as i32,
             pixels,
             titled,
         };

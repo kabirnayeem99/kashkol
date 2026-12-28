@@ -243,6 +243,7 @@ impl Calibre {
     }
 
     fn connect(&mut self, context: &mut Context) {
+        context.shared.network_in_use();
         let folder = context.library.shelf.folder();
         let Some(services) = &context.shared.services else {
             self.state = State::Ended("calibre cannot be used at this start of Kashkol.");
@@ -286,6 +287,7 @@ impl Calibre {
         let mut now = false;
         let mut later = false;
         while let Some(notice) = self.connection.as_ref().and_then(|c| c.0.try_next()) {
+            context.shared.network_in_use();
             match notice {
                 Notice::Searching => {
                     self.state = State::Searching;

@@ -20,9 +20,14 @@ use book_library::{Kind, Options, SortBy};
 use kashkol_services::calibre::{BookList, ListedBook};
 use reading_data::{Locations, ReadingStatus};
 
-use crate::library::{custom_props, from_file_name, open_quietly};
+use crate::library::{custom_props, from_file_name, open_quietly, plain_text};
 
-const MAGIC: &[u8; 4] = b"KKI2";
+const MAGIC: &[u8; 4] = b"KKI3";
+/// The list before it had descriptions and page counts: read, and each book
+/// looked into again.
+const OLD_MAGIC: &[u8; 4] = b"KKI2";
+/// As much of a description as a row of the list can show.
+const MAX_DESCRIPTION: usize = 200;
 const MAX_FILE: u64 = 32 << 20;
 const MAX_TEXT: usize = 600;
 /// How long after a touch the check for changes waits.
@@ -50,6 +55,10 @@ pub struct Book {
     pub language: Box<str>,
     /// One to a line.
     pub tags: Box<str>,
+    /// The start of the description, in one line of plain text.
+    pub description: Box<str>,
+    /// How many pages the book has, 0 if that is not known.
+    pub pages: u32,
     /// The chapter the reader was last in, if it told.
     pub chapter: Box<str>,
     pub size: u64,
@@ -107,8 +116,8 @@ impl<'a> Parser<'a> {
         std::str::from_utf8(self.bytes()?).ok().map(Into::into)
     }
 
-    fn book(&mut self) -> Option<Book> {
-        Some(Book {
+    fn book(&mut self, old: bool) -> Option<Book> {
+        let mut book = Book {
             path: PathBuf::from(OsStr::from_bytes(self.bytes()?)),
             title: self.text()?,
             authors: self.text()?,
@@ -132,7 +141,15 @@ impl<'a> Parser<'a> {
             listed: self.number::<1>()?[0] != 0,
             retry: self.number::<1>()?[0] != 0,
             opened: false,
-        })
+            ..Book::default()
+        };
+        if old {
+            book.retry = true;
+        } else {
+            book.description = self.text()?;
+            book.pages = u32::from_le_bytes(self.number()?);
+        }
+        Some(book)
     }
 }
 
@@ -158,19 +175,23 @@ impl Catalog {
             out.extend_from_slice(&book.state.to_le_bytes());
             out.push(book.listed.into());
             out.push(book.retry.into());
+            put(&mut out, book.description.as_bytes());
+            out.extend_from_slice(&book.pages.to_le_bytes());
         }
         out
     }
 
     fn parse(data: &[u8]) -> Option<Catalog> {
         let mut parser = Parser(data);
-        if parser.take(4)? != MAGIC {
+        let magic = parser.take(4)?;
+        let old = magic == OLD_MAGIC;
+        if !old && magic != MAGIC {
             return None;
         }
         let count = u32::from_le_bytes(parser.number()?) as usize;
         let mut books = Vec::with_capacity(count.min(data.len() / 32));
         for _ in 0..count {
-            books.push(parser.book()?);
+            books.push(parser.book(old)?);
         }
         parser.0.is_empty().then_some(Catalog { books })
     }
@@ -290,6 +311,7 @@ fn read_details(
 ) -> bool {
     let (mut title, mut authors, mut series, mut tags) = (None, None, None, None);
     let mut index = None;
+    let mut description = None;
     book.language = Box::default();
     book.retry = false;
     let epub = file
@@ -308,6 +330,7 @@ fn read_details(
                 series = meta.series;
                 index = meta.series_index;
                 tags = meta.keywords;
+                description = meta.description;
                 book.language = meta.language.map_or_else(Box::default, |s| clip(&s));
             }
             Err(e) => {
@@ -326,7 +349,8 @@ fn read_details(
         tags = tags.or_else(|| (!listed.tags.is_empty()).then(|| listed.tags.join("\n")));
     }
     if let Some(custom) = custom {
-        let [own_title, own_authors, _] = custom_props(custom);
+        let [own_title, own_authors, own_description] = custom_props(custom);
+        description = own_description.or(description);
         title = own_title.or(title);
         authors = own_authors.map(|a| a.replace('\n', ", ")).or(authors);
     }
@@ -337,12 +361,24 @@ fn read_details(
         Some(_) => String::new(),
         None => named.1.to_owned(),
     });
+    book.description = description.map_or_else(Box::default, |d| one_line(&d));
     book.title = clip(title.as_deref().unwrap_or(named.0));
     book.authors = clip(&authors);
     book.series = series.map_or_else(Box::default, |s| clip(&s));
     book.series_index = index.unwrap_or(0.0) as f32;
     book.tags = tags.map_or_else(Box::default, |s| clip(&s));
     readable
+}
+
+/// The first words of a description, without its HTML.
+fn one_line(html: &str) -> Box<str> {
+    let text = plain_text(html);
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut end = MAX_DESCRIPTION.min(words.len());
+    while !words.is_char_boundary(end) {
+        end -= 1;
+    }
+    words[..end].into()
 }
 
 /// Takes the status and how far the book is from the user's own store.
@@ -355,6 +391,7 @@ pub(crate) fn read_state(own: &Locations, path: &str, book: &mut Book) {
         Some(ReadingStatus::OnHold) => Progress::OnHold,
         _ => Progress::Reading,
     };
+    book.pages = kept.pages().unwrap_or(0);
     book.chapter = kept
         .table()
         .str("chapter_title")
@@ -485,10 +522,10 @@ pub fn scan(
             }
         };
         if old.is_some_and(|o| !rebuild && o.state == state) {
-            let old = old.map(|o| (o.progress, o.permille, o.chapter.clone()));
-            (book.progress, book.permille, book.chapter) = old.unwrap_or_default();
+            let old = old.map(|o| (o.progress, o.permille, o.pages, o.chapter.clone()));
+            (book.progress, book.permille, book.pages, book.chapter) = old.unwrap_or_default();
         } else {
-            (book.progress, book.permille, book.chapter) = Default::default();
+            (book.progress, book.permille, book.pages, book.chapter) = Default::default();
             if let Some((own, name)) = own.as_ref().zip(name).filter(|_| state != 0) {
                 control.gate.wait(&control.cancel);
                 read_state(own, name, &mut book);

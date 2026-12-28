@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kashkol_services::stats::Date;
 use reading_data::AppSettings;
+use reading_data::zone;
 use ui::data::{Action, Data, Key, Picture, Shows, Value};
 use ui::screens::Page;
 use ui::ui::{Reply, Ui};
@@ -40,7 +41,7 @@ pub(crate) fn clock_and_date(now: i64, settings: &AppSettings) -> (String, Strin
     if now < 1_700_000_000 {
         return ("--:--".into(), String::new());
     }
-    let local = now + i64::from(settings.utc_offset_minutes) * 60;
+    let local = now + i64::from(settings.offset_minutes(now)) * 60;
     let (day, seconds) = (local.div_euclid(86_400), local.rem_euclid(86_400));
     let (hour, minute) = (seconds / 3600, seconds / 60 % 60);
     let time = if settings.clock_24_hours {
@@ -84,6 +85,24 @@ fn set_light(shared: &mut Shared, level: u32) {
     if let Some(tools) = shared.tools.clone() {
         // Without a thread the light stays as it is.
         let _ = thread::Builder::new().spawn(move || tools.set(POWERD, "flIntensity", level));
+    }
+}
+
+/// What a tap on the time zone leads to: from "Automatic" through the half
+/// hours, starting beside the Kindle's own offset, and back to it when they
+/// have come round to that.
+fn change_zone(settings: &mut AppSettings, own: i32) {
+    let own = own - own.rem_euclid(30);
+    let from = if settings.time_automatic {
+        own
+    } else {
+        settings.utc_offset_minutes
+    };
+    let next = next_zone(from);
+    settings.time_automatic = !settings.time_automatic && next == own;
+    // The untouched offset stands for automatic in an old file.
+    if !settings.time_automatic {
+        settings.utc_offset_minutes = next;
     }
 }
 
@@ -140,9 +159,14 @@ impl Shown {
         self.settings.load(shared);
         self.picture = picture_words(&shared.sleep_picture, self.own.as_deref());
         (self.clock, self.date) = clock_and_date(now(), shared);
-        let zone = shared.utc_offset_minutes;
+        let zone = shared.offset_minutes(now());
         let sign = if zone < 0 { '-' } else { '+' };
-        self.zone = format!("UTC{sign}{}:{:02}", zone.abs() / 60, zone.abs() % 60);
+        let auto = if shared.time_automatic {
+            "Automatic, "
+        } else {
+            ""
+        };
+        self.zone = format!("{auto}UTC{sign}{}:{:02}", zone.abs() / 60, zone.abs() % 60);
         self.style = if shared.clock_24_hours {
             "24 hours"
         } else {
@@ -328,7 +352,11 @@ impl Settings {
                     Action::ChangeHighlightStyle => self.shown.settings.next_highlight_style(),
                     Action::ChangeClockStyle => settings.clock_24_hours ^= true,
                     Action::ChangeTimeZone => {
-                        settings.utc_offset_minutes = next_zone(settings.utc_offset_minutes);
+                        let found = zone::Places::default().find();
+                        let own =
+                            found.map_or(zone::FALLBACK_MINUTES, |(z, _)| z.offset(now()) / 60);
+                        change_zone(settings, own);
+                        settings.use_zone();
                     }
                     Action::ReadingFont(language) => {
                         return Outcome::Push(appearance::defaults(language_of(language)));
@@ -466,6 +494,8 @@ mod tests {
     const PICTURES: &str = include_str!("../sleep_pictures.rs");
     const LOOK: &str = include_str!("../reading_look.rs");
     const WORDS: &str = include_str!("words.rs");
+    const LIBRARY: &str = include_str!("library.rs");
+    const ROWS: &str = include_str!("rows.rs");
 
     /// Who makes a setting do something: its name in the settings file and the
     /// source that reads it. A new row needs a line here.
@@ -488,6 +518,10 @@ mod tests {
             Key::Hyphenation => ("hyphenation", LOOK),
             Key::ScreenRefresh => ("faster_refresh", APP),
             Key::Boldness => ("boldness", LOOK),
+            Key::LibraryView => ("library_view", LIBRARY),
+            Key::SeriesNumber => ("series_number", ROWS),
+            Key::CoverShadow => ("cover_shadow", ROWS),
+            Key::ListDescription => ("list_description", ROWS),
             Key::BatteryShownBelow => ("battery_shown_at", READER),
             Key::WarnAtLow => ("low_battery_warning", READER),
             Key::Alignment => ("alignment", LOOK),
@@ -609,6 +643,7 @@ mod tests {
             ("02:05".into(), "Sat 2 Jan".into())
         );
         settings.clock_24_hours = false;
+        settings.time_automatic = false;
         settings.utc_offset_minutes = 0;
         assert_eq!(
             clock_and_date(now, &settings),
@@ -616,5 +651,19 @@ mod tests {
         );
         assert_eq!(clock_and_date(100, &settings).0, "--:--");
         assert_eq!(next_zone(14 * 60), -12 * 60);
+        // From "Automatic" all the way round and back.
+        let mut settings = AppSettings::default();
+        change_zone(&mut settings, 345);
+        assert_eq!(
+            (settings.time_automatic, settings.utc_offset_minutes),
+            (false, 360)
+        );
+        let taps = (1..100)
+            .find(|_| {
+                change_zone(&mut settings, 345);
+                settings.time_automatic
+            })
+            .unwrap();
+        assert_eq!(taps, 52);
     }
 }

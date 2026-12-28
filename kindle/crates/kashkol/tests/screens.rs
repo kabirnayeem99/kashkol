@@ -585,6 +585,7 @@ fn the_book_opened_last_is_in_front() {
         let path = |item: &Item| match item {
             Item::Book(i) => shelf.catalog.books[*i as usize].path.display().to_string(),
             Item::Folder { name, .. } => name.clone(),
+            Item::Group { group, .. } => format!("{group:?}"),
         };
         shelf.items.iter().map(path).collect()
     };
@@ -804,8 +805,8 @@ fn a_thousand_books() {
         )
         .unwrap();
     assert_eq!(ended, Ended::Exit);
-    // 250 rows of four, two on screen.
-    assert_eq!(app.top_row(), 248);
+    // 250 rows of four, three on screen.
+    assert_eq!(app.top_row(), 247);
     eprintln!(
         "1000 books: listed in {listing:?}, 130 scrolls in {:?}, {}",
         started.elapsed() - listing,

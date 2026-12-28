@@ -21,6 +21,8 @@ use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use kashkol_reading_data::zone;
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 pub use book::{Book, partial_md5};
@@ -125,6 +127,11 @@ fn connect(path: &Path) -> Result<Open, Error> {
     db.pragma_update(None, "foreign_keys", false)?;
     db.pragma_update(None, "synchronous", "FULL")?;
     db.pragma_update(None, "cache_size", -512)?;
+    // The days are those of the zone in use, which the C library of a static
+    // program does not know.
+    db.create_scalar_function("local_time", 1, FunctionFlags::SQLITE_UTF8, |call| {
+        Ok(zone::current().local(call.get(0)?))
+    })?;
 
     let version =
         |db: &Connection| db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0));
