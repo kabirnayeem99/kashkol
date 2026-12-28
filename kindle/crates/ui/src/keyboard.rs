@@ -2,15 +2,19 @@
 //! is given out in, and deleting.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Layout {
+pub enum KeyboardLanguage {
     #[default]
     English,
     Bangla,
     Urdu,
 }
 
-impl Layout {
-    pub const ALL: [Layout; 3] = [Layout::English, Layout::Bangla, Layout::Urdu];
+impl KeyboardLanguage {
+    pub const ALL: [KeyboardLanguage; 3] = [
+        KeyboardLanguage::English,
+        KeyboardLanguage::Bangla,
+        KeyboardLanguage::Urdu,
+    ];
 
     /// Its number in [`Key::KeyboardLanguage`](crate::data::Key).
     pub fn number(self) -> usize {
@@ -46,7 +50,7 @@ impl Shift {
 /// Which keys the board shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Board {
-    pub layout: Layout,
+    pub language: KeyboardLanguage,
     pub shift: Shift,
     pub symbols: bool,
 }
@@ -72,13 +76,13 @@ pub fn rows(board: Board) -> &'static [&'static str] {
     if board.symbols {
         return &["1234567890", "-/:;()&@\"'", "#%*+=_.,⌫", "?!<>[]{}$"];
     }
-    match (board.layout, board.shift != Shift::Off) {
-        (Layout::English, false) => &["qwertyuiop", "asdfghjkl", "⇧zxcvbnm⌫"],
-        (Layout::English, true) => &["QWERTYUIOP", "ASDFGHJKL", "⇧ZXCVBNM⌫"],
-        (Layout::Bangla, false) => &["কখগঘঙচছজঝঞ", "টঠডঢণতথদধন", "পফবভমযরলশষ", "⇧সহািীুে্⌫"],
-        (Layout::Bangla, true) => &["অআইঈউঊঋএঐও", "ঔূৃৈোৌংঃঁৎ", "ড়ঢ়য়০১২৩৪৫৬", "⇧৭৮৯।,.?⌫"],
-        (Layout::Urdu, false) => &["قوعرتےءیہپ", "اسدفگھجکل", "⇧زشچطبنم⌫"],
-        (Layout::Urdu, true) => &["آؤئڈٹڑںحثة", "ظغذضصخژۃ۔،", "⇧ؐأَِّ؟ۂ⌫"],
+    match (board.language, board.shift != Shift::Off) {
+        (KeyboardLanguage::English, false) => &["qwertyuiop", "asdfghjkl", "⇧zxcvbnm⌫"],
+        (KeyboardLanguage::English, true) => &["QWERTYUIOP", "ASDFGHJKL", "⇧ZXCVBNM⌫"],
+        (KeyboardLanguage::Bangla, false) => &["কখগঘঙচছজঝঞ", "টঠডঢণতথদধন", "পফবভমযরলশষ", "⇧সহািীুে্⌫"],
+        (KeyboardLanguage::Bangla, true) => &["অআইঈউঊঋএঐও", "ঔূৃৈোৌংঃঁৎ", "ড়ঢ়য়০১২৩৪৫৬", "⇧৭৮৯।,.?⌫"],
+        (KeyboardLanguage::Urdu, false) => &["قوعرتےءیہپ", "اسدفگھجکل", "⇧زشچطبنم⌫"],
+        (KeyboardLanguage::Urdu, true) => &["آؤئڈٹڑںحثة", "ظغذضصخژۃ۔،", "⇧ؐأَِّ؟ۂ⌫"],
     }
 }
 
@@ -241,7 +245,7 @@ mod tests {
         let board = Board::default();
         assert_eq!(resolve(board, 'Q'), 'q');
         let bangla = Board {
-            layout: Layout::Bangla,
+            language: KeyboardLanguage::Bangla,
             ..board
         };
         assert_eq!(resolve(bangla, 'অ'), 'ক');
@@ -249,11 +253,15 @@ mod tests {
 
     #[test]
     fn no_row_is_longer_than_ten_keys() {
-        for layout in [Layout::English, Layout::Bangla, Layout::Urdu] {
+        for language in [
+            KeyboardLanguage::English,
+            KeyboardLanguage::Bangla,
+            KeyboardLanguage::Urdu,
+        ] {
             for shift in [Shift::Off, Shift::Once] {
                 for symbols in [false, true] {
                     let board = Board {
-                        layout,
+                        language,
                         shift,
                         symbols,
                     };
@@ -267,12 +275,12 @@ mod tests {
 
     #[test]
     fn every_bangla_and_urdu_letter_can_be_typed() {
-        let all = |layout| {
+        let all = |language| {
             [Shift::Off, Shift::Once]
                 .iter()
                 .flat_map(|&shift| {
                     rows(Board {
-                        layout,
+                        language,
                         shift,
                         symbols: false,
                     })
@@ -280,7 +288,7 @@ mod tests {
                 .flat_map(|r| keys(r))
                 .collect::<String>()
         };
-        let bangla = all(Layout::Bangla);
+        let bangla = all(KeyboardLanguage::Bangla);
         for c in "অআইঈউঊঋএঐওঔকখগঘঙচছজঝঞটঠডঢণতথদধনপফবভমযরলশষসহৎংঃঁািীুূৃেৈোৌ্".chars()
         {
             assert!(bangla.contains(c), "{c}");
@@ -288,7 +296,7 @@ mod tests {
         for c in ['\u{09dc}', '\u{09dd}', '\u{09df}'] {
             assert!(bangla.contains(c), "{c}");
         }
-        let urdu = all(Layout::Urdu);
+        let urdu = all(KeyboardLanguage::Urdu);
         for c in "ابپتٹثجچحخدڈذرڑزژسشصضطظعغفقکگلمنںوہھءیےآؤئ".chars()
         {
             assert!(urdu.contains(c), "{c}");

@@ -58,7 +58,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let (mut fonts, mut rest) = (Vec::new(), Vec::new());
     let mut setup = Setup::default();
-    let mut look = Look::default();
+    let mut style = PageStyle::default();
     let (mut cache, mut cache_mb) = (None, 64);
     let (mut list, mut again, mut point) = (false, false, None);
     let mut dom = None;
@@ -74,33 +74,33 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         };
         match name.as_str() {
             "--fonts" => fonts.push(PathBuf::from(path()?)),
-            "--face" => look.font = value()?,
-            "--size" => look.font_size = value()?.parse()?,
-            "--width" => look.width = value()?.parse()?,
-            "--height" => look.height = value()?.parse()?,
+            "--face" => style.font = value()?,
+            "--size" => style.font_size = value()?.parse()?,
+            "--width" => style.width = value()?.parse()?,
+            "--height" => style.height = value()?.parse()?,
             "--margin" => {
-                (look.margin_x, look.margin_y) = {
+                (style.margin_x, style.margin_y) = {
                     let m = value()?.parse()?;
                     (m, m)
                 }
             }
-            "--spacing" => look.line_spacing = value()?.parse()?,
-            "--dpi" => look.dpi = value()?.parse()?,
-            "--space" => look.space_width = value()?.parse()?,
-            "--min-space" => look.min_space = value()?.parse()?,
+            "--spacing" => style.line_spacing = value()?.parse()?,
+            "--dpi" => style.dpi = value()?.parse()?,
+            "--space" => style.space_width = value()?.parse()?,
+            "--min-space" => style.min_space = value()?.parse()?,
             "--lang" => language = value()?,
-            "--night" => (look.paper, look.ink) = (0, 255),
-            "--dither" => look.dither = true,
-            "--book-fonts" => look.book_fonts = true,
-            "--weight" => look.font_weight = value()?.parse()?,
+            "--night" => (style.paper, style.ink) = (0, 255),
+            "--dither" => style.dither = true,
+            "--book-fonts" => style.book_fonts = true,
+            "--weight" => style.font_weight = value()?.parse()?,
             "--align" => {
-                look.align = match value()?.as_str() {
+                style.align = match value()?.as_str() {
                     "left" => Align::Left,
                     "justified" => Align::Justified,
                     _ => Align::Book,
                 }
             }
-            "--no-hyphenation" => look.hyphenation = false,
+            "--no-hyphenation" => style.hyphenation = false,
             "--cache" => cache = Some(PathBuf::from(path()?)),
             "--cache-mb" => cache_mb = value()?.parse()?,
             "--hyph" => setup.hyphenation_folder = Some(path()?.into()),
@@ -123,7 +123,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if let [kind, file, page, out] = rest.as_slice() {
         let page = page.to_str().ok_or("not a page")?;
         let start = Instant::now();
-        let (width, height) = (look.width, look.height);
+        let (width, height) = (style.width, style.height);
         let (pages, pixels) = match kind.to_str().unwrap_or_default() {
             "--cover" => (
                 1,
@@ -169,9 +169,9 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         std::thread::spawn(move || watch(&opening, progress, cancel_ms))
     });
     let doc = if watcher.is_some() {
-        Document::open_watched(Path::new(book), &look, &language, dom, &opening)
+        Document::open_watched(Path::new(book), &style, &language, dom, &opening)
     } else {
-        Document::open(Path::new(book), &look, &language, dom)
+        Document::open(Path::new(book), &style, &language, dom)
     };
     if progress {
         println!("ended at {:?}", opening.progress());

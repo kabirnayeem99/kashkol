@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 use reading_data::import::Import;
 use ui::draw::{Refresh as Ink, Retained};
 use ui::waiting;
-use ui::widgets::Look;
+use ui::widgets::ScreenSize;
 
 use crate::app::Event;
 use crate::canvas::{Canvas, Rect};
-use crate::library::Library;
-use crate::screens::{Context, Outcome, Screen, exit_area, logo, top_bar, with_ui};
+use crate::cover_cache::CoverCache;
+use crate::screens::{Context, Screen, ScreenRequest, draw_with_ui, exit_area, logo, top_bar};
 
 /// Work shorter than this is not announced.
 pub const UNNOTICED: Duration = Duration::from_millis(500);
@@ -35,13 +35,13 @@ pub struct Waiting {
 impl Waiting {
     /// The words and the bar at the bottom: the only part that changes.
     pub fn draw_lines(&self, canvas: &mut Canvas, context: &mut Context) -> Rect {
-        let key = context.layout.key;
-        let look = Look::new(key.width, key.height, key.dpi);
-        with_ui(canvas, context.fonts, |canvas, fonts| {
-            let nodes = waiting::bottom(look, &self.message, &self.detail, Some(self.done));
-            Retained::default().render(look, canvas, fonts, &(), nodes, Ink::Normal);
+        let shape = context.metrics.screen;
+        let screen = ScreenSize::new(shape.width, shape.height, shape.dpi);
+        draw_with_ui(canvas, context.fonts, |canvas, fonts| {
+            let nodes = waiting::bottom(screen, &self.message, &self.detail, Some(self.done));
+            Retained::default().render(screen, canvas, fonts, &(), nodes, Ink::Normal);
         });
-        let area = waiting::area(look);
+        let area = waiting::area(screen);
         Rect::new(area.x, area.y, area.w, area.h)
     }
 }
@@ -49,22 +49,22 @@ impl Waiting {
 impl Screen for Waiting {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         // The launcher's picture stays, so that nothing jumps.
-        logo::draw(canvas, context.fonts, context.layout.key);
+        logo::draw(canvas, context.fonts, context.metrics.screen);
         top_bar(canvas, context, "", 0, false);
         self.draw_lines(canvas, context);
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        if exit_area(&context.layout).contains(x, y) {
-            Outcome::Exit
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        if exit_area(&context.metrics).contains(x, y) {
+            ScreenRequest::Exit
         } else {
-            Outcome::Nothing
+            ScreenRequest::Nothing
         }
     }
 }
 
 pub struct Loading {
-    done: Receiver<Library>,
+    done: Receiver<CoverCache>,
     found: Arc<AtomicUsize>,
     takeover: Arc<Takeover>,
     pub screen: Waiting,
@@ -132,11 +132,11 @@ pub fn start(
         let data = import
             .map(|i| i.data)
             .filter(|d| reading_data::import::is_done(d));
-        let library = Library::open_at_start(&books, cache, data, &counter);
+        let covers = CoverCache::open_at_start(&books, cache, data, &counter);
         if fresh {
-            library.clear_cache();
+            covers.clear_cache();
         }
-        if sender.send(library).is_ok() {
+        if sender.send(covers).is_ok() {
             let _ = events.send(Event::Listed);
         }
     });
@@ -147,7 +147,7 @@ pub fn start(
 }
 
 impl Loading {
-    pub fn new(done: Receiver<Library>, found: Arc<AtomicUsize>) -> Loading {
+    pub fn new(done: Receiver<CoverCache>, found: Arc<AtomicUsize>) -> Loading {
         Loading {
             done,
             found,
@@ -171,7 +171,7 @@ impl Loading {
     }
 
     /// The list, if it arrives within `wait`.
-    pub fn take(&self, wait: Duration) -> Option<Library> {
+    pub fn take(&self, wait: Duration) -> Option<CoverCache> {
         self.done.recv_timeout(wait).ok()
     }
 

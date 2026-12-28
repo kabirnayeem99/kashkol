@@ -82,7 +82,7 @@ pub struct Network {
 
 /// What the Kindle knows without looking round.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Known {
+pub struct WifiState {
     pub on: bool,
     /// The network in use and its bars.
     pub connected: Option<(String, u8)>,
@@ -425,13 +425,13 @@ impl Radio {
     }
 
     /// What is known without a scan.
-    pub fn known(&self, cancel: &AtomicBool) -> Option<Known> {
+    pub fn state(&self, cancel: &AtomicBool) -> Option<WifiState> {
         let on = self.get("enable", cancel)? == "1";
         let connected = on.then(|| self.current(cancel)).flatten().map(|name| {
             let strength = self.get("signalStrength", cancel);
             (name, strength.and_then(|s| bars_of(&s)).unwrap_or(3))
         });
-        Some(Known {
+        Some(WifiState {
             on,
             connected,
             saved: self.saved(cancel),

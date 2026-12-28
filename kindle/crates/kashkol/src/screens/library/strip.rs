@@ -5,11 +5,11 @@ use std::path::PathBuf;
 use kashkol_services::stats::partial_md5;
 use ui::widgets::{Kind, Node};
 
+use super::areas::{cover_size, strip_button, strip_cover, strip_lines};
 use super::covers::draw_cover;
-use super::layout::{cover_size, strip_button, strip_cover, strip_lines};
 use super::{LibraryScreen, Script, Wanted, rounded, script, set_lines, theirs, words};
 use crate::canvas::{BLACK, Canvas, LIGHT, Rect};
-use crate::library::Card;
+use crate::cover_cache::BookPreview;
 use crate::screens::{Context, components};
 
 /// "5h left", or minutes under an hour.
@@ -24,27 +24,27 @@ fn left_words(seconds: u64) -> String {
 
 impl LibraryScreen {
     pub(super) fn draw_head(&mut self, canvas: &mut Canvas, context: &mut Context, index: usize) {
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
-        let area = strip_cover(&layout);
-        let card = context.library.cached(index, cover_size(area));
-        let known = card.is_some();
-        let card = card.unwrap_or_else(|| Card {
-            info: context.library.name_only(index),
+        let metrics = context.metrics;
+        let s = |v| metrics.scale(v);
+        let area = strip_cover(&metrics);
+        let preview = context.covers.cached(index, cover_size(area));
+        let known = preview.is_some();
+        let preview = preview.unwrap_or_else(|| BookPreview {
+            titles: context.covers.name_only(index),
             cover: None,
         });
-        let drawn = draw_cover(canvas, context, area, &card, false);
+        let drawn = draw_cover(canvas, context, area, &preview, false);
         if !known || !drawn {
             self.pending.push(Wanted::Current);
         }
-        let Some(book) = context.library.shelf.catalog.books.get(index) else {
+        let Some(book) = context.covers.library.catalogue.books.get(index) else {
             return;
         };
         let (title, authors) = (book.title.to_string(), book.authors.to_string());
         let (permille, read, path) = (book.permille, book.read, book.path.clone());
         self.ask_left(context, index, (path.clone(), read, permille));
-        let left = context.library.shelf.time_left(&path);
-        let go = strip_button(&layout);
+        let left = context.covers.library.time_left(&path);
+        let go = strip_button(&metrics);
         let kind = Kind::Strong {
             label: "Continue".into(),
             filled: false,
@@ -62,7 +62,7 @@ impl LibraryScreen {
             _ => (32, 40),
         };
         let under = (!authors.is_empty()).then_some(under);
-        let lines = strip_lines(&layout, tall, under, most);
+        let lines = strip_lines(&metrics, tall, under, most);
         let titles = lines.len() - 1 - usize::from(under.is_some());
         let (x, width) = (lines[0].x, lines[0].w);
         let title_style = context.style(px).bold();
@@ -70,7 +70,7 @@ impl LibraryScreen {
             .fonts
             .wrap(&title, title_style, width as f32, titles);
         // A title of one line leaves the second to the others.
-        let lines = strip_lines(&layout, tall, under, wrapped.len().max(1));
+        let lines = strip_lines(&metrics, tall, under, wrapped.len().max(1));
         let at = (x, lines[0].y);
         set_lines(canvas, context, &wrapped, title_style, at, s(tall), None);
         if let Some(under) = under {
@@ -106,17 +106,17 @@ impl LibraryScreen {
     /// Has the time left in the book in the strip worked out, once for each
     /// state of the book.
     fn ask_left(&mut self, context: &mut Context, index: usize, state: (PathBuf, i64, u16)) {
-        let Some(services) = &context.shared.services else {
+        let Some(workers) = &context.shared.workers else {
             return;
         };
         if self.asked.as_ref() == Some(&state) {
             return;
         }
-        let Some(file) = context.library.books.get(index).cloned() else {
+        let Some(file) = context.covers.books.get(index).cloned() else {
             return;
         };
         let permille = state.2;
-        let task = services.statistics.run(move |recording, _| {
+        let task = workers.statistics.run(move |recording, _| {
             let md5 = partial_md5(&file).ok()?;
             recording.statistics.left_of(&md5, permille).ok().flatten()
         });

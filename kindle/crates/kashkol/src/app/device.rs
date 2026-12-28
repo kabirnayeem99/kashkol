@@ -54,7 +54,7 @@ pub trait Device {
     fn set_night(&mut self, _on: bool) {}
     /// Whether the settings ask for "Faster" page turns, not "Clean" ones.
     fn set_faster(&mut self, _on: bool) {}
-    /// Returns once the panel has taken the last change, so that the next one
+    /// Returns once the display has taken the last change, so that the next one
     /// can be written.
     fn wait(&mut self) -> io::Result<()> {
         Ok(())

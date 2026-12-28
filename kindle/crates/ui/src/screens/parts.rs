@@ -1,6 +1,6 @@
 //! What the pages are made of: the head, rows, words, segments and buttons.
 
-use super::{Block, Build, Page};
+use super::{Block, Build, ScreenId};
 use crate::canvas::Rect;
 use crate::data::{Data, Key, List, Shows, Value};
 use crate::icons::{self, Icon};
@@ -39,17 +39,17 @@ pub(super) fn wifi_icon(data: &dyn Data) -> Icon {
 }
 
 impl Build<'_> {
-    pub(super) fn s(&self, v: i32) -> i32 {
-        self.look.s(v)
+    pub(super) fn scaled(&self, v: i32) -> i32 {
+        self.screen_size.s(v)
     }
 
     /// The screen's width.
-    pub(super) fn w(&self) -> i32 {
-        self.look.width
+    pub(super) fn screen_width(&self) -> i32 {
+        self.screen_size.width
     }
 
     pub(super) fn push(&mut self, height: i32, nodes: Vec<Node>) {
-        self.layout.blocks.push(Block { height, nodes });
+        self.built.blocks.push(Block { height, nodes });
     }
 
     /// The rows of a long list, after whatever is in the body already. Only
@@ -66,10 +66,14 @@ impl Build<'_> {
         if count == 0 {
             return;
         }
-        let (head, view, least) = (self.layout.blocks.len(), self.layout.body.h, self.s(least));
+        let (head, view, least) = (
+            self.built.blocks.len(),
+            self.built.body.h,
+            self.scaled(least),
+        );
         let top = self.top.min(head + count - 1);
         let start = top.saturating_sub(head);
-        let mut filled: i32 = self.layout.blocks.iter().skip(top).map(|b| b.height).sum();
+        let mut filled: i32 = self.built.blocks.iter().skip(top).map(|b| b.height).sum();
         for i in 0..count {
             let height = match self.known.get(i) {
                 Some(&h) if h > 0 => i32::from(h),
@@ -79,10 +83,10 @@ impl Build<'_> {
         }
         let build = |b: &mut Self, i: usize| {
             make(b, i);
-            let block = b.layout.blocks.pop().expect("a row");
+            let block = b.built.blocks.pop().expect("a row");
             let height = block.height;
-            b.layout.measured.push((i, height.clamp(1, 0xffff) as u16));
-            b.layout.blocks[head + i] = block;
+            b.built.measured.push((i, height.clamp(1, 0xffff) as u16));
+            b.built.blocks[head + i] = block;
             height
         };
         let mut end = start;
@@ -97,18 +101,18 @@ impl Build<'_> {
                 filled += build(self, from);
             }
         }
-        self.layout.wanted = Some((list, from..end));
+        self.built.wanted = Some((list, from..end));
     }
 
     /// The top of a full page: the status line if asked, back arrow and title.
     /// The status line, whose touch opens the panel.
     pub(super) fn head_status(&mut self, area: Rect) {
         let bar = status_bar(self.data, false);
-        self.layout.fixed.push(Node::new(area, Kind::Status(bar)));
-        let reach = Rect::new(0, 0, self.w(), area.h);
-        self.layout
+        self.built.fixed.push(Node::new(area, Kind::Status(bar)));
+        let reach = Rect::new(0, 0, self.screen_width(), area.h);
+        self.built
             .fixed
-            .push(Node::new(reach, Kind::Hit).act(Act::Open(Page::Panel)));
+            .push(Node::new(reach, Kind::Hit).act(Act::Open(ScreenId::Panel)));
     }
 
     pub(super) fn head(&mut self, title: &str, status: bool) {
@@ -119,26 +123,31 @@ impl Build<'_> {
     pub(super) fn head_beside(&mut self, title: &str, status: bool, room: i32) {
         let mut y = 0;
         if status {
-            let area = Rect::new(0, 0, self.w(), self.s(80));
+            let area = Rect::new(0, 0, self.screen_width(), self.scaled(80));
             let bar = status_bar(self.data, false);
-            self.layout.fixed.push(Node::new(area, Kind::Status(bar)));
+            self.built.fixed.push(Node::new(area, Kind::Status(bar)));
             // A finger needs more height than the line has: it reaches down
             // beside the back arrow and any button at the right.
-            let left = self.s(18 + 106);
-            let right = self.w() - self.s(18 + room);
-            let reach = Rect::new(left, 0, right - left, self.s(100));
-            self.layout
+            let left = self.scaled(18 + 106);
+            let right = self.screen_width() - self.scaled(18 + room);
+            let reach = Rect::new(left, 0, right - left, self.scaled(100));
+            self.built
                 .fixed
-                .push(Node::new(reach, Kind::Hit).act(Act::Open(Page::Panel)));
+                .push(Node::new(reach, Kind::Hit).act(Act::Open(ScreenId::Panel)));
             y = area.h;
         }
-        let side = self.s(106);
-        let back = Rect::new(self.s(18), y + self.s(3), side, side);
-        let icon = Kind::Icon(Icon(&icons::PREVP), self.s(64));
-        self.layout.fixed.push(Node::new(back, icon).act(Act::Back));
-        let x = back.right() - self.s(9);
+        let side = self.scaled(106);
+        let back = Rect::new(self.scaled(18), y + self.scaled(3), side, side);
+        let icon = Kind::Icon(Icon(&icons::PREVP), self.scaled(64));
+        self.built.fixed.push(Node::new(back, icon).act(Act::Back));
+        let x = back.right() - self.scaled(9);
         let title = Node::new(
-            Rect::new(x, y, self.w() - x - self.s(24 + room), self.s(112)),
+            Rect::new(
+                x,
+                y,
+                self.screen_width() - x - self.scaled(24 + room),
+                self.scaled(112),
+            ),
             Kind::Text {
                 text: title.into(),
                 px: 46,
@@ -147,18 +156,18 @@ impl Build<'_> {
                 lines: 1,
             },
         );
-        self.layout.fixed.push(title);
-        let top = y + self.s(112);
-        self.layout.body = Rect::new(0, top, self.w(), self.look.height - top);
+        self.built.fixed.push(title);
+        let top = y + self.scaled(112);
+        self.built.body = Rect::new(0, top, self.screen_width(), self.screen_size.height - top);
     }
 
     /// A list row, at least `min` design pixels high.
     pub(super) fn row(&mut self, row: Row, act: Option<Act>, min: i32) {
-        let margin = self.s(50);
+        let margin = self.scaled(50);
         let width = self.wide - 2 * margin;
-        let text = row_text(self.look, self.fonts, &row, width);
-        let inner = (text.title_height + text.sub_height).ceil() as i32 + self.s(24);
-        let height = inner.max(self.s(min));
+        let text = row_text(self.screen_size, self.fonts, &row, width);
+        let inner = (text.title_height + text.sub_height).ceil() as i32 + self.scaled(24);
+        let height = inner.max(self.scaled(min));
         let area = Rect::new(margin, 0, width, height);
         let mut node = Node::new(area, Kind::Row(row));
         node.act = act;
@@ -217,13 +226,13 @@ impl Build<'_> {
     }
 
     fn para_at(&mut self, margin: i32, text: &str, px: i32, centred: bool, above: i32, below: i32) {
-        let margin = self.s(margin);
+        let margin = self.scaled(margin);
         let width = self.wide - 2 * margin;
-        let style = self.look.text(px);
+        let style = self.screen_size.text(px);
         let lines = self.fonts.wrap(text, style, width as f32, 8);
         let each = 1.35 * style.px;
         let height = height_of(&lines, each).ceil() as i32;
-        let area = Rect::new(margin, self.s(above), width, height);
+        let area = Rect::new(margin, self.scaled(above), width, height);
         let kind = Kind::Text {
             text: text.into(),
             px,
@@ -231,7 +240,10 @@ impl Build<'_> {
             centred,
             lines: 8,
         };
-        self.push(area.bottom() + self.s(below), vec![Node::new(area, kind)]);
+        self.push(
+            area.bottom() + self.scaled(below),
+            vec![Node::new(area, kind)],
+        );
     }
 
     /// A segmented choice. It takes a second row of the page if too wide.
@@ -244,22 +256,24 @@ impl Build<'_> {
         below: i32,
     ) {
         let chosen = self.data.get(key).int();
-        let style = self.look.text(38);
-        let pad = self.s(24);
+        let style = self.screen_size.text(38);
+        let pad = self.scaled(24);
         let mut widths: Vec<i32> = labels
             .iter()
-            .map(|l| (self.fonts.single(l, style).width.ceil() as i32 + 2 * pad).max(self.s(106)))
+            .map(|l| {
+                (self.fonts.single(l, style).width.ceil() as i32 + 2 * pad).max(self.scaled(106))
+            })
             .collect();
-        let room = self.wide - 2 * self.s(24);
+        let room = self.wide - 2 * self.scaled(24);
         let mut total: i32 = widths.iter().sum();
         if total > room {
             widths = vec![room / labels.len() as i32; labels.len()];
             total = widths.iter().sum();
         }
         let mut left = x.map_or((self.wide - total) / 2, |x| {
-            self.s(x).min(self.wide - total)
+            self.scaled(x).min(self.wide - total)
         });
-        let (top, height) = (self.s(above), self.s(106) + 2 * self.s(4));
+        let (top, height) = (self.scaled(above), self.scaled(106) + 2 * self.scaled(4));
         let nodes = labels
             .iter()
             .zip(widths)
@@ -276,7 +290,7 @@ impl Build<'_> {
                 node.act(Act::Choose(key, i))
             })
             .collect();
-        self.push(top + height + self.s(below), nodes);
+        self.push(top + height + self.scaled(below), nodes);
     }
 
     pub(super) fn button(
@@ -287,18 +301,18 @@ impl Build<'_> {
         act: Act,
         above: i32,
     ) {
-        let style = self.look.text(42);
+        let style = self.screen_size.text(42);
         let width = match width {
-            Some(w) => self.s(w),
-            None => self.fonts.single(label, style).width.ceil() as i32 + 2 * self.s(38),
+            Some(w) => self.scaled(w),
+            None => self.fonts.single(label, style).width.ceil() as i32 + 2 * self.scaled(38),
         }
-        .min(self.wide - 2 * self.s(40));
+        .min(self.wide - 2 * self.scaled(40));
         let x = if filled {
             (self.wide - width) / 2
         } else {
-            self.s(40)
+            self.scaled(40)
         };
-        let area = Rect::new(x, self.s(above), width, self.s(106));
+        let area = Rect::new(x, self.scaled(above), width, self.scaled(106));
         let kind = Kind::Button {
             label: label.into(),
             filled,
@@ -309,29 +323,34 @@ impl Build<'_> {
 
     /// A [`Kind::Link`] in the middle, its area wider than its words.
     pub(super) fn link(&mut self, label: &str, act: Act, above: i32) {
-        let words = self.fonts.single(label, self.look.text(32)).width;
-        let width = (words.ceil() as i32 + 2 * self.s(20))
-            .max(self.s(90))
+        let words = self.fonts.single(label, self.screen_size.text(32)).width;
+        let width = (words.ceil() as i32 + 2 * self.scaled(20))
+            .max(self.scaled(90))
             .min(self.wide);
-        let area = Rect::new((self.wide - width) / 2, self.s(above), width, self.s(100));
+        let area = Rect::new(
+            (self.wide - width) / 2,
+            self.scaled(above),
+            width,
+            self.scaled(100),
+        );
         let node = Node::new(area, Kind::Link(label.into())).act(act);
         self.push(area.bottom(), vec![node]);
     }
 
     /// Dark grey words across the page, with room above and below.
     pub(super) fn note(&mut self, text: &str, above: i32, below: i32) {
-        let margin = self.s(50);
+        let margin = self.scaled(50);
         let width = self.wide - 2 * margin;
-        let style = self.look.text(32);
+        let style = self.screen_size.text(32);
         let lines = self.fonts.wrap(text, style, width as f32, 3);
         let height = height_of(&lines, 1.35 * style.px).ceil() as i32;
-        let area = Rect::new(margin, self.s(above), width, height);
+        let area = Rect::new(margin, self.scaled(above), width, height);
         let kind = Kind::Note {
             text: text.into(),
             centred: false,
         };
         let node = Node::new(area, kind);
-        self.push(area.bottom() + self.s(below), vec![node]);
+        self.push(area.bottom() + self.scaled(below), vec![node]);
     }
 }
 

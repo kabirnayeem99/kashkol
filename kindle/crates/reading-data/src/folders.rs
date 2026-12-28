@@ -1,4 +1,4 @@
-//! Where KOReader keeps a book's metadata, after `docsettings.lua`.
+//! Where KOReader keeps a book's record, after `docsettings.lua`.
 
 use crate::error::{IoContext, Result};
 use crate::lua::{self, Table};
@@ -19,18 +19,18 @@ pub enum MetadataFolder {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Locations {
+pub struct RecordFolders {
     pub preferred: MetadataFolder,
     /// `koreader/docsettings`
     pub dir: Option<PathBuf>,
     /// `koreader/hashdocsettings`
     pub hash: Option<PathBuf>,
-    /// Kashkol's own store, see [`Locations::own`]. Then nothing is read or
+    /// Kashkol's own store, see [`RecordFolders::own`]. Then nothing is read or
     /// written beside a book.
     pub store: Option<PathBuf>,
 }
 
-impl Locations {
+impl RecordFolders {
     /// The folders of the KOReader installed at `koreader`, and the one it is
     /// set to use. Only reads.
     pub fn of_koreader(koreader: &Path) -> Self {
@@ -76,20 +76,20 @@ pub(crate) struct Folders {
 }
 
 impl Folders {
-    pub fn of(locations: &Locations, book: &str) -> Self {
-        let hash_enabled = locations.preferred == MetadataFolder::Hash
-            || locations.hash.as_deref().is_some_and(Path::is_dir);
+    pub fn of(folders: &RecordFolders, book: &str) -> Self {
+        let hash_enabled = folders.preferred == MetadataFolder::Hash
+            || folders.hash.as_deref().is_some_and(Path::is_dir);
         Self {
-            doc: locations
+            doc: folders
                 .store
                 .is_none()
                 .then(|| format!("{}.sdr", stem(book)).into()),
-            dir: locations.dir.as_ref().map(|root| {
+            dir: folders.dir.as_ref().map(|root| {
                 let mut path = root.as_os_str().to_owned();
                 path.push(format!("{}.sdr", stem(book)));
                 path.into()
             }),
-            hash: locations
+            hash: folders
                 .hash
                 .as_ref()
                 .filter(|_| hash_enabled)
@@ -164,7 +164,7 @@ impl Folders {
             }
             previous = time.is_some();
         }
-        // Stable, so ties stay in the order of the locations
+        // Stable, so ties stay in the order of the folders
         found.sort_by_key(|found| std::cmp::Reverse(found.1));
         found
     }
@@ -178,7 +178,7 @@ pub(crate) struct Loaded {
     pub backup: bool,
 }
 
-/// The newest metadata that can be read. Damaged files are left where they are.
+/// The newest record that can be read. Damaged files are left where they are.
 pub(crate) fn load(folders: &Folders, book: &str) -> Result<Option<Loaded>> {
     read_first(folders.candidates(book))
 }

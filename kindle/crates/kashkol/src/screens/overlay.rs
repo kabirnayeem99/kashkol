@@ -3,12 +3,12 @@
 
 use ui::data::{Action, Data, Key, Value};
 use ui::ui::{Reply, Ui};
-use ui::widgets::Look;
+use ui::widgets::ScreenSize;
 
 use crate::canvas::{Canvas, Rect};
-use crate::layout::Layout;
-use crate::screens::{Context, Outcome, Place, Refresh, Screen, registry, with_ui};
-use ui::screens::Page;
+use crate::layout::ScreenMetrics;
+use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, draw_with_ui, registry};
+use ui::screens::ScreenId;
 
 struct Facts;
 
@@ -26,51 +26,48 @@ impl Data for Facts {
 
 pub struct Overlay {
     ui: Ui,
-    page: Page,
+    page: ScreenId,
 }
 
 /// `Page::Menu` or `Page::Exit` over what is on the screen.
-pub fn open(layout: &Layout, page: Page) -> Overlay {
-    let key = layout.key;
-    let mut ui = Ui::new(Look::new(key.width, key.height, key.dpi));
+pub fn open(metrics: &ScreenMetrics, page: ScreenId) -> Overlay {
+    let shape = metrics.screen;
+    let mut ui = Ui::new(ScreenSize::new(shape.width, shape.height, shape.dpi));
     ui.open(page);
     Overlay { ui, page }
 }
 
 impl Screen for Overlay {
     // All of it takes taps: one beside the box closes it.
-    fn area(&self, layout: &Layout) -> Option<Rect> {
-        Some(Rect::new(0, 0, layout.key.width, layout.key.height))
+    fn area(&self, metrics: &ScreenMetrics) -> Option<Rect> {
+        Some(Rect::new(0, 0, metrics.screen.width, metrics.screen.height))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         self.ui.forget();
         let ui = &mut self.ui;
-        with_ui(canvas, context.fonts, |c, fonts| {
+        draw_with_ui(canvas, context.fonts, |c, fonts| {
             ui.render(c, fonts, &Facts);
         });
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         match self.ui.tap(x, y, &mut Facts) {
-            Reply::Closed(_) => Outcome::Back,
-            Reply::Do(Action::Exit) => Outcome::Exit,
-            Reply::Do(Action::Highlights) => {
-                registry::open(Place::Highlights, context).map_or(Outcome::Back, Outcome::Replace)
-            }
-            Reply::Do(Action::Statistics) => {
-                registry::open(Place::Statistics, context).map_or(Outcome::Back, Outcome::Replace)
-            }
+            Reply::Closed(_) => ScreenRequest::Back,
+            Reply::Do(Action::Exit) => ScreenRequest::Exit,
+            Reply::Do(Action::Highlights) => registry::open(ScreenName::Highlights, context)
+                .map_or(ScreenRequest::Back, ScreenRequest::Replace),
+            Reply::Do(Action::Statistics) => registry::open(ScreenName::Statistics, context)
+                .map_or(ScreenRequest::Back, ScreenRequest::Replace),
             _ => match self.ui.page() {
-                Some(Page::Catalogues) => {
-                    registry::open(Place::Calibre, context).map_or(Outcome::Back, Outcome::Replace)
-                }
+                Some(ScreenId::BookSources) => registry::open(ScreenName::Calibre, context)
+                    .map_or(ScreenRequest::Back, ScreenRequest::Replace),
                 // The question takes the menu's place, over the library.
-                Some(Page::Exit) if self.page != Page::Exit => {
-                    Outcome::Replace(Box::new(open(&context.layout, Page::Exit)))
+                Some(ScreenId::Exit) if self.page != ScreenId::Exit => {
+                    ScreenRequest::Replace(Box::new(open(&context.metrics, ScreenId::Exit)))
                 }
-                Some(_) => Outcome::Update(Refresh::Partial),
-                None => Outcome::Back,
+                Some(_) => ScreenRequest::Update(Refresh::Partial),
+                None => ScreenRequest::Back,
             },
         }
     }

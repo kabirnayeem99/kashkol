@@ -11,10 +11,10 @@ use std::process::{Command, Stdio};
 use ui::canvas::PALE;
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
-use ui::widgets::{Kind, Look, Node};
+use ui::widgets::{Kind, Node, ScreenSize};
 
 use crate::canvas::Canvas;
-use crate::layout::Key;
+use crate::layout::ScreenShape;
 use crate::screen_info::{Geometry, parse};
 use crate::screens::nodes::{self, Build};
 use crate::text::Fonts;
@@ -28,15 +28,15 @@ pub(super) fn ornament_line(b: &mut Build<()>, middle: i32, y: i32) {
     b.fill(middle - 158, y - 2, 110, 4, PALE);
     b.fill(middle + 48, y - 2, 110, 4, PALE);
     let area = b.area(middle - 28, y - 28, 56, 56);
-    let star = Kind::Icon(Icon(&icons::STAR8), b.look.s(56));
+    let star = Kind::Icon(Icon(&icons::STAR8), b.screen.s(56));
     b.nodes.push(Node::new(area, star));
 }
 
-fn build(key: Key) -> Build<()> {
-    let look = Look::new(key.width, key.height, key.dpi);
-    let mut b = Build::new(look, 0);
-    let x = (key.width * 300 / key.dpi - SIDE) / 2;
-    let y = (key.height * 300 / key.dpi - TALL) / 2;
+fn build(shape: ScreenShape) -> Build<()> {
+    let screen = ScreenSize::new(shape.width, shape.height, shape.dpi);
+    let mut b = Build::new(screen, 0);
+    let x = (shape.width * 300 / shape.dpi - SIDE) / 2;
+    let y = (shape.height * 300 / shape.dpi - TALL) / 2;
     let area = b.area(x, y, SIDE, SIDE);
     b.nodes.push(Node::new(area, Kind::Art));
     ornament_line(&mut b, x + SIDE / 2, y + SIDE + 48);
@@ -44,10 +44,10 @@ fn build(key: Key) -> Build<()> {
 }
 
 /// Draws it on a clear canvas. False if nothing was drawn.
-pub fn draw(canvas: &mut Canvas, fonts: &mut Fonts, key: Key) -> bool {
+pub fn draw(canvas: &mut Canvas, fonts: &mut Fonts, shape: ScreenShape) -> bool {
     canvas.clear();
-    let b = build(key);
-    !nodes::render(&mut Retained::default(), canvas, fonts, b.look, b.nodes).is_empty()
+    let b = build(shape);
+    !nodes::render(&mut Retained::default(), canvas, fonts, b.screen, b.nodes).is_empty()
 }
 
 /// Writes the rows of the drawing into the framebuffer, for the launcher,
@@ -58,8 +58,11 @@ pub fn write(fbink: &Path, framebuffer: &Path, fonts: &Path, night: bool) -> io:
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()?;
-    let Geometry { key, stride, .. } =
-        parse(&String::from_utf8_lossy(&asked.stdout)).map_err(io::Error::other)?;
+    let Geometry {
+        screen: key,
+        stride,
+        ..
+    } = parse(&String::from_utf8_lossy(&asked.stdout)).map_err(io::Error::other)?;
     let cannot = || io::Error::other("the drawing cannot be made");
     let mut fonts = Fonts::open(fonts).map_err(|_| cannot())?;
     let mut canvas = Canvas::new(key.width, key.height);

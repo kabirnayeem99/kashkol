@@ -2,7 +2,7 @@
 //! folder, so that the same code reads and writes it. A book is known by its
 //! path; one that was moved or renamed is known again by its fingerprint.
 
-use crate::location::{self, Locations, MetadataFolder};
+use crate::folders::{self, MetadataFolder, RecordFolders};
 use crate::lua::{self, Key, Table, Value};
 use crate::safe::{self, Existing};
 use crate::spelling::canonical;
@@ -85,11 +85,11 @@ fn read_pointer(file: &Path) -> Option<(u64, String)> {
 
 fn sdr(store: &Path, book: &str) -> PathBuf {
     let mut path = store.join("docsettings").into_os_string();
-    path.push(format!("{}.sdr", location::stem(book)));
+    path.push(format!("{}.sdr", folders::stem(book)));
     path.into()
 }
 
-impl Locations {
+impl RecordFolders {
     /// Kashkol's store in the data folder `data`
     pub fn own(data: &Path) -> Self {
         let store = data.join(STORE);
@@ -103,7 +103,7 @@ impl Locations {
 
     /// The folder of the store that holds what is the user's own about `book`
     /// (a full path): place, highlights, custom details and cover. `None` for
-    /// other locations. [`Locations::follow_moves`] first, for moved books.
+    /// other locations. [`RecordFolders::follow_moves`] first, for moved books.
     pub fn own_folder(&self, book: &str) -> Option<PathBuf> {
         Some(sdr(self.store.as_deref()?, &canonical(book)))
     }
@@ -126,7 +126,7 @@ impl Locations {
                 // Replaced under its name: known by the new content too, so
                 // that it is followed if it is moved before it is opened.
                 Ok(file) if file.len() != size => {
-                    if let Ok(md5) = location::partial_md5(Path::new(&book)) {
+                    if let Ok(md5) = folders::partial_md5(Path::new(&book)) {
                         self.remember(&md5, &book);
                     }
                 }
@@ -153,7 +153,7 @@ impl Locations {
         if replaced && left_behind(&new).is_none() {
             return;
         }
-        let Ok(md5) = location::partial_md5(Path::new(book)) else {
+        let Ok(md5) = folders::partial_md5(Path::new(book)) else {
             return;
         };
         let Some(pointer) = pointer(store, &md5) else {
@@ -170,7 +170,7 @@ impl Locations {
         // Whole or not at all
         let part = new.with_extension("part");
         let _ = fs::remove_dir_all(&part);
-        let (was, is) = (location::file_name(&old), location::file_name(book));
+        let (was, is) = (folders::file_name(&old), folders::file_name(book));
         if copy_files(&from, &part, (&was, &is)).is_err() {
             let _ = fs::remove_dir_all(&part);
             return;
@@ -198,14 +198,14 @@ impl Locations {
         let Some(went) = left_behind(&folder) else {
             return;
         };
-        let file = folder.join(location::file_name(book));
+        let file = folder.join(folders::file_name(book));
         let kept = safe::read(&file, lua::MAX_BYTES)
             .ok()
             .flatten()
             .and_then(|bytes| lua::parse(&bytes))
             .and_then(|t| t.str("partial_md5_checksum").map(|md5| md5.into_owned()));
         let other = kept
-            .zip(location::partial_md5(Path::new(book)).ok())
+            .zip(folders::partial_md5(Path::new(book)).ok())
             .is_some_and(|(kept, now)| kept != now);
         if other && sdr(store, &went).is_dir() && fs::remove_dir_all(&folder).is_ok() {
             let data = store.parent().unwrap_or(store);
@@ -348,8 +348,8 @@ pub(crate) fn latest_first(mut list: Vec<(String, i64)>) -> Vec<(String, i64)> {
 /// Puts `book` first in the history
 pub fn note_read(data: &Path, book: &str, now: i64) -> crate::Result<()> {
     let book = canonical(book).into_owned();
-    if let Ok(md5) = location::partial_md5(Path::new(&book)) {
-        Locations::own(data).remember(&md5, &book);
+    if let Ok(md5) = folders::partial_md5(Path::new(&book)) {
+        RecordFolders::own(data).remember(&md5, &book);
     }
     let mut list = history(data);
     list.retain(|entry| entry.0 != book);

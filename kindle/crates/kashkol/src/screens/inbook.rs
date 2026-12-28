@@ -5,9 +5,9 @@
 use ui::canvas::{BLACK, PALE, Rect as Area, WHITE};
 use ui::icons::{self, Icon, Shape};
 use ui::scroll;
-use ui::widgets::{Act, Kind, Look, Node, Row, StatusBar};
+use ui::widgets::{Act, Kind, Node, Row, ScreenSize, StatusBar};
 
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 use crate::screens::nodes::Build;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::toolbar::RIGHT_TO_LEFT;
@@ -27,19 +27,19 @@ pub(super) fn right_to_left(language: &str) -> bool {
     RIGHT_TO_LEFT.contains(&language)
 }
 
-pub(super) fn look(layout: &Layout) -> Look {
-    let key = layout.key;
-    Look::new(key.width, key.height, key.dpi)
+pub(super) fn screen_size(metrics: &ScreenMetrics) -> ScreenSize {
+    let shape = metrics.screen;
+    ScreenSize::new(shape.width, shape.height, shape.dpi)
 }
 
 /// A white screen with the status line.
 fn blank<T: Copy>(context: &mut Context) -> Build<T> {
-    let look = look(&context.layout);
+    let screen = screen_size(&context.metrics);
     let status = status_bar(context);
-    let mut b = Build::new(look, 0);
-    let whole = Area::new(0, 0, look.width, look.height);
+    let mut b = Build::new(screen, 0);
+    let whole = Area::new(0, 0, screen.width, screen.height);
     b.nodes.push(Node::new(whole, Kind::Fill(WHITE)));
-    let line = Area::new(0, 0, look.width, look.s(STATUS));
+    let line = Area::new(0, 0, screen.width, screen.s(STATUS));
     b.nodes.push(Node::new(line, Kind::Status(status)));
     b
 }
@@ -65,19 +65,19 @@ fn title<T: Copy>(
     left: i32,
     (at, shape, tap): (i32, &'static Shape, T),
 ) {
-    let look = b.look;
-    let side = look.s(106);
-    let button = Area::new(look.s(at), look.s(STATUS + 3), side, side);
-    let right = if button.x > look.width / 2 {
+    let screen = b.screen;
+    let side = screen.s(106);
+    let button = Area::new(screen.s(at), screen.s(STATUS + 3), side, side);
+    let right = if button.x > screen.width / 2 {
         button.x
     } else {
-        look.width
+        screen.width
     };
     let name = Area::new(
-        look.s(left),
-        look.s(STATUS),
-        right - look.s(left + 10),
-        look.s(TITLE),
+        screen.s(left),
+        screen.s(STATUS),
+        right - screen.s(left + 10),
+        screen.s(TITLE),
     );
     let kind = Kind::Text {
         text: text.into(),
@@ -88,7 +88,7 @@ fn title<T: Copy>(
     };
     b.nodes.push(Node::new(name, kind));
     b.nodes
-        .push(Node::new(button, Kind::Icon(Icon(shape), look.s(56))));
+        .push(Node::new(button, Kind::Icon(Icon(shape), screen.s(56))));
     b.taps.push((button, tap));
 }
 
@@ -123,19 +123,19 @@ pub(super) struct List {
 }
 
 impl List {
-    fn measure(&self, look: Look) -> (Vec<i32>, i32) {
-        let each = look.s(self.each).max(1);
-        (vec![each; self.count], look.height - look.s(self.from))
+    fn measure(&self, screen: ScreenSize) -> (Vec<i32>, i32) {
+        let each = screen.s(self.each).max(1);
+        (vec![each; self.count], screen.height - screen.s(self.from))
     }
 
     /// How many rows a screenful holds.
-    pub(super) fn fit(&self, look: Look) -> usize {
-        ((look.height - look.s(self.from)) / look.s(self.each).max(1)).max(1) as usize
+    pub(super) fn fit(&self, screen: ScreenSize) -> usize {
+        ((screen.height - screen.s(self.from)) / screen.s(self.each).max(1)).max(1) as usize
     }
 
     /// The first row a screenful on or back.
-    pub(super) fn turned(&self, look: Look, top: usize, on: bool) -> usize {
-        let (heights, view) = self.measure(look);
+    pub(super) fn turned(&self, screen: ScreenSize, top: usize, on: bool) -> usize {
+        let (heights, view) = self.measure(screen);
         if on {
             scroll::down(&heights, view, top)
         } else {
@@ -153,30 +153,30 @@ impl List {
         tap: impl Fn(usize) -> T,
         scrolled: impl Fn(usize) -> T,
     ) {
-        let look = b.look;
-        let (heights, view) = self.measure(look);
+        let screen = b.screen;
+        let (heights, view) = self.measure(screen);
         *top = (*top).min(scroll::last_top(&heights, view));
-        let each = look.s(self.each).max(1);
-        let mut y = look.s(self.from);
-        let end = self.count.min(*top + self.fit(look));
+        let each = screen.s(self.each).max(1);
+        let mut y = screen.s(self.from);
+        let end = self.count.min(*top + self.fit(screen));
         for i in *top..end {
             let (row, inset) = row(i);
-            let (side, inset) = (look.s(60), look.s(inset));
+            let (side, inset) = (screen.s(60), screen.s(inset));
             let x = if row.rtl { side } else { side + inset };
-            let area = Area::new(x, y, look.width - 2 * side - inset, each);
+            let area = Area::new(x, y, screen.width - 2 * side - inset, each);
             b.nodes.push(Node::new(area, Kind::Row(row)));
             b.taps.push((area, tap(i)));
             y += each;
         }
-        let wide = look.s(60);
-        let column = Area::new(look.width - wide, look.s(self.from), wide, view);
-        for node in scroll::nodes(look, column, &heights, view, *top) {
+        let wide = screen.s(60);
+        let column = Area::new(screen.width - wide, screen.s(self.from), wide, view);
+        for node in scroll::nodes(screen, column, &heights, view, *top) {
             if let Some(Act::Scroll { to, .. }) = node.act {
                 // A finger is given more than the narrow margin.
                 let reach = Area::new(
-                    look.width - look.s(100),
+                    screen.width - screen.s(100),
                     node.area.y,
-                    look.s(100),
+                    screen.s(100),
                     node.area.h,
                 );
                 b.taps.push((reach, scrolled(to)));

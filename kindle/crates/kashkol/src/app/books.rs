@@ -14,11 +14,15 @@ use crate::screens::opening;
 use crate::screens::reading::{NOT_OPENABLE, openable};
 use crate::screens::registry;
 use crate::screens::settings::now;
-use crate::screens::{Context, Place, Refresh};
+use crate::screens::{Context, Refresh, ScreenName};
 
 impl App {
-    pub(super) fn open_place(&mut self, place: Place, device: &mut dyn Device) -> io::Result<bool> {
-        let screen = self.above(|_, context| registry::open(place, context));
+    pub(super) fn open_screen(
+        &mut self,
+        name: ScreenName,
+        device: &mut dyn Device,
+    ) -> io::Result<bool> {
+        let screen = self.above(|_, context| registry::open(name, context));
         if let Some(screen) = screen {
             self.push(screen, device, Refresh::Partial)?;
         }
@@ -35,15 +39,15 @@ impl App {
         {
             Some(at) => {
                 let visible = !asleep && at + 1 == self.stack.len();
-                self.with_layer(Some(at), |s, _, context| s.seen(visible, context));
+                self.with_layer(Some(at), |s, _, context| s.set_visible(visible, context));
                 self.timing = true;
             }
             None => {
                 if std::mem::take(&mut self.timing)
-                    && let Some(services) = &self.shared.services
+                    && let Some(workers) = &self.shared.workers
                 {
                     // Written in its turn; nobody waits for it.
-                    drop(reading_time::close(&services.statistics, now()));
+                    drop(reading_time::close(&workers.statistics, now()));
                 }
             }
         }
@@ -63,9 +67,9 @@ impl App {
         }
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: None,
         };
@@ -87,9 +91,9 @@ impl App {
             let screen = Box::new(Busy::failure(NOT_OPENABLE));
             return self.push(screen, device, Refresh::Partial);
         }
-        let index = self.library.books.iter().position(|b| b == path);
+        let index = self.covers.books.iter().position(|b| b == path);
         // Only what the library has: nothing is unpacked here.
-        let info = index.map(|i| self.library.name_only(i));
+        let info = index.map(|i| self.covers.name_only(i));
         let authors = info
             .as_ref()
             .map_or_else(String::new, |i| i.authors.clone());
@@ -110,15 +114,15 @@ impl App {
             title.clone(),
             sources,
             self.shared.settings.clone(),
-            self.layout,
+            self.metrics,
             self.shared.post.clone(),
         );
         self.fonts.start_screen();
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: None,
         };
@@ -141,9 +145,9 @@ impl App {
                 // Only now is a cover worth looking for.
                 let mut context = Context {
                     fonts: &mut self.fonts,
-                    library: &mut self.library,
-                    stats: &self.stats,
-                    layout: self.layout,
+                    covers: &mut self.covers,
+                    facts: &self.facts,
+                    metrics: self.metrics,
                     shared: &mut self.shared,
                     book: None,
                 };
@@ -167,11 +171,11 @@ impl App {
             return;
         }
         let sources = &self.shared.sources;
-        if let (Some(services), Some(data)) = (&self.shared.services, &sources.data)
+        if let (Some(workers), Some(data)) = (&self.shared.workers, &sources.data)
             && reading_data::import::is_done(data)
         {
             drop(reading_time::merge_duplicates(
-                &services.statistics,
+                &workers.statistics,
                 data.clone(),
             ));
         }
@@ -188,7 +192,7 @@ impl App {
                     close: true,
                 }));
             }
-            self.library = library;
+            self.covers = library;
             self.loading = None;
             // Asleep, the screen is drawn on waking.
             if !run.asleep {

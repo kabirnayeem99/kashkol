@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use kashkol_engine as _;
-use kashkol_fixed::{Doc, Entry, Failure, LAST, Options, Place, Stop, Viewer};
+use kashkol_fixed::{ContentsEntry, Doc, Failure, LAST, PageFit, Screenful, Stop, Viewer};
 use pdf::{Page, line, pdf};
 
 fn file(name: &str, data: &[u8]) -> PathBuf {
@@ -40,7 +40,7 @@ fn a_page_is_drawn_and_the_contents_are_read() {
     assert_eq!(doc.pages(), 3);
     assert_eq!(doc.bounds(0, &Stop::new()), Ok([0.0, 0.0, 300.0, 400.0]));
     assert!(ink(&draw(&mut doc, 2).unwrap()) > 100);
-    let entry = |depth, page, title: &str| Entry {
+    let entry = |depth, page, title: &str| ContentsEntry {
         depth,
         page,
         title: title.to_owned(),
@@ -154,19 +154,19 @@ fn a_viewer_draws_steps_and_answers_the_last_request() {
     };
     let path = file("tall.pdf", &pdf(&[tall(1), tall(2), tall(3)], &[]));
     let viewer = Viewer::open(&path, (300, 400), 0, |_, _| {}, || {}).unwrap();
-    let options = Options {
+    let options = PageFit {
         by_width: true,
         trim: false,
     };
-    let get = |place: Place, options| {
-        viewer.show(place, options);
-        let got = viewer.wait(place, Duration::from_secs(20));
-        got.into_iter().find(|d| d.asked == place).unwrap()
+    let get = |screenful: Screenful, options| {
+        viewer.show(screenful, options);
+        let got = viewer.wait(screenful, Duration::from_secs(20));
+        got.into_iter().find(|d| d.asked == screenful).unwrap()
     };
-    let first = get(Place { page: 0, step: 0 }, options);
+    let first = get(Screenful { page: 0, step: 0 }, options);
     assert_eq!((first.step, first.steps), (0, 3));
     let last = get(
-        Place {
+        Screenful {
             page: 0,
             step: LAST,
         },
@@ -174,14 +174,14 @@ fn a_viewer_draws_steps_and_answers_the_last_request() {
     );
     assert_eq!(last.step, 2);
     assert_ne!(first.pixels, last.pixels);
-    let whole = get(Place { page: 0, step: 0 }, Options::default());
+    let whole = get(Screenful { page: 0, step: 0 }, PageFit::default());
     assert_eq!(whole.steps, 1);
     // Many turns at once: the last one comes, and soon.
     for page in 0..3 {
-        viewer.prepare(Place { page, step: 1 }, options);
-        viewer.show(Place { page, step: 0 }, options);
+        viewer.prepare(Screenful { page, step: 1 }, options);
+        viewer.show(Screenful { page, step: 0 }, options);
     }
-    let want = Place { page: 2, step: 0 };
+    let want = Screenful { page: 2, step: 0 };
     assert!(
         viewer
             .wait(want, Duration::from_secs(20))
@@ -238,15 +238,15 @@ fn a_cut_page_keeps_a_margin_and_a_full_one_does_not() {
     };
     let path = file("margins.pdf", &pdf(&[printed, full], &[]));
     let viewer = Viewer::open(&path, (300, 400), 10, |_, _| {}, || {}).unwrap();
-    let options = Options {
+    let options = PageFit {
         by_width: false,
         trim: true,
     };
     let get = |page| {
-        let place = Place { page, step: 0 };
-        viewer.show(place, options);
-        let got = viewer.wait(place, Duration::from_secs(20));
-        got.into_iter().find(|d| d.asked == place).unwrap()
+        let screenful = Screenful { page, step: 0 };
+        viewer.show(screenful, options);
+        let got = viewer.wait(screenful, Duration::from_secs(20));
+        got.into_iter().find(|d| d.asked == screenful).unwrap()
     };
     let cut = get(0).pixels.unwrap();
     let dark = |x: usize, y: usize| cut[y * 300 + x] < 128;

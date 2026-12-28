@@ -1,11 +1,11 @@
 //! What `fbink -e` says about the screen, and whether it is safe to draw on.
 
-use crate::layout::Key;
+use crate::layout::ScreenShape;
 use crate::model;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Geometry {
-    pub key: Key,
+    pub screen: ScreenShape,
     pub stride: u32,
     pub tested: bool,
 }
@@ -22,34 +22,34 @@ pub fn parse(text: &str) -> Result<Geometry, String> {
             .and_then(|v| v.parse().ok())
             .ok_or_else(|| format!("fbink did not report {name}"))
     };
-    let key = Key {
+    let shape = ScreenShape {
         width: value("screenWidth")?,
         height: value("screenHeight")?,
         dpi: value("DPI")?,
         rotation: value("currentRota")?,
     };
     let (bits, stride) = (value("BPP")?, value("lineLength")?);
-    let understood = (400..=4000).contains(&key.width)
-        && (key.width..=4000).contains(&key.height)
-        && (100..=600).contains(&key.dpi)
-        && (0..=3).contains(&key.rotation)
+    let understood = (400..=4000).contains(&shape.width)
+        && (shape.width..=4000).contains(&shape.height)
+        && (100..=600).contains(&shape.dpi)
+        && (0..=3).contains(&shape.rotation)
         && bits == 8
-        && (key.width..=8192).contains(&stride)
+        && (shape.width..=8192).contains(&stride)
         && value("invertedGrayscale")? == 0;
     if !understood {
         return Err(format!(
             "screen not understood: {}x{} at {} ppi, {bits} bits, line {stride}, rotation {}",
-            key.width, key.height, key.dpi, key.rotation
+            shape.width, shape.height, shape.dpi, shape.rotation
         ));
     }
     Ok(Geometry {
         tested: model::tested(
             field("deviceName").unwrap_or(""),
             field("deviceCodename").unwrap_or(""),
-            key.width,
-            key.height,
+            shape.width,
+            shape.height,
         ),
-        key,
+        screen: shape,
         stride: stride as u32,
     })
 }
@@ -65,7 +65,7 @@ mod tests {
         assert_eq!(
             parse(PW4),
             Ok(Geometry {
-                key: Key::PW4,
+                screen: ScreenShape::PW4,
                 stride: 1088,
                 tested: true
             })
@@ -94,6 +94,6 @@ mod tests {
             .replace("Moonshine", "Rex");
         let geometry = parse(&other).unwrap();
         assert!(!geometry.tested);
-        assert_eq!(geometry.key.width, 1236);
+        assert_eq!(geometry.screen.width, 1236);
     }
 }

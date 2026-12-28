@@ -3,7 +3,7 @@
 
 use kashkol_engine::Selection;
 
-use super::Pages;
+use super::PageText;
 use crate::canvas::Rect;
 
 pub const WORD: i32 = 100;
@@ -50,7 +50,7 @@ impl Made {
     }
 }
 
-impl Pages for Made {
+impl PageText for Made {
     fn select(&self, page: u32, from: (i32, i32), to: (i32, i32)) -> Option<Selection> {
         let (a, b) = (self.at(page, from)?, self.at(page, to)?);
         let (first, last) = (a.min(b), a.max(b));

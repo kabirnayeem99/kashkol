@@ -1,10 +1,10 @@
 //! What each lane holds.
 
 use crate::lane::State;
-use kashkol_categories::{Categories, Override};
 use kashkol_lookup::Dictionaries;
-use kashkol_reading_data::{Book, Locations};
+use kashkol_reading_data::{ReadingRecord, RecordFolders};
 use kashkol_stats::{Session, Settings, Statistics};
+use kashkol_subjects::{Override, Subjects};
 use kashkol_wiki::Wikipedia;
 use std::path::{Path, PathBuf};
 
@@ -158,47 +158,47 @@ impl State for Recording {
 }
 
 /// The reading data in Kashkol's own store, and the book at hand.
-pub struct Reading {
+pub struct RecordStore {
     data: PathBuf,
-    locations: Option<Locations>,
-    book: Option<Book>,
-    unsaved: Vec<Book>,
+    folders: Option<RecordFolders>,
+    record: Option<ReadingRecord>,
+    unsaved: Vec<ReadingRecord>,
 }
 
-impl Reading {
+impl RecordStore {
     pub(crate) fn new(data: PathBuf) -> Self {
         Self {
             data,
-            locations: None,
-            book: None,
+            folders: None,
+            record: None,
             unsaved: Vec::new(),
         }
     }
 
-    pub fn locations(&mut self) -> &Locations {
-        self.locations
-            .get_or_insert_with(|| Locations::own(&self.data))
+    pub fn folders(&mut self) -> &RecordFolders {
+        self.folders
+            .get_or_insert_with(|| RecordFolders::own(&self.data))
     }
 
     /// The reading data of the book at `path`, read once and then kept. The
     /// book before is saved; if that fails its changes are kept for later.
-    pub fn book(&mut self, path: &str) -> kashkol_reading_data::Result<&mut Book> {
-        if self.book.as_ref().is_some_and(|book| book.path() != path) {
+    pub fn record(&mut self, path: &str) -> kashkol_reading_data::Result<&mut ReadingRecord> {
+        if self.record.as_ref().is_some_and(|book| book.path() != path) {
             let _ = self.leave();
         }
-        let book = match self.book.take() {
+        let book = match self.record.take() {
             Some(book) => book,
             None => match self.unsaved.iter().position(|b| b.path() == path) {
                 Some(at) => self.unsaved.remove(at),
-                None => self.locations().open(path)?,
+                None => self.folders().open(path)?,
             },
         };
-        Ok(self.book.insert(book))
+        Ok(self.record.insert(book))
     }
 
     /// Saves and forgets the book at hand, and tries again what failed before.
     pub fn leave(&mut self) -> kashkol_reading_data::Result<()> {
-        if let Some(book) = self.book.take() {
+        if let Some(book) = self.record.take() {
             keep(&mut self.unsaved, book);
         }
         let mut result = Ok(());
@@ -213,7 +213,7 @@ impl Reading {
     }
 }
 
-impl State for Reading {
+impl State for RecordStore {
     type Target = Self;
     type Token = ();
 
@@ -222,7 +222,7 @@ impl State for Reading {
     }
 
     fn release(&mut self) -> Result<(), String> {
-        self.locations = None;
+        self.folders = None;
         self.leave().map_err(|error| error.to_string())
     }
 }
@@ -256,20 +256,20 @@ impl State for Web {
     }
 }
 
-/// The categories of the books the app has told of.
-pub struct Shelf {
-    pub categories: Categories,
+/// The subjects of the books the app has told of.
+pub struct SubjectIndex {
+    pub subjects: Subjects,
     /// Set by the app once it has added its books. A release empties the
-    /// shelf, and this is `false` again.
+    /// index, and this is `false` again.
     pub filled: bool,
 }
 
-pub struct ShelfState {
+pub struct SubjectState {
     overrides: Vec<(String, Override)>,
-    open: Option<Shelf>,
+    open: Option<SubjectIndex>,
 }
 
-impl ShelfState {
+impl SubjectState {
     pub(crate) fn new(overrides: Vec<(String, Override)>) -> Self {
         Self {
             overrides,
@@ -278,13 +278,13 @@ impl ShelfState {
     }
 }
 
-impl State for ShelfState {
-    type Target = Shelf;
+impl State for SubjectState {
+    type Target = SubjectIndex;
     type Token = ();
 
-    fn target(&mut self) -> &mut Shelf {
-        self.open.get_or_insert_with(|| Shelf {
-            categories: Categories::new(self.overrides.iter().cloned()),
+    fn target(&mut self) -> &mut SubjectIndex {
+        self.open.get_or_insert_with(|| SubjectIndex {
+            subjects: Subjects::new(self.overrides.iter().cloned()),
             filled: false,
         })
     }

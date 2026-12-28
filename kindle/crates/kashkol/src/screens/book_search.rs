@@ -16,7 +16,7 @@ use ui::data::{Action, Data, Key, Purpose, Value};
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
 use ui::keyboard::Press;
-use ui::screens::{Page, State};
+use ui::screens::{ScreenId, State};
 use ui::ui::{Reply, Ui};
 use ui::widgets::{Act, Kind, Node, Row};
 
@@ -26,7 +26,9 @@ use crate::screens::nodes::{self, Build};
 use crate::screens::preparing;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::words::overlay;
-use crate::screens::{Book, Context, Outcome, Place, Refresh, STATUS, Screen, Shared, with_ui};
+use crate::screens::{
+    Context, Refresh, STATUS, Screen, ScreenName, ScreenRequest, Shared, ShownBook, draw_with_ui,
+};
 
 /// No more results than this are asked for.
 const MOST: u32 = 1000;
@@ -82,7 +84,7 @@ impl Found {
     }
 
     fn part(&self, context: &Context, part: (i32, i32)) -> Rect {
-        let s = |v| context.layout.scale(v);
+        let s = |v| context.metrics.scale(v);
         Rect::new(self.bar.x + s(part.0), self.bar.y, s(part.1), self.bar.h)
     }
 
@@ -95,8 +97,8 @@ impl Found {
         document: &Document,
         page: u32,
     ) {
-        let s = |v| context.layout.scale(v);
-        let height = context.layout.key.height;
+        let s = |v| context.metrics.scale(v);
+        let height = context.metrics.screen.height;
         let boxes = self
             .matches
             .get(self.at)
@@ -111,7 +113,7 @@ impl Found {
             bar.y = s(36);
         }
         self.bar = bar;
-        let panel = Kind::Panel {
+        let panel = Kind::Box {
             radius: s(18),
             border: s(4).max(1),
             ink: BLACK,
@@ -148,7 +150,7 @@ impl Found {
     /// A tap on the bar; `None` leaves it to the page.
     pub(super) fn tap(
         &mut self,
-        book: &mut dyn Book,
+        book: &mut dyn ShownBook,
         x: i32,
         y: i32,
         context: &mut Context,
@@ -182,7 +184,7 @@ impl Found {
     }
 
     /// Turns to the result the reader is at.
-    fn show(&self, book: &mut dyn Book) {
+    fn show(&self, book: &mut dyn ShownBook) {
         let page = self
             .matches
             .get(self.at)
@@ -338,13 +340,13 @@ struct BookSearch {
 
 impl BookSearch {
     fn new(view: View, found: Found, context: &Context) -> BookSearch {
-        let look = inbook::look(&context.layout);
+        let screen = inbook::screen_size(&context.metrics);
         let language = context.book.as_deref().map(|b| b.language());
         let mut entry = Entry::new(language.unwrap_or_default(), context.shared);
         entry.text.clone_from(&found.query);
         BookSearch {
             view,
-            ui: Ui::new(look),
+            ui: Ui::new(screen),
             entry,
             found,
             screen: Retained::default(),
@@ -362,24 +364,24 @@ impl BookSearch {
         BookSearch::new(View::Results, found, context)
     }
 
-    fn keyboard(&mut self) -> Outcome {
+    fn keyboard(&mut self) -> ScreenRequest {
         self.view = View::Typing;
         // The words are there to be changed.
         self.entry.text.clone_from(&self.found.query);
-        self.ui = Ui::new(self.ui.look());
-        self.ui.open(Page::TextEntry(Purpose::BookSearch));
+        self.ui = Ui::new(self.ui.screen_size());
+        self.ui.open(ScreenId::TextEntry(Purpose::BookSearch));
         self.entry.past = self
             .data
             .as_deref()
             .map_or_else(Vec::new, |d| searches(d, Searches::Books));
-        Outcome::Redraw(Refresh::Partial)
+        ScreenRequest::Redraw(Refresh::Partial)
     }
 
     /// Asks for `text`, from where the reader is now.
-    fn search(&mut self, text: &str) -> Outcome {
+    fn search(&mut self, text: &str) -> ScreenRequest {
         let text = text.trim();
         if text.is_empty() {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         self.found = Found {
             query: ui::keyboard::normalise(text),
@@ -393,7 +395,7 @@ impl BookSearch {
         self.view = View::Searching;
         (self.next, self.part) = (0, FIRST_PART);
         (self.listed, self.show) = (false, false);
-        Outcome::Redraw(Refresh::Partial)
+        ScreenRequest::Redraw(Refresh::Partial)
     }
 
     /// Searches the next part of the book.
@@ -437,20 +439,20 @@ impl BookSearch {
     /// page, so that nothing moves between typing and the results.
     fn header(&mut self, context: &mut Context) -> Build<Tap> {
         self.entry.text.clone_from(&self.found.query);
-        let look = inbook::look(&context.layout);
+        let screen = inbook::screen_size(&context.metrics);
         let entry = &self.entry;
         let state = State {
             hidden: true,
-            ..State::new(Page::TextEntry(Purpose::BookSearch))
+            ..State::new(ScreenId::TextEntry(Purpose::BookSearch))
         };
-        let nodes = ui::screens::build(look, context.fonts, entry, &state).fixed;
-        let mut b = Build::new(look, 0);
+        let nodes = ui::screens::build(screen, context.fonts, entry, &state).fixed;
+        let mut b = Build::new(screen, 0);
         b.nodes = nodes;
         for node in &b.nodes {
             let tap = match (&node.act, &node.kind) {
                 (Some(Act::Back), _) => Tap::Back,
                 (Some(Act::Key(Press::Clear)), _) => Tap::Clear,
-                (Some(Act::Cursor), _) | (_, Kind::Panel { .. }) => Tap::Field,
+                (Some(Act::Cursor), _) | (_, Kind::Box { .. }) => Tap::Field,
                 _ => continue,
             };
             b.taps.push((node.area, tap));
@@ -470,9 +472,9 @@ impl BookSearch {
         };
         b.text(&count, (60, 218, 952, 56), 32, false, false);
         // Before the rows are laid out: its lines decide their height.
-        let (look, query) = (b.look, &self.found.query);
-        let high = ui::widgets::excerpt_row(look, context.fonts, query, look.s(952));
-        self.row = (high * 300 / context.layout.key.dpi).max(ROW);
+        let (screen, query) = (b.screen, &self.found.query);
+        let high = ui::widgets::excerpt_row(screen, context.fonts, query, screen.s(952));
+        self.row = (high * 300 / context.metrics.screen.dpi).max(ROW);
         let document = context.book.as_deref().and_then(|b| b.document());
         let list = self.list();
         let mut top = self.found.top;
@@ -503,7 +505,7 @@ impl BookSearch {
     fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         if self.view == View::Typing {
             let (ui, entry) = (&mut self.ui, &self.entry);
-            return with_ui(canvas, context.fonts, |c, fonts| {
+            return draw_with_ui(canvas, context.fonts, |c, fonts| {
                 ui.render(c, fonts, entry)
                     .iter()
                     .map(|d| overlay::ours(d.area))
@@ -516,28 +518,28 @@ impl BookSearch {
             &mut self.screen,
             canvas,
             context.fonts,
-            built.look,
+            built.screen,
             built.nodes,
         )
     }
 
-    fn scroll(&mut self, to: usize) -> Outcome {
+    fn scroll(&mut self, to: usize) -> ScreenRequest {
         if to == self.found.top {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         self.found.top = to;
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 
-    fn typed(&mut self, x: i32, y: i32) -> Outcome {
+    fn typed(&mut self, x: i32, y: i32) -> ScreenRequest {
         // The status bar's handle leads to the app's own quick panel.
-        let panel = Some(Act::Open(Page::Panel));
+        let panel = Some(Act::Open(ScreenId::Panel));
         if (self.ui.nodes().iter()).any(|n| n.act == panel && n.area.contains(x, y)) {
-            return Outcome::Open(Place::QuickPanel);
+            return ScreenRequest::Open(ScreenName::QuickPanel);
         }
         match self.ui.tap(x, y, &mut self.entry) {
-            Reply::Nothing => Outcome::Nothing,
-            Reply::Closed(_) => Outcome::Back,
+            Reply::Nothing => ScreenRequest::Nothing,
+            Reply::Closed(_) => ScreenRequest::Back,
             Reply::Do(Action::SearchPast(i)) => {
                 let text = self.entry.past.get(i).cloned().unwrap_or_default();
                 self.search(&text)
@@ -547,13 +549,13 @@ impl BookSearch {
                     let _ = forget_searches(data, Searches::Books);
                 }
                 self.entry.past.clear();
-                Outcome::Update(Refresh::Partial)
+                ScreenRequest::Update(Refresh::Partial)
             }
             Reply::Do(_) => {
                 let text = self.entry.text.clone();
                 self.search(&text)
             }
-            _ => Outcome::Update(Refresh::Partial),
+            _ => ScreenRequest::Update(Refresh::Partial),
         }
     }
 }
@@ -576,56 +578,56 @@ impl Screen for BookSearch {
         self.render(canvas, context)
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         if self.view == View::Typing {
             return self.typed(x, y);
         }
-        if y < context.layout.scale(STATUS) {
-            return Outcome::Open(Place::QuickPanel);
+        if y < context.metrics.scale(STATUS) {
+            return ScreenRequest::Open(ScreenName::QuickPanel);
         }
         let tap = self.taps.iter().rev().find(|(area, _)| area.contains(x, y));
         let Some(&(_, tap)) = tap else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
         match tap {
-            Tap::Back => Outcome::Back,
+            Tap::Back => ScreenRequest::Back,
             Tap::Field => self.keyboard(),
             Tap::Clear => {
-                let outcome = self.keyboard();
+                let request = self.keyboard();
                 self.entry.text.clear();
-                outcome
+                request
             }
             Tap::Row(i) => {
                 let Some(book) = context.book.as_deref_mut() else {
-                    return Outcome::Nothing;
+                    return ScreenRequest::Nothing;
                 };
                 self.found.at = i;
                 self.found.show(book);
                 book.show_found(std::mem::take(&mut self.found));
-                Outcome::Back
+                ScreenRequest::Back
             }
             Tap::Scroll(to) => self.scroll(to),
         }
     }
 
-    fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
+    fn swipe(&mut self, dy: i32, context: &mut Context) -> ScreenRequest {
         if self.view == View::Typing {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
-        let look = inbook::look(&context.layout);
-        let to = self.list().turned(look, self.found.top, dy < 0);
+        let screen = inbook::screen_size(&context.metrics);
+        let to = self.list().turned(screen, self.found.top, dy < 0);
         self.scroll(to)
     }
 
-    fn busy(&self) -> bool {
+    fn has_idle_work(&self) -> bool {
         self.view == View::Searching
     }
 
-    fn ready(&mut self) -> bool {
+    fn has_partial_picture(&mut self) -> bool {
         std::mem::take(&mut self.show)
     }
 
-    fn work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+    fn do_idle_work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         if self.view != View::Searching {
             return Vec::new();
         }
@@ -643,13 +645,13 @@ impl Screen for BookSearch {
     }
 
     /// A held finger lists the keyboard's languages, or takes a word.
-    fn hold(&mut self, x: i32, y: i32, _: &mut Context) -> Outcome {
+    fn hold(&mut self, x: i32, y: i32, _: &mut Context) -> ScreenRequest {
         if self.view != View::Typing {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         match self.ui.long_press(x, y, &mut self.entry) {
-            Reply::Nothing => Outcome::Nothing,
-            _ => Outcome::Update(Refresh::Partial),
+            Reply::Nothing => ScreenRequest::Nothing,
+            _ => ScreenRequest::Update(Refresh::Partial),
         }
     }
 }
@@ -657,7 +659,7 @@ impl Screen for BookSearch {
 /// The search screen, searching for `text` at once if there is any.
 pub(super) fn open_with(
     text: &str,
-    book: &mut dyn Book,
+    book: &mut dyn ShownBook,
     context: &Context,
 ) -> Option<Box<dyn Screen>> {
     if let Some(screen) = preparing::instead(book) {

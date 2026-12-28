@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub use kashkol_mupdf::doc::{Doc, Entry, Failure, Stop};
+pub use kashkol_mupdf::doc::{ContentsEntry, Doc, Failure, Stop};
 // Linked for FreeType.
 use kashkol_engine as _;
 use view::Area;
@@ -23,14 +23,14 @@ const REMEMBERED: usize = 2000;
 
 /// What is wanted on the screen: a step of a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Place {
+pub struct Screenful {
     pub page: u32,
     pub step: u32,
 }
 
 /// How pages are shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Options {
+pub struct PageFit {
     /// The page's width in steps instead of the whole page.
     pub by_width: bool,
     /// White margins are cut off.
@@ -41,8 +41,8 @@ pub struct Options {
 #[derive(Debug)]
 pub struct Drawn {
     /// As asked for.
-    pub asked: Place,
-    pub options: Options,
+    pub asked: Screenful,
+    pub options: PageFit,
     /// The step drawn and how many the page has.
     pub step: u32,
     pub steps: u32,
@@ -54,8 +54,8 @@ pub struct Drawn {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Job {
-    place: Place,
-    options: Options,
+    screenful: Screenful,
+    options: PageFit,
     /// Somebody waits for it.
     shown: bool,
 }
@@ -93,7 +93,7 @@ pub type Finish = fn(&mut [u8], usize);
 pub struct Viewer {
     shared: Arc<Shared>,
     pages: u32,
-    contents: Vec<Entry>,
+    contents: Vec<ContentsEntry>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -133,7 +133,7 @@ impl Painter {
 
     /// The step drawn, the number of steps, and the greys.
     fn paint(&mut self, job: Job, stop: &Stop) -> (u32, u32, Result<Vec<u8>, Failure>) {
-        let Place { page, step } = job.place;
+        let Screenful { page, step } = job.screenful;
         let found = self.doc.bounds(page, stop).and_then(|whole| {
             let whole = Area::from(whole);
             Ok((whole, self.part(page, whole, job.options.trim, stop)?))
@@ -209,7 +209,7 @@ impl Painter {
                 continue;
             }
             state.done.push(Drawn {
-                asked: job.place,
+                asked: job.screenful,
                 options: job.options,
                 step,
                 steps,
@@ -273,13 +273,13 @@ impl Viewer {
         self.pages
     }
 
-    pub fn contents(&self) -> &[Entry] {
+    pub fn contents(&self) -> &[ContentsEntry] {
         &self.contents
     }
 
     fn ask(&self, job: Job) {
         let mut state = self.shared.state();
-        let same = |j: &Job| j.place == job.place && j.options == job.options;
+        let same = |j: &Job| j.screenful == job.screenful && j.options == job.options;
         if !state.stopped && state.running.as_ref().is_some_and(same) {
             // It is on its way; what waited is not wanted now.
             if job.shown {
@@ -300,18 +300,18 @@ impl Viewer {
     }
 
     /// Asks for a screenful that somebody waits for. Any other is stopped.
-    pub fn show(&self, place: Place, options: Options) {
+    pub fn show(&self, screenful: Screenful, options: PageFit) {
         self.ask(Job {
-            place,
+            screenful,
             options,
             shown: true,
         });
     }
 
     /// Asks for one to have ready, when there is nothing else to draw.
-    pub fn prepare(&self, place: Place, options: Options) {
+    pub fn prepare(&self, screenful: Screenful, options: PageFit) {
         self.ask(Job {
-            place,
+            screenful,
             options,
             shown: false,
         });
@@ -334,11 +334,11 @@ impl Viewer {
         std::mem::take(&mut self.shared.state().done)
     }
 
-    /// As [`Viewer::take`], waiting until `place` is among them.
-    pub fn wait(&self, place: Place, time: Duration) -> Vec<Drawn> {
+    /// As [`Viewer::take`], waiting until `screenful` is among them.
+    pub fn wait(&self, screenful: Screenful, time: Duration) -> Vec<Drawn> {
         let end = Instant::now() + time;
         let mut state = self.shared.state();
-        while !state.done.iter().any(|d| d.asked == place) {
+        while !state.done.iter().any(|d| d.asked == screenful) {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;

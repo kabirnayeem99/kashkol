@@ -1,8 +1,8 @@
-//! A copy of an EPUB, in memory, in which every chapter but one is empty. The
-//! engine reads and lays it out in a moment, and since no chapter is taken out,
+//! A copy of an EPUB, in memory, in which every section but one is empty. The
+//! engine reads and lays it out in a moment, and since no section is taken out,
 //! places in it are places in the whole book. Nothing of the book is changed or
 //! recompressed: the empty page is added after the book's files, and a new list
-//! of files points the other chapters at it.
+//! of files points the other sections at it.
 
 use flate2::read::DeflateDecoder;
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ use std::path::Path;
 const MIN_BOOK: u64 = 64 << 10;
 /// Larger books are not copied into memory
 const MAX_BOOK: u64 = 64 << 20;
-/// Larger lists of a book's files or chapters are not unpacked
+/// Larger lists of a book's files or sections are not unpacked
 const MAX_LIST: usize = 4 << 20;
 const EMPTY: &[u8] = b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\
 <html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title></title></head><body></body></html>";
@@ -33,7 +33,7 @@ fn u32_at(b: &[u8], at: usize) -> Option<usize> {
 }
 
 /// A file as the list at the end of the ZIP has it
-struct Entry {
+struct ZipFile {
     /// Where its record is in the list, and how long that is
     record: usize,
     length: usize,
@@ -46,13 +46,13 @@ struct Entry {
 pub(crate) struct Book {
     bytes: Vec<u8>,
     list: usize,
-    entries: Vec<(String, Entry)>,
-    /// The entries of the chapters, in reading order
-    chapters: Vec<usize>,
+    entries: Vec<(String, ZipFile)>,
+    /// The entries of the sections, in reading order
+    sections: Vec<usize>,
 }
 
 impl Book {
-    /// None for anything but a plain EPUB with more than one chapter
+    /// None for anything but a plain EPUB with more than one section
     pub(crate) fn read(path: &Path) -> Option<Book> {
         let size = std::fs::metadata(path).ok()?.len();
         if !(MIN_BOOK..=MAX_BOOK).contains(&size) {
@@ -82,7 +82,7 @@ impl Book {
             let name = u16_at(&bytes, at + 28)?;
             let length = 46 + name + u16_at(&bytes, at + 30)? + u16_at(&bytes, at + 32)?;
             bytes.get(at..at + length)?;
-            let entry = Entry {
+            let entry = ZipFile {
                 record: at,
                 length,
                 method: u16_at(&bytes, at + 10)?,
@@ -98,14 +98,14 @@ impl Book {
             bytes,
             list,
             entries,
-            chapters: Vec::new(),
+            sections: Vec::new(),
         };
-        book.chapters = book.spine()?;
-        (book.chapters.len() > 1).then_some(book)
+        book.sections = book.spine()?;
+        (book.sections.len() > 1).then_some(book)
     }
 
-    pub(crate) fn chapters(&self) -> usize {
-        self.chapters.len()
+    pub(crate) fn sections(&self) -> usize {
+        self.sections.len()
     }
 
     fn find(&self, name: &str) -> Option<usize> {
@@ -137,7 +137,7 @@ impl Book {
         Some(String::from_utf8_lossy(&out).into_owned())
     }
 
-    /// The chapters' entries, counted as the engine counts them: the XHTML files
+    /// The sections' entries, counted as the engine counts them: the XHTML files
     /// of the spine that are in the book
     fn spine(&self) -> Option<Vec<usize>> {
         let container = self.text("META-INF/container.xml")?;
@@ -167,9 +167,9 @@ impl Book {
         )
     }
 
-    /// The book with only one chapter in it, counted from 0
-    pub(crate) fn only(mut self, chapter: usize) -> Option<Vec<u8>> {
-        let kept = *self.chapters.get(chapter)?;
+    /// The book with only one section in it, counted from 0
+    pub(crate) fn only(mut self, section: usize) -> Option<Vec<u8>> {
+        let kept = *self.sections.get(section)?;
         let empty = self.list;
         // The old list is taken off the end, to write the new one there
         let old = self.bytes.split_off(self.list);
@@ -190,7 +190,7 @@ impl Book {
             let at = out.len();
             let record = entry.record.checked_sub(self.list)?;
             out.extend_from_slice(old.get(record..record.checked_add(entry.length)?)?);
-            if i != kept && self.chapters.contains(&i) {
+            if i != kept && self.sections.contains(&i) {
                 out[at + 10..at + 12].copy_from_slice(&[0, 0]);
                 out[at + 16..at + 20].copy_from_slice(&crc);
                 out[at + 20..at + 24].copy_from_slice(&size);
@@ -297,7 +297,7 @@ fn join(folder: &str, href: &str) -> String {
     parts.join("/")
 }
 
-/// The number of the chapter a place is in, counted from 1
+/// The number of the section a place is in, counted from 1
 pub(crate) fn of_place(place: &str) -> Option<usize> {
     let rest = place.strip_prefix("/body")?;
     let rest = rest.strip_prefix("[1]").unwrap_or(rest);

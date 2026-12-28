@@ -1,8 +1,8 @@
 //! Where the card's answers come from: [`Services`], or a test.
 
-use kashkol_services::lookup::{Entry, How, Language};
+use kashkol_services::lookup::{Article as DictionaryArticle, How, Language};
 use kashkol_services::wiki::{Article, Error, Search, Summary};
-use kashkol_services::{Services, Task, Token};
+use kashkol_services::{Task, Token, Workers};
 use std::sync::Arc;
 
 /// An answer on its way.
@@ -26,7 +26,7 @@ impl<R, T: Token> Pending<R> for Task<R, T> {
 
 /// What the dictionaries say of a word.
 pub struct Meanings {
-    pub entries: Vec<Entry>,
+    pub entries: Vec<DictionaryArticle>,
     pub how: How,
 }
 
@@ -40,17 +40,17 @@ pub trait Source {
 }
 
 /// Each job frees what it opened or cached before it ends.
-impl Source for Services {
+impl Source for Workers {
     fn lookup(&self, word: String, language: Language) -> Answer<Meanings> {
         Box::new(self.dictionary.run(move |dictionaries, cancel| {
             let mut entries = Vec::new();
-            let outcome = dictionaries.lookup(&word, language, false, cancel, |entry| {
+            let request = dictionaries.lookup(&word, language, false, cancel, |entry| {
                 entries.push(entry);
             });
             dictionaries.release();
             Meanings {
                 entries,
-                how: outcome.map_or(How::Nothing, |o| o.how),
+                how: request.map_or(How::Nothing, |o| o.how),
             }
         }))
     }

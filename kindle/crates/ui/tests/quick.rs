@@ -9,7 +9,7 @@ use ui::canvas::{Canvas, Rect};
 use ui::draw::{Damage, Refresh, Retained};
 use ui::quick::{self, Light, Notice, NoticeIcon, Panel, Tap, Toggle, Wifi};
 use ui::text::Fonts;
-use ui::widgets::{Act, Look};
+use ui::widgets::{Act, ScreenSize};
 
 /// The grey of the page under the panel.
 const PAGE: u8 = 0x55;
@@ -53,18 +53,18 @@ fn draw(
     screen: &mut Retained,
     canvas: &mut Canvas,
     fonts: &mut Fonts,
-    look: Look,
+    screen_size: ScreenSize,
     of: &Panel,
 ) -> Vec<Damage> {
-    let nodes = quick::panel(look, fonts, of);
-    screen.render(look, canvas, fonts, &(), nodes, Refresh::Fast)
+    let nodes = quick::panel(screen_size, fonts, of);
+    screen.render(screen_size, canvas, fonts, &(), nodes, Refresh::Fast)
 }
 
-fn over_a_page(fonts: &mut Fonts, look: Look, of: &Panel) -> (Retained, Canvas) {
+fn over_a_page(fonts: &mut Fonts, screen_size: ScreenSize, of: &Panel) -> (Retained, Canvas) {
     let mut screen = Retained::default();
-    let mut canvas = Canvas::new(look.width as u32, look.height as u32);
+    let mut canvas = Canvas::new(screen_size.width as u32, screen_size.height as u32);
     canvas.pixels.fill(PAGE);
-    draw(&mut screen, &mut canvas, fonts, look, of);
+    draw(&mut screen, &mut canvas, fonts, screen_size, of);
     (screen, canvas)
 }
 
@@ -119,7 +119,7 @@ fn the_panel_looks_as_before() {
     let update = std::env::var_os("KASHKOL_BLESS").is_some();
     let mut wrong = Vec::new();
     for (name, of) in states() {
-        let (_, canvas) = over_a_page(&mut fonts, Look::PW4, &of);
+        let (_, canvas) = over_a_page(&mut fonts, ScreenSize::PW4, &of);
         let path = folder.join(format!("{name}.png"));
         if update {
             save(&path, &canvas);
@@ -136,43 +136,43 @@ fn the_panel_looks_as_before() {
 #[test]
 fn it_draws_only_its_own_rectangle_and_the_same_each_time() {
     let mut fonts = fonts();
-    for look in [
-        Look::PW4,
-        Look::new(600, 800, 167),
-        Look::new(1264, 1680, 300),
+    for screen_size in [
+        ScreenSize::PW4,
+        ScreenSize::new(600, 800, 167),
+        ScreenSize::new(1264, 1680, 300),
     ] {
         for (name, of) in states() {
-            let tall = quick::height(look, &of);
-            let (_, canvas) = over_a_page(&mut fonts, look, &of);
-            let edge = (tall * look.width) as usize;
+            let tall = quick::height(screen_size, &of);
+            let (_, canvas) = over_a_page(&mut fonts, screen_size, &of);
+            let edge = (tall * screen_size.width) as usize;
             assert!(canvas.pixels[edge..].iter().all(|&p| p == PAGE), "{name}");
             assert!(canvas.pixels[edge - 1] != PAGE, "{name}: short");
-            let (_, again) = over_a_page(&mut fonts, look, &of);
+            let (_, again) = over_a_page(&mut fonts, screen_size, &of);
             assert!(again.pixels == canvas.pixels, "{name}");
-            for node in quick::panel(look, &mut fonts, &of) {
+            for node in quick::panel(screen_size, &mut fonts, &of) {
                 let a = node.area;
                 assert!(
-                    a.x >= 0 && a.y >= 0 && a.right() <= look.width && a.bottom() <= tall,
+                    a.x >= 0 && a.y >= 0 && a.right() <= screen_size.width && a.bottom() <= tall,
                     "{name} at {}: {node:?}",
-                    look.width
+                    screen_size.width
                 );
             }
         }
     }
     // The states arriving do not move anything.
     let mut later = panel();
-    let before = quick::height(Look::PW4, &later);
+    let before = quick::height(ScreenSize::PW4, &later);
     later.wifi = Wifi::Unknown;
     later.light.level = None;
-    assert_eq!(quick::height(Look::PW4, &later), before);
+    assert_eq!(quick::height(ScreenSize::PW4, &later), before);
 }
 
 /// Changes one thing, and checks that nothing outside the damage changed, and
 /// that the picture is as if drawn afresh.
 fn changes(fonts: &mut Fonts, from: &Panel, to: &Panel) -> Vec<Rect> {
-    let (mut screen, mut canvas) = over_a_page(fonts, Look::PW4, from);
+    let (mut screen, mut canvas) = over_a_page(fonts, ScreenSize::PW4, from);
     let before = canvas.pixels.clone();
-    let damage = draw(&mut screen, &mut canvas, fonts, Look::PW4, to);
+    let damage = draw(&mut screen, &mut canvas, fonts, ScreenSize::PW4, to);
     for (i, (old, new)) in before.iter().zip(&canvas.pixels).enumerate() {
         let (x, y) = (i as i32 % 1072, i as i32 / 1072);
         assert!(
@@ -180,7 +180,7 @@ fn changes(fonts: &mut Fonts, from: &Panel, to: &Panel) -> Vec<Rect> {
             "{x}, {y} outside {damage:?}"
         );
     }
-    let (_, afresh) = over_a_page(fonts, Look::PW4, to);
+    let (_, afresh) = over_a_page(fonts, ScreenSize::PW4, to);
     assert!(afresh.pixels == canvas.pixels);
     damage.iter().map(|d| d.area).collect()
 }
@@ -220,12 +220,12 @@ fn every_control_answers() {
     let mut fonts = fonts();
     let mut all = states().remove(5).1;
     all.warm = Some(light(6));
-    for look in [
-        Look::PW4,
-        Look::new(600, 800, 167),
-        Look::new(1264, 1680, 300),
+    for screen_size in [
+        ScreenSize::PW4,
+        ScreenSize::new(600, 800, 167),
+        ScreenSize::new(1264, 1680, 300),
     ] {
-        let nodes = quick::panel(look, &mut fonts, &all);
+        let nodes = quick::panel(screen_size, &mut fonts, &all);
         let mut found = Vec::new();
         for node in &nodes {
             let Some(Act::Quick(tap)) = node.act else {
@@ -235,11 +235,14 @@ fn every_control_answers() {
                 continue;
             }
             let a = node.area;
-            assert!(a.w >= look.s(90) && a.h >= look.s(90), "{node:?}");
+            assert!(
+                a.w >= screen_size.s(90) && a.h >= screen_size.s(90),
+                "{node:?}"
+            );
             let got = quick::hit(&nodes, a.x + a.w / 2, a.y + a.h / 2);
             let same =
                 got.is_some_and(|g| std::mem::discriminant(&g) == std::mem::discriminant(&tap));
-            assert!(same, "{tap:?}: {got:?} at {}", look.width);
+            assert!(same, "{tap:?}: {got:?} at {}", screen_size.width);
             found.push(got);
             if let Tap::Light(max) | Tap::Warm(max) = tap {
                 let at = |x| quick::hit(&nodes, x, a.y + a.h / 2);
@@ -254,7 +257,7 @@ fn every_control_answers() {
         // Wi-Fi, night, SSH, USB, sleep, settings; two bars with two steps
         // each; three crosses, clear all and the arrow.
         assert_eq!(found.len(), 17, "{found:?}");
-        let tall = quick::height(look, &all);
+        let tall = quick::height(screen_size, &all);
         assert_eq!(quick::hit(&nodes, 1, tall - 10), Some(Tap::Close));
         assert_eq!(quick::hit(&nodes, 1, tall), None);
         assert_eq!(quick::hit(&nodes, 1, 1), Some(Tap::Inside));

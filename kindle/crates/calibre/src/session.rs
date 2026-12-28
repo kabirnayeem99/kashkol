@@ -2,7 +2,7 @@
 //! `wireless.lua`.
 
 use crate::proto::{self, network, op};
-use crate::{files, path, BookList, Error, ListedBook, Result};
+use crate::{files, path, CalibreList, Error, ListedBook, Result};
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use std::fs::{self, File};
@@ -256,7 +256,7 @@ fn run(
 
     // Left by a transfer that power loss cut off
     let _ = fs::remove_file(config.folder.join(PART_FILE));
-    let mut books = BookList::open(&config.folder)?;
+    let mut books = CalibreList::open(&config.folder)?;
     books.prune();
     books.save()?;
 
@@ -279,7 +279,7 @@ fn run(
 struct Session<'a> {
     stream: BufReader<TcpStream>,
     config: &'a Config,
-    books: BookList,
+    books: CalibreList,
     events: &'a mut dyn FnMut(Event),
     greeted: bool,
     connected: bool,

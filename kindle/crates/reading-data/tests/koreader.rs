@@ -3,7 +3,7 @@
 
 use kashkol_reading_data::lua::{self, Key, Table, Value};
 use kashkol_reading_data::{
-    Annotation, Locations, MetadataFolder, NewHighlight, Place, ReadingStatus, Saved,
+    Annotation, MetadataFolder, NewHighlight, Place, ReadingStatus, RecordFolders, Saved,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 
 struct KoReader {
     source: PathBuf,
-    locations: Locations,
+    folders: RecordFolders,
     root: tempfile::TempDir,
 }
 
@@ -22,7 +22,7 @@ fn koreader(preferred: MetadataFolder) -> Option<KoReader> {
     fs::create_dir(root.path().join("hashdocsettings")).unwrap();
     Some(KoReader {
         source,
-        locations: Locations {
+        folders: RecordFolders {
             store: None,
             preferred,
             dir: Some(root.path().join("docsettings")),
@@ -34,7 +34,7 @@ fn koreader(preferred: MetadataFolder) -> Option<KoReader> {
 
 impl KoReader {
     fn run(&self, command: &str, target: &Path) -> Vec<u8> {
-        let preferred = match self.locations.preferred {
+        let preferred = match self.folders.preferred {
             MetadataFolder::Doc => "doc",
             MetadataFolder::Dir => "dir",
             MetadataFolder::Hash => "hash",
@@ -42,8 +42,8 @@ impl KoReader {
         let out = Command::new("luajit")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/koreader.lua"))
             .arg(&self.source)
-            .arg(self.locations.dir.as_ref().unwrap())
-            .arg(self.locations.hash.as_ref().unwrap())
+            .arg(self.folders.dir.as_ref().unwrap())
+            .arg(self.folders.hash.as_ref().unwrap())
             .args([preferred, command])
             .arg(target)
             .output()
@@ -143,9 +143,9 @@ fn koreader_finds_and_reads_what_is_written() {
             ("large.epub", 1_100_000),
         ] {
             let path = ko.book(name, size);
-            let mut book = ko.locations.open(&path).unwrap();
-            book.set_position(&place(2), 1.0 / 3.0);
-            book.set_status(ReadingStatus::OnHold, "2026-12-27");
+            let mut book = ko.folders.open(&path).unwrap();
+            book.set_place(&place(2), 1.0 / 3.0);
+            book.set_status(ReadingStatus::SetAside, "2026-12-27");
             book.put_annotation(highlight(2, "নদীর ওপারে\nدریا \"کنارے\""));
             book.put_annotation(Annotation::bookmark("/x[3]", "in باب", Some(3), "d"));
             assert_eq!(book.save().unwrap(), Saved::Written);
@@ -216,8 +216,8 @@ fn a_session_in_koreader_is_merged() {
         return;
     };
     let path = ko.book("কিতাব.epub", 3000);
-    let mut ours = ko.locations.open(&path).unwrap();
-    ours.set_position(&place(1), 0.1);
+    let mut ours = ko.folders.open(&path).unwrap();
+    ours.set_place(&place(1), 0.1);
     ours.put_annotation(highlight(1, "made in Kashkol"));
     ours.save().unwrap();
 
@@ -226,12 +226,10 @@ fn a_session_in_koreader_is_merged() {
     std::thread::sleep(Duration::from_millis(1100));
     let opened = SystemTime::now();
     ko.run("read-on", Path::new(&path));
-    assert!(
-        ko.locations.open(&path).unwrap().last_read().unwrap() + Duration::from_secs(1) > opened
-    );
+    assert!(ko.folders.open(&path).unwrap().last_read().unwrap() + Duration::from_secs(1) > opened);
 
     assert_eq!(ours.save().unwrap(), Saved::Merged);
-    assert_eq!(ours.position().fraction, Some(0.75));
+    assert_eq!(ours.saved_place().fraction, Some(0.75));
     let texts: Vec<_> = ours.highlights().into_iter().map(|h| h.text).collect();
     assert_eq!(
         texts,
@@ -265,7 +263,7 @@ fn old_bookmarks_migrate_as_in_koreader() {
     fs::write(&file, old).unwrap();
     let theirs = ko.run("migrate", &file);
     let theirs = lua::parse(&[b"return ", theirs.as_slice()].concat()).unwrap();
-    let ours = ko.locations.open(&path).unwrap().annotations();
+    let ours = ko.folders.open(&path).unwrap().annotations();
     // Page numbers come from the engine, which is not here
     let plain = |mut t: Table| {
         t.set("pageno", None);

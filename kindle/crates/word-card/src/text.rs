@@ -1,7 +1,7 @@
 //! Dictionary entries and articles as the interface's formatted text.
 
 use crate::source::Meanings;
-use kashkol_services::lookup::{Entry, How, Kind};
+use kashkol_services::lookup::{Article as DictionaryArticle, How, Kind};
 use kashkol_services::wiki::{Article, Block};
 use ui::rich::{BOLD, ITALIC, Paragraph, Run, Sort};
 
@@ -16,7 +16,7 @@ pub(crate) fn line(sort: Sort, text: &str, style: u8) -> Paragraph {
 }
 
 /// The headword, the entry, and the word it was found from if not itself.
-pub(crate) fn entry(entry: &Entry, meanings: &Meanings, word: &str) -> Vec<Paragraph> {
+pub(crate) fn entry(entry: &DictionaryArticle, meanings: &Meanings, word: &str) -> Vec<Paragraph> {
     let mut all = vec![line(Sort::Heading, &entry.headword, 0)];
     all.extend(entry.blocks.iter().map(|block| {
         let depth = block.depth.saturating_sub(1);

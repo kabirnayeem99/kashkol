@@ -8,16 +8,16 @@ use std::path::PathBuf;
 
 use common::fonts_folder;
 use kashkol::canvas::Canvas;
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
-use kashkol::screens::{Context, Outcome, Screen, Shared, Sources, Stats, settings};
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
+use kashkol::screens::{Context, Screen, ScreenRequest, Shared, Sources, TestPageFacts, settings};
 use kashkol::text::Fonts;
 
 struct Desk {
     fonts: Fonts,
-    library: Library,
-    stats: Stats,
-    layout: Layout,
+    covers: CoverCache,
+    facts: TestPageFacts,
+    metrics: ScreenMetrics,
     canvas: Canvas,
     shared: Shared,
 }
@@ -26,9 +26,9 @@ impl Desk {
     fn with<T>(&mut self, f: impl FnOnce(&mut Canvas, &mut Context) -> T) -> T {
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: None,
         };
@@ -42,20 +42,20 @@ impl Desk {
         });
     }
 
-    fn tap(&mut self, screen: &mut dyn Screen, x: i32, y: i32) -> Outcome {
-        let outcome = self.with(|_, context| screen.tap(x, y, context));
+    fn tap(&mut self, screen: &mut dyn Screen, x: i32, y: i32) -> ScreenRequest {
+        let request = self.with(|_, context| screen.tap(x, y, context));
         self.draw(screen);
-        outcome
+        request
     }
 
     /// Waits for the running check, as its message would tell the screen.
     fn finish(&mut self, screen: &mut dyn Screen) {
         for _ in 0..500 {
-            if self.library.shelf.control().is_none() {
+            if self.covers.library.control().is_none() {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
-            self.with(|_, context| screen.event(&kashkol::shelf::Checked, context));
+            self.with(|_, context| screen.event(&kashkol::library::LibraryScanned, context));
         }
         panic!("the check never ends");
     }
@@ -77,7 +77,7 @@ fn library_page() {
         settings: Some(root.join("settings.lua")),
         preparer: None,
     };
-    let key = Key {
+    let shape = ScreenShape {
         width: 1072,
         height: 1448,
         dpi: 300,
@@ -85,13 +85,13 @@ fn library_page() {
     };
     let mut desk = Desk {
         fonts: Fonts::open(&fonts_folder()).unwrap(),
-        library: Library::open(&books, Some(root.join("cache"))),
-        stats: Stats::default(),
-        layout: Layout::load(None, key).0,
+        covers: CoverCache::open(&books, Some(root.join("cache"))),
+        facts: TestPageFacts::default(),
+        metrics: ScreenMetrics::load(None, shape).0,
         canvas: Canvas::new(1072, 1448),
         shared: Shared::new(sources),
     };
-    let count = |desk: &Desk| desk.library.shelf.catalog.books.len();
+    let count = |desk: &Desk| desk.covers.library.catalogue.books.len();
     assert_eq!(count(&desk), 2);
 
     let mut screen = desk.with(|_, context| settings::open(context)).unwrap();
@@ -109,21 +109,21 @@ fn library_page() {
     // A rebuild asks first; saying no does nothing.
     let (cancel, yes) = (805, 920);
     desk.tap(screen.as_mut(), 500, rebuild);
-    assert!(desk.library.shelf.control().is_none());
+    assert!(desk.covers.library.control().is_none());
     desk.tap(screen.as_mut(), 536, cancel);
-    assert!(desk.library.shelf.control().is_none());
+    assert!(desk.covers.library.control().is_none());
     // Saying yes reads every book again.
     desk.tap(screen.as_mut(), 500, rebuild);
     desk.tap(screen.as_mut(), 536, yes);
-    assert!(desk.library.shelf.control().is_some());
+    assert!(desk.covers.library.control().is_some());
     desk.finish(screen.as_mut());
     assert_eq!(count(&desk), 3);
 
     // Back from the page stops the check it started.
     desk.draw(screen.as_mut());
     desk.tap(screen.as_mut(), 500, update);
-    assert!(desk.library.shelf.control().is_some());
+    assert!(desk.covers.library.control().is_some());
     desk.tap(screen.as_mut(), 60, 135);
-    assert!(desk.library.shelf.control().is_none());
+    assert!(desk.covers.library.control().is_none());
     fs::remove_dir_all(&root).unwrap();
 }

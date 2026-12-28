@@ -5,18 +5,18 @@ use crate::screens::reading::time_words;
 use ui::draw::{Refresh as Ink, Retained};
 use ui::icons;
 use ui::reading::{self, Tap, Toolbar};
-use ui::widgets::{Act, Kind, Look, Node, StatusBar};
+use ui::widgets::{Act, Kind, Node, ScreenSize, StatusBar};
 
 use crate::canvas::{Canvas, Rect};
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 use crate::screens::settings::{battery, clock_and_date, now};
-use crate::screens::{Context, with_ui};
+use crate::screens::{Context, draw_with_ui};
 
 /// Languages written from the right.
 pub(super) const RIGHT_TO_LEFT: [&str; 8] = ["ur", "urd", "ar", "ara", "fa", "fas", "he", "heb"];
 
 /// Where the book is, as the toolbar shows it.
-pub struct At<'a> {
+pub struct ToolbarState<'a> {
     pub language: &'a str,
     pub page: u32,
     pub pages: u32,
@@ -33,7 +33,7 @@ pub struct At<'a> {
     pub fixed: bool,
 }
 
-impl At<'_> {
+impl ToolbarState<'_> {
     fn chapter(&self) -> Option<usize> {
         self.chapters.iter().rposition(|c| c.0 <= self.page)
     }
@@ -105,18 +105,18 @@ impl At<'_> {
     }
 }
 
-fn look(layout: &Layout) -> Look {
-    let key = layout.key;
-    Look::new(key.width, key.height, key.dpi)
+fn screen_size(metrics: &ScreenMetrics) -> ScreenSize {
+    let shape = metrics.screen;
+    ScreenSize::new(shape.width, shape.height, shape.dpi)
 }
 
 /// The parts of the screen the two bars cover.
-pub fn areas(layout: &Layout) -> [Rect; 2] {
-    let look = look(layout);
-    let (top, bottom) = (look.s(180), look.s(310));
+pub fn areas(metrics: &ScreenMetrics) -> [Rect; 2] {
+    let screen = screen_size(metrics);
+    let (top, bottom) = (screen.s(180), screen.s(310));
     [
-        Rect::new(0, 0, look.width, top),
-        Rect::new(0, look.height - bottom, look.width, bottom),
+        Rect::new(0, 0, screen.width, top),
+        Rect::new(0, screen.height - bottom, screen.width, bottom),
     ]
 }
 
@@ -171,8 +171,8 @@ impl Targets {
 }
 
 /// Draws the toolbar over the page.
-pub fn draw(canvas: &mut Canvas, context: &mut Context, at: &At) -> Targets {
-    let look = look(&context.layout);
+pub fn draw(canvas: &mut Canvas, context: &mut Context, state: &ToolbarState) -> Targets {
+    let screen = screen_size(&context.metrics);
     let (time, date) = clock_and_date(now(), &context.shared.settings);
     let charge = battery();
     let (percent, charging) = charge.unwrap_or((0, false));
@@ -184,25 +184,25 @@ pub fn draw(canvas: &mut Canvas, context: &mut Context, at: &At) -> Targets {
         battery: charge.map_or_else(String::new, |(p, _)| format!("{p}%")),
         battery_icon: icons::battery(i64::from(percent), charging),
     };
-    let shown = at.shown();
-    with_ui(canvas, context.fonts, |canvas, fonts| {
-        let mut nodes = reading::top(look, status, at.marked == Some(true));
+    let shown = state.shown();
+    draw_with_ui(canvas, context.fonts, |canvas, fonts| {
+        let mut nodes = reading::top(screen, status, state.marked == Some(true));
         // No button that would do nothing: without a record of the book there
         // is nowhere to keep a bookmark.
-        if at.marked.is_none() {
+        if state.marked.is_none() {
             nodes.retain(|n| n.act != Some(Act::Reading(Tap::Bookmark)));
         }
-        nodes.extend(reading::bottom(look, fonts, &shown));
+        nodes.extend(reading::bottom(screen, fonts, &shown));
         // Those left of it close up.
-        if at.fixed {
+        if state.fixed {
             nodes.retain(|n| n.act != Some(Act::Reading(Tap::Search)));
             let left = [Tap::Appearance, Tap::Contents].map(|t| Some(Act::Reading(t)));
             for node in nodes.iter_mut().filter(|n| left.contains(&n.act)) {
-                node.area.x += look.s(106);
+                node.area.x += screen.s(106);
             }
         }
         let targets = Targets::of(&nodes, shown.rtl);
-        Retained::default().render(look, canvas, fonts, &(), nodes, Ink::Normal);
+        Retained::default().render(screen, canvas, fonts, &(), nodes, Ink::Normal);
         targets
     })
 }
@@ -214,7 +214,7 @@ mod left_tests {
     #[test]
     fn what_is_left_is_told_in_time_once_the_pace_is_known() {
         let chapters = [(0, "One".to_owned()), (10, "Two".to_owned())];
-        let mut at = At {
+        let mut state = ToolbarState {
             language: "en",
             page: 4,
             pages: 100,
@@ -224,9 +224,9 @@ mod left_tests {
             pace: None,
             fixed: false,
         };
-        assert_eq!(at.shown().chapter_left.as_deref(), Some("5 pages"));
-        at.pace = Some(60.0);
-        let shown = at.shown();
+        assert_eq!(state.shown().chapter_left.as_deref(), Some("5 pages"));
+        state.pace = Some(60.0);
+        let shown = state.shown();
         assert_eq!(shown.chapter_left.as_deref(), Some("5m"));
         assert_eq!(shown.book_left.as_deref(), Some("1h 35m"));
     }

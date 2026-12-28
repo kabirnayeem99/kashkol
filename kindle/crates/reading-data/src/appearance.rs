@@ -1,4 +1,4 @@
-//! The per-book look, under the names KOReader uses. Only what is set is
+//! The per-book appearance, under the names KOReader uses. Only what is set is
 //! written, so the rest of KOReader's choices for the book stay.
 
 use crate::lua::{Table, Value};
@@ -10,7 +10,7 @@ pub enum Alignment {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Look {
+pub struct Appearance {
     pub font_face: Option<String>,
     pub font_size: Option<f64>,
     /// 0 is normal, more is bolder
@@ -51,7 +51,7 @@ fn pair(t: &Table, name: &str) -> Option<(f64, f64)> {
         })
 }
 
-impl Look {
+impl Appearance {
     pub(crate) fn read(t: &Table) -> Self {
         let flag = |name| t.number(name).map(|n| n != 0.0);
         Self {

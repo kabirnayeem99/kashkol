@@ -1,9 +1,9 @@
 //! One entry to each of the e-reader's services.
 //!
-//! - Creating [`Services`] touches no file and starts no thread.
+//! - Creating [`Workers`] touches no file and starts no thread.
 //! - Each service is opened by its first job, which runs off the caller's
 //!   thread; [`Task`] gives the answer and cancels.
-//! - [`Services::release`] on low memory, [`Services::close`] (or dropping)
+//! - [`Workers::release`] on low memory, [`Workers::close`] (or dropping)
 //!   at exit: what was read or marked is written first.
 //! - [`Config::wake`] is called whenever there is an answer to take.
 //!
@@ -14,15 +14,15 @@ mod connection;
 mod lane;
 mod states;
 
-pub use connection::{Calibre, Connection, CoverSink, DeleteRequest, Notice};
+pub use connection::{Calibre, Connection, CoverSink, DeleteRequest, TransferEvent};
 pub use lane::{Lane, State, Task, Token, Wake};
-pub use states::{DictionaryState, Reading, Recording, Shelf, ShelfState, Web};
+pub use states::{DictionaryState, RecordStore, Recording, SubjectIndex, SubjectState, Web};
 
 pub use kashkol_calibre as calibre;
-pub use kashkol_categories as categories;
 pub use kashkol_lookup as lookup;
 pub use kashkol_reading_data as reading_data;
 pub use kashkol_stats as stats;
+pub use kashkol_subjects as subjects;
 pub use kashkol_wiki as wiki;
 
 use std::path::PathBuf;
@@ -37,22 +37,22 @@ pub struct Config {
     pub data: PathBuf,
     pub app_version: String,
     /// What the user wants certain tags to be.
-    pub category_overrides: Vec<(String, kashkol_categories::Override)>,
+    pub subject_overrides: Vec<(String, kashkol_subjects::Override)>,
     pub covers: CoverSink,
     pub wake: Wake,
 }
 
-pub struct Services {
+pub struct Workers {
     pub dictionary: Lane<DictionaryState>,
     pub statistics: Lane<Recording>,
-    pub reading: Lane<states::Reading>,
+    pub records: Lane<states::RecordStore>,
     pub wikipedia: Lane<Web>,
-    pub categories: Lane<ShelfState>,
+    pub subjects: Lane<SubjectState>,
     pub calibre: Calibre,
     closed: bool,
 }
 
-impl Services {
+impl Workers {
     pub fn new(config: Config) -> Self {
         let wake = config.wake;
         let lane = || wake.clone();
@@ -62,9 +62,9 @@ impl Services {
                 Recording::new(&config.statistics, config.statistics_settings),
                 lane(),
             ),
-            reading: Lane::new(states::Reading::new(config.data), lane()),
+            records: Lane::new(states::RecordStore::new(config.data), lane()),
             wikipedia: Lane::new(Web::new(config.app_version), lane()),
-            categories: Lane::new(ShelfState::new(config.category_overrides), lane()),
+            subjects: Lane::new(SubjectState::new(config.subject_overrides), lane()),
             calibre: Calibre::new(config.covers, lane()),
             closed: false,
         }
@@ -101,10 +101,10 @@ impl Services {
         self.wikipedia.cancel_all();
         [
             self.statistics.end(close),
-            self.reading.end(close),
+            self.records.end(close),
             self.dictionary.end(close),
             self.wikipedia.end(close),
-            self.categories.end(close),
+            self.subjects.end(close),
         ]
         .into_iter()
         .filter_map(Result::err)
@@ -112,7 +112,7 @@ impl Services {
     }
 }
 
-impl Drop for Services {
+impl Drop for Workers {
     fn drop(&mut self) {
         self.shut();
     }

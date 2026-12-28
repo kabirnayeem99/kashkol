@@ -1,7 +1,7 @@
-//! Wi-Fi, SSH and the catalogues that books are got from.
+//! Wi-Fi, SSH and the book sources that books are got from.
 
 use super::parts::{label_text, ready};
-use super::{Build, Page};
+use super::{Build, ScreenId};
 use crate::canvas::{PALE, Rect};
 use crate::data::{Action, Key, List, Purpose, Shows};
 use crate::icons::{self, Icon};
@@ -95,63 +95,68 @@ impl Build<'_> {
         self.para(&text, 34, false, 30, 30);
     }
 
-    pub(super) fn catalogues(&mut self) {
+    pub(super) fn book_sources(&mut self) {
         self.head("Get books", true);
         let d = self.data;
-        for i in 0..d.get(Key::CatalogueCount).count() {
-            let mut row = Row::new(d.get(Key::CatalogueName(i)).text());
-            row.sub = d.get(Key::CatalogueNote(i)).text().into();
+        for i in 0..d.get(Key::BookSourceCount).count() {
+            let mut row = Row::new(d.get(Key::BookSourceName(i)).text());
+            row.sub = d.get(Key::BookSourceNote(i)).text().into();
             row.chevron = true;
-            self.row(row, Some(Act::Do(Action::OpenCatalogue(i))), 110);
+            self.row(row, Some(Act::Do(Action::OpenBookSource(i))), 110);
         }
-        let mut add = Row::new("Add a catalogue…");
+        let mut add = Row::new("Add a book source…");
         add.icon = Some(Icon(&icons::PLUS));
-        self.row(add, Some(Act::Do(Action::AddCatalogue)), 110);
+        self.row(add, Some(Act::Do(Action::AddBookSource)), 110);
     }
 
-    pub(super) fn catalogue(&mut self) {
+    pub(super) fn book_source(&mut self) {
         let d = self.data;
-        self.head_beside(d.get(Key::CatalogueTitle).text(), true, 106);
-        let search = Act::Open(Page::TextEntry(Purpose::CatalogueSearch));
-        let side = self.s(106);
-        let x = self.w() - side - self.s(18);
-        let area = Rect::new(x, self.s(83), side, side);
-        self.layout
+        self.head_beside(d.get(Key::BookSourceTitle).text(), true, 106);
+        let search = Act::Open(ScreenId::TextEntry(Purpose::BookSourceSearch));
+        let side = self.scaled(106);
+        let x = self.screen_width() - side - self.scaled(18);
+        let area = Rect::new(x, self.scaled(83), side, side);
+        self.built
             .fixed
-            .push(Node::new(area, Kind::Icon(Icon(&icons::SEARCH), self.s(64))).act(search));
+            .push(Node::new(area, Kind::Icon(Icon(&icons::SEARCH), self.scaled(64))).act(search));
         let count = d.get(Key::ResultCount).count();
         self.list(List::Results, count, 190, Self::result);
     }
 
     fn result(&mut self, i: usize) {
         let d = self.data;
-        let side = self.s(106);
-        let margin = self.s(50);
+        let side = self.scaled(106);
+        let margin = self.scaled(50);
         let width = self.wide - 2 * margin;
-        let cover = Rect::new(margin, 0, self.s(104), self.s(156));
+        let cover = Rect::new(margin, 0, self.scaled(104), self.scaled(156));
         let right = margin + width;
         let state = d.get(Key::ResultState(i)).int();
         let wide = match state {
-            1 | 2 => self.s(200),
-            3 => self.s(240),
-            4 => self.s(230),
-            _ => self.s(150),
+            1 | 2 => self.scaled(200),
+            3 => self.scaled(240),
+            4 => self.scaled(230),
+            _ => self.scaled(150),
         };
-        let x = cover.right() + self.s(28);
-        let free = right - wide - self.s(28) - x;
+        let x = cover.right() + self.scaled(28);
+        let free = right - wide - self.scaled(28) - x;
         let mut texts = Vec::new();
         for (text, px, lines) in [
             (ready(d.get(Key::ResultTitle(i))), 40, 2),
             (d.get(Key::ResultNote(i)).text(), 32, 1),
         ] {
-            let style = self.look.text(px);
+            let style = self.screen_size.text(px);
             let shaped = self.fonts.wrap(text, style, free as f32, lines);
             let high = height_of(&shaped, 1.35 * style.px).ceil() as i32;
             texts.push((text, px, lines, high));
         }
         let words: i32 = texts.iter().map(|t| t.3).sum();
-        let height = self.s(190).max(words + self.s(32));
-        let line = Rect::new(margin, height - self.s(4), width, self.s(4).max(1));
+        let height = self.scaled(190).max(words + self.scaled(32));
+        let line = Rect::new(
+            margin,
+            height - self.scaled(4),
+            width,
+            self.scaled(4).max(1),
+        );
         let mut nodes = vec![Node::new(line, Kind::Fill(PALE))];
         let cover = Rect::new(cover.x, (height - cover.h) / 2, cover.w, cover.h);
         nodes.push(Node::new(cover, Kind::Cover(i)));
@@ -173,11 +178,11 @@ impl Build<'_> {
                     ),
                     _ => (&icons::DLWAIT, "Waiting".to_owned()),
                 };
-                let glyph = self.s(64);
+                let glyph = self.scaled(64);
                 let at = Rect::new(place.x, place.y, glyph, side);
                 nodes.push(Node::new(at, Kind::Icon(Icon(icon), glyph)));
-                let free = wide - glyph - self.s(10);
-                let text = Rect::new(at.right() + self.s(10), place.y, free, side);
+                let free = wide - glyph - self.scaled(10);
+                let text = Rect::new(at.right() + self.scaled(10), place.y, free, side);
                 nodes.push(Node::new(text, label_text(&label, 40, 1)));
             }
             _ => {
@@ -186,8 +191,8 @@ impl Build<'_> {
                 } else {
                     ("Get", None)
                 };
-                let at = (right, 0, height - self.s(4));
-                nodes.push(row_button(self.look, self.fonts, label, icon, at).act(fetch));
+                let at = (right, 0, height - self.scaled(4));
+                nodes.push(row_button(self.screen_size, self.fonts, label, icon, at).act(fetch));
             }
         }
         self.push(height, nodes);

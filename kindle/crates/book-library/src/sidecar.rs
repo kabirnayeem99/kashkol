@@ -26,7 +26,7 @@ pub enum MetadataFolder {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Location {
+enum RecordFolder {
     Doc,
     Dir,
     Hash,
@@ -153,8 +153,8 @@ impl<'a> Sidecars<'a> {
         self.preference == MetadataFolder::ContentHash || self.hash_enabled
     }
 
-    fn locations(&self) -> impl Iterator<Item = Location> {
-        use Location::*;
+    fn locations(&self) -> impl Iterator<Item = RecordFolder> {
+        use RecordFolder::*;
         let order = match self.preference {
             MetadataFolder::BesideBook => [Doc, Dir, Hash],
             MetadataFolder::DataDir => [Dir, Doc, Hash],
@@ -165,7 +165,7 @@ impl<'a> Sidecars<'a> {
     }
 
     /// The `.sdr` folder of a book at a location, or `None` if it cannot exist.
-    fn sdr(&self, folder: &Folder, book: &Book, location: Location) -> Option<PathBuf> {
+    fn sdr(&self, folder: &Folder, book: &Book, location: RecordFolder) -> Option<PathBuf> {
         // Like KOReader, drop the last suffix of the whole path, even one that
         // belongs to a parent folder.
         let path = book.path.as_os_str().as_bytes();
@@ -181,13 +181,13 @@ impl<'a> Sidecars<'a> {
             PathBuf::from(OsString::from_vec(bytes))
         };
         match location {
-            Location::Doc => known(&folder.beside).then(|| with_sdr(stem.to_vec())),
-            Location::Dir => {
+            RecordFolder::Doc => known(&folder.beside).then(|| with_sdr(stem.to_vec())),
+            RecordFolder::Dir => {
                 let root = self.data_dir?.join("docsettings");
                 known(&folder.mirrored)
                     .then(|| with_sdr([root.as_os_str().as_bytes(), stem].concat()))
             }
-            Location::Hash => {
+            RecordFolder::Hash => {
                 let data = self.data_dir?;
                 match book.hash.get_or_init(|| self.partial_md5(book.path)) {
                     Some(hash) => Some(
@@ -195,7 +195,7 @@ impl<'a> Sidecars<'a> {
                             .join(&hash[..2])
                             .join(format!("{hash}.sdr")),
                     ),
-                    None => self.sdr(folder, book, Location::Doc),
+                    None => self.sdr(folder, book, RecordFolder::Doc),
                 }
             }
         }
@@ -272,7 +272,7 @@ impl<'a> Sidecars<'a> {
         // The usual case: one place to look, where the current file beats its backup.
         if simple
             && let Some((location, sdr)) = &first
-            && !(*location == Location::Doc && self.is_file(&legacy_name(sdr)))
+            && !(*location == RecordFolder::Doc && self.is_file(&legacy_name(sdr)))
         {
             let current = sdr.join(&metadata);
             return match self.read(&current, keys) {
@@ -293,8 +293,8 @@ impl<'a> Sidecars<'a> {
 
         let mut paths = Vec::new();
         let hash_enabled = self.hash_enabled;
-        for location in [Location::Doc, Location::Dir, Location::Hash] {
-            if location == Location::Hash && !hash_enabled {
+        for location in [RecordFolder::Doc, RecordFolder::Dir, RecordFolder::Hash] {
+            if location == RecordFolder::Hash && !hash_enabled {
                 continue;
             }
             let Some(sdr) = self.sdr(folder, book, location) else {
@@ -303,7 +303,7 @@ impl<'a> Sidecars<'a> {
             let current = sdr.join(&metadata);
             let backup = with_old(&current);
             paths.extend([(current, false), (backup, true)]);
-            if location == Location::Doc {
+            if location == RecordFolder::Doc {
                 paths.push((legacy_name(&sdr), false));
             }
         }

@@ -17,18 +17,18 @@ use std::ops::Range;
 
 use crate::canvas::{Rect, WHITE};
 use crate::data::{Action, Data, Key, Language, List, Purpose};
-use crate::keyboard::{Board, Layout as Script};
+use crate::keyboard::{Board, KeyboardLanguage as Script};
 use crate::text::Fonts;
-use crate::widgets::{Act, Kind, Look, Node};
+use crate::widgets::{Act, Kind, Node, ScreenSize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Page {
+pub enum ScreenId {
     Settings,
     Wifi,
     ForgetNetwork,
     Ssh,
-    Catalogues,
-    Catalogue,
+    BookSources,
+    BookSource,
     Display,
     ReadingDefaults,
     StatusLine,
@@ -66,16 +66,16 @@ pub enum Page {
     Menu,
 }
 
-impl Page {
+impl ScreenId {
     pub fn is_overlay(self) -> bool {
         matches!(
             self,
-            Page::Panel
-                | Page::Exit
-                | Page::Menu
-                | Page::Rebuild
-                | Page::ForgetNetwork
-                | Page::Languages
+            ScreenId::Panel
+                | ScreenId::Exit
+                | ScreenId::Menu
+                | ScreenId::Rebuild
+                | ScreenId::ForgetNetwork
+                | ScreenId::Languages
         )
     }
 }
@@ -112,7 +112,7 @@ pub struct Block {
     pub nodes: Vec<Node>,
 }
 
-pub struct Layout {
+pub struct PageNodes {
     /// Drawn first and never scrolled.
     pub fixed: Vec<Node>,
     pub blocks: Vec<Block>,
@@ -127,7 +127,7 @@ pub struct Layout {
 }
 
 pub struct State {
-    pub page: Page,
+    pub page: ScreenId,
     /// The first visible row of a long page or list.
     pub top: usize,
     pub board: Board,
@@ -152,7 +152,7 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(page: Page) -> Self {
+    pub fn new(page: ScreenId) -> Self {
         State {
             page,
             top: 0,
@@ -171,32 +171,49 @@ impl State {
 }
 
 struct Build<'a> {
-    look: Look,
+    screen_size: ScreenSize,
     fonts: &'a mut Fonts,
     data: &'a dyn Data,
-    layout: Layout,
+    built: PageNodes,
     /// The width the rows of the body have: less beside a scroll bar.
     wide: i32,
     top: usize,
     known: &'a [u16],
 }
 
-pub fn build(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State) -> Layout {
-    let layout = build_at(look, fonts, data, state, look.width);
-    let total: i32 = layout.blocks.iter().map(|b| b.height).sum();
-    if total <= layout.body.h {
-        return layout;
+pub fn build(
+    screen_size: ScreenSize,
+    fonts: &mut Fonts,
+    data: &dyn Data,
+    state: &State,
+) -> PageNodes {
+    let built = build_at(screen_size, fonts, data, state, screen_size.width);
+    let total: i32 = built.blocks.iter().map(|b| b.height).sum();
+    if total <= built.body.h {
+        return built;
     }
     // Again, leaving the right edge to the scroll bar.
-    build_at(look, fonts, data, state, look.width - look.s(100 - 40))
-}
-
-fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide: i32) -> Layout {
-    let mut b = Build {
-        look,
+    build_at(
+        screen_size,
         fonts,
         data,
-        layout: Layout {
+        state,
+        screen_size.width - screen_size.s(100 - 40),
+    )
+}
+
+fn build_at(
+    screen_size: ScreenSize,
+    fonts: &mut Fonts,
+    data: &dyn Data,
+    state: &State,
+    wide: i32,
+) -> PageNodes {
+    let mut b = Build {
+        screen_size,
+        fonts,
+        data,
+        built: PageNodes {
             fixed: Vec::new(),
             blocks: Vec::new(),
             body: Rect::default(),
@@ -210,40 +227,40 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
         known: &state.heights,
     };
     if !state.page.is_overlay() {
-        let whole = Rect::new(0, 0, look.width, look.height);
-        b.layout.fixed.push(Node::new(whole, Kind::Fill(WHITE)));
+        let whole = Rect::new(0, 0, screen_size.width, screen_size.height);
+        b.built.fixed.push(Node::new(whole, Kind::Fill(WHITE)));
     }
     match state.page {
-        Page::Settings => b.settings(),
-        Page::Wifi => b.wifi(),
-        Page::Ssh => b.ssh(),
-        Page::Catalogues => b.catalogues(),
-        Page::Catalogue => b.catalogue(),
-        Page::Display => b.display(),
-        Page::ReadingDefaults => b.reading_defaults(),
-        Page::FontList(language) => b.font_list(language),
-        Page::StatusLine => b.status_line(),
-        Page::Dictionaries => b.dictionaries(),
-        Page::Gestures => b.gestures(),
-        Page::Sleep => b.sleep(),
-        Page::SleepPicture => b.sleep_picture(),
-        Page::TimeSync => b.time_sync(),
-        Page::Usb => b.usb(),
-        Page::About => b.about(),
-        Page::Credits => b.credits(),
-        Page::Licences => b.licences(),
-        Page::Licence(i) => b.licence(i, state),
-        Page::TextEntry(purpose) => {
+        ScreenId::Settings => b.settings(),
+        ScreenId::Wifi => b.wifi(),
+        ScreenId::Ssh => b.ssh(),
+        ScreenId::BookSources => b.book_sources(),
+        ScreenId::BookSource => b.book_source(),
+        ScreenId::Display => b.display(),
+        ScreenId::ReadingDefaults => b.reading_defaults(),
+        ScreenId::FontList(language) => b.font_list(language),
+        ScreenId::StatusLine => b.status_line(),
+        ScreenId::Dictionaries => b.dictionaries(),
+        ScreenId::Gestures => b.gestures(),
+        ScreenId::Sleep => b.sleep(),
+        ScreenId::SleepPicture => b.sleep_picture(),
+        ScreenId::TimeSync => b.time_sync(),
+        ScreenId::Usb => b.usb(),
+        ScreenId::About => b.about(),
+        ScreenId::Credits => b.credits(),
+        ScreenId::Licences => b.licences(),
+        ScreenId::Licence(i) => b.licence(i, state),
+        ScreenId::TextEntry(purpose) => {
             b.text_entry(purpose, state);
             if purpose == Purpose::Search {
                 b.found();
             }
         }
-        Page::Library => b.library(),
-        Page::FolderPicker => b.folder_picker(),
-        Page::Unreadable => b.unreadable(),
-        Page::Keyboard => b.keyboard_settings(),
-        Page::Rebuild => b.dialog(
+        ScreenId::Library => b.library(),
+        ScreenId::FolderPicker => b.folder_picker(),
+        ScreenId::Unreadable => b.unreadable(),
+        ScreenId::Keyboard => b.keyboard_settings(),
+        ScreenId::Rebuild => b.dialog(
             "Rebuild library?",
             "Reads every book again. Your places, highlights and statistics are kept.",
             &[
@@ -251,7 +268,7 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
                 ("Rebuild", false, Act::Finish(Action::RebuildLibrary)),
             ],
         ),
-        Page::ForgetNetwork => b.dialog(
+        ScreenId::ForgetNetwork => b.dialog(
             "Forget this network?",
             data.get(Key::PasswordFor).text(),
             &[
@@ -259,7 +276,7 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
                 ("Forget", false, Act::Finish(Action::ForgetNetwork)),
             ],
         ),
-        Page::Languages => {
+        ScreenId::Languages => {
             let choices: Vec<(&str, bool, Act)> = Script::ALL
                 .into_iter()
                 .filter(|&l| language_on(data, l))
@@ -268,8 +285,8 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
                 .collect();
             b.dialog("Keyboard language", "", &choices);
         }
-        Page::Panel => b.panel(),
-        Page::Exit => {
+        ScreenId::Panel => b.panel(),
+        ScreenId::Exit => {
             let mut choices = vec![("Exit to Kindle", true, Act::Do(Action::Exit))];
             if !data.get(Key::NoRestart).on() {
                 choices.push(("Restart", true, Act::Do(Action::Restart)));
@@ -277,7 +294,7 @@ fn build_at(look: Look, fonts: &mut Fonts, data: &dyn Data, state: &State, wide:
             choices.push(("Cancel", false, Act::Back));
             b.dialog("Close Kashkol?", "", &choices);
         }
-        Page::Menu => b.menu(),
+        ScreenId::Menu => b.menu(),
     }
-    b.layout
+    b.built
 }

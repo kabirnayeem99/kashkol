@@ -1,7 +1,7 @@
 //! About the app and its updates, the credits and the licences.
 
 use super::parts::label_text;
-use super::{Build, Page, State};
+use super::{Build, ScreenId, State};
 use crate::canvas::{BLACK, PALE, Rect};
 use crate::credits;
 use crate::data::{Action, Key, Shows, UpdateState, Value};
@@ -11,20 +11,20 @@ use crate::widgets::{Act, Kind, Node, Row, height_of, row_button};
 
 impl Build<'_> {
     fn art(&mut self, side: i32, above: i32, below: i32) {
-        let side = self.s(side);
-        let area = Rect::new((self.wide - side) / 2, self.s(above), side, side);
+        let side = self.scaled(side);
+        let area = Rect::new((self.wide - side) / 2, self.scaled(above), side, side);
         let mut nodes = vec![Node::new(area, Kind::Art)];
         // The divider with a star under it.
-        let y = area.bottom() + self.s(36);
-        let (rule, gap, star) = (self.s(110), self.s(20), self.s(48));
+        let y = area.bottom() + self.scaled(36);
+        let (rule, gap, star) = (self.scaled(110), self.scaled(20), self.scaled(48));
         let x = self.wide / 2 - star / 2;
         for at in [x - gap - rule, x + star + gap] {
-            let line = Rect::new(at, y, rule, self.s(4).max(1));
+            let line = Rect::new(at, y, rule, self.scaled(4).max(1));
             nodes.push(Node::new(line, Kind::Fill(PALE)));
         }
         let area_star = Rect::new(x, y - star / 2, star, star);
         nodes.push(Node::new(area_star, Kind::Icon(Icon(&icons::STAR8), star)));
-        self.push(area_star.bottom() + self.s(below), nodes);
+        self.push(area_star.bottom() + self.scaled(below), nodes);
     }
 
     pub(super) fn about(&mut self) {
@@ -75,8 +75,8 @@ impl Build<'_> {
             let open = Act::Do(Action::TestPage);
             self.link("Test page", open, 12);
         }
-        if d.shows(Shows::Group(Page::Credits)) {
-            let open = Act::Open(Page::Credits);
+        if d.shows(Shows::Group(ScreenId::Credits)) {
+            let open = Act::Open(ScreenId::Credits);
             self.link("Credits and licences", open, 12);
         }
         // The licence asks that the source can be found from the program.
@@ -87,7 +87,7 @@ impl Build<'_> {
             centred: true,
             lines: 1,
         };
-        let area = Rect::new(0, 0, self.wide, self.s(48));
+        let area = Rect::new(0, 0, self.wide, self.scaled(48));
         self.push(area.bottom(), vec![Node::new(area, words)]);
     }
 
@@ -168,10 +168,10 @@ impl Build<'_> {
         }
         self.row(first, None, 96);
         if state == State::Idle {
-            let block = self.layout.blocks.last_mut().expect("just pushed");
+            let block = self.built.blocks.last_mut().expect("just pushed");
             let (row, height) = (block.nodes[0].area, block.height);
-            let at = (row.right(), 0, height - self.look.s(4));
-            let button = row_button(self.look, self.fonts, check.0, None, at);
+            let at = (row.right(), 0, height - self.screen_size.s(4));
+            let button = row_button(self.screen_size, self.fonts, check.0, None, at);
             block.nodes.push(button.act(Act::Do(check.1)));
             return;
         }
@@ -184,24 +184,24 @@ impl Build<'_> {
         use UpdateState as State;
         let d = self.data;
         let text = |key| d.get(key).text();
-        let margin = self.s(50);
+        let margin = self.scaled(50);
         let width = self.wide - 2 * margin;
-        let height = self.s(96);
+        let height = self.scaled(96);
         // The buttons from the right, the words in what they leave.
         let mut nodes = Vec::new();
         let mut right = margin + width;
         for &(label, action) in buttons.iter().rev() {
-            let at = (right, 0, height - self.s(4));
-            let button = row_button(self.look, self.fonts, label, None, at);
-            right = button.area.x - self.s(20);
+            let at = (right, 0, height - self.scaled(4));
+            let button = row_button(self.screen_size, self.fonts, label, None, at);
+            right = button.area.x - self.scaled(20);
             nodes.push(button.act(Act::Do(action)));
         }
-        let words = Rect::new(margin, 0, right - margin, height - self.s(4));
+        let words = Rect::new(margin, 0, right - margin, height - self.scaled(4));
         nodes.push(Node::new(words, label_text(line, 32, 2)));
         let mut total = height;
         if state == State::Available && !text(Key::UpdateNews).is_empty() {
             let news = format!("What’s new: {}", text(Key::UpdateNews));
-            let style = self.look.text(32);
+            let style = self.screen_size.text(32);
             let lines = self.fonts.wrap(&news, style, width as f32, 3);
             let high = height_of(&lines, 1.35 * style.px).ceil() as i32;
             let kind = Kind::Note {
@@ -209,9 +209,9 @@ impl Build<'_> {
                 centred: false,
             };
             nodes.push(Node::new(Rect::new(margin, height, width, high), kind));
-            total += high + self.s(12);
+            total += high + self.scaled(12);
         }
-        let rule = self.s(4).max(1);
+        let rule = self.scaled(4).max(1);
         let line = Rect::new(margin, total - rule, width, rule);
         nodes.push(Node::new(line, Kind::Fill(PALE)));
         self.push(total, nodes);
@@ -219,14 +219,14 @@ impl Build<'_> {
 
     pub(super) fn credits(&mut self) {
         self.head("Credits and licences", true);
-        let top = self.layout.body.y;
-        self.layout.body = Rect::new(0, top, self.w(), self.look.height - top);
+        let top = self.built.body.y;
+        self.built.body = Rect::new(0, top, self.screen_width(), self.screen_size.height - top);
         // Rows from 60 to 60 from the edges, narrower beside the scroll bar.
-        let x = self.s(60);
-        let width = self.wide - x - self.s(48);
+        let x = self.scaled(60);
+        let width = self.wide - x - self.scaled(48);
         self.credit(&credits::KOREADER, x, width);
         for (heading, entries) in credits::GROUPS {
-            let (above, high) = (self.s(20), self.s(56));
+            let (above, high) = (self.scaled(20), self.scaled(56));
             let title = Kind::Text {
                 text: heading.into(),
                 px: 36,
@@ -234,7 +234,7 @@ impl Build<'_> {
                 centred: false,
                 lines: 1,
             };
-            let rule = self.s(4).max(1);
+            let rule = self.scaled(4).max(1);
             let title = Node::new(Rect::new(x, above, width, high), title);
             let line = Rect::new(x, above + high, width, rule);
             let nodes = vec![title, Node::new(line, Kind::Fill(BLACK))];
@@ -250,10 +250,10 @@ impl Build<'_> {
             centred: true,
             lines: 1,
         };
-        let above = self.s(24);
-        let area = Rect::new(x, above, width, self.s(48));
+        let above = self.scaled(24);
+        let area = Rect::new(x, above, width, self.scaled(48));
         self.push(area.bottom(), vec![Node::new(area, words)]);
-        self.link("Licences", Act::Open(Page::Licences), 0);
+        self.link("Licences", Act::Open(ScreenId::Licences), 0);
     }
 
     fn credit(&mut self, entry: &credits::Entry, x: i32, width: i32) {
@@ -264,7 +264,7 @@ impl Build<'_> {
             line: entry.line.into(),
             address: address.into(),
         };
-        let high = self.s(64);
+        let high = self.scaled(64);
         let node = Node::new(Rect::new(x, 0, width, high), kind);
         self.push(high, vec![node]);
     }
@@ -272,23 +272,23 @@ impl Build<'_> {
     /// Every licence text, and what the licences ask to be said.
     pub(super) fn licences(&mut self) {
         self.head("Licences", true);
-        let top = self.layout.body.y;
-        self.layout.body = Rect::new(0, top, self.w(), self.look.height - top);
-        let x = self.s(60);
-        let width = self.wide - x - self.s(48);
+        let top = self.built.body.y;
+        self.built.body = Rect::new(0, top, self.screen_width(), self.screen_size.height - top);
+        let x = self.scaled(60);
+        let width = self.wide - x - self.scaled(48);
         for (number, entry) in credits::licensed() {
             let mut row = Row::new(entry.name);
             row.value = entry.licence.into();
             row.quiet = true;
             row.chevron = true;
-            let height = self.s(100);
+            let height = self.scaled(100);
             let mut node = Node::new(Rect::new(x, 0, width, height), Kind::Row(row));
-            node.act = Some(Act::Open(Page::Licence(number)));
+            node.act = Some(Act::Open(ScreenId::Licence(number)));
             self.push(height, vec![node]);
         }
-        let style = self.look.text(28);
+        let style = self.screen_size.text(28);
         let lines = self.fonts.wrap(credits::CLOSING, style, width as f32, 4);
-        let high = height_of(&lines, 1.35 * style.px).ceil() as i32 + self.s(8);
+        let high = height_of(&lines, 1.35 * style.px).ceil() as i32 + self.scaled(8);
         let words = Kind::Text {
             text: credits::CLOSING.into(),
             px: 28,
@@ -296,7 +296,7 @@ impl Build<'_> {
             centred: true,
             lines: 4,
         };
-        let above = self.s(30);
+        let above = self.scaled(30);
         let node = Node::new(Rect::new(x, above, width, high), words);
         self.push(high + 2 * above, vec![node]);
     }
@@ -306,9 +306,9 @@ impl Build<'_> {
             return;
         };
         self.head(entry.name, true);
-        let top = self.layout.body.y;
-        let view = self.look.height - top;
-        self.layout.body = Rect::new(0, top, self.w(), view);
+        let top = self.built.body.y;
+        let view = self.screen_size.height - top;
+        self.built.body = Rect::new(0, top, self.screen_width(), view);
         let text = match self.data.get(Key::LicenceText(i)) {
             Value::Text(text) => text,
             _ => "…",
@@ -319,11 +319,11 @@ impl Build<'_> {
             .split("\n\n")
             .flat_map(|p| rich::plain(&p.replace('\n', " ")))
             .collect();
-        let x = self.s(60);
-        let width = self.wide - x - self.s(48);
+        let x = self.scaled(60);
+        let width = self.wide - x - self.scaled(48);
         let mut counts = state.counts.clone();
         let (blocks, _) = rich::window(
-            self.look,
+            self.screen_size,
             self.fonts,
             &paragraphs,
             x,
@@ -332,7 +332,7 @@ impl Build<'_> {
             state.top,
             view,
         );
-        self.layout.blocks = blocks;
-        self.layout.counts = counts;
+        self.built.blocks = blocks;
+        self.built.counts = counts;
     }
 }

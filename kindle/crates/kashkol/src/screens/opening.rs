@@ -13,14 +13,14 @@ use kashkol_engine::{Opening as Watch, Stage};
 use reading_data::AppSettings;
 
 use crate::canvas::{BLACK, Canvas, DARK, LIGHT, Rect, WHITE};
+use crate::cover_cache::CachedCover;
 use crate::decorations;
 use crate::idle;
-use crate::layout::Layout;
-use crate::library::Kept;
+use crate::layout::ScreenMetrics;
 use crate::screens::busy::Busy;
-use crate::screens::reading::Reading;
+use crate::screens::reading::OpenBook;
 use crate::screens::{
-    Context, Outcome, Post, Refresh, Screen, Sources, back_area, button_node, components,
+    Context, Post, Refresh, Screen, ScreenRequest, Sources, back_area, button_node, components,
     exit_area, top_bar,
 };
 use crate::text::Placing;
@@ -34,7 +34,7 @@ const SLOW: u32 = 10;
 /// Laying a book out goes deep, and a new thread's stack is small.
 const STACK: usize = 8 << 20;
 
-type Result = std::result::Result<Box<Reading>, &'static str>;
+type Result = std::result::Result<Box<OpenBook>, &'static str>;
 
 /// Posted when the book is open, or could not be.
 struct Done;
@@ -79,7 +79,7 @@ pub fn start(
     title: String,
     sources: Sources,
     settings: AppSettings,
-    layout: Layout,
+    metrics: ScreenMetrics,
     post: Post,
 ) -> Opening {
     let (sender, result) = mpsc::sync_channel(1);
@@ -92,8 +92,8 @@ pub fn start(
         .name("open".into())
         .stack_size(STACK)
         .spawn(move || {
-            let opened =
-                Reading::open_watched(&path, &sources, &settings, &layout, &followed).map(Box::new);
+            let opened = OpenBook::open_watched(&path, &sources, &settings, &metrics, &followed)
+                .map(Box::new);
             // Nobody takes it after Back.
             if sender.send(opened).is_ok() {
                 post.send(Done);
@@ -144,12 +144,12 @@ impl Opening {
     /// in only for a book that has none.
     pub fn find_cover(&mut self, path: &Path, authors: String, context: &mut Context) {
         self.wanted = (path.to_owned(), authors);
-        let size = Self::cover_size(&context.layout);
-        match context.library.kept_cover(path, &context.layout, size) {
-            Kept::Cover(pixels) => self.put_cover(Some(pixels), context),
-            Kept::NoCover => self.put_cover(None, context),
-            Kept::Unknown => {
-                let job = context.library.cover_job(path, size);
+        let size = Self::cover_size(&context.metrics);
+        match context.covers.cached_cover(path, &context.metrics, size) {
+            CachedCover::Cover(pixels) => self.put_cover(Some(pixels), context),
+            CachedCover::NoCover => self.put_cover(None, context),
+            CachedCover::Unknown => {
+                let job = context.covers.cover_job(path, size);
                 let post = context.shared.post.clone();
                 let (path, gone) = (path.to_owned(), self.gone.clone());
                 let looking = std::thread::Builder::new()
@@ -165,15 +165,15 @@ impl Opening {
         }
     }
 
-    fn cover_size(layout: &Layout) -> (usize, usize) {
-        let (width, height) = layout.grid_cover();
+    fn cover_size(metrics: &ScreenMetrics) -> (usize, usize) {
+        let (width, height) = metrics.grid_cover();
         (width as usize, height as usize)
     }
 
     /// The book's cover, or a pattern for a book without one.
     fn put_cover(&mut self, pixels: Option<Vec<u8>>, context: &mut Context) {
-        let layout = context.layout;
-        let size = Self::cover_size(&layout);
+        let metrics = context.metrics;
+        let size = Self::cover_size(&metrics);
         let titled = pixels.is_none();
         let pixels = pixels.unwrap_or_else(|| {
             decorations::title_cover(
@@ -220,18 +220,23 @@ impl Opening {
         drop(ticking);
     }
 
-    fn lines(layout: &Layout) -> Rect {
-        let height = layout.scale(116);
-        Rect::new(0, layout.key.height - height, layout.key.width, height)
+    fn lines(metrics: &ScreenMetrics) -> Rect {
+        let height = metrics.scale(116);
+        Rect::new(
+            0,
+            metrics.screen.height - height,
+            metrics.screen.width,
+            height,
+        )
     }
 
     /// The text and bar at the bottom. The text is also the first answer to
     /// the tap.
     pub fn draw_lines(&self, canvas: &mut Canvas, context: &mut Context) -> Rect {
-        let layout = context.layout;
-        let area = Self::lines(&layout);
+        let metrics = context.metrics;
+        let area = Self::lines(&metrics);
         canvas.fill(area, WHITE);
-        let middle = layout.key.width / 2;
+        let middle = metrics.screen.width / 2;
         let style = context.style(32);
         let (stage, done) = self.shown;
         let words = if stage == Stage::Layout {
@@ -239,7 +244,7 @@ impl Opening {
         } else {
             "Opening the book"
         };
-        let top = area.y + layout.scale(30);
+        let top = area.y + metrics.scale(30);
         context
             .fonts
             .label_centred(canvas, words, style, middle, top);
@@ -249,14 +254,14 @@ impl Opening {
                 "This can take up to a minute",
                 style.ink(DARK),
                 middle,
-                top + layout.scale(44),
+                top + metrics.scale(44),
             );
         }
         // Where the bar under a page is.
         if done > 0 {
-            let height = layout.scale(8).max(1);
-            let y = layout.key.height - height;
-            let width = layout.key.width;
+            let height = metrics.scale(8).max(1);
+            let y = metrics.screen.height - height;
+            let width = metrics.screen.width;
             canvas.fill(Rect::new(0, y, width, height), LIGHT);
             let read = width * done as i32 / 100;
             canvas.fill(Rect::new(0, y, read, height), BLACK);
@@ -280,22 +285,22 @@ impl Screen for Opening {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
-        let layout = context.layout;
+        let metrics = context.metrics;
         top_bar(canvas, context, "", 0, true);
         // Opening can take long: leaving is offered as well as going back.
-        let exit = button_node(exit_area(&context.layout), "Exit", false);
+        let exit = button_node(exit_area(&context.metrics), "Exit", false);
         components(canvas, context, vec![exit]);
-        let mut under = layout.key.height * 2 / 5;
+        let mut under = metrics.screen.height * 2 / 5;
         if let Some(cover) = &self.cover {
             let area = Rect::new(
-                (layout.key.width - cover.width) / 2,
-                (layout.key.height - cover.height) * 2 / 5,
+                (metrics.screen.width - cover.width) / 2,
+                (metrics.screen.height - cover.height) * 2 / 5,
                 cover.width,
                 cover.height,
             );
             canvas.image(area.x, area.y, area.w as u32, &cover.pixels);
             canvas.frame(area, 1, DARK);
-            under = area.y + area.h + layout.scale(40);
+            under = area.y + area.h + metrics.scale(40);
         }
         if !self.cover.as_ref().is_some_and(|c| c.titled) {
             let style = context.style(44);
@@ -303,10 +308,10 @@ impl Screen for Opening {
                 canvas,
                 &self.title,
                 style,
-                (layout.margin(), under),
+                (metrics.margin(), under),
                 (
-                    layout.key.width - 2 * layout.margin(),
-                    layout.key.height - Self::lines(&layout).h,
+                    metrics.screen.width - 2 * metrics.margin(),
+                    metrics.screen.height - Self::lines(&metrics).h,
                 ),
                 true,
             );
@@ -314,13 +319,13 @@ impl Screen for Opening {
         self.draw_lines(canvas, context);
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        if back_area(&context.layout).contains(x, y) {
-            Outcome::Back
-        } else if exit_area(&context.layout).contains(x, y) {
-            Outcome::Exit
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        if back_area(&context.metrics).contains(x, y) {
+            ScreenRequest::Back
+        } else if exit_area(&context.metrics).contains(x, y) {
+            ScreenRequest::Exit
         } else {
-            Outcome::Nothing
+            ScreenRequest::Nothing
         }
     }
 
@@ -328,31 +333,31 @@ impl Screen for Opening {
         vec![self.draw_lines(canvas, context)]
     }
 
-    fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
+    fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
         if let Some(Looked(path, pixels)) = event.downcast_ref() {
             if *path != self.wanted.0 {
-                return Outcome::Nothing;
+                return ScreenRequest::Nothing;
             }
             self.put_cover(pixels.clone(), context);
-            return Outcome::Redraw(Refresh::Partial);
+            return ScreenRequest::Redraw(Refresh::Partial);
         }
         if event.is::<Tick>() {
             self.ticks += 1;
             let (stage, percent) = self.watch.progress();
             let now = (stage, overall(stage, percent));
             if now == self.shown && self.ticks != SLOW {
-                return Outcome::Nothing;
+                return ScreenRequest::Nothing;
             }
             self.shown = now;
-            return Outcome::Update(Refresh::Fast);
+            return ScreenRequest::Update(Refresh::Fast);
         }
         if !event.is::<Done>() {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         match self.wait(Duration::ZERO) {
-            Some(Ok(book)) => Outcome::Replace(book),
-            Some(Err(why)) => Outcome::Replace(Box::new(Busy::failure(why))),
-            None => Outcome::Nothing,
+            Some(Ok(book)) => ScreenRequest::Replace(book),
+            Some(Err(why)) => ScreenRequest::Replace(Box::new(Busy::failure(why))),
+            None => ScreenRequest::Nothing,
         }
     }
 }
@@ -368,7 +373,7 @@ mod tests {
             "No book".into(),
             Sources::default(),
             AppSettings::default(),
-            Layout::compute(crate::layout::Key::PW4),
+            ScreenMetrics::compute(crate::layout::ScreenShape::PW4),
             Post::default(),
         );
         assert!(matches!(

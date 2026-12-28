@@ -1,14 +1,14 @@
 //! Licence: AGPL-3.0-only.
 //!
-//! Turns the raw tags of books into a short list of categories for filtering.
+//! Turns the raw tags of books into a short list of subjects for filtering.
 //! Books are never changed.
 //!
 //! ```
-//! let mut shelf = kashkol_categories::Categories::default();
+//! let mut subjects = kashkol_subjects::Subjects::default();
 //! for book in 1..=3 {
-//!     shelf.set_book(book, "Fiction / Thrillers\nGeneral".as_bytes());
+//!     subjects.set_book(book, "Fiction / Thrillers\nGeneral".as_bytes());
 //! }
-//! assert_eq!(shelf.categories()[0].name, "Thriller");
+//! assert_eq!(subjects.subjects()[0].name, "Thriller");
 //! ```
 
 mod table;
@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use tag::Meaning;
 
-/// A category is shown from this many books on
+/// A subject is shown from this many books on
 pub const MIN_BOOKS: usize = 3;
 const MAX_OVERRIDE_CHARS: usize = 60;
 
@@ -28,13 +28,13 @@ pub type BookId = u64;
 /// What the user wants one raw tag to be
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Override {
-    /// Put the books in the category of this name
-    Category(String),
+    /// Put the books in the subject of this name
+    Subject(String),
     Hidden,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Category {
+pub struct Subject {
     pub name: String,
     /// In rising order
     pub books: Vec<BookId>,
@@ -57,16 +57,16 @@ impl Group {
     }
 }
 
-/// The categories of a set of books, updated book by book
+/// The subjects of a set of books, updated book by book
 #[derive(Debug, Default)]
-pub struct Categories {
+pub struct Subjects {
     overrides: BTreeMap<String, Override>,
     groups: BTreeMap<String, Group>,
     /// For each book, its groups and how it wrote them
     books: BTreeMap<BookId, Vec<(String, String)>>,
 }
 
-impl Categories {
+impl Subjects {
     /// `overrides` maps raw tags, however they are spelled. To change them,
     /// make a new one and add the books again.
     pub fn new(overrides: impl IntoIterator<Item = (String, Override)>) -> Self {
@@ -124,7 +124,7 @@ impl Categories {
             .flatten();
         let meanings = match chosen {
             Some(Override::Hidden) => Vec::new(),
-            Some(Override::Category(name)) => {
+            Some(Override::Subject(name)) => {
                 let name: String = name.chars().take(MAX_OVERRIDE_CHARS).collect();
                 // "thrillers" chosen by the user still joins "Thriller"
                 match tag::meanings(&name).first() {
@@ -148,12 +148,12 @@ impl Categories {
     }
 
     /// Those with at least [`MIN_BOOKS`] books, the largest first, then by name
-    pub fn categories(&self) -> Vec<Category> {
-        let mut shown: Vec<Category> = self
+    pub fn subjects(&self) -> Vec<Subject> {
+        let mut shown: Vec<Subject> = self
             .groups
             .values()
             .filter(|g| g.books.len() >= MIN_BOOKS)
-            .map(|g| Category {
+            .map(|g| Subject {
                 name: g.name().to_owned(),
                 books: g.books.iter().copied().collect(),
             })
@@ -167,8 +167,8 @@ impl Categories {
         shown
     }
 
-    /// The books that are in none of [`Categories::categories`]
-    pub fn without_category(&self) -> Vec<BookId> {
+    /// The books that are in none of [`Subjects::subjects`]
+    pub fn without_subject(&self) -> Vec<BookId> {
         let shown = |key: &String| {
             self.groups
                 .get(key)

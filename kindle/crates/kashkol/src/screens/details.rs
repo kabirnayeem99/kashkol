@@ -3,26 +3,26 @@
 
 use std::path::{Path, PathBuf};
 
-use reading_data::{Locations, ReadingStatus};
+use reading_data::RecordFolders;
 use ui::canvas::PALE;
 use ui::icons::{self, Icon};
 use ui::rich::{self, Paragraph};
 use ui::screens::Block;
-use ui::widgets::{Act, Kind, Look, Node, Row};
+use ui::widgets::{Act, Kind, Node, Row, ScreenSize};
 
 use crate::canvas::{BLACK, Canvas, Rect};
-use crate::catalog::{Book, Progress};
+use crate::catalogue::{Book, ReadingStatus};
+use crate::cover_cache::{BookPreview, TitleAndAuthors};
 use crate::description;
-use crate::layout::Layout;
-use crate::library::{Card, Info};
+use crate::layout::ScreenMetrics;
 use crate::screens::highlights;
 use crate::screens::library::draw_cover;
 use crate::screens::nodes;
 use crate::screens::settings::clock_and_date;
-use crate::screens::words::marks::Marks;
+use crate::screens::words::highlights::DrawnHighlights;
 use crate::screens::{
-    Context, Outcome, PAGE_TOP, Place, Refresh, STATUS, Screen, button_node, components,
-    head_back_area, page_head, with_ui,
+    Context, PAGE_TOP, Refresh, STATUS, Screen, ScreenName, ScreenRequest, button_node, components,
+    draw_with_ui, head_back_area, page_head,
 };
 use crate::text::Placing;
 
@@ -45,7 +45,7 @@ enum Head {
     Series,
 }
 
-pub struct Details {
+pub struct BookDetailsScreen {
     book: PathBuf,
     /// The cover is still to be read.
     pending: bool,
@@ -58,30 +58,30 @@ pub struct Details {
     /// What can be tapped beside the cover, and the height of it all.
     head: Vec<(Rect, Head)>,
     head_height: i32,
-    /// The category pills as last drawn.
+    /// The subject pills as last drawn.
     pills: Vec<(Rect, String)>,
     /// Said under the actions when one failed.
     failed: Option<&'static str>,
 }
 
-fn body(layout: &Layout) -> Rect {
-    let top = layout.scale(PAGE_TOP);
-    Rect::new(0, top, layout.key.width, layout.key.height - top)
+fn body(metrics: &ScreenMetrics) -> Rect {
+    let top = metrics.scale(PAGE_TOP);
+    Rect::new(0, top, metrics.screen.width, metrics.screen.height - top)
 }
 
-pub(crate) fn cover_area(layout: &Layout) -> Rect {
+pub(crate) fn cover_area(metrics: &ScreenMetrics) -> Rect {
     Rect::new(
-        layout.margin(),
-        layout.scale(PAGE_TOP + 16),
-        layout.scale(260),
-        layout.scale(390),
+        metrics.margin(),
+        metrics.scale(PAGE_TOP + 16),
+        metrics.scale(260),
+        metrics.scale(390),
     )
 }
 
 /// Where the column beside the cover starts.
-fn beside(layout: &Layout) -> i32 {
-    let cover = cover_area(layout);
-    cover.x + cover.w + layout.scale(40)
+fn beside(metrics: &ScreenMetrics) -> i32 {
+    let cover = cover_area(metrics);
+    cover.x + cover.w + metrics.scale(40)
 }
 
 fn size_of(path: &Path) -> Option<String> {
@@ -108,9 +108,9 @@ fn language_name(code: &str) -> &str {
     }
 }
 
-impl Details {
+impl BookDetailsScreen {
     pub fn new(book: PathBuf) -> Self {
-        Details {
+        BookDetailsScreen {
             book,
             pending: false,
             about: None,
@@ -126,24 +126,30 @@ impl Details {
     }
 
     fn index(&self, context: &Context) -> Option<usize> {
-        let index = context.library.books.iter().position(|b| *b == self.book)?;
+        let index = context.covers.books.iter().position(|b| *b == self.book)?;
         self.book.is_file().then_some(index)
     }
 
     /// The cover and, beside it, the title, who wrote it, its series and the
     /// button, one under the other.
-    fn draw_head(&mut self, canvas: &mut Canvas, context: &mut Context, book: &Book, card: &Card) {
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
-        let cover = cover_area(&layout);
-        draw_cover(canvas, context, cover, card, true);
+    fn draw_head(
+        &mut self,
+        canvas: &mut Canvas,
+        context: &mut Context,
+        book: &Book,
+        preview: &BookPreview,
+    ) {
+        let metrics = context.metrics;
+        let s = |v| metrics.scale(v);
+        let cover = cover_area(&metrics);
+        draw_cover(canvas, context, cover, preview, true);
         self.head.clear();
-        let x = beside(&layout);
-        let width = layout.key.width - layout.margin() - x;
+        let x = beside(&metrics);
+        let width = metrics.screen.width - metrics.margin() - x;
         let style = context.style(48).bold();
         let mut y = context.fonts.paragraph_lines(
             canvas,
-            &card.info.title,
+            &preview.titles.title,
             style,
             (x, cover.y),
             (width, 2),
@@ -155,7 +161,7 @@ impl Details {
             book.series.to_string()
         };
         for (text, px, target) in [
-            (card.info.authors.as_str(), 40, Head::Author),
+            (preview.titles.authors.as_str(), 40, Head::Author),
             (&series, 36, Head::Series),
         ] {
             if text.is_empty() {
@@ -171,8 +177,8 @@ impl Details {
             self.head.push((row, target));
             y += row.h;
         }
-        let label = match book.progress {
-            Progress::Reading | Progress::OnHold => "Continue",
+        let label = match book.status {
+            ReadingStatus::Reading | ReadingStatus::SetAside => "Continue",
             _ => "Read",
         };
         // As small as the one on the library's page.
@@ -182,9 +188,9 @@ impl Details {
         components(canvas, context, vec![button_node(go, label, true)]);
         self.head.push((go, Head::Read));
         y = go.y + go.h;
-        if book.progress != Progress::Unread {
-            let text = match book.progress {
-                Progress::Read => "Finished".to_owned(),
+        if book.status != ReadingStatus::Unread {
+            let text = match book.status {
+                ReadingStatus::Finished => "Finished".to_owned(),
                 _ => format!("{}%", ((book.permille + 5) / 10).max(1)),
             };
             let style = context.style(36);
@@ -197,7 +203,7 @@ impl Details {
                 false,
             );
         }
-        self.head_height = y.max(cover.y + cover.h) + s(30) - body(&layout).y;
+        self.head_height = y.max(cover.y + cover.h) + s(30) - body(&metrics).y;
     }
 
     /// Everything that scrolls, as blocks; the first is the head, which is
@@ -206,13 +212,13 @@ impl Details {
         &mut self,
         context: &mut Context,
         book: &Book,
-        categories: &[String],
+        subjects: &[String],
         marked: usize,
     ) -> Vec<(Block, Option<Action>)> {
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
-        let look = Look::new(layout.key.width, layout.key.height, layout.key.dpi);
-        let (x, width) = (layout.margin(), layout.key.width - 2 * layout.margin());
+        let (metrics, shape) = (context.metrics, context.metrics.screen);
+        let s = |v| metrics.scale(v);
+        let screen = ScreenSize::new(shape.width, shape.height, shape.dpi);
+        let (x, width) = (metrics.margin(), shape.width - 2 * metrics.margin());
         let mut blocks = vec![(
             Block {
                 height: self.head_height,
@@ -223,7 +229,7 @@ impl Details {
         let about = self.about.get_or_insert_with(Vec::new);
         if !about.is_empty() {
             let limit = (!self.whole).then_some(SHORT);
-            let (lines, cut) = rich::blocks(look, context.fonts, about, x, width, limit);
+            let (lines, cut) = rich::blocks(screen, context.fonts, about, x, width, limit);
             blocks.extend(lines.into_iter().map(|b| (b, None)));
             if cut {
                 let area = ui::canvas::Rect::new(x, s(20), s(260), s(80));
@@ -270,12 +276,12 @@ impl Details {
                 ],
             }
         };
-        if !categories.is_empty() {
-            let labels: Vec<String> = categories.iter().map(|c| format!("{c}  ›")).collect();
+        if !subjects.is_empty() {
+            let labels: Vec<String> = subjects.iter().map(|c| format!("{c}  ›")).collect();
             let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
             let (left, room) = (x + s(240), width - s(240));
             let mut block =
-                ui::book::chips(look, context.fonts, &labels, left, room, false, Act::Back);
+                ui::book::chips(screen, context.fonts, &labels, left, room, false, Act::Back);
             // To the right edge, and centred in the row.
             let end = block.nodes.iter().map(|n| n.area.right()).max();
             let shift = x + width - end.unwrap_or(x + width);
@@ -283,7 +289,7 @@ impl Details {
                 node.area.x += shift;
                 node.area.y += s(4);
             }
-            let row = fact("Categories", String::new());
+            let row = fact("Subjects", String::new());
             block.nodes.extend(row.nodes);
             block.height = s(108);
             blocks.push((block, None));
@@ -329,7 +335,7 @@ impl Details {
             blocks.push((row("Collections", names.join(", "), false), None));
         }
         if context.shared.sources.data.is_some() {
-            let label = if book.progress == Progress::Read {
+            let label = if book.status == ReadingStatus::Finished {
                 "Mark as not finished"
             } else {
                 "Mark as finished"
@@ -350,26 +356,27 @@ impl Details {
     fn marked(&self, context: &Context) -> usize {
         let data = context.shared.sources.data.as_deref();
         data.zip(self.book.to_str())
-            .and_then(|(data, path)| Locations::own(data).open(path).ok())
-            .map_or(0, |kept| Marks::read(&kept).list().len())
+            .and_then(|(data, path)| RecordFolders::own(data).open(path).ok())
+            .map_or(0, |kept| DrawnHighlights::read(&kept).list().len())
     }
 
     fn finish(&mut self, context: &mut Context) {
         let Some(index) = self.index(context) else {
             return;
         };
-        let finished = context.library.shelf.catalog.books[index].progress != Progress::Read;
+        let finished =
+            context.covers.library.catalogue.books[index].status != ReadingStatus::Finished;
         let data = context.shared.sources.data.as_deref();
         let saved = data.zip(self.book.to_str()).is_some_and(|(data, path)| {
             let now = std::time::UNIX_EPOCH
                 .elapsed()
                 .map_or(0, |d| d.as_secs() as i64);
             let today = reading_data::format_datetime(now, 0);
-            Locations::own(data).open(path).is_ok_and(|mut kept| {
+            RecordFolders::own(data).open(path).is_ok_and(|mut kept| {
                 let status = if finished {
-                    ReadingStatus::Finished
+                    reading_data::ReadingStatus::Finished
                 } else {
-                    ReadingStatus::Reading
+                    reading_data::ReadingStatus::Reading
                 };
                 kept.set_status(status, today.get(..10).unwrap_or(&today));
                 // Finished anew: it gives way until it is read again.
@@ -378,12 +385,12 @@ impl Details {
             })
         });
         if saved {
-            let progress = if finished {
-                Progress::Read
+            let status = if finished {
+                ReadingStatus::Finished
             } else {
-                Progress::Reading
+                ReadingStatus::Reading
             };
-            context.library.shelf.mark(index, progress);
+            context.covers.library.set_status(index, status);
             self.failed = None;
         } else {
             self.failed = Some("This could not be saved.");
@@ -391,9 +398,9 @@ impl Details {
     }
 }
 
-impl Screen for Details {
+impl Screen for BookDetailsScreen {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
-        let layout = context.layout;
+        let metrics = context.metrics;
         page_head(canvas, context, "Book details");
         self.pending = false;
         self.taps.clear();
@@ -404,40 +411,40 @@ impl Screen for Details {
                 canvas,
                 "This book is no longer there.",
                 style,
-                layout.key.width / 2,
-                layout.key.height * 2 / 5,
+                metrics.screen.width / 2,
+                metrics.screen.height * 2 / 5,
             );
             return;
         };
         if self.about.is_none() {
-            let html = context.library.description_html(index);
+            let html = context.covers.description_html(index);
             self.about = Some(html.map_or_else(Vec::new, |h| description::paragraphs(&h)));
         }
-        let shelf = &context.library.shelf;
-        let book = shelf.catalog.books[index].clone();
-        let categories: Vec<String> = shelf
-            .categories
-            .categories()
+        let library = &context.covers.library;
+        let book = library.catalogue.books[index].clone();
+        let subjects: Vec<String> = library
+            .subjects
+            .subjects()
             .into_iter()
             .filter(|c| c.books.contains(&(index as u64)))
             .map(|c| c.name)
             .collect();
         // Its height is known once it has been drawn.
         if self.top == 0 {
-            let size = cover_size(&layout);
-            let card = context.library.cached(index, size).unwrap_or_else(|| {
+            let size = cover_size(&metrics);
+            let preview = context.covers.cached(index, size).unwrap_or_else(|| {
                 self.pending = true;
-                Card {
-                    info: context.library.name_only(index),
+                BookPreview {
+                    titles: context.covers.name_only(index),
                     cover: None,
                 }
             });
-            self.draw_head(canvas, context, &book, &card);
+            self.draw_head(canvas, context, &book, &preview);
         }
         let marked = self.marked(context);
-        let mut blocks = self.blocks(context, &book, &categories, marked);
+        let mut blocks = self.blocks(context, &book, &subjects, marked);
         self.heights = blocks.iter().map(|b| b.0.height).collect();
-        let area = body(&layout);
+        let area = body(&metrics);
         self.top = self.top.min(ui::scroll::last_top(&self.heights, area.h));
         let count = ui::scroll::shown(&self.heights, area.h, self.top);
         let mut y = area.y;
@@ -445,7 +452,7 @@ impl Screen for Details {
         for (block, action) in blocks.drain(..).skip(self.top).take(count) {
             if let Some(action) = action {
                 self.taps
-                    .push((Rect::new(0, y, layout.key.width, block.height), action));
+                    .push((Rect::new(0, y, metrics.screen.width, block.height), action));
             }
             for mut node in block.nodes {
                 node.area.y += y;
@@ -458,118 +465,134 @@ impl Screen for Details {
             }
             y += block.height;
         }
-        let look = Look::new(layout.key.width, layout.key.height, layout.key.dpi);
-        let wide = look.s(100);
-        let column = ui::canvas::Rect::new(look.width - look.s(70), area.y, wide, area.h);
+        let screen = ScreenSize::new(
+            metrics.screen.width,
+            metrics.screen.height,
+            metrics.screen.dpi,
+        );
+        let wide = screen.s(100);
+        let column = ui::canvas::Rect::new(screen.width - screen.s(70), area.y, wide, area.h);
         nodes.extend(ui::scroll::nodes(
-            look,
+            screen,
             column,
             &self.heights,
             area.h,
             self.top,
         ));
-        nodes::render(&mut Default::default(), canvas, context.fonts, look, nodes);
+        nodes::render(
+            &mut Default::default(),
+            canvas,
+            context.fonts,
+            screen,
+            nodes,
+        );
     }
 
-    fn busy(&self) -> bool {
+    fn has_idle_work(&self) -> bool {
         self.pending
     }
 
-    fn work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+    fn do_idle_work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         self.pending = false;
-        let size = cover_size(&context.layout);
+        let size = cover_size(&context.metrics);
         if let Some(index) = self.index(context)
-            && let Some(card) = context.library.card(index, size)
+            && let Some(preview) = context.covers.preview(index, size)
         {
-            draw_cover(canvas, context, cover_area(&context.layout), &card, true);
+            draw_cover(
+                canvas,
+                context,
+                cover_area(&context.metrics),
+                &preview,
+                true,
+            );
         }
         vec![context.whole()]
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        let layout = context.layout;
-        if head_back_area(&layout).contains(x, y) {
-            return Outcome::Back;
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        let metrics = context.metrics;
+        if head_back_area(&metrics).contains(x, y) {
+            return ScreenRequest::Back;
         }
-        if y < layout.scale(STATUS) {
-            return Outcome::Open(Place::QuickPanel);
+        if y < metrics.scale(STATUS) {
+            return ScreenRequest::Open(ScreenName::QuickPanel);
         }
         let Some(index) = self.index(context) else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
         let head = self.head.iter().find(|h| h.0.contains(x, y)).map(|h| h.1);
         if let Some(target) = head.filter(|_| self.top == 0) {
             if target == Head::Read {
-                return Outcome::Read(self.book.clone());
+                return ScreenRequest::Read(self.book.clone());
             }
             // All of this author's books, or of this series.
-            let book = &context.library.shelf.catalog.books[index];
+            let book = &context.covers.library.catalogue.books[index];
             let mut filter = crate::view::Filter::default();
             if target == Head::Author {
                 filter.author = book.authors.split(", ").next().map(str::to_owned);
             } else {
                 filter.series = Some(book.series.to_string());
             }
-            let shelf = &mut context.library.shelf;
-            shelf.filter = filter;
-            shelf.arrange();
-            return Outcome::Home;
+            let library = &mut context.covers.library;
+            library.filter = filter;
+            library.arrange();
+            return ScreenRequest::Home;
         }
         let pill = self.pills.iter().find(|p| p.0.contains(x, y));
         if let Some((_, name)) = pill {
-            // The books of that category.
-            let shelf = &mut context.library.shelf;
-            shelf.filter = crate::view::Filter {
-                category: crate::view::Category::Named(name.clone()),
+            // The books of that subject.
+            let library = &mut context.covers.library;
+            library.filter = crate::view::Filter {
+                subject: crate::view::SubjectFilter::Named(name.clone()),
                 ..Default::default()
             };
-            shelf.arrange();
-            return Outcome::Home;
+            library.arrange();
+            return ScreenRequest::Home;
         }
         match self.taps.iter().find(|t| t.0.contains(x, y)).map(|t| t.1) {
             Some(Action::Highlights) => {
-                return Outcome::Push(highlights::of(self.book.clone()));
+                return ScreenRequest::Push(highlights::of(self.book.clone()));
             }
             Some(Action::More) => self.whole = true,
             Some(Action::Finished) => self.finish(context),
             Some(Action::Delete) => {
-                let title = context.library.name_only(index);
-                return Outcome::Push(Box::new(Delete::new(self.book.clone(), title)));
+                let title = context.covers.name_only(index);
+                return ScreenRequest::Push(Box::new(Delete::new(self.book.clone(), title)));
             }
-            None => return Outcome::Nothing,
+            None => return ScreenRequest::Nothing,
         }
-        Outcome::Redraw(Refresh::Partial)
+        ScreenRequest::Redraw(Refresh::Partial)
     }
 
-    fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
-        let height = body(&context.layout).h;
+    fn swipe(&mut self, dy: i32, context: &mut Context) -> ScreenRequest {
+        let height = body(&context.metrics).h;
         let top = if dy < 0 {
             ui::scroll::down(&self.heights, height, self.top)
         } else {
             ui::scroll::up(&self.heights, height, self.top)
         };
         if top == self.top {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         self.top = top;
-        Outcome::Redraw(Refresh::Partial)
+        ScreenRequest::Redraw(Refresh::Partial)
     }
 }
 
-fn cover_size(layout: &Layout) -> (usize, usize) {
-    let area = cover_area(layout);
+fn cover_size(metrics: &ScreenMetrics) -> (usize, usize) {
+    let area = cover_area(metrics);
     (area.w as usize, area.h as usize)
 }
 
 /// Asks before a book's file is removed.
 pub struct Delete {
     book: PathBuf,
-    title: Info,
+    title: TitleAndAuthors,
     failed: bool,
 }
 
 impl Delete {
-    pub fn new(book: PathBuf, title: Info) -> Self {
+    pub fn new(book: PathBuf, title: TitleAndAuthors) -> Self {
         Delete {
             book,
             title,
@@ -577,43 +600,43 @@ impl Delete {
         }
     }
 
-    pub fn whole(layout: &Layout) -> Rect {
+    pub fn whole(metrics: &ScreenMetrics) -> Rect {
         Rect::new(
-            (layout.key.width - layout.scale(800)) / 2,
-            layout.scale(460),
-            layout.scale(800),
-            layout.scale(582),
+            (metrics.screen.width - metrics.scale(800)) / 2,
+            metrics.scale(460),
+            metrics.scale(800),
+            metrics.scale(582),
         )
     }
 
-    pub fn cancel_area(layout: &Layout) -> Rect {
-        let whole = Self::whole(layout);
+    pub fn cancel_area(metrics: &ScreenMetrics) -> Rect {
+        let whole = Self::whole(metrics);
         Rect::new(
-            whole.x + layout.scale(60),
-            whole.y + layout.scale(316),
-            whole.w - layout.scale(120),
-            layout.scale(106),
+            whole.x + metrics.scale(60),
+            whole.y + metrics.scale(316),
+            whole.w - metrics.scale(120),
+            metrics.scale(106),
         )
     }
 
-    pub fn delete_area(layout: &Layout) -> Rect {
-        let mut area = Self::cancel_area(layout);
-        area.y += layout.scale(126);
-        area.h = layout.scale(116);
+    pub fn delete_area(metrics: &ScreenMetrics) -> Rect {
+        let mut area = Self::cancel_area(metrics);
+        area.y += metrics.scale(126);
+        area.h = metrics.scale(116);
         area
     }
 }
 
 impl Screen for Delete {
-    fn area(&self, layout: &Layout) -> Option<Rect> {
-        Some(Self::whole(layout))
+    fn area(&self, metrics: &ScreenMetrics) -> Option<Rect> {
+        Some(Self::whole(metrics))
     }
 
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
-        let whole = Self::whole(&layout);
-        let panel = Kind::Panel {
+        let metrics = context.metrics;
+        let s = |v| metrics.scale(v);
+        let whole = Self::whole(&metrics);
+        let panel = Kind::Box {
             radius: s(36),
             border: s(4).max(1),
             ink: BLACK,
@@ -643,9 +666,9 @@ impl Screen for Delete {
             (whole.w - s(120), 2),
             true,
         );
-        let delete = Self::delete_area(&layout);
+        let delete = Self::delete_area(&metrics);
         let buttons = vec![
-            button_node(Self::cancel_area(&layout), "Cancel", true),
+            button_node(Self::cancel_area(&metrics), "Cancel", true),
             // The second choice of a question is not bold.
             Node::new(
                 ui::canvas::Rect::new(delete.x, delete.y, delete.w, delete.h),
@@ -659,27 +682,27 @@ impl Screen for Delete {
         components(canvas, context, buttons);
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        let layout = context.layout;
-        if Self::delete_area(&layout).contains(x, y) {
-            if context.library.delete(&self.book) {
-                return Outcome::Home;
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        let metrics = context.metrics;
+        if Self::delete_area(&metrics).contains(x, y) {
+            if context.covers.delete(&self.book) {
+                return ScreenRequest::Home;
             }
             self.failed = true;
-            return Outcome::Update(Refresh::Partial);
+            return ScreenRequest::Update(Refresh::Partial);
         }
-        if Self::cancel_area(&layout).contains(x, y) || !Self::whole(&layout).contains(x, y) {
-            return Outcome::Back;
+        if Self::cancel_area(&metrics).contains(x, y) || !Self::whole(&metrics).contains(x, y) {
+            return ScreenRequest::Back;
         }
-        Outcome::Nothing
+        ScreenRequest::Nothing
     }
 }
 
 /// The chevron of a row that leads on, from `x`.
 fn chevron(canvas: &mut Canvas, context: &mut Context, row: Rect, x: i32) {
-    let side = context.layout.scale(40);
+    let side = context.metrics.scale(40);
     let y = row.y + (row.h - side) / 2;
-    with_ui(canvas, context.fonts, |c, _| {
+    draw_with_ui(canvas, context.fonts, |c, _| {
         icons::Painter::default().draw(c, Icon(&icons::NEXTP), x, y, side);
     });
 }

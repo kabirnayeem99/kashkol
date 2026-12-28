@@ -1,6 +1,6 @@
 use super::*;
 use crate::export::{self, Format};
-use crate::location::MetadataFolder;
+use crate::folders::MetadataFolder;
 use crate::safe::{Step, FAULT};
 use crate::NewHighlight;
 use std::fs::File;
@@ -9,7 +9,7 @@ const WAIT: Duration = Duration::from_secs(30);
 
 struct Fixture {
     root: tempfile::TempDir,
-    locations: Locations,
+    folders: RecordFolders,
     book: String,
 }
 
@@ -18,7 +18,7 @@ fn fixture() -> Fixture {
     let book = root.path().join("বই - کتاب.epub");
     fs::write(&book, vec![7; 5000]).unwrap();
     Fixture {
-        locations: Locations {
+        folders: RecordFolders {
             store: None,
             preferred: MetadataFolder::Doc,
             dir: Some(root.path().join("docsettings")),
@@ -30,8 +30,8 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn open(&self) -> Book {
-        self.locations.open(&self.book).unwrap()
+    fn open(&self) -> ReadingRecord {
+        self.folders.open(&self.book).unwrap()
     }
 
     fn file(&self) -> PathBuf {
@@ -75,7 +75,7 @@ fn highlight(n: u32, text: &str) -> Annotation {
     })
 }
 
-fn texts(book: &Book) -> Vec<String> {
+fn texts(book: &ReadingRecord) -> Vec<String> {
     book.highlights().into_iter().map(|h| h.text).collect()
 }
 
@@ -85,13 +85,13 @@ fn a_new_book_gets_what_koreader_expects() {
     let mut book = f.open();
     assert_eq!(book.save().unwrap(), Saved::No);
     assert!(!f.file().exists());
-    book.set_position(&place(2), 0.25);
+    book.set_place(&place(2), 0.25);
     book.put_annotation(highlight(2, "নদীর ওপারে\nدریا کنارے"));
     assert_eq!(book.save().unwrap(), Saved::Written);
 
     let again = f.open();
     assert_eq!(again.table(), book.table());
-    assert_eq!(again.position().fraction, Some(0.25));
+    assert_eq!(again.saved_place().fraction, Some(0.25));
     assert_eq!(again.status(), Some(ReadingStatus::Reading));
     assert_eq!(again.table().number("cre_dom_version"), Some(20_240_114.0));
     assert_eq!(again.table().str("doc_path").unwrap(), f.book);
@@ -105,9 +105,9 @@ fn page_turns_are_written_rarely() {
     let f = fixture();
     let mut book = f.open();
     let start = Instant::now();
-    book.set_position(&place(1), 0.1);
+    book.set_place(&place(1), 0.1);
     assert_eq!(book.save_if_due(start, WAIT).unwrap(), Saved::Written);
-    book.set_position(&place(2), 0.2);
+    book.set_place(&place(2), 0.2);
     let soon = start + Duration::from_secs(29);
     assert_eq!(book.save_if_due(soon, WAIT).unwrap(), Saved::No);
     assert!(book.has_unsaved_changes());
@@ -116,7 +116,7 @@ fn page_turns_are_written_rarely() {
         Saved::Written
     );
     // The same place again is not a change
-    book.set_position(&place(2), 0.2);
+    book.set_place(&place(2), 0.2);
     assert_eq!(book.save().unwrap(), Saved::No);
 }
 
@@ -136,12 +136,12 @@ fn every_interruption_leaves_a_whole_file() {
     {
         let f = fixture();
         let mut book = f.open();
-        book.set_position(&place(1), 0.1);
+        book.set_place(&place(1), 0.1);
         book.save().unwrap();
         if aged {
             set_time(&f.file(), SystemTime::now() - Duration::from_secs(3600));
         }
-        book.set_position(&place(2), 0.2);
+        book.set_place(&place(2), 0.2);
 
         FAULT.set(Some((step, power_lost)));
         let result = book.save();
@@ -153,7 +153,7 @@ fn every_interruption_leaves_a_whole_file() {
         assert_eq!(result.is_ok(), skipped, "{step:?} {power_lost} {aged}");
         if !skipped {
             assert!(book.has_unsaved_changes());
-            let on_disk = f.open().position().fraction;
+            let on_disk = f.open().saved_place().fraction;
             assert_eq!(on_disk, Some(0.1), "{step:?} {power_lost} {aged}");
             if !power_lost {
                 assert!(f.file().exists());
@@ -161,7 +161,7 @@ fn every_interruption_leaves_a_whole_file() {
             }
             book.save().unwrap();
         }
-        assert_eq!(f.open().position().fraction, Some(0.2));
+        assert_eq!(f.open().saved_place().fraction, Some(0.2));
     }
 }
 
@@ -169,24 +169,24 @@ fn every_interruption_leaves_a_whole_file() {
 fn a_cut_off_file_falls_back_to_the_old_one_and_is_kept() {
     let f = fixture();
     let mut book = f.open();
-    book.set_position(&place(1), 0.1);
+    book.set_place(&place(1), 0.1);
     book.save().unwrap();
     set_time(&f.file(), SystemTime::now() - Duration::from_secs(3600));
-    book.set_position(&place(2), 0.2);
+    book.set_place(&place(2), 0.2);
     book.save().unwrap();
 
     let whole = fs::read(f.file()).unwrap();
     for damaged in [&whole[..whole.len() / 2], &[0; 4096], b"", b"return {}"] {
         fs::write(f.file(), damaged).unwrap();
         let mut book = f.open();
-        assert_eq!(book.position().fraction, Some(0.1));
-        book.set_position(&place(3), 0.3);
+        assert_eq!(book.saved_place().fraction, Some(0.1));
+        book.set_place(&place(3), 0.3);
         book.save().unwrap();
         let kept = safe::with_suffix(&f.file(), ".damaged");
         assert_eq!(fs::read(kept).unwrap(), damaged);
         // The good backup was not overwritten by the damaged file
         fs::remove_file(f.file()).unwrap();
-        assert_eq!(f.open().position().fraction, Some(0.1));
+        assert_eq!(f.open().saved_place().fraction, Some(0.1));
     }
 }
 
@@ -201,7 +201,7 @@ fn damage_while_open_does_not_bring_back_an_older_state() {
     book.save().unwrap();
 
     fs::write(f.file(), "return {").unwrap();
-    book.set_position(&place(3), 0.3);
+    book.set_place(&place(3), 0.3);
     assert_eq!(book.save().unwrap(), Saved::Written);
     assert_eq!(texts(&f.open()), ["first", "second"]);
 }
@@ -216,15 +216,15 @@ fn huge_files() {
     f.replace(&t);
     let mut book = f.open();
     assert_eq!(book.annotations().len(), 3000);
-    book.set_position(&place(1), 0.5);
+    book.set_place(&place(1), 0.5);
     book.save().unwrap();
 
     // Too large to read is never overwritten
     let huge = vec![b'x'; lua::MAX_BYTES + 1];
     fs::write(f.file(), &huge).unwrap();
-    book.set_position(&place(2), 0.6);
+    book.set_place(&place(2), 0.6);
     assert!(matches!(book.save(), Err(Error::TooLarge(_))));
-    assert!(matches!(f.locations.open(&f.book), Err(Error::TooLarge(_))));
+    assert!(matches!(f.folders.open(&f.book), Err(Error::TooLarge(_))));
     assert_eq!(fs::read(f.file()).unwrap(), huge);
 }
 
@@ -232,7 +232,7 @@ fn huge_files() {
 fn a_vanished_book_and_a_read_only_folder() {
     let f = fixture();
     let mut book = f.open();
-    book.set_position(&place(1), 0.1);
+    book.set_place(&place(1), 0.1);
     fs::remove_file(&f.book).unwrap();
     assert!(matches!(book.save(), Err(Error::BookMissing(_))));
     assert!(!f.file().exists());
@@ -241,18 +241,18 @@ fn a_vanished_book_and_a_read_only_folder() {
     fs::write(&f.book, "book").unwrap();
     fs::write(f.file().parent().unwrap(), "in the way").unwrap();
     book.save().unwrap();
-    assert_eq!(f.open().position().fraction, Some(0.1));
+    assert_eq!(f.open().saved_place().fraction, Some(0.1));
 
-    let mut only = Locations::default().open(&f.book).unwrap();
-    only.set_position(&place(2), 0.2);
+    let mut only = RecordFolders::default().open(&f.book).unwrap();
+    only.set_place(&place(2), 0.2);
     assert!(only.save().is_err());
     assert!(only.has_unsaved_changes());
 }
 
 /// What both start from, then each goes its own way
-fn shared(f: &Fixture) -> Book {
+fn shared(f: &Fixture) -> ReadingRecord {
     let mut book = f.open();
-    book.set_position(&place(1), 0.1);
+    book.set_place(&place(1), 0.1);
     book.put_annotation(highlight(1, "both"));
     book.put_annotation(highlight(2, "removed by Kashkol"));
     book.put_annotation(highlight(3, "removed by KOReader"));
@@ -265,7 +265,7 @@ fn koreaders_changes_are_merged() {
     let f = fixture();
     let mut ours = shared(&f);
     let mut theirs = f.open();
-    theirs.set_position(&place(9), 0.9);
+    theirs.set_place(&place(9), 0.9);
     theirs.set_status(ReadingStatus::Finished, "2026-12-28");
     theirs.put_annotation(highlight(5, "added by KOReader"));
     let gone = highlight(3, "").id();
@@ -281,13 +281,13 @@ fn koreaders_changes_are_merged() {
             a.set_note(Some("note"))
         })
     );
-    ours.set_position(&place(4), 0.4);
+    ours.set_place(&place(4), 0.4);
     f.replace(&table);
 
     // Their file is later than our move, so their place wins
     assert_eq!(ours.save().unwrap(), Saved::Merged);
     let now = f.open();
-    assert_eq!(now.position().fraction, Some(0.9));
+    assert_eq!(now.saved_place().fraction, Some(0.9));
     assert_eq!(now.status(), Some(ReadingStatus::Finished));
     assert_eq!(now.table().str("unknown").unwrap(), "kept");
     assert_eq!(
@@ -310,9 +310,9 @@ fn a_later_move_wins_and_an_unmoved_place_does_not() {
     theirs.set("percent_finished", Some(0.9.into()));
     f.replace(&theirs);
     set_time(&f.file(), SystemTime::now() - Duration::from_secs(100));
-    ours.set_position(&place(4), 0.4);
+    ours.set_place(&place(4), 0.4);
     assert_eq!(ours.save().unwrap(), Saved::Merged);
-    assert_eq!(f.open().position().fraction, Some(0.4));
+    assert_eq!(f.open().saved_place().fraction, Some(0.4));
 
     // Only a highlight here: their place stays, even from long ago
     let mut theirs = ours.table().clone();
@@ -321,24 +321,24 @@ fn a_later_move_wins_and_an_unmoved_place_does_not() {
     set_time(&f.file(), SystemTime::now() - Duration::from_secs(100));
     ours.put_annotation(highlight(8, "later"));
     ours.save().unwrap();
-    assert_eq!(f.open().position().fraction, Some(0.7));
+    assert_eq!(f.open().saved_place().fraction, Some(0.7));
 }
 
 #[test]
 fn the_newest_of_the_locations_is_read() {
     let f = fixture();
     let mut t = Table::default();
-    let file = Folders::of(&f.locations, &f.book)
+    let file = Folders::of(&f.folders, &f.book)
         .dir
         .unwrap()
         .join("metadata.epub.lua");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     t.set("percent_finished", Some(0.3.into()));
     fs::write(&file, lua::file("x", &t)).unwrap();
-    assert_eq!(f.open().position().fraction, Some(0.3));
+    assert_eq!(f.open().saved_place().fraction, Some(0.3));
     t.set("percent_finished", Some(0.6.into()));
     f.replace(&t);
-    assert_eq!(f.open().position().fraction, Some(0.6));
+    assert_eq!(f.open().saved_place().fraction, Some(0.6));
 }
 
 #[test]
@@ -357,7 +357,7 @@ fn old_bookmarks_become_annotations_only_when_changed() {
     let mut book = f.open();
     assert_eq!(texts(&book), ["words"]);
     assert_eq!(book.highlights()[0].note, None);
-    book.set_position(&place(2), 0.2);
+    book.set_place(&place(2), 0.2);
     book.save().unwrap();
     assert!(f.open().table().get("annotations").is_none());
 
@@ -376,7 +376,7 @@ fn look_and_counts() {
     t.set("stats", Some(Table::default().into()));
     f.replace(&t);
     let mut book = f.open();
-    let look = Look {
+    let look = Appearance {
         font_face: Some("Literata".to_owned()),
         font_size: Some(26.0),
         side_margins: Some((15.0, 15.0)),
@@ -384,9 +384,9 @@ fn look_and_counts() {
         alignment: Some(crate::Alignment::Left),
         // Read as KOReader wrote it
         gamma: Some(15.0),
-        ..Look::default()
+        ..Appearance::default()
     };
-    book.set_look(&look);
+    book.set_appearance(&look);
     let mut noted = highlight(1, "a");
     noted.set_note(Some("n"));
     book.put_annotation(noted);
@@ -394,7 +394,7 @@ fn look_and_counts() {
     book.put_annotation(Annotation::bookmark("/x.0", "in one", Some(3), "d"));
     book.save().unwrap();
     let now = f.open();
-    assert_eq!(now.look(), look);
+    assert_eq!(now.appearance(), look);
     assert_eq!(now.table().number("copt_font_gamma"), Some(15.0));
     let stats = now.table().table("stats").unwrap();
     assert_eq!(
@@ -428,7 +428,7 @@ fn export_to_markdown_and_text() {
     assert!(md.contains("میرا نوٹ\n\n— page 1, 2026-12-27 10:00:00\n"));
 
     let done = export::all_to_file(
-        &f.locations,
+        &f.folders,
         [f.book.as_str(), "/nowhere.epub"],
         Format::Text,
         &path,
@@ -450,19 +450,22 @@ fn settings_of_koreader_say_where_to_write() {
     let f = fixture();
     let ko = f.root.path().join("koreader");
     fs::create_dir(&ko).unwrap();
-    assert_eq!(Locations::of_koreader(&ko).preferred, MetadataFolder::Doc);
+    assert_eq!(
+        RecordFolders::of_koreader(&ko).preferred,
+        MetadataFolder::Doc
+    );
     fs::write(
         ko.join("settings.reader.lua"),
         "return {[\"document_metadata_folder\"] = \"hash\",}",
     )
     .unwrap();
-    let locations = Locations::of_koreader(&ko);
-    assert_eq!(locations.preferred, MetadataFolder::Hash);
-    let mut book = locations.open(&f.book).unwrap();
-    book.set_position(&place(1), 0.1);
+    let folders = RecordFolders::of_koreader(&ko);
+    assert_eq!(folders.preferred, MetadataFolder::Hash);
+    let mut book = folders.open(&f.book).unwrap();
+    book.set_place(&place(1), 0.1);
     book.save().unwrap();
     assert_eq!(
-        locations.open(&f.book).unwrap().position().fraction,
+        folders.open(&f.book).unwrap().saved_place().fraction,
         Some(0.1)
     );
     assert!(!f.file().exists());
@@ -482,7 +485,7 @@ fn being_told_about_a_books_fonts_is_remembered() {
 fn the_chapter_is_kept_with_the_place() {
     let f = fixture();
     let mut book = f.open();
-    book.set_position(&place(2), 0.25);
+    book.set_place(&place(2), 0.25);
     book.set_chapter_title("দ্বিতীয় অধ্যায়");
     book.save().unwrap();
     let mut again = f.open();

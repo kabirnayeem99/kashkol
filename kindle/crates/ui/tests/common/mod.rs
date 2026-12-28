@@ -7,10 +7,10 @@ use std::path::Path;
 
 use ui::canvas::Canvas;
 use ui::data::{Data, Key, Language, Purpose, Value};
-use ui::screens::Page;
+use ui::screens::ScreenId;
 use ui::text::Fonts;
 use ui::ui::Ui;
-use ui::widgets::Look;
+use ui::widgets::ScreenSize;
 
 #[derive(Clone)]
 enum Owned {
@@ -79,7 +79,7 @@ impl Sample {
             Key::RefreshAtChapter,
             Key::RefreshPictures,
             Key::EdgeSwipeLight,
-            Key::OwnLook,
+            Key::OwnAppearance,
             Key::CloseButton,
             Key::Hyphenation,
             Key::ShowClock,
@@ -97,12 +97,12 @@ impl Sample {
         }
         s.int(Key::Boldness, 0);
         s.int(Key::Alignment, 0);
-        s.text(Key::EnglishLook, "Size 28 · 100%");
-        s.text(Key::BengaliLook, "Size 28 · 100%");
-        s.text(Key::UrduLook, "Size 30 · 140%");
+        s.text(Key::EnglishAppearance, "Size 28 · 100%");
+        s.text(Key::BanglaAppearance, "Size 28 · 100%");
+        s.text(Key::UrduAppearance, "Size 30 · 140%");
         for (language, font) in [
             (Language::English, "Mutala"),
-            (Language::Bengali, "Mutala"),
+            (Language::Bangla, "Mutala"),
             (Language::Urdu, "Noto Nastaliq Urdu"),
         ] {
             s.put(Key::BookFonts, Value::Bool(true));
@@ -146,7 +146,7 @@ impl Sample {
         s.text(Key::StorageFree, "5.2 GB");
         s.int(Key::Books, 91);
 
-        s.int(Key::CatalogueCount, 3);
+        s.int(Key::BookSourceCount, 3);
         for (i, (name, note)) in [
             ("My Calibre library", "On your own computer, over Wi-Fi"),
             ("Project Gutenberg", "Free public-domain books"),
@@ -155,10 +155,10 @@ impl Sample {
         .into_iter()
         .enumerate()
         {
-            s.text(Key::CatalogueName(i), name);
-            s.text(Key::CatalogueNote(i), note);
+            s.text(Key::BookSourceName(i), name);
+            s.text(Key::BookSourceNote(i), note);
         }
-        s.text(Key::CatalogueTitle, "My Calibre library");
+        s.text(Key::BookSourceTitle, "My Calibre library");
         s.int(Key::ResultCount, 6);
         for (i, (title, state)) in [
             ("The Lantern on the Hill", 1),
@@ -291,47 +291,52 @@ pub fn fonts() -> Fonts {
     Fonts::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts")).expect("the fonts")
 }
 
-pub const PAGES: [(&str, Page); 31] = [
-    ("settings", Page::Settings),
-    ("wifi", Page::Wifi),
-    ("ssh", Page::Ssh),
-    ("catalogues", Page::Catalogues),
-    ("catalogue", Page::Catalogue),
-    ("display", Page::Display),
-    ("reading-defaults", Page::ReadingDefaults),
-    ("font-list", Page::FontList(Language::Bengali)),
-    ("status-line", Page::StatusLine),
-    ("dictionaries", Page::Dictionaries),
-    ("gestures", Page::Gestures),
-    ("sleep", Page::Sleep),
-    ("sleep-picture", Page::SleepPicture),
-    ("time-sync", Page::TimeSync),
-    ("usb", Page::Usb),
-    ("about", Page::About),
-    ("search", Page::TextEntry(Purpose::Search)),
-    ("password", Page::TextEntry(Purpose::Password)),
+pub const PAGES: [(&str, ScreenId); 31] = [
+    ("settings", ScreenId::Settings),
+    ("wifi", ScreenId::Wifi),
+    ("ssh", ScreenId::Ssh),
+    ("book-sources", ScreenId::BookSources),
+    ("book-source", ScreenId::BookSource),
+    ("display", ScreenId::Display),
+    ("reading-defaults", ScreenId::ReadingDefaults),
+    ("font-list", ScreenId::FontList(Language::Bangla)),
+    ("status-line", ScreenId::StatusLine),
+    ("dictionaries", ScreenId::Dictionaries),
+    ("gestures", ScreenId::Gestures),
+    ("sleep", ScreenId::Sleep),
+    ("sleep-picture", ScreenId::SleepPicture),
+    ("time-sync", ScreenId::TimeSync),
+    ("usb", ScreenId::Usb),
+    ("about", ScreenId::About),
+    ("search", ScreenId::TextEntry(Purpose::Search)),
+    ("password", ScreenId::TextEntry(Purpose::Password)),
     (
-        "catalogue-search",
-        Page::TextEntry(Purpose::CatalogueSearch),
+        "book-source-search",
+        ScreenId::TextEntry(Purpose::BookSourceSearch),
     ),
-    ("panel", Page::Panel),
-    ("exit", Page::Exit),
-    ("menu", Page::Menu),
-    ("library", Page::Library),
-    ("folder-picker", Page::FolderPicker),
-    ("unreadable", Page::Unreadable),
-    ("keyboard-languages", Page::Keyboard),
-    ("rebuild", Page::Rebuild),
-    ("languages", Page::Languages),
-    ("credits", Page::Credits),
-    ("licences", Page::Licences),
-    ("licence", Page::Licence(1)),
+    ("panel", ScreenId::Panel),
+    ("exit", ScreenId::Exit),
+    ("menu", ScreenId::Menu),
+    ("library", ScreenId::Library),
+    ("folder-picker", ScreenId::FolderPicker),
+    ("unreadable", ScreenId::Unreadable),
+    ("keyboard-languages", ScreenId::Keyboard),
+    ("rebuild", ScreenId::Rebuild),
+    ("languages", ScreenId::Languages),
+    ("credits", ScreenId::Credits),
+    ("licences", ScreenId::Licences),
+    ("licence", ScreenId::Licence(1)),
 ];
 
 /// A new interface with `page` drawn on an empty canvas.
-pub fn show(look: Look, page: Page, data: &dyn Data, fonts: &mut Fonts) -> (Ui, Canvas) {
-    let mut ui = Ui::new(look);
-    let mut canvas = Canvas::new(look.width as u32, look.height as u32);
+pub fn show(
+    screen_size: ScreenSize,
+    page: ScreenId,
+    data: &dyn Data,
+    fonts: &mut Fonts,
+) -> (Ui, Canvas) {
+    let mut ui = Ui::new(screen_size);
+    let mut canvas = Canvas::new(screen_size.width as u32, screen_size.height as u32);
     ui.open(page);
     ui.render(&mut canvas, fonts, data);
     (ui, canvas)

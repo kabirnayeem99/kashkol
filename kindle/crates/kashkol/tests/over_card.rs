@@ -12,15 +12,17 @@ use std::time::{Duration, Instant};
 use common::{fonts_folder, zip};
 use kashkol::app::{App, Device, Event, Limits};
 use kashkol::canvas::{Canvas, Rect};
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
-use kashkol::screens::reading::Reading;
+use kashkol::screens::reading::OpenBook;
 use kashkol::screens::words::overlay::{self, Choice};
-use kashkol::screens::{Book, Context, Outcome, Refresh, Screen, Shared, Sources, Stats};
+use kashkol::screens::{
+    Context, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
+};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
-use kashkol_services::{Config, Services};
+use kashkol_services::{Config, Workers};
 
 fn book() -> Vec<u8> {
     let text = format!(
@@ -42,7 +44,7 @@ fn book() -> Vec<u8> {
 }
 
 /// The first word found on a line at about `y`.
-fn word(screen: &Reading, y: i32) -> (i32, i32) {
+fn word(screen: &OpenBook, y: i32) -> (i32, i32) {
     let document = screen.document().expect("a book");
     (200..900)
         .step_by(20)
@@ -109,7 +111,7 @@ struct Case {
     root: PathBuf,
     path: PathBuf,
     sources: Sources,
-    layout: Layout,
+    metrics: ScreenMetrics,
 }
 
 impl Case {
@@ -136,45 +138,45 @@ impl Case {
             root,
             path,
             sources,
-            layout: Layout::compute(Key::PW4),
+            metrics: ScreenMetrics::compute(ScreenShape::PW4),
         }
     }
 
-    fn services(&self) -> Services {
-        Services::new(Config {
+    fn workers(&self) -> Workers {
+        Workers::new(Config {
             dictionaries: self.root.join("dict"),
             statistics: self.root.join("statistics.sqlite3"),
             statistics_settings: Default::default(),
             data: self.root.join("data"),
             app_version: "0".into(),
-            category_overrides: Vec::new(),
+            subject_overrides: Vec::new(),
             covers: Arc::new(|_, _, _, _| {}),
             wake: Arc::new(|| {}),
         })
     }
 
-    fn open(&self) -> Reading {
+    fn open(&self) -> OpenBook {
         let settings = Default::default();
-        Reading::open(&self.path, &self.sources, &settings, &self.layout)
+        OpenBook::open(&self.path, &self.sources, &settings, &self.metrics)
             .unwrap_or_else(|why| panic!("{why}"))
     }
 
     fn run(&self, gestures: Vec<Gesture>) -> Vec<Vec<Vec<u8>>> {
         let mut app = App::new(
             Fonts::open(&fonts_folder()).unwrap(),
-            Library::empty(),
-            Stats::default(),
+            CoverCache::empty(),
+            TestPageFacts::default(),
             Log::default(),
-            self.layout,
+            self.metrics,
         );
         app.shared.sources = self.sources.clone();
-        app.shared.services = Some(self.services());
+        app.shared.workers = Some(self.workers());
         app.start_with(Box::new(self.open()));
         driven(&mut app, gestures)
     }
 
     fn kept(&self) -> String {
-        let own = reading_data::Locations::own(&self.root.join("data"))
+        let own = reading_data::RecordFolders::own(&self.root.join("data"))
             .own_folder(self.path.to_str().unwrap())
             .unwrap();
         fs::read_to_string(own.join("metadata.epub.lua")).unwrap_or_default()
@@ -213,17 +215,17 @@ fn each_word_over_the_card_works_at_one_tap() {
         let at = word(&screen, line);
         let area = screen.page_area();
         drop(screen);
-        let layout = case.layout;
+        let metrics = case.metrics;
         // Where the bar is to be seen: at the top, or, for a word there, over
         // the card.
         let bar = |highlighted| {
-            let mut bar = overlay::bar(&layout, area, &[], highlighted);
+            let mut bar = overlay::bar(&metrics, area, &[], highlighted);
             if name == "top" {
                 bar.y = 1448 - 751 - 32 - bar.h;
             }
             bar
         };
-        let (chip, _) = overlay::offer(&layout, bar(false));
+        let (chip, _) = overlay::offer(&metrics, bar(false));
         let mark = tap(on(bar(false), false, Choice::Highlight));
 
         let steps = case.run(vec![hold(at), mark, tap((chip.x + 40, chip.y + 40))]);
@@ -250,7 +252,7 @@ fn each_word_over_the_card_works_at_one_tap() {
         assert!(kept.contains(r#"["note"] = "qq","#), "{name}: {kept}");
 
         // Remove asks, and its Delete takes the highlight away.
-        let delete = overlay::delete_button(&layout, area);
+        let delete = overlay::delete_button(&metrics, area);
         let steps = case.run(vec![
             hold(at),
             tap(on(bar(true), true, Choice::Highlight)),
@@ -297,32 +299,35 @@ fn each_word_over_the_card_works_at_one_tap() {
 /// Nothing shows what was copied, so the screens are asked.
 fn copy_takes_the_word(case: &Case, at: (i32, i32), bar: Rect) {
     let mut fonts = Fonts::open(&fonts_folder()).unwrap();
-    let mut library = Library::empty();
-    let stats = Stats::default();
+    let mut covers = CoverCache::empty();
+    let facts = TestPageFacts::default();
     let mut shared = Shared::new(case.sources.clone());
-    shared.services = Some(case.services());
+    shared.workers = Some(case.workers());
     let mut canvas = Canvas::new(1072, 1448);
     let mut context = Context {
         fonts: &mut fonts,
-        library: &mut library,
-        stats: &stats,
-        layout: case.layout,
+        covers: &mut covers,
+        facts: &facts,
+        metrics: case.metrics,
         shared: &mut shared,
         book: None,
     };
     let mut screen = case.open();
     screen.draw(&mut canvas, &mut context);
     screen.hold(at.0, at.1, &mut context);
-    let Outcome::Push(mut card) = screen.lift(at.0, at.1, &mut context) else {
+    let ScreenRequest::Push(mut card) = screen.lift(at.0, at.1, &mut context) else {
         panic!("no card");
     };
     screen.draw(&mut canvas, &mut context);
     card.draw(&mut canvas, &mut context);
     let (x, y) = on(bar, false, Choice::Copy);
-    assert_eq!(card.tap(x, y, &mut context), Outcome::Under(x, y));
+    assert_eq!(
+        card.tap(x, y, &mut context),
+        ScreenRequest::CloseAndTap(x, y)
+    );
     assert_eq!(
         screen.tap(x, y, &mut context),
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     );
     assert!(!screen.copied_text().is_empty());
 }

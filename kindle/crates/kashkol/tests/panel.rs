@@ -13,10 +13,12 @@ use std::time::{Duration, Instant};
 use common::fonts_folder;
 use kashkol::app::{App, Device, Event, Limits};
 use kashkol::canvas::{BLACK, Canvas, Rect};
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
-use kashkol::screens::{Context, Fixed, Outcome, Post, Refresh, Screen, Stats, panel};
+use kashkol::screens::{
+    Context, Fixed, Post, Refresh, Screen, ScreenRequest, TestPageFacts, panel,
+};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
 
@@ -27,7 +29,7 @@ impl Screen for Page {
         canvas.fill(Rect::new(100, 1200, 50, 50), BLACK);
     }
 
-    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> ScreenRequest {
         panic!("the page got a tap meant to close the panel");
     }
 }
@@ -64,10 +66,10 @@ fn script(folder: &Path, name: &str, body: &str) -> PathBuf {
 fn app() -> App {
     App::new(
         Fonts::open(&fonts_folder()).unwrap(),
-        Library::empty(),
-        Stats::default(),
+        CoverCache::empty(),
+        TestPageFacts::default(),
         Log::default(),
-        Layout::compute(Key::PW4),
+        ScreenMetrics::compute(ScreenShape::PW4),
     )
 }
 
@@ -102,15 +104,15 @@ struct Opens;
 impl Screen for Opens {
     fn draw(&mut self, _: &mut Canvas, _: &mut Context) {}
 
-    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
-        Outcome::Nothing
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> ScreenRequest {
+        ScreenRequest::Nothing
     }
 
-    fn event(&mut self, event: &dyn std::any::Any, _: &mut Context) -> Outcome {
+    fn event(&mut self, event: &dyn std::any::Any, _: &mut Context) -> ScreenRequest {
         if event.is::<u8>() {
-            Outcome::Replace(Box::new(Page))
+            ScreenRequest::Replace(Box::new(Page))
         } else {
-            Outcome::Nothing
+            ScreenRequest::Nothing
         }
     }
 }
@@ -192,9 +194,9 @@ fn a_hung_kindle_program_delays_nothing() {
     let app = &mut app();
     let mut context = Context {
         fonts: &mut app.fonts,
-        library: &mut app.library,
-        stats: &app.stats,
-        layout: app.layout,
+        covers: &mut app.covers,
+        facts: &app.facts,
+        metrics: app.metrics,
         shared: &mut app.shared,
         book: None,
     };

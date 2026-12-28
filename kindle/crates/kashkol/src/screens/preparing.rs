@@ -1,4 +1,4 @@
-//! A book at its first opening. One chapter is shown at once while a second
+//! A book at its first opening. One section is shown at once while a second
 //! process, this program at a low priority, lays the whole book out into an
 //! empty folder of its own. The book takes the layout over when that ends
 //! well.
@@ -11,13 +11,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use kashkol_engine::{Look, Setup};
+use kashkol_engine::{PageStyle, Setup};
 
 use crate::canvas::{Canvas, DARK};
 use crate::screens::busy::Busy;
 use crate::screens::{
-    Book, Context, Outcome, Post, Preparation, Screen, back_area, button_node, components,
-    exit_area, top_bar,
+    Context, LayoutState, Post, Screen, ScreenRequest, ShownBook, back_area, button_node,
+    components, exit_area, top_bar,
 };
 use crate::text::Placing;
 
@@ -45,7 +45,7 @@ pub struct Order<'a> {
     pub language: &'a str,
     pub dom_version: Option<u32>,
     pub setup: &'a Setup,
-    pub look: &'a Look,
+    pub style: &'a PageStyle,
 }
 
 impl Order<'_> {
@@ -62,7 +62,7 @@ impl Order<'_> {
         ];
         args.extend(self.setup.to_args());
         args.push("--".into());
-        args.extend(self.look.to_args());
+        args.extend(self.style.to_args());
         args
     }
 }
@@ -153,10 +153,10 @@ pub fn lay_out(args: &[OsString], cache_bytes: u32) -> u8 {
         let split = rest.iter().position(|a| a == "--")?;
         let cache = Some((PathBuf::from(folder), cache_bytes));
         let setup = Setup::from_args(&rest[..split], cache)?;
-        let look = Look::from_args(&rest[split + 1..])?;
+        let style = PageStyle::from_args(&rest[split + 1..])?;
         let dom = dom.to_str().and_then(|d| d.parse().ok());
         kashkol_engine::set_up(&setup).ok()?;
-        kashkol_engine::lay_out(Path::new(book), &look, language.to_str()?, dom).ok()
+        kashkol_engine::lay_out(Path::new(book), &style, language.to_str()?, dom).ok()
     };
     u8::from(run().is_none())
 }
@@ -179,11 +179,11 @@ fn give_way() {
 fn give_way() {}
 
 /// What is shown instead of a screen that needs the whole book, while there is
-/// only a chapter of it.
-pub(super) fn instead(book: &dyn Book) -> Option<Box<dyn Screen>> {
+/// only a section of it.
+pub(super) fn instead(book: &dyn ShownBook) -> Option<Box<dyn Screen>> {
     Some(match book.preparing()? {
-        Preparation::Running => Box::new(Busy::failure(STILL)),
-        Preparation::Failed => Box::new(Whole {
+        LayoutState::Running => Box::new(Busy::failure(STILL)),
+        LayoutState::Failed => Box::new(Whole {
             book: book.path().to_owned(),
         }),
     })
@@ -199,30 +199,30 @@ const OPEN_WHOLE: &str = "Open the whole book";
 
 impl Screen for Whole {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
-        let layout = context.layout;
+        let metrics = context.metrics;
         top_bar(canvas, context, "", 0, true);
         let style = context.style(36).ink(DARK);
         context.fonts.label_centred(
             canvas,
             "This needs the whole book.",
             style,
-            layout.key.width / 2,
-            layout.key.height * 2 / 5,
+            metrics.screen.width / 2,
+            metrics.screen.height * 2 / 5,
         );
-        let area = crate::screens::busy::close_area(&layout);
+        let area = crate::screens::busy::close_area(&metrics);
         let wide = crate::canvas::Rect::new(area.x - area.w / 4, area.y, area.w * 3 / 2, area.h);
         components(canvas, context, vec![button_node(wide, OPEN_WHOLE, false)]);
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        if crate::screens::busy::close_area(&context.layout).contains(x, y) {
-            Outcome::ReadWhole(self.book.clone())
-        } else if back_area(&context.layout).contains(x, y) {
-            Outcome::Back
-        } else if exit_area(&context.layout).contains(x, y) {
-            Outcome::Exit
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        if crate::screens::busy::close_area(&context.metrics).contains(x, y) {
+            ScreenRequest::ReadWhole(self.book.clone())
+        } else if back_area(&context.metrics).contains(x, y) {
+            ScreenRequest::Back
+        } else if exit_area(&context.metrics).contains(x, y) {
+            ScreenRequest::Exit
         } else {
-            Outcome::Nothing
+            ScreenRequest::Nothing
         }
     }
 }

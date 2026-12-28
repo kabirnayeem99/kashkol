@@ -11,10 +11,10 @@ use ui::keyboard::Press;
 
 use super::*;
 use crate::app::Event;
-use crate::layout::{Key as Device, Layout};
-use crate::library::Library;
+use crate::cover_cache::CoverCache;
+use crate::layout::{ScreenMetrics, ScreenShape as Device};
 use crate::screens::hardware::Tools;
-use crate::screens::{Sources, Stats, panel};
+use crate::screens::{Sources, TestPageFacts, panel};
 use crate::text::Fonts;
 
 /// With `gives-up`, the state is read as trying once and then as given up.
@@ -307,7 +307,7 @@ fn a_page_that_does_not_know_a_saved_network_leaves_it_as_it_is() {
             Joined::SavedFailed
         };
         desk.settle(&mut screen, |s| s.view.note == said.words());
-        desk.settle(&mut screen, |s| s.view.seen.known.saved.is_some());
+        desk.settle(&mut screen, |s| s.view.seen.state.saved.is_some());
         all_still_there(&kindle);
         let log = kindle.read("log");
         assert!(!log.contains("createProfile"), "{log}");
@@ -331,9 +331,9 @@ fn a_note_of_a_network_no_longer_saved_is_dropped() {
 
 struct Desk {
     fonts: Fonts,
-    library: Library,
-    stats: Stats,
-    layout: Layout,
+    covers: CoverCache,
+    stats: TestPageFacts,
+    metrics: ScreenMetrics,
     canvas: Canvas,
     shared: Shared,
     events: Receiver<Event>,
@@ -357,9 +357,9 @@ impl Desk {
         shared.wifi = true;
         Desk {
             fonts: Fonts::open(&fonts).unwrap(),
-            library: Library::open(&books, None),
-            stats: Stats::default(),
-            layout: Layout::compute(Device::PW4),
+            covers: CoverCache::open(&books, None),
+            stats: TestPageFacts::default(),
+            metrics: ScreenMetrics::compute(Device::PW4),
             canvas: Canvas::new(Device::PW4.width, Device::PW4.height),
             shared,
             events,
@@ -369,9 +369,9 @@ impl Desk {
     fn context(&mut self) -> (&mut Canvas, Context<'_>) {
         let context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.stats,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book: None,
         };
@@ -396,14 +396,14 @@ impl Desk {
                 continue;
             };
             let (canvas, mut context) = self.context();
-            if screen.event(message.0.as_ref(), &mut context) != Outcome::Nothing {
+            if screen.event(message.0.as_ref(), &mut context) != ScreenRequest::Nothing {
                 changes += usize::from(!screen.update(canvas, &mut context).is_empty());
             }
         }
         changes
     }
 
-    fn tap(&mut self, screen: &mut WifiScreen, wanted: impl Fn(Act) -> bool) -> Outcome {
+    fn tap(&mut self, screen: &mut WifiScreen, wanted: impl Fn(Act) -> bool) -> ScreenRequest {
         let area = screen
             .ui
             .nodes()
@@ -416,11 +416,11 @@ impl Desk {
                 panic!("nothing to tap on {:?}: {acts:?}", screen.ui.page())
             });
         let (canvas, mut context) = self.context();
-        let outcome = screen.tap(area.x + area.w / 2, area.y + area.h / 2, &mut context);
-        if matches!(outcome, Outcome::Update(_)) {
+        let request = screen.tap(area.x + area.w / 2, area.y + area.h / 2, &mut context);
+        if matches!(request, ScreenRequest::Update(_)) {
             screen.update(canvas, &mut context);
         }
-        outcome
+        request
     }
 
     fn row(&mut self, screen: &mut WifiScreen, name: &str) {
@@ -476,7 +476,10 @@ fn a_network_is_joined_and_forgotten_on_the_page() {
     assert_eq!(screen.view.note, Joined::InSettings.words());
 
     desk.row(&mut screen, "Home network");
-    assert_eq!(screen.ui.page(), Some(Page::TextEntry(Purpose::Password)));
+    assert_eq!(
+        screen.ui.page(),
+        Some(ScreenId::TextEntry(Purpose::Password))
+    );
     for c in "abcd".chars() {
         desk.tap(&mut screen, |a| a == Act::Key(Press::Char(c)));
     }
@@ -489,7 +492,7 @@ fn a_network_is_joined_and_forgotten_on_the_page() {
     }
     desk.picture("password");
     desk.tap(&mut screen, |a| matches!(a, Act::Do(Action::Entered(_))));
-    assert_eq!(screen.ui.page(), Some(Page::Wifi));
+    assert_eq!(screen.ui.page(), Some(ScreenId::Wifi));
     assert!(screen.view.password.is_empty());
     desk.settle(&mut screen, |s| {
         s.view.note == Joined::Connected.words() && s.view.rows.first().is_some_and(|r| r.connected)
@@ -508,13 +511,13 @@ fn a_network_is_joined_and_forgotten_on_the_page() {
         .position(|r| r.title == "Library room");
     assert!(!screen.ask_to_forget(library.unwrap()));
     desk.row(&mut screen, "Home network");
-    assert_eq!(screen.ui.page(), Some(Page::ForgetNetwork));
+    assert_eq!(screen.ui.page(), Some(ScreenId::ForgetNetwork));
     let (canvas, mut context) = desk.context();
     screen.update(canvas, &mut context);
     desk.picture("forget");
     desk.tap(&mut screen, |a| a == Act::Finish(Action::ForgetNetwork));
     desk.settle(&mut screen, |s| {
-        s.view.seen.known.saved.as_deref() == Some(&["Library room".to_owned()][..])
+        s.view.seen.state.saved.as_deref() == Some(&["Library room".to_owned()][..])
     });
     assert!(wifi::added(&kindle.at().join("data")).is_empty());
 
@@ -529,7 +532,7 @@ fn a_network_is_joined_and_forgotten_on_the_page() {
         s.view.note == Joined::WrongPassword.words()
     });
     desk.settle(&mut screen, |s| {
-        s.view.seen.known.saved.as_deref() == Some(&["Library room".to_owned()][..])
+        s.view.seen.state.saved.as_deref() == Some(&["Library room".to_owned()][..])
     });
     assert!(wifi::added(&kindle.at().join("data")).is_empty());
     desk.picture("wrong");
@@ -560,13 +563,13 @@ fn a_radio_that_is_off_is_switched_on_and_leaving_stops_it() {
     // The report of switching it off shows on the page too.
     let (_, mut context) = desk.context();
     screen.event(&Report::done(Wifi::Off), &mut context);
-    assert!(!screen.view.seen.known.on && screen.view.rows.is_empty());
-    screen.view.seen.known.on = true;
+    assert!(!screen.view.seen.state.on && screen.view.rows.is_empty());
+    screen.view.seen.state.on = true;
 
     kindle.put("hang", "");
     desk.tap(&mut screen, |a| a == Act::Do(Action::ScanNetworks));
     let cancel = screen.cancel.clone();
-    screen.pause();
+    screen.save_now();
     assert!(cancel.load(Ordering::Relaxed));
     assert!(!screen.view.scanning);
 }
@@ -608,6 +611,6 @@ fn a_held_finger_on_the_panel_opens_the_page() {
     let opened = (0..Device::PW4.height)
         .step_by(40)
         .flat_map(|y| (0..Device::PW4.width).step_by(80).map(move |x| (x, y)))
-        .any(|(x, y)| matches!(screen.hold(x, y, &mut context), Outcome::Replace(_)));
+        .any(|(x, y)| matches!(screen.hold(x, y, &mut context), ScreenRequest::Replace(_)));
     assert!(opened);
 }

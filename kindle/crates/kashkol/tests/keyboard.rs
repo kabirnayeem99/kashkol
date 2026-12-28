@@ -13,19 +13,19 @@ use std::time::{Duration, Instant};
 use common::{fonts_folder, zip};
 use kashkol::app::{App, Device, Event, Limits};
 use kashkol::canvas::{Canvas, Rect};
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
 use kashkol::screens::library::cover_area;
-use kashkol::screens::{Context, Outcome, Refresh, Shared, Sources, Stats, search};
+use kashkol::screens::{Context, Refresh, ScreenRequest, Shared, Sources, TestPageFacts, search};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
 use reading_data::{Searches, keep_search};
 use ui::data::{Data, Key as DataKey, Purpose, Value};
 use ui::keyboard::Press;
-use ui::screens::Page;
+use ui::screens::ScreenId;
 use ui::ui::Ui;
-use ui::widgets::{Act, Look};
+use ui::widgets::{Act, ScreenSize};
 
 /// The keyboard as the search pages lay it, asked for where a key is.
 fn key_with(
@@ -46,9 +46,16 @@ fn key_with(
         }
         fn set(&mut self, _: DataKey, _: Value<'_>) {}
     }
-    let mut ui = Ui::new(Look::new(Key::PW4.width, Key::PW4.height, Key::PW4.dpi));
-    ui.open(Page::TextEntry(purpose));
-    let mut canvas = ui::canvas::Canvas::new(Key::PW4.width as u32, Key::PW4.height as u32);
+    let mut ui = Ui::new(ScreenSize::new(
+        ScreenShape::PW4.width,
+        ScreenShape::PW4.height,
+        ScreenShape::PW4.dpi,
+    ));
+    ui.open(ScreenId::TextEntry(purpose));
+    let mut canvas = ui::canvas::Canvas::new(
+        ScreenShape::PW4.width as u32,
+        ScreenShape::PW4.height as u32,
+    );
     let mut fonts = ui::text::Fonts::open(&fonts_folder()).unwrap();
     let mut words = Words(language);
     ui.render(&mut canvas, &mut fonts, &words);
@@ -163,14 +170,14 @@ impl Folder {
         let fonts = Fonts::open(&fonts_folder()).unwrap();
         let data = self.0.join("data");
         let books = self.0.join("books");
-        let library = Library::open_own(&books, None, Some(data.clone()), &Default::default());
+        let covers = CoverCache::open_own(&books, None, Some(data.clone()), &Default::default());
         let log = Log::new(self.0.join("log"));
         let mut app = App::new(
             fonts,
-            library,
-            Stats::default(),
+            covers,
+            TestPageFacts::default(),
             log,
-            Layout::compute(Key::PW4),
+            ScreenMetrics::compute(ScreenShape::PW4),
         );
         app.shared.sources.fonts = fonts_folder();
         app.shared.sources.data = Some(data);
@@ -298,8 +305,8 @@ fn library_search() {
         fs::write(books.join(format!("Boat {n}.txt")), "").unwrap();
     }
     keep_search(&folder.0.join("data"), Searches::Library, "rain").unwrap();
-    let layout = Layout::compute(Key::PW4);
-    let open = tap(400, layout.scale(135));
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
+    let open = tap(400, metrics.scale(135));
     let back = tap(80, 153);
     let first_row = tap(500, 272);
     let chip = tap(120, 330);
@@ -337,8 +344,8 @@ fn key_y(gesture: Gesture) -> i32 {
 fn book_search() {
     let folder = Folder::new("book");
     fs::write(folder.0.join("books/0.epub"), book("Boats")).unwrap();
-    let layout = Layout::compute(Key::PW4);
-    let cover = cover_area(&layout, 0);
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
+    let cover = cover_area(&metrics, 0);
     let mut steps = vec![
         one("book", tap(cover.x + cover.w / 2, cover.y + cover.h / 2)),
         one("toolbar", tap(536, 724)),
@@ -365,19 +372,19 @@ fn a_row_opens_the_book_it_shows() {
     for title in ["Amber", "Cab"] {
         fs::write(folder.0.join("books").join(format!("{title}.txt")), "x").unwrap();
     }
-    let mut library = Library::open(&folder.0.join("books"), None);
+    let mut covers = CoverCache::open(&folder.0.join("books"), None);
     let mut shared = Shared::new(Sources {
         fonts: fonts_folder(),
         ..Sources::default()
     });
     let mut fonts = Fonts::open(&fonts_folder()).unwrap();
-    let mut canvas = Canvas::new(Key::PW4.width, Key::PW4.height);
-    let stats = Stats::default();
+    let mut canvas = Canvas::new(ScreenShape::PW4.width, ScreenShape::PW4.height);
+    let facts = TestPageFacts::default();
     let mut context = Context {
         fonts: &mut fonts,
-        library: &mut library,
-        stats: &stats,
-        layout: Layout::compute(Key::PW4),
+        covers: &mut covers,
+        facts: &facts,
+        metrics: ScreenMetrics::compute(ScreenShape::PW4),
         shared: &mut shared,
         book: None,
     };
@@ -387,26 +394,26 @@ fn a_row_opens_the_book_it_shows() {
         let Gesture::Tap { x, y } = gesture else {
             unreachable!()
         };
-        let outcome = screen.tap(x, y, context);
-        if matches!(outcome, Outcome::Update(_)) {
+        let request = screen.tap(x, y, context);
+        if matches!(request, ScreenRequest::Update(_)) {
             screen.update(canvas, context);
         }
         if gesture == letter('a') {
             screen.rested(canvas, context);
         }
-        outcome
+        request
     };
     press(letter('a'), &mut canvas, &mut context);
     let (row, amber) = (300..900)
         .step_by(20)
         .find_map(|y| match press(tap(400, y), &mut canvas, &mut context) {
-            Outcome::Read(path) => Some((y, path)),
+            ScreenRequest::Read(path) => Some((y, path)),
             _ => None,
         })
         .unwrap();
     assert!(amber.ends_with("Amber.txt"), "{}", amber.display());
     // Only "Cab" has these letters, but the row still shows the other.
     press(letter('b'), &mut canvas, &mut context);
-    let outcome = press(tap(400, row), &mut canvas, &mut context);
-    assert_eq!(outcome, Outcome::Read(amber));
+    let request = press(tap(400, row), &mut canvas, &mut context);
+    assert_eq!(request, ScreenRequest::Read(amber));
 }

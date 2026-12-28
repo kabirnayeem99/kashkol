@@ -2,11 +2,11 @@
 //! engine takes. Sizes are kept in the settings' own numbers and are turned
 //! into pixels by the screen's density.
 
-use kashkol_engine::{Align, Look};
-use reading_data::Look as BookLook;
+use kashkol_engine::{Align, PageStyle};
+use reading_data::Appearance;
 use reading_data::{Alignment, AppSettings, Margins, Spacing, TextAlignment};
 
-/// The languages that each have a look of their own.
+/// The languages that each have an appearance of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
     English,
@@ -210,7 +210,7 @@ impl Value {
     }
 
     /// Keeps it as this book's own.
-    pub fn keep_in_book(self, book: &mut BookLook) {
+    pub fn save_to_book(self, book: &mut Appearance) {
         let value = self.clamped();
         let (_, koreader, number) = value.names();
         let number = f64::from(number);
@@ -239,7 +239,7 @@ impl Value {
     }
 
     /// Keeps it as the default for every book in `language`.
-    pub fn keep_for(self, settings: &mut AppSettings, language: Language) {
+    pub fn save_as_default(self, settings: &mut AppSettings, language: Language) {
         let value = self.clamped();
         let (name, _, number) = value.names();
         let mut kept = Some(number);
@@ -326,10 +326,10 @@ pub fn set_spacing(settings: &mut AppSettings, language: Language, spacing: Spac
     } = spacing;
 }
 
-/// How one book is to look: its own choices where it has them, else the
+/// The appearance of one book: its own choices where it has them, else the
 /// settings for its language.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Choice {
+pub struct ResolvedAppearance {
     pub font: String,
     /// In halves.
     pub size: f32,
@@ -365,7 +365,7 @@ pub fn shaped(language: Language) -> bool {
     language != Language::English
 }
 
-pub fn choice(settings: &AppSettings, language: Language, book: &BookLook) -> Choice {
+pub fn choice(settings: &AppSettings, language: Language, book: &Appearance) -> ResolvedAppearance {
     let face = face(settings, language);
     let font = book
         .font_face
@@ -446,7 +446,7 @@ pub fn choice(settings: &AppSettings, language: Language, book: &BookLook) -> Ch
         number("bottom", "copt_b_page_margin", book.bottom_margin, 60)
     };
     let full = shaped(language);
-    Choice {
+    ResolvedAppearance {
         font,
         size: size.clamp(12.0, 255.0),
         spacing: line.clamp(50, 200),
@@ -490,7 +490,7 @@ pub fn choice(settings: &AppSettings, language: Language, book: &BookLook) -> Ch
     }
 }
 
-impl Choice {
+impl ResolvedAppearance {
     /// The engine's size in pixels at 300 ppi, where 28 is 40.
     pub fn pixels(size: f32, percent: u32) -> u32 {
         ((size * percent as f32 * 10.0 + 350.0) / 700.0) as u32
@@ -498,7 +498,11 @@ impl Choice {
 }
 
 /// Makes `chosen` the defaults of `language`.
-pub fn keep_as_defaults(settings: &mut AppSettings, language: Language, chosen: &Choice) {
+pub fn keep_as_defaults(
+    settings: &mut AppSettings,
+    language: Language,
+    chosen: &ResolvedAppearance,
+) {
     let face = face(settings, language);
     set_face(
         settings,
@@ -533,25 +537,25 @@ pub fn keep_as_defaults(settings: &mut AppSettings, language: Language, chosen: 
         Value::Expansion(chosen.expansion),
     ];
     for value in values {
-        value.keep_for(settings, language);
+        value.save_as_default(settings, language);
     }
 }
 
-/// The engine's look for a book: `base` gives the page's size and what the
+/// The engine's page style for a book: `base` gives the page's size and what the
 /// settings have no say in.
-pub fn page_look(
+pub fn page_style(
     settings: &AppSettings,
     language: Language,
-    book: &BookLook,
-    base: &Look,
+    book: &Appearance,
+    base: &PageStyle,
     dpi: u32,
-) -> Look {
+) -> PageStyle {
     let chosen = choice(settings, language, book);
     // Given for 300 ppi.
     let scale = |v: u32| (v * dpi + 150) / 300;
     let percent = face(settings, language).scale;
     let (space_width, min_space) = WORD_SPACINGS[chosen.word_spacing as usize];
-    Look {
+    PageStyle {
         font: chosen.font,
         margin_x: scale(chosen.side),
         margin_y: scale(chosen.top),
@@ -559,7 +563,7 @@ pub fn page_look(
         // place of nearly all of the bottom margin. With the line switched
         // off, the space below is about the one above.
         margin_bottom: scale(chosen.bottom - STRIP),
-        font_size: scale(Choice::pixels(chosen.size, percent)),
+        font_size: scale(ResolvedAppearance::pixels(chosen.size, percent)),
         line_spacing: chosen.spacing,
         font_weight: (400.0 + chosen.weight * 100.0).round() as u32,
         kerning: chosen.kerning,
@@ -575,7 +579,7 @@ pub fn page_look(
         hyphenation: chosen.hyphenation,
         book_styles: chosen.styles,
         book_fonts: chosen.book_fonts,
-        // Black on white also at night: the frame inverts what goes to the panel.
+        // Black on white also at night: the frame inverts what goes to the display.
         paper: 255,
         ink: 0,
         ..base.clone()
@@ -586,49 +590,49 @@ pub fn page_look(
 mod tests {
     use super::*;
 
-    fn look(s: &AppSettings, language: Language, book: &BookLook, dpi: u32) -> Look {
-        page_look(s, language, book, &Look::default(), dpi)
+    fn style(s: &AppSettings, language: Language, book: &Appearance, dpi: u32) -> PageStyle {
+        page_style(s, language, book, &PageStyle::default(), dpi)
     }
 
     #[test]
     fn each_language_has_its_own_look() {
         let mut s = AppSettings::default();
-        let none = BookLook::default();
-        let en = look(&s, Language::of("en-GB"), &none, 300);
+        let none = Appearance::default();
+        let en = style(&s, Language::of("en-GB"), &none, 300);
         assert_eq!((en.font.as_str(), en.font_size), ("Mutala", 40));
-        let ur = look(&s, Language::of("urd"), &none, 300);
+        let ur = style(&s, Language::of("urd"), &none, 300);
         assert_eq!((ur.font.as_str(), ur.font_size), ("Noto Nastaliq Urdu", 56));
         let mut bangla = face(&s, Language::Bangla);
         bangla.size = 36;
         set_face(&mut s, Language::of("bn"), bangla);
         set_spacing(&mut s, Language::Bangla, Spacing::Loose);
-        let bn = look(&s, Language::Bangla, &none, 300);
+        let bn = style(&s, Language::Bangla, &none, 300);
         assert_eq!((bn.font_size, bn.line_spacing), (51, 115));
-        let en = look(&s, Language::English, &none, 300);
+        let en = style(&s, Language::English, &none, 300);
         assert_eq!((en.font_size, en.line_spacing), (40, 100));
-        assert_eq!(look(&s, Language::English, &none, 150).font_size, 20);
+        assert_eq!(style(&s, Language::English, &none, 150).font_size, 20);
     }
 
     #[test]
     fn boldness_alignment_and_hyphenation_reach_the_engine() {
         let mut s = AppSettings::default();
-        let none = BookLook::default();
-        let plain = look(&s, Language::English, &none, 300);
+        let none = Appearance::default();
+        let plain = style(&s, Language::English, &none, 300);
         assert_eq!((plain.font_weight, plain.align), (400, Align::Justified));
         assert!(plain.hyphenation);
         s.boldness = 4;
         s.alignment = TextAlignment::Left;
         s.hyphenation = false;
-        let changed = look(&s, Language::English, &none, 300);
+        let changed = style(&s, Language::English, &none, 300);
         assert_eq!((changed.font_weight, changed.align), (600, Align::Left));
         assert!(!changed.hyphenation);
-        let own = BookLook {
+        let own = Appearance {
             font_weight: Some(0.5),
             alignment: Some(Alignment::Justified),
             hyphenation: Some(true),
-            ..BookLook::default()
+            ..Appearance::default()
         };
-        let book = look(&s, Language::English, &own, 300);
+        let book = style(&s, Language::English, &own, 300);
         assert_eq!((book.font_weight, book.align), (450, Align::Justified));
         assert!(book.hyphenation);
     }
@@ -641,9 +645,9 @@ mod tests {
             for language in [Language::English, Language::Bangla, Language::Urdu] {
                 assert_eq!(face(&s, language).font, "Mutala", "{old}");
             }
-            let book = BookLook {
+            let book = Appearance {
                 font_face: Some(old.into()),
-                ..BookLook::default()
+                ..Appearance::default()
             };
             let urdu = choice(&AppSettings::default(), Language::Urdu, &book);
             assert_eq!(urdu.font, "Mutala", "{old}");
@@ -653,12 +657,12 @@ mod tests {
     #[test]
     fn a_books_own_choices_come_before_the_settings() {
         let s = AppSettings::default();
-        let book = BookLook {
+        let book = Appearance {
             font_face: Some("A font Kashkol does not have".into()),
             font_size: Some(36.0),
             line_spacing: Some(112.0),
             side_margins: Some((10.0, 10.0)),
-            ..BookLook::default()
+            ..Appearance::default()
         };
         let chosen = choice(&s, Language::English, &book);
         assert_eq!(chosen.font, "Mutala");
@@ -669,11 +673,11 @@ mod tests {
     fn the_book_decides_about_its_fonts_before_the_settings() {
         let mut s = AppSettings::default();
         let fonts = |s: &AppSettings, publisher_fonts| {
-            let book = BookLook {
+            let book = Appearance {
                 publisher_fonts,
-                ..BookLook::default()
+                ..Appearance::default()
             };
-            look(s, Language::English, &book, 167).book_fonts
+            style(s, Language::English, &book, 167).book_fonts
         };
         assert!(fonts(&s, None));
         assert!(!fonts(&s, Some(false)));
@@ -689,7 +693,7 @@ mod tests {
     fn what_another_program_left_in_a_book_does_not_change_its_pages() {
         let s = AppSettings::default();
         // KOReader writes all of these into every book it opens
-        let imported = BookLook {
+        let imported = Appearance {
             kerning: Some(1.0),
             gamma: Some(30.0),
             hinting: Some(0.0),
@@ -698,10 +702,10 @@ mod tests {
             top_margin: Some(15.0),
             bottom_margin: Some(15.0),
             same_margins: Some(false),
-            ..BookLook::default()
+            ..Appearance::default()
         };
-        let plain = look(&s, Language::English, &BookLook::default(), 300);
-        assert_eq!(look(&s, Language::English, &imported, 300), plain);
+        let plain = style(&s, Language::English, &Appearance::default(), 300);
+        assert_eq!(style(&s, Language::English, &imported, 300), plain);
         assert_eq!(
             (
                 plain.kerning,
@@ -730,14 +734,14 @@ mod tests {
             Value::WordSpacing(0),
             Value::Expansion(1),
         ];
-        let mut book = BookLook::default();
+        let mut book = Appearance::default();
         let mut s = AppSettings::default();
         for value in values {
-            value.keep_in_book(&mut book);
-            value.keep_for(&mut s, Language::English);
+            value.save_to_book(&mut book);
+            value.save_as_default(&mut s, Language::English);
         }
-        let own = look(&AppSettings::default(), Language::English, &book, 300);
-        let default = look(&s, Language::English, &BookLook::default(), 300);
+        let own = style(&AppSettings::default(), Language::English, &book, 300);
+        let default = style(&s, Language::English, &Appearance::default(), 300);
         assert_eq!(own, default);
         assert_eq!(
             (own.font_size, own.font_weight, own.line_spacing),
@@ -753,17 +757,17 @@ mod tests {
             (75, 50, 5)
         );
         // Bangla is always shaped in full and never letter spaced
-        let bangla = look(&AppSettings::default(), Language::Bangla, &book, 300);
+        let bangla = style(&AppSettings::default(), Language::Bangla, &book, 300);
         assert_eq!((bangla.kerning, bangla.word_expansion), (3, 0));
         // A whole step of size is the older setting's again
-        Value::Size(30.0).keep_for(&mut s, Language::English);
+        Value::Size(30.0).save_as_default(&mut s, Language::English);
         assert_eq!(s.english_size, 30);
         assert!(!s.english_text.contains("size="));
-        let chosen = choice(&s, Language::English, &BookLook::default());
+        let chosen = choice(&s, Language::English, &Appearance::default());
         let mut saved = AppSettings::default();
         keep_as_defaults(&mut saved, Language::English, &chosen);
         assert_eq!(
-            choice(&saved, Language::English, &BookLook::default()),
+            choice(&saved, Language::English, &Appearance::default()),
             chosen
         );
     }

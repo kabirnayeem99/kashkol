@@ -1,15 +1,15 @@
 //! Links and notes: what a tap on a mark opens, the card with a note or a web
 //! address, and the way back after a jump.
 
-use kashkol_engine::{Document, Link, Target, chapter_of};
+use kashkol_engine::{Document, Link, Target, section_of};
 use ui::canvas::{BLACK, PALE, WHITE};
 use ui::icons::{self, Icon};
 use ui::rich::{self, Paragraph};
 use ui::widgets::{Act as Touch, Kind, Node};
 
-use super::words::overlay::{look, ours, render, theirs};
+use super::words::overlay::{ours, render, screen_size, theirs};
 use crate::canvas::{Canvas, Rect};
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 use crate::screens::Context;
 
 /// Page turns after a jump before the way back is taken off the screen.
@@ -53,10 +53,10 @@ pub enum Act {
     /// The way back is not wanted any more.
     Forget,
     Copy(String),
-    Notice(&'static str),
+    Toast(&'static str),
 }
 
-enum Card {
+enum LinkCard {
     Note {
         to: String,
     },
@@ -75,7 +75,7 @@ enum Card {
 
 #[derive(Default)]
 pub struct Links {
-    card: Option<Card>,
+    card: Option<LinkCard>,
     text: Vec<Paragraph>,
     counts: Vec<u16>,
     top: usize,
@@ -98,8 +98,8 @@ pub struct Links {
 /// The link under a finger at `(x, y)`: the nearest one within `pad`, or
 /// within `near` of it where the finger is within `edge` of a side of the
 /// screen, as taps there turn pages.
-pub fn hit(links: &[Link], x: i32, y: i32, width: i32, layout: &Layout) -> Option<usize> {
-    let s = |v| layout.scale(v);
+pub fn hit(links: &[Link], x: i32, y: i32, width: i32, metrics: &ScreenMetrics) -> Option<usize> {
+    let s = |v| metrics.scale(v);
     let edge = x < s(110) || x >= width - s(110);
     let pad = if edge { s(6) } else { s(34) };
     links
@@ -132,9 +132,9 @@ fn external(href: &str) -> bool {
 }
 
 /// The touch area of the way back, and of its cross, on the status line.
-fn way_back(layout: &Layout) -> (Rect, Rect) {
-    let s = |v| layout.scale(v);
-    let top = layout.key.height - s(110);
+fn way_back(metrics: &ScreenMetrics) -> (Rect, Rect) {
+    let s = |v| metrics.scale(v);
+    let top = metrics.screen.height - s(110);
     (
         Rect::new(0, top, s(280), s(110)),
         Rect::new(s(280), top, s(140), s(110)),
@@ -159,7 +159,7 @@ impl Links {
 
     /// Whether the note on the card waits for the whole book.
     pub fn waiting(&self) -> bool {
-        matches!(self.card, Some(Card::Waiting { .. }))
+        matches!(self.card, Some(LinkCard::Waiting { .. }))
     }
 
     /// Whether the way back is on the status line.
@@ -167,7 +167,7 @@ impl Links {
         !self.back.is_empty()
     }
 
-    fn open(&mut self, card: Card, text: &str) {
+    fn open(&mut self, card: LinkCard, text: &str) {
         self.card = Some(card);
         self.text = rich::plain(text);
         self.text
@@ -192,11 +192,11 @@ impl Links {
 
     /// A tap while the card is open, or on the way back. `None` leaves it to
     /// the page.
-    pub fn tap_over(&mut self, x: i32, y: i32, layout: &Layout) -> Option<Act> {
+    pub fn tap_over(&mut self, x: i32, y: i32, metrics: &ScreenMetrics) -> Option<Act> {
         if self.card.is_some() {
-            return Some(self.tap_card(x, y, layout));
+            return Some(self.tap_card(x, y, metrics));
         }
-        let (back, cross) = way_back(layout);
+        let (back, cross) = way_back(metrics);
         if self.back.is_empty() {
             None
         } else if back.contains(x, y) {
@@ -204,8 +204,8 @@ impl Links {
             self.back.pop().map(Act::Return)
         } else if cross.contains(x, y) {
             self.back.clear();
-            let high = layout.scale(56);
-            let line = Rect::new(0, layout.key.height - high, layout.key.width, high);
+            let high = metrics.scale(56);
+            let line = Rect::new(0, metrics.screen.height - high, metrics.screen.width, high);
             self.damage.push(line);
             Some(Act::Forget)
         } else {
@@ -213,12 +213,12 @@ impl Links {
         }
     }
 
-    fn tap_card(&mut self, x: i32, y: i32, layout: &Layout) -> Act {
+    fn tap_card(&mut self, x: i32, y: i32, metrics: &ScreenMetrics) -> Act {
         let close = Rect::new(
-            self.drawn.w - layout.scale(140),
+            self.drawn.w - metrics.scale(140),
             self.drawn.y,
-            layout.scale(140),
-            layout.scale(116),
+            metrics.scale(140),
+            metrics.scale(116),
         );
         if !self.drawn.contains(x, y) || close.contains(x, y) {
             self.close();
@@ -226,9 +226,9 @@ impl Links {
         }
         if self.button.is_some_and(|b| b.contains(x, y)) {
             let act = match &self.card {
-                Some(Card::Note { to }) => Act::Go(to.clone()),
-                Some(Card::NotReady { link }) => Act::Go(link.href.clone()),
-                Some(Card::Web { url }) => Act::Copy(url.clone()),
+                Some(LinkCard::Note { to }) => Act::Go(to.clone()),
+                Some(LinkCard::NotReady { link }) => Act::Go(link.href.clone()),
+                Some(LinkCard::Web { url }) => Act::Copy(url.clone()),
                 _ => Act::Redraw,
             };
             self.close();
@@ -271,14 +271,14 @@ impl Links {
         part: Option<usize>,
         x: i32,
         y: i32,
-        layout: &Layout,
+        metrics: &ScreenMetrics,
     ) -> Option<Act> {
         let mut links = book.links(page);
-        let at = hit(&links, x, y, layout.key.width, layout)?;
+        let at = hit(&links, x, y, metrics.screen.width, metrics)?;
         let link = links.swap_remove(at);
         if external(&link.href) {
             let url = link.href.clone();
-            self.open(Card::Web { url: url.clone() }, &url);
+            self.open(LinkCard::Web { url: url.clone() }, &url);
             return Some(Act::Redraw);
         }
         Some(self.answer(book, link, part))
@@ -291,7 +291,7 @@ impl Links {
                 place,
                 ..
             }) => {
-                self.open(Card::Note { to: place }, &text);
+                self.open(LinkCard::Note { to: place }, &text);
                 Act::Redraw
             }
             Some(Target::Found { place, .. }) => {
@@ -299,10 +299,10 @@ impl Links {
                 Act::Go(place)
             }
             Some(Target::Missing { likely_note })
-                if part.is_some() && chapter_of(&link.href).is_some_and(|n| Some(n) != part) =>
+                if part.is_some() && section_of(&link.href).is_some_and(|n| Some(n) != part) =>
             {
                 if likely_note {
-                    self.open(Card::Waiting { link }, "Looking for the note…");
+                    self.open(LinkCard::Waiting { link }, "Looking for the note…");
                     Act::Redraw
                 } else {
                     Act::Go(link.href)
@@ -310,7 +310,7 @@ impl Links {
             }
             _ => {
                 self.close();
-                Act::Notice(BROKEN)
+                Act::Toast(BROKEN)
             }
         }
     }
@@ -320,7 +320,7 @@ impl Links {
         if !self.waiting() {
             return None;
         }
-        let Some(Card::Waiting { link }) = self.card.take() else {
+        let Some(LinkCard::Waiting { link }) = self.card.take() else {
             return None;
         };
         self.damage.push(self.drawn);
@@ -329,11 +329,11 @@ impl Links {
 
     /// The whole book will not come: says so.
     pub fn give_up(&mut self) {
-        if let Some(Card::Waiting { link }) = &self.card {
+        if let Some(LinkCard::Waiting { link }) = &self.card {
             let link = link.clone();
             self.damage.push(self.drawn);
             self.open(
-                Card::NotReady { link },
+                LinkCard::NotReady { link },
                 "This note is in another part of the book, which is not ready yet.",
             );
         }
@@ -372,12 +372,12 @@ impl Links {
         if self.back.is_empty() {
             return;
         }
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
-        let (back, _) = way_back(&layout);
-        let top = layout.key.height - s(56);
+        let metrics = context.metrics;
+        let s = |v| metrics.scale(v);
+        let (back, _) = way_back(&metrics);
+        let top = metrics.screen.height - s(56);
         let pill = Rect::new(s(24), top, s(300), s(48));
-        let panel = Kind::Panel {
+        let frame = Kind::Box {
             radius: s(14),
             border: s(3).max(1),
             ink: BLACK,
@@ -404,7 +404,7 @@ impl Links {
             lines: 1,
         };
         let nodes = vec![
-            Node::new(theirs(pill), panel),
+            Node::new(theirs(pill), frame),
             Node::new(theirs(arrow), Kind::Icon(Icon(&icons::PREVP), s(34))),
             Node::new(theirs(word), text),
             Node::new(theirs(line), Kind::Fill(PALE)),
@@ -419,15 +419,15 @@ impl Links {
             return;
         };
         let (title, button) = match card {
-            Card::Note { .. } => ("Note", Some("Go to note")),
-            Card::Web { .. } => ("Web address", Some("Copy")),
-            Card::Waiting { .. } => ("Note", None),
-            Card::NotReady { .. } => ("Note", Some("Go to note")),
+            LinkCard::Note { .. } => ("Note", Some("Go to note")),
+            LinkCard::Web { .. } => ("Web address", Some("Copy")),
+            LinkCard::Waiting { .. } => ("Note", None),
+            LinkCard::NotReady { .. } => ("Note", Some("Go to note")),
         };
-        let layout = context.layout;
-        let look = look(&layout);
-        let (width, height) = (layout.key.width, layout.key.height);
-        let s = |v| layout.scale(v);
+        let metrics = context.metrics;
+        let screen = screen_size(&metrics);
+        let (width, height) = (metrics.screen.width, metrics.screen.height);
+        let s = |v| metrics.scale(v);
         let border = s(4).max(1);
         // With some room between the line and the text.
         let pad = s(20);
@@ -443,7 +443,7 @@ impl Links {
             // As wide as the button, but for a note with a scroll bar.
             let mut lay = |wide, counts: &mut Vec<u16>, top| {
                 let (blocks, _) =
-                    rich::window_large(look, fonts, paragraphs, s(60), wide, counts, top, most);
+                    rich::window_large(screen, fonts, paragraphs, s(60), wide, counts, top, most);
                 let text: i32 = blocks.iter().map(|b| b.height).sum();
                 (blocks, text)
             };
@@ -475,7 +475,7 @@ impl Links {
                 Kind::Fill(PALE),
             ));
             let inside = theirs(at(area.y + head, body));
-            ui::scroll::lay(look, inside, blocks, top, &mut nodes);
+            ui::scroll::lay(screen, inside, blocks, top, &mut nodes);
             if let Some(label) = button {
                 let place = Rect::new(s(60), height - s(130), width - s(120), s(100));
                 let kind = Kind::Button {
@@ -510,7 +510,7 @@ impl Links {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::Key;
+    use crate::layout::ScreenShape;
 
     fn link(x: i32, y: i32) -> Link {
         Link {
@@ -527,9 +527,9 @@ mod tests {
 
     #[test]
     fn a_small_mark_is_hit_from_near_by_but_not_at_the_edge() {
-        let layout = Layout::compute(Key::PW4);
+        let metrics = ScreenMetrics::compute(ScreenShape::PW4);
         let links = [link(500, 600), link(560, 600), link(40, 900)];
-        let at = |x, y| hit(&links, x, y, 1072, &layout);
+        let at = |x, y| hit(&links, x, y, 1072, &metrics);
         assert_eq!(at(505, 610), Some(0));
         assert_eq!(at(480, 650), Some(0));
         assert_eq!(at(545, 610), Some(1), "the nearer of two");

@@ -8,35 +8,38 @@ use common::{PAGES, Sample, fonts, show};
 use ui::canvas::Canvas;
 use ui::text::Fonts;
 use ui::ui::{Reply, Ui};
-use ui::widgets::{Act, Kind, Look, Node, height_of, row_text};
+use ui::widgets::{Act, Kind, Node, ScreenSize, height_of, row_text};
 
-const LOOKS: [Look; 6] = [
-    Look::PW4,
-    Look::new(1236, 1648, 300),
-    Look::new(1264, 1680, 300),
-    Look::new(1860, 2480, 300),
-    Look::new(600, 800, 167),
-    Look::new(758, 1024, 212),
+const LOOKS: [ScreenSize; 6] = [
+    ScreenSize::PW4,
+    ScreenSize::new(1236, 1648, 300),
+    ScreenSize::new(1264, 1680, 300),
+    ScreenSize::new(1860, 2480, 300),
+    ScreenSize::new(600, 800, 167),
+    ScreenSize::new(758, 1024, 212),
 ];
 
 /// Full-screen areas behind a dialog or menu.
-fn backdrop(node: &Node, look: Look) -> bool {
-    node.area.w == look.width && node.area.h == look.height
+fn backdrop(node: &Node, screen_size: ScreenSize) -> bool {
+    node.area.w == screen_size.width && node.area.h == screen_size.height
 }
 
-fn check(look: Look, name: &str, ui: &Ui, fonts: &mut Fonts) {
-    let at = format!("{name} at {}×{}", look.width, look.height);
+fn check(screen_size: ScreenSize, name: &str, ui: &Ui, fonts: &mut Fonts) {
+    let at = format!("{name} at {}×{}", screen_size.width, screen_size.height);
     for node in ui.nodes() {
         let a = node.area;
         assert!(
-            a.x >= 0 && a.y >= 0 && a.right() <= look.width && a.bottom() <= look.height,
+            a.x >= 0
+                && a.y >= 0
+                && a.right() <= screen_size.width
+                && a.bottom() <= screen_size.height,
             "{at}: off the screen: {node:?}"
         );
-        if node.act.is_some() && !backdrop(node, look) {
-            let least = look.s(100);
+        if node.act.is_some() && !backdrop(node, screen_size) {
+            let least = screen_size.s(100);
             // A button in a row is narrow, and as tall as its row.
             let narrow = matches!(node.kind, Kind::RowButton { .. });
-            let wide = if narrow { look.s(90) } else { least };
+            let wide = if narrow { screen_size.s(90) } else { least };
             assert!(
                 a.w >= wide && a.h >= least,
                 "{at}: too small to touch: {node:?}"
@@ -50,7 +53,7 @@ fn check(look: Look, name: &str, ui: &Ui, fonts: &mut Fonts) {
                 lines,
                 ..
             } => {
-                let mut style = look.text(*px);
+                let mut style = screen_size.text(*px);
                 if *bold {
                     style = style.bold();
                 }
@@ -66,7 +69,7 @@ fn check(look: Look, name: &str, ui: &Ui, fonts: &mut Fonts) {
                 }
             }
             Kind::Row(row) => {
-                let text = row_text(look, fonts, row, a.w);
+                let text = row_text(screen_size, fonts, row, a.w);
                 let high = text.title_height + text.sub_height;
                 assert!(high <= a.h as f32, "{at}: row cut: {node:?}");
                 for line in text.title.iter().chain(&text.sub) {
@@ -84,7 +87,7 @@ fn check(look: Look, name: &str, ui: &Ui, fonts: &mut Fonts) {
         .nodes()
         .iter()
         .filter(|n| n.act.is_some() || matches!(n.kind, Kind::Arrow { .. }))
-        .filter(|n| !backdrop(n, look))
+        .filter(|n| !backdrop(n, screen_size))
         .collect();
     for (i, a) in targets.iter().enumerate() {
         for b in &targets[i + 1..] {
@@ -107,17 +110,19 @@ fn arrow(ui: &Ui, down: bool) -> Option<bool> {
 #[test]
 fn every_page_fits_every_screen() {
     let mut fonts = fonts();
-    for look in LOOKS {
+    for screen_size in LOOKS {
         for data in [Sample::new(), Sample::long()] {
             for (name, page) in PAGES {
-                let (mut ui, mut canvas): (Ui, Canvas) = show(look, page, &data, &mut fonts);
-                check(look, name, &ui, &mut fonts);
+                let (mut ui, mut canvas): (Ui, Canvas) = show(screen_size, page, &data, &mut fonts);
+                check(screen_size, name, &ui, &mut fonts);
                 // Down to the end, one swipe at a time.
-                let from = look.height / 2;
+                let from = screen_size.height / 2;
                 let mut swipes = 0;
-                while ui.page() == Some(page) && ui.swipe(from, -look.s(300)) == Reply::Redraw {
+                while ui.page() == Some(page)
+                    && ui.swipe(from, -screen_size.s(300)) == Reply::Redraw
+                {
                     ui.render(&mut canvas, &mut fonts, &data);
-                    check(look, name, &ui, &mut fonts);
+                    check(screen_size, name, &ui, &mut fonts);
                     swipes += 1;
                     assert!(swipes < 100, "{name} never ends");
                 }
@@ -137,7 +142,7 @@ fn the_back_arrow_stays_put() {
         if page.is_overlay() {
             continue;
         }
-        let (ui, _) = show(Look::PW4, page, &Sample::new(), &mut fonts);
+        let (ui, _) = show(ScreenSize::PW4, page, &Sample::new(), &mut fonts);
         let back = ui.nodes().iter().find(|n| n.act == Some(Act::Back));
         assert!(back.is_some(), "{name} has no way back");
     }
@@ -146,27 +151,27 @@ fn the_back_arrow_stays_put() {
 #[test]
 fn a_search_has_the_arrow_and_the_field_on_one_line() {
     use ui::data::Purpose;
-    use ui::screens::Page;
+    use ui::screens::ScreenId;
     let mut fonts = fonts();
     let data = Sample::new();
-    for look in LOOKS {
+    for screen_size in LOOKS {
         let [library, book] = [Purpose::Search, Purpose::BookSearch].map(|purpose| {
-            let (ui, _) = show(look, Page::TextEntry(purpose), &data, &mut fonts);
+            let (ui, _) = show(screen_size, ScreenId::TextEntry(purpose), &data, &mut fonts);
             let area = |wanted: fn(&Node) -> bool| {
                 let node = ui.nodes().iter().find(|n| wanted(n));
                 node.unwrap().area
             };
             let back = area(|n| n.act == Some(Act::Back));
-            let field = area(|n| matches!(n.kind, Kind::Panel { .. }));
+            let field = area(|n| matches!(n.kind, Kind::Box { .. }));
             let middles = [back, field].map(|a| a.y + a.h / 2);
             assert!(
                 (middles[0] - middles[1]).abs() <= 1,
                 "{purpose:?} at {}: {back:?} {field:?}",
-                look.width
+                screen_size.width
             );
             (back, field)
         });
         // In a book as in the library.
-        assert_eq!(library, book, "at {}", look.width);
+        assert_eq!(library, book, "at {}", screen_size.width);
     }
 }

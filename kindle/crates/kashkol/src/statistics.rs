@@ -4,7 +4,7 @@
 
 use kashkol_services::stats::{BookSummary, Date, Error, Statistics, Totals};
 
-use crate::reading_look::Language;
+use crate::appearance::Language;
 
 type Answer<T> = Result<T, Error>;
 

@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use book_library::{Kind, MetadataFolder, Options, SortBy, Status};
+use book_library::{Kind, MetadataFolder, Options, ReadingStatus, SortBy};
 
 const SORTS: &[(&str, SortBy)] = &[
     ("strcoll", SortBy::Name),
@@ -44,7 +44,11 @@ fn parse() -> Option<(Options, PathBuf)> {
             Some("--case-sensitive") => options.case_insensitive = false,
             Some("--details") => (options.with_stat, options.with_progress) = (true, true),
             Some("--unfinished") => {
-                options.statuses = Some(vec![Status::New, Status::Reading, Status::OnHold]);
+                options.statuses = Some(vec![
+                    ReadingStatus::New,
+                    ReadingStatus::Reading,
+                    ReadingStatus::SetAside,
+                ]);
             }
             Some("--metadata-folder") => {
                 options.metadata_folder = match arguments.next()?.to_str()? {
@@ -64,7 +68,7 @@ fn parse() -> Option<(Options, PathBuf)> {
 fn run(options: &Options, folder: &std::path::Path) -> io::Result<()> {
     let listing = book_library::list(folder, options)?;
     let mut out = io::BufWriter::new(io::stdout().lock());
-    for entry in &listing.entries {
+    for entry in &listing.items {
         let kind = match entry.kind {
             Kind::Folder => "folder",
             Kind::Book => "book",
@@ -75,10 +79,14 @@ fn run(options: &Options, folder: &std::path::Path) -> io::Result<()> {
         }
         write!(out, "\t")?;
         if let Some(status) = entry.status {
-            write!(out, "{status:?}")?;
+            match status {
+                // The name the output has always had
+                ReadingStatus::SetAside => write!(out, "OnHold")?,
+                _ => write!(out, "{status:?}")?,
+            }
         }
         write!(out, "\t")?;
-        if let Some(d) = entry.details {
+        if let Some(d) = entry.dates {
             write!(out, "{} {} {}", d.size, d.modified, d.accessed)?;
         }
         write!(out, "\t")?;

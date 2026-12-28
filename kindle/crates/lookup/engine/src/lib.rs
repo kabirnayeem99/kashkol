@@ -4,13 +4,13 @@
 pub mod article;
 pub mod base_forms;
 mod dictionary;
+pub mod dictionary_set;
 mod dictzip;
 mod discover;
 mod fuzzy;
 mod glob;
 mod ifo;
 mod index;
-pub mod library;
 mod similar;
 mod source;
 pub mod unicode;

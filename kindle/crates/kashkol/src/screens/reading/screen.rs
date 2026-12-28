@@ -6,36 +6,37 @@ use std::time::{Duration, Instant};
 use ui::reading::Tap;
 
 use super::open::words;
-use super::parts::{Lost, Part, SETTLE, Settled, memory_is_low, wake_in};
+use super::parts::{ReopenFailed, SETTLE, SectionOnly, WakeUp, memory_is_low, wake_in};
 use super::place::Timed;
-use super::{PATIENCE, Reading, status_height};
+use super::{OpenBook, PATIENCE, reading_line_height};
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
-use crate::chapter_log::Entry;
 use crate::decorations::chapter_star;
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 use crate::reading_time;
 use crate::screens::links::Linked;
 use crate::screens::pages;
 use crate::screens::preparing::Prepared;
 use crate::screens::settings::now;
-use crate::screens::{Book, Context, Outcome, Refresh, Screen, toolbar};
+use crate::screens::{Context, Refresh, Screen, ScreenRequest, ShownBook, toolbar};
+use crate::section_log::LogEntry;
 use crate::text::Placing;
 
-impl Reading {
-    fn page_area(layout: &Layout) -> usize {
-        layout.key.width as usize * (layout.key.height - status_height(layout)) as usize
+impl OpenBook {
+    fn page_area(metrics: &ScreenMetrics) -> usize {
+        metrics.screen.width as usize
+            * (metrics.screen.height - reading_line_height(metrics)) as usize
     }
 
     /// A star in the empty foot of a chapter's last page.
-    fn star(&self, page: u32, pixels: &mut [u8], layout: &Layout) {
+    fn star(&self, page: u32, pixels: &mut [u8], metrics: &ScreenMetrics) {
         let last = page + 1 == self.pages || self.chapters.iter().any(|c| c.0 == page + 1);
-        // A chapter alone has no list of chapters, and ends on its last page.
-        let ends = match self.part {
+        // A section alone has no list of chapters, and ends on its last page.
+        let ends = match self.section_only {
             Some(_) => page + 1 == self.pages,
             None => last && !self.chapters.is_empty(),
         };
         if ends {
-            let width = layout.key.width as usize;
+            let width = metrics.screen.width as usize;
             chapter_star(pixels, width, pixels.len() / width.max(1));
         }
     }
@@ -43,11 +44,11 @@ impl Reading {
 
 /// A box over the page.
 fn draw_notice(canvas: &mut Canvas, context: &mut Context, words: &str) {
-    let layout = context.layout;
-    let (margin, inner) = (layout.scale(90), layout.scale(50));
-    let (top, height) = (layout.key.height / 3, layout.scale(300));
-    let width = layout.key.width - 2 * margin;
-    let line = layout.scale(6).max(1);
+    let metrics = context.metrics;
+    let (margin, inner) = (metrics.scale(90), metrics.scale(50));
+    let (top, height) = (metrics.screen.height / 3, metrics.scale(300));
+    let width = metrics.screen.width - 2 * margin;
+    let line = metrics.scale(6).max(1);
     canvas.fill(Rect::new(margin, top, width, height), BLACK);
     let inside = Rect::new(
         margin + line,
@@ -67,10 +68,10 @@ fn draw_notice(canvas: &mut Canvas, context: &mut Context, words: &str) {
     );
 }
 
-impl Screen for Reading {
+impl Screen for OpenBook {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
-        let layout = context.layout;
-        let area = Self::page_area(&layout);
+        let metrics = context.metrics;
+        let area = Self::page_area(&metrics);
         let mut unshown = None;
         let drawn = if let Some(fixed) = &mut self.fixed {
             // Drawn while another screen was in front.
@@ -93,7 +94,7 @@ impl Screen for Reading {
                 .map_or(Err(kashkol_engine::Error::Engine), |d| {
                     d.draw_into(self.page, &mut canvas.pixels[..area])
                 })
-                .map(|()| self.star(self.page, &mut canvas.pixels[..area], &layout))
+                .map(|()| self.star(self.page, &mut canvas.pixels[..area], &metrics))
         };
         if let Err(error) = drawn {
             canvas.clear();
@@ -102,13 +103,13 @@ impl Screen for Reading {
                 canvas,
                 words(&error),
                 style,
-                layout.key.width / 2,
-                layout.key.height * 2 / 5,
+                metrics.screen.width / 2,
+                metrics.screen.height * 2 / 5,
             );
             self.toolbar = true;
         }
         if !self.toolbar {
-            self.draw_status(canvas, context);
+            self.draw_reading_line(canvas, context);
             self.links.draw_back(canvas, context);
         }
         if let Some(words) = unshown {
@@ -120,17 +121,17 @@ impl Screen for Reading {
         if !self.toolbar {
             self.links.draw_card(canvas, context);
         }
-        if let Some(words) = self.notice.filter(|_| !self.toolbar) {
+        if let Some(words) = self.toast.filter(|_| !self.toolbar) {
             draw_notice(canvas, context, words);
         }
         if !self.toolbar
-            && self.part.is_none()
+            && self.section_only.is_none()
             && let Some((found, document)) = self.found.as_mut().zip(self.document.as_ref())
         {
             found.draw(canvas, context, document, self.page);
         }
         if self.toolbar {
-            self.bar = toolbar::draw(canvas, context, &self.at());
+            self.bar = toolbar::draw(canvas, context, &self.toolbar_state());
         }
     }
 
@@ -140,43 +141,43 @@ impl Screen for Reading {
         let mut damage = self.words.take_damage();
         damage.extend(self.links.take_damage());
         if std::mem::take(&mut self.bar_changed) {
-            damage.extend(toolbar::areas(&context.layout));
+            damage.extend(toolbar::areas(&context.metrics));
         }
         damage
     }
 
-    fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        self.note_touch(&context.shared.post);
+    fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        self.record_touch(&context.shared.post);
         if self.toolbar || self.links.is_over() {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         self.ask(|words, book| words.hold(book, x, y, context))
-            .unwrap_or(Outcome::Nothing)
+            .unwrap_or(ScreenRequest::Nothing)
     }
 
-    fn drag(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        self.note_touch(&context.shared.post);
+    fn drag(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        self.record_touch(&context.shared.post);
         if self.toolbar {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         self.ask(|words, book| words.drag(book, x, y, context))
-            .unwrap_or(Outcome::Nothing)
+            .unwrap_or(ScreenRequest::Nothing)
     }
 
-    fn lift(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        self.note_touch(&context.shared.post);
+    fn lift(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        self.record_touch(&context.shared.post);
         if self.toolbar {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         self.ask(|words, book| words.lift(book, x, y, context))
-            .unwrap_or(Outcome::Nothing)
+            .unwrap_or(ScreenRequest::Nothing)
     }
 
-    fn book(&mut self) -> Option<&mut dyn Book> {
+    fn book(&mut self) -> Option<&mut dyn ShownBook> {
         Some(self)
     }
 
-    fn seen(&mut self, visible: bool, context: &mut Context) {
+    fn set_visible(&mut self, visible: bool, context: &mut Context) {
         if let Some(fixed) = &mut self.fixed {
             fixed.set_post(&context.shared.post);
             // What came before there was anybody to tell.
@@ -185,7 +186,7 @@ impl Screen for Reading {
             }
         }
         // The statistics count pages of the whole book.
-        if let Some(part) = &mut self.part {
+        if let Some(part) = &mut self.section_only {
             let here = (visible && !self.toolbar).then_some((part.number, self.page));
             if part.seen != here {
                 part.seen = here;
@@ -193,11 +194,11 @@ impl Screen for Reading {
                     .zip(self.document.as_ref())
                     .and_then(|((_, page), d)| d.place(page).ok());
                 self.log
-                    .push(now(), place.map_or(Entry::Hidden, Entry::Shown));
+                    .push(now(), place.map_or(LogEntry::Hidden, LogEntry::Shown));
             }
             return;
         }
-        let Some(services) = &context.shared.services else {
+        let Some(services) = &context.shared.workers else {
             return;
         };
         let lane = &services.statistics;
@@ -248,41 +249,41 @@ impl Screen for Reading {
         }
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        self.note_touch(&context.shared.post);
-        let layout = context.layout;
-        if self.notice.take().is_some() {
-            return Outcome::Redraw(Refresh::Page);
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        self.record_touch(&context.shared.post);
+        let metrics = context.metrics;
+        if self.toast.take().is_some() {
+            return ScreenRequest::Redraw(Refresh::Page);
         }
         if self.toolbar {
             if self.bar.hit(x, y) == Some(Tap::Bookmark) {
                 return self.toggle_bookmark(&context.shared.settings);
             }
-            return self.toolbar_tap(x, y, &layout);
+            return self.toolbar_tap(x, y, &metrics);
         }
         // A card first; the way back not from under a selection.
         if (self.links.is_over() || !self.words.is_over())
-            && let Some(act) = self.links.tap_over(x, y, &layout)
+            && let Some(act) = self.links.tap_over(x, y, &metrics)
         {
             return self.follow(act);
         }
-        if let Some(outcome) = self.found_tap(x, y, context) {
-            return outcome;
+        if let Some(request) = self.found_tap(x, y, context) {
+            return request;
         }
-        if let Some(outcome) = self.ask(|words, book| words.tap(book, x, y, context)) {
-            return outcome;
+        if let Some(request) = self.ask(|words, book| words.tap(book, x, y, context)) {
+            return request;
         }
         let linked: Option<&dyn Linked> = match &self.document {
             Some(document) => Some(document),
             None => self.fixed.as_deref().map(|f| f as &dyn Linked),
         };
         if let Some(book) = linked {
-            let part = self.part.as_ref().map(|p| p.number);
-            if let Some(act) = self.links.tap_page(book, self.page, part, x, y, &layout) {
+            let part = self.section_only.as_ref().map(|p| p.number);
+            if let Some(act) = self.links.tap_page(book, self.page, part, x, y, &metrics) {
                 return self.follow(act);
             }
         }
-        let (width, height) = (layout.key.width, layout.key.height);
+        let (width, height) = (metrics.screen.width, metrics.screen.height);
         let middle = (width / 3..width - width / 3).contains(&x)
             && (height / 3..height - height / 3).contains(&y);
         if middle || y < height / 8 {
@@ -305,8 +306,8 @@ impl Screen for Reading {
         from: (i32, i32),
         to: (i32, i32),
         context: &mut Context,
-    ) -> Option<Outcome> {
-        self.note_touch(&context.shared.post);
+    ) -> Option<ScreenRequest> {
+        self.record_touch(&context.shared.post);
         if !self.toolbar {
             return None;
         }
@@ -314,53 +315,53 @@ impl Screen for Reading {
         Some(self.toolbar_act(tap))
     }
 
-    fn side(&mut self, dx: i32, context: &mut Context) -> Outcome {
-        self.note_touch(&context.shared.post);
+    fn swipe_sideways(&mut self, dx: i32, context: &mut Context) -> ScreenRequest {
+        self.record_touch(&context.shared.post);
         self.turn_sideways(dx, context)
     }
 
-    fn swipe(&mut self, dy: i32, context: &mut Context) -> Outcome {
-        self.note_touch(&context.shared.post);
+    fn swipe(&mut self, dy: i32, context: &mut Context) -> ScreenRequest {
+        self.record_touch(&context.shared.post);
         if self.links.swipe(dy < 0) {
-            Outcome::Update(Refresh::Partial)
+            ScreenRequest::Update(Refresh::Partial)
         } else {
-            Outcome::Nothing
+            ScreenRequest::Nothing
         }
     }
 
-    fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
+    fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
         if event.is::<Prepared>() {
             // The whole book is opened when there is nothing else to do.
             self.take_layout();
-            if self.part.as_ref().is_some_and(|p| p.ready) && !self.settled() {
+            if self.section_only.as_ref().is_some_and(|p| p.ready) && !self.is_touch_idle() {
                 wake_in(SETTLE, context.shared.post.clone());
             }
-            if self.links.waiting() && self.part.as_ref().is_some_and(|p| p.failed) {
+            if self.links.waiting() && self.section_only.as_ref().is_some_and(|p| p.failed) {
                 self.links.give_up();
-                return Outcome::Update(Refresh::Partial);
+                return ScreenRequest::Update(Refresh::Partial);
             }
         }
         if event.is::<pages::Paged>()
             && self.page_ready()
             && let Some(refresh) = self.awaited.take()
         {
-            return Outcome::Redraw(refresh);
+            return ScreenRequest::Redraw(refresh);
         }
-        if event.is::<Settled>() && self.awaited.is_some() {
+        if event.is::<WakeUp>() && self.awaited.is_some() {
             // Still not drawn: said over the page that was there.
-            return Outcome::Redraw(Refresh::Partial);
+            return ScreenRequest::Redraw(Refresh::Partial);
         }
-        if event.is::<Lost>() {
-            return self.lost().unwrap_or(Outcome::Nothing);
+        if event.is::<ReopenFailed>() {
+            return self.lost().unwrap_or(ScreenRequest::Nothing);
         }
-        Outcome::Nothing
+        ScreenRequest::Nothing
     }
 
     /// Asleep, the memory and the battery are not for a second process.
-    fn release(&mut self) {
+    fn free_memory(&mut self) {
         // Before sleep: a second process stopped now is begun again from the
         // start, but not for ever.
-        if let Some(part) = &mut self.part
+        if let Some(part) = &mut self.section_only
             && part.job.take().is_some()
         {
             self.log.strike(1);
@@ -371,26 +372,29 @@ impl Screen for Reading {
         }
     }
 
-    fn busy(&self) -> bool {
-        let part = self.part.as_ref();
+    fn has_idle_work(&self) -> bool {
+        let part = self.section_only.as_ref();
         let ahead = self.fixed.as_ref().and_then(|f| f.unprepared(self.page));
         (ahead.is_some() && !memory_is_low())
             || self.unsaved
             || self.asked.is_some()
             || self.wanted().is_some()
-            || part.is_some_and(Part::waiting)
+            || part.is_some_and(SectionOnly::waiting)
             // Not from under a finger's selection.
             // A note waited for does not wait for the touches to settle.
-            || part.is_some_and(|p| p.ready) && self.words.idle() && self.due()
+            || part.is_some_and(|p| p.ready) && self.words.idle() && self.should_open_whole()
     }
 
-    fn work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+    fn do_idle_work(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         let line = self.hear_time_left(canvas, context);
-        if self.part.as_ref().is_some_and(|p| p.ready) && self.words.idle() && self.due() {
+        if self.section_only.as_ref().is_some_and(|p| p.ready)
+            && self.words.idle()
+            && self.should_open_whole()
+        {
             let before = canvas.pixels.clone();
             self.open_whole();
             if self.document.is_none() {
-                context.shared.post.send(Lost);
+                context.shared.post.send(ReopenFailed);
                 return Vec::new();
             }
             if let Some(document) = &self.document
@@ -401,9 +405,9 @@ impl Screen for Reading {
             canvas.clear();
             self.draw(canvas, context);
             self.links.take_damage();
-            return changed(&before, &canvas.pixels, &context.layout);
+            return changed(&before, &canvas.pixels, &context.metrics);
         }
-        if self.part.as_ref().is_some_and(Part::waiting) {
+        if self.section_only.as_ref().is_some_and(SectionOnly::waiting) {
             self.prepare(context.shared.post.clone());
             return line.into_iter().collect();
         }
@@ -412,7 +416,7 @@ impl Screen for Reading {
                 Duration::from_secs(context.shared.settings.save_interval_seconds.into());
             // What was read is written at the place's moments. A save that
             // fails is tried again after the next turn and on closing.
-            if let Some(place) = &mut self.place
+            if let Some(place) = &mut self.record
                 && place
                     .save_if_due(Instant::now(), interval)
                     .is_ok_and(|saved| !matches!(saved, reading_data::Saved::No))
@@ -430,12 +434,12 @@ impl Screen for Reading {
         };
         let drawn = !memory_is_low()
             && self.document.as_ref().is_some_and(|document| {
-                self.spare.resize(Self::page_area(&context.layout), WHITE);
+                self.spare.resize(Self::page_area(&context.metrics), WHITE);
                 document.draw_into(next, &mut self.spare).is_ok()
             });
         if drawn {
             let mut spare = std::mem::take(&mut self.spare);
-            self.star(next, &mut spare, &context.layout);
+            self.star(next, &mut spare, &context.metrics);
             self.spare = spare;
             self.ready = Some(next);
         } else {
@@ -446,17 +450,17 @@ impl Screen for Reading {
         line.into_iter().collect()
     }
 
-    fn pause(&mut self) {
-        if let Some(part) = &mut self.part {
+    fn save_now(&mut self) {
+        if let Some(part) = &mut self.section_only {
             part.seen = None;
-            self.log.push(now(), Entry::Hidden);
+            self.log.push(now(), LogEntry::Hidden);
         }
         self.log.save();
         // Also of a book left without a page turned.
         if self.document.is_some() || self.fixed.is_some() {
             self.note_chapter();
         }
-        if let Some(place) = &mut self.place
+        if let Some(place) = &mut self.record
             && place.save().is_err()
         {
             // The old file stays as it was.
@@ -465,13 +469,13 @@ impl Screen for Reading {
 }
 
 /// The parts of the screen that differ: none, the line under the page, or all.
-fn changed(before: &[u8], after: &[u8], layout: &Layout) -> Vec<Rect> {
-    let (width, height) = (layout.key.width, layout.key.height);
-    let page = Reading::page_area(layout);
+fn changed(before: &[u8], after: &[u8], metrics: &ScreenMetrics) -> Vec<Rect> {
+    let (width, height) = (metrics.screen.width, metrics.screen.height);
+    let page = OpenBook::page_area(metrics);
     if before == after {
         Vec::new()
     } else if before.get(..page) == after.get(..page) {
-        let top = height - status_height(layout);
+        let top = height - reading_line_height(metrics);
         vec![Rect::new(0, top, width, height - top)]
     } else {
         vec![Rect::new(0, 0, width, height)]

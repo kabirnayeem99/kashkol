@@ -138,10 +138,10 @@ pub enum Key {
     EdgeSwipeLight,
 
     // Reading defaults and the reading status line.
-    EnglishLook,
-    BengaliLook,
-    UrduLook,
-    OwnLook,
+    EnglishAppearance,
+    BanglaAppearance,
+    UrduAppearance,
+    OwnAppearance,
     CloseButton,
     HighlightStyle,
     Hyphenation,
@@ -202,12 +202,12 @@ pub enum Key {
     StorageFree,
     Books,
 
-    // Catalogues.
-    CatalogueCount,
-    CatalogueName(usize),
-    CatalogueNote(usize),
-    /// The name of the catalogue being browsed.
-    CatalogueTitle,
+    // Book sources.
+    BookSourceCount,
+    BookSourceName(usize),
+    BookSourceNote(usize),
+    /// The name of the book source being browsed.
+    BookSourceTitle,
     ResultCount,
     ResultTitle(usize),
     ResultNote(usize),
@@ -268,14 +268,14 @@ pub enum Picture {
     /// A sample line in the font numbered `.1` of those that can write `.0`,
     /// drawn by the app, which loads that font only for this.
     FontSample(Language, usize),
-    /// The cover of a catalogue result.
+    /// The cover of a book source's result.
     Cover(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Language {
     English,
-    Bengali,
+    Bangla,
     Urdu,
 }
 
@@ -283,12 +283,12 @@ pub enum Language {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Search,
-    CatalogueSearch,
+    BookSourceSearch,
     /// In the open book.
     BookSearch,
     Password,
     NetworkName,
-    CatalogueAddress,
+    BookSourceAddress,
     /// A note on a highlight, of several lines.
     Note,
 }
@@ -324,8 +324,8 @@ pub enum Action {
     OpenNetwork(usize),
     ScanNetworks,
     ForgetNetwork,
-    OpenCatalogue(usize),
-    AddCatalogue,
+    OpenBookSource(usize),
+    AddBookSource,
     Download(usize),
     ReadingFont(Language),
     ChangeHighlightStyle,
@@ -388,7 +388,7 @@ impl Data for () {
 pub enum Shows {
     /// A row of the Settings page, or anything else that leads to this page;
     /// for SSH and USB also their buttons on the quick panel.
-    Group(crate::screens::Page),
+    Group(crate::screens::ScreenId),
     /// A row or segments of a settings page that show or change this.
     Setting(Key),
     /// A row that asks the app for this.

@@ -9,7 +9,7 @@ use crate::Annotation;
 pub enum ReadingStatus {
     Reading,
     Finished,
-    OnHold,
+    SetAside,
 }
 
 /// A part of a PDF page, in points from its top left corner

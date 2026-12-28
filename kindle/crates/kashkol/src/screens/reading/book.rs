@@ -2,16 +2,16 @@
 
 use std::path::Path;
 
-use kashkol_engine::{Document, Look};
+use kashkol_engine::{Document, PageStyle};
 
-use super::Reading;
+use super::OpenBook;
 use super::open::{black_on_white, chapters_of, count};
 use crate::canvas::Rect;
 use crate::screens::book_search::Found;
-use crate::screens::pages::FixedView;
-use crate::screens::{Book, Preparation, Refresh};
+use crate::screens::pages::BookPageFit;
+use crate::screens::{LayoutState, Refresh, ShownBook};
 
-impl Book for Reading {
+impl ShownBook for OpenBook {
     fn path(&self) -> &Path {
         &self.path
     }
@@ -41,8 +41,8 @@ impl Book for Reading {
         self.document.as_ref()
     }
 
-    fn sidecar(&mut self) -> Option<&mut reading_data::Book> {
-        self.place.as_mut()
+    fn record(&mut self) -> Option<&mut reading_data::ReadingRecord> {
+        self.record.as_mut()
     }
 
     fn go_to(&mut self, page: u32) {
@@ -59,7 +59,7 @@ impl Book for Reading {
                 fixed.go_to(page);
                 self.awaited = (!fixed.ready(page)).then_some(Refresh::Partial);
             }
-            self.note_place();
+            self.mark_place_unsaved();
         }
     }
 
@@ -81,10 +81,10 @@ impl Book for Reading {
     }
 
     fn page_of_place(&self, place: &str) -> Option<u32> {
-        self.places()?.page_of(place)
+        self.place_finder()?.page_of(place)
     }
 
-    fn fixed_view(&self) -> Option<FixedView> {
+    fn page_fit(&self) -> Option<BookPageFit> {
         self.fixed.as_ref().map(|f| f.view())
     }
 
@@ -96,13 +96,13 @@ impl Book for Reading {
         fixed.ready(self.page)
     }
 
-    fn set_fixed_view(&mut self, view: FixedView) {
+    fn set_page_fit(&mut self, view: BookPageFit) {
         let Some(fixed) = &mut self.fixed else {
             return;
         };
         fixed.set_view(view, self.page);
         self.awaited = (!fixed.ready(self.page)).then_some(Refresh::Partial);
-        if let Some(place) = &mut self.place {
+        if let Some(place) = &mut self.record {
             fixed.keep(place);
             self.unsaved = true;
         }
@@ -115,8 +115,8 @@ impl Book for Reading {
         self.changed = true;
     }
 
-    fn look(&self) -> &Look {
-        &self.look
+    fn style(&self) -> &PageStyle {
+        &self.style
     }
 
     fn fonts_forced(&self) -> bool {
@@ -125,17 +125,17 @@ impl Book for Reading {
             .is_some_and(Document::book_fonts_forced)
     }
 
-    fn set_look(&mut self, look: Look) -> bool {
+    fn set_style(&mut self, style: PageStyle) -> bool {
         let Some(document) = &self.document else {
             return false;
         };
-        let look = black_on_white(look);
+        let style = black_on_white(style);
         let at = document.place(self.page).ok();
-        if !self.chapter_first(&look, at.as_deref()) {
+        if !self.section_first(&style, at.as_deref()) {
             let Some(document) = &self.document else {
                 return false;
             };
-            if document.set_look(&look).is_err() {
+            if document.set_style(&style).is_err() {
                 return false;
             }
         }
@@ -147,7 +147,7 @@ impl Book for Reading {
         };
         let page = at.and_then(|p| document.page_of_place(&p));
         self.chapters = chapters_of(document);
-        self.look = look;
+        self.style = style;
         self.pages = pages;
         self.page = page.unwrap_or(self.page).min(pages.saturating_sub(1));
         self.ready = None;
@@ -155,8 +155,8 @@ impl Book for Reading {
         self.spare = Vec::new();
         self.changed = true;
         self.words.page_changed();
-        // The second process is laying out the old look.
-        if let Some(part) = &mut self.part {
+        // The second process is laying out the old style.
+        if let Some(part) = &mut self.section_only {
             part.job = None;
             part.failed = false;
             part.ready = false;
@@ -165,12 +165,12 @@ impl Book for Reading {
         true
     }
 
-    fn preparing(&self) -> Option<Preparation> {
-        self.part.as_ref().map(|p| {
+    fn preparing(&self) -> Option<LayoutState> {
+        self.section_only.as_ref().map(|p| {
             if p.failed {
-                Preparation::Failed
+                LayoutState::Failed
             } else {
-                Preparation::Running
+                LayoutState::Running
             }
         })
     }

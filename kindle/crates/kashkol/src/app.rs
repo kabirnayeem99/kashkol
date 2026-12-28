@@ -17,25 +17,25 @@ use gestures::Press;
 
 use crate::backlight::Backlight;
 use crate::canvas::{Canvas, Rect};
+use crate::cover_cache::CoverCache;
 use crate::idle::Idle;
-use crate::layout::Layout;
-use crate::library::Library;
+use crate::layout::ScreenMetrics;
 use crate::loading::Loading;
 use crate::log::{Log, clock};
 use crate::screens::library::LibraryScreen;
 use crate::screens::untested::Untested;
-use crate::screens::{Context, Refresh, Screen, Shared, Sources, Stats};
+use crate::screens::{Context, Refresh, Screen, Shared, Sources, TestPageFacts};
 use crate::text::Fonts;
 
 pub struct App {
     pub fonts: Fonts,
-    pub library: Library,
-    pub stats: Stats,
+    pub covers: CoverCache,
+    pub facts: TestPageFacts,
     pub canvas: Canvas,
     pub log: Log,
-    pub layout: Layout,
+    pub metrics: ScreenMetrics,
     library_screen: LibraryScreen,
-    /// What screens have drawn since the panel was last told, and how to show
+    /// What screens have drawn since the display was last told, and how to show
     /// it.
     unshown: Option<(Rect, Refresh)>,
     /// When the screen in front draws what it left for a resting finger.
@@ -113,7 +113,13 @@ fn stronger(a: Refresh, b: Refresh) -> Refresh {
 }
 
 impl App {
-    pub fn new(fonts: Fonts, library: Library, stats: Stats, log: Log, layout: Layout) -> Self {
+    pub fn new(
+        fonts: Fonts,
+        covers: CoverCache,
+        facts: TestPageFacts,
+        log: Log,
+        metrics: ScreenMetrics,
+    ) -> Self {
         let shared = Shared::new(Sources {
             fonts: fonts.folder().to_owned(),
             ..Sources::default()
@@ -138,11 +144,11 @@ impl App {
             pending: None,
             used: false,
             fonts,
-            library,
-            stats,
+            covers,
+            facts,
             log,
-            canvas: Canvas::new(layout.key.width, layout.key.height),
-            layout,
+            canvas: Canvas::new(metrics.screen.width, metrics.screen.height),
+            metrics,
             library_screen: LibraryScreen::default(),
             unshown: None,
             rest: None,
@@ -190,9 +196,9 @@ impl App {
         };
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book,
         };
@@ -207,9 +213,9 @@ impl App {
         if let Some(loading) = &mut self.loading {
             let mut context = Context {
                 fonts: &mut self.fonts,
-                library: &mut self.library,
-                stats: &self.stats,
-                layout: self.layout,
+                covers: &mut self.covers,
+                facts: &self.facts,
+                metrics: self.metrics,
                 shared: &mut self.shared,
                 book: None,
             };
@@ -224,9 +230,9 @@ impl App {
         let book = self.stack.iter_mut().rev().find_map(|l| l.screen.book());
         let mut context = Context {
             fonts: &mut self.fonts,
-            library: &mut self.library,
-            stats: &self.stats,
-            layout: self.layout,
+            covers: &mut self.covers,
+            facts: &self.facts,
+            metrics: self.metrics,
             shared: &mut self.shared,
             book,
         };
@@ -240,15 +246,15 @@ impl App {
             self.with_screen(|s, canvas, context| s.draw(canvas, context));
             return;
         }
-        let layout = self.layout;
+        let metrics = self.metrics;
         let base = self
             .stack
             .iter()
-            .rposition(|l| l.screen.area(&layout).is_none());
+            .rposition(|l| l.screen.area(&metrics).is_none());
         self.with_layer(base, |s, canvas, context| s.draw(canvas, context));
         for at in base.map_or(0, |b| b + 1)..self.stack.len() {
             self.stack[at].under.clone_from(&self.canvas.pixels);
-            if let Some(area) = self.stack[at].screen.area(&layout) {
+            if let Some(area) = self.stack[at].screen.area(&metrics) {
                 let covered = self.stack[at].covered;
                 self.stack[at].covered = union(Some(covered).filter(|c| c.w > 0), area);
             }
@@ -262,7 +268,7 @@ impl App {
         self.pending = None;
         self.dirty = None;
         self.unshown = None;
-        self.stats.memory = memory();
+        self.facts.memory = memory();
         self.fonts.start_screen();
         self.compose();
         self.fonts.end_screen();
@@ -282,7 +288,7 @@ impl App {
         device.set_night(self.shared.settings.night_mode);
         device.set_faster(self.shared.settings.faster_refresh);
         // What was drawn and not yet shown goes with it: one change of the
-        // panel, not two that wait for each other.
+        // display, not two that wait for each other.
         let (area, refresh) = match self.unshown.take() {
             Some((other, how)) => (union(Some(other), area), stronger(how, refresh)),
             None => (area, refresh),
@@ -336,7 +342,7 @@ impl App {
         let took = self.redraw(device, refresh)?;
         let waited = since.elapsed().as_millis();
         if refresh == Refresh::Full {
-            self.stats.full_ms = Some(took);
+            self.facts.full_ms = Some(took);
             self.log.line(&format!(
                 "full refresh {took} ms, {waited} ms after the touch"
             ));
@@ -355,13 +361,13 @@ impl App {
     ) -> io::Result<()> {
         self.redraw(device, Refresh::Full)?;
         let took = started.elapsed().as_millis() as u64;
-        self.stats.first_screen_ms = Some(took);
-        self.stats.start_ms = launch_ms.map(|before| before + took);
+        self.facts.first_screen_ms = Some(took);
+        self.facts.start_ms = launch_ms.map(|before| before + took);
         self.log.line(&format!(
             "first screen {took} ms, from the launcher's start {:?} ms, {}, {} books",
-            self.stats.start_ms,
-            self.stats.memory,
-            self.library.books.len()
+            self.facts.start_ms,
+            self.facts.memory,
+            self.covers.books.len()
         ));
         Ok(())
     }

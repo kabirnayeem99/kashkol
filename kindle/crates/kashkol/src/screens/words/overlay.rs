@@ -6,8 +6,8 @@ use ui::ui::Retained;
 use ui::widgets::{Kind, Node};
 
 use crate::canvas::{Canvas, Rect};
-use crate::layout::Layout;
-use crate::screens::{Context, with_ui};
+use crate::layout::ScreenMetrics;
+use crate::screens::{Context, draw_with_ui};
 
 struct NoData;
 
@@ -19,9 +19,9 @@ impl Data for NoData {
     fn set(&mut self, _: Key, _: Value<'_>) {}
 }
 
-pub fn look(layout: &Layout) -> ui::widgets::Look {
-    let key = layout.key;
-    ui::widgets::Look::new(key.width, key.height, key.dpi)
+pub fn screen_size(metrics: &ScreenMetrics) -> ui::widgets::ScreenSize {
+    let shape = metrics.screen;
+    ui::widgets::ScreenSize::new(shape.width, shape.height, shape.dpi)
 }
 
 /// Draws nodes of the `ui` crate over what is on the canvas.
@@ -30,10 +30,17 @@ pub fn render(
     context: &mut Context,
     nodes: impl FnOnce(&mut Fonts) -> Vec<Node>,
 ) {
-    let look = look(&context.layout);
-    with_ui(canvas, context.fonts, |canvas, fonts| {
+    let screen = screen_size(&context.metrics);
+    draw_with_ui(canvas, context.fonts, |canvas, fonts| {
         let nodes = nodes(fonts);
-        Retained::default().render(look, canvas, fonts, &NoData, nodes, ui::ui::Refresh::Normal);
+        Retained::default().render(
+            screen,
+            canvas,
+            fonts,
+            &NoData,
+            nodes,
+            ui::ui::Refresh::Normal,
+        );
     });
 }
 
@@ -69,9 +76,9 @@ pub enum Choice {
 
 /// The bar as it is drawn: two rows of words over a highlight, one over other
 /// words.
-pub fn bar(layout: &Layout, page: Rect, selected: &[Rect], highlighted: bool) -> Rect {
-    let s = |v| layout.scale(v);
-    let width = layout.key.width - 2 * s(20);
+pub fn bar(metrics: &ScreenMetrics, page: Rect, selected: &[Rect], highlighted: bool) -> Rect {
+    let s = |v| metrics.scale(v);
+    let width = metrics.screen.width - 2 * s(20);
     let high = if highlighted { s(220) } else { s(110) };
     let top = Rect::new(s(20), page.y + s(32), width, high);
     // With room for the handle under the last line
@@ -83,8 +90,8 @@ pub fn bar(layout: &Layout, page: Rect, selected: &[Rect], highlighted: bool) ->
 }
 
 /// Where a finger counts as on the bar: somewhat more than is drawn.
-pub fn touch(layout: &Layout, bar: Rect) -> Rect {
-    let more = layout.scale(20);
+pub fn touch(metrics: &ScreenMetrics, bar: Rect) -> Rect {
+    let more = metrics.scale(20);
     Rect::new(bar.x, bar.y - more, bar.w, bar.h + 2 * more)
 }
 
@@ -130,10 +137,10 @@ pub fn choice(bar: Rect, highlighted: bool, x: i32, y: i32) -> Choice {
 
 pub const LABEL_PX: i32 = 42;
 
-fn panel(layout: &Layout, area: Rect, border: i32) -> Node {
-    let kind = Kind::Panel {
-        radius: layout.scale(24),
-        border: layout.scale(border).max(1),
+fn panel(metrics: &ScreenMetrics, area: Rect, border: i32) -> Node {
+    let kind = Kind::Box {
+        radius: metrics.scale(24),
+        border: metrics.scale(border).max(1),
         ink: ui::canvas::BLACK,
     };
     Node::new(theirs(area), kind)
@@ -150,9 +157,9 @@ pub fn draw_bar(
     highlighted: bool,
     note: bool,
 ) {
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
-    let mut nodes = vec![panel(&layout, bar, 4)];
+    let metrics = context.metrics;
+    let s = |v| metrics.scale(v);
+    let mut nodes = vec![panel(&metrics, bar, 4)];
     if highlighted {
         let line = Rect::new(bar.x + s(24), bar.y + bar.h / 2, bar.w - s(48), s(3).max(1));
         nodes.push(divider(line));
@@ -170,22 +177,22 @@ pub fn draw_bar(
 
 /// The offer of a note on words just highlighted: where it is drawn, and its
 /// cross.
-pub fn offer(layout: &Layout, bar: Rect) -> (Rect, Rect) {
-    let s = |v| layout.scale(v);
+pub fn offer(metrics: &ScreenMetrics, bar: Rect) -> (Rect, Rect) {
+    let s = |v| metrics.scale(v);
     let area = Rect::new(bar.x + (bar.w - s(440)) / 2, bar.y, s(440), s(110));
     let cross = Rect::new(area.x + area.w - s(120), area.y, s(120), area.h);
     (area, cross)
 }
 
 pub fn draw_offer(canvas: &mut Canvas, context: &mut Context, bar: Rect) {
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
-    let (area, cross) = offer(&layout, bar);
+    let metrics = context.metrics;
+    let s = |v| metrics.scale(v);
+    let (area, cross) = offer(&metrics, bar);
     let words = Rect::new(area.x + s(4), area.y, area.w - cross.w - s(4), area.h);
     let line = Rect::new(cross.x, area.y + s(24), s(3).max(1), area.h - s(48));
     let close = Kind::Icon(ui::icons::Icon(&ui::icons::CLOSE), s(48));
     let nodes = vec![
-        panel(&layout, area, 4),
+        panel(&metrics, area, 4),
         text(words, "Add note", LABEL_PX, true),
         divider(line),
         Node::new(theirs(cross), close),
@@ -193,20 +200,20 @@ pub fn draw_offer(canvas: &mut Canvas, context: &mut Context, bar: Rect) {
     render(canvas, context, |_| nodes);
 }
 
-pub fn question_area(layout: &Layout, page: Rect) -> Rect {
-    let s = |v| layout.scale(v);
+pub fn question_area(metrics: &ScreenMetrics, page: Rect) -> Rect {
+    let s = |v| metrics.scale(v);
     Rect::new(s(90), page.y + page.h / 2 - s(190), s(892), s(380))
 }
 
-fn cancel_button(layout: &Layout, page: Rect) -> Rect {
-    let s = |v| layout.scale(v);
-    let area = question_area(layout, page);
+fn cancel_button(metrics: &ScreenMetrics, page: Rect) -> Rect {
+    let s = |v| metrics.scale(v);
+    let area = question_area(metrics, page);
     Rect::new(area.x + s(50), area.y + area.h - s(150), s(371), s(106))
 }
 
-pub fn delete_button(layout: &Layout, page: Rect) -> Rect {
-    let area = question_area(layout, page);
-    let cancel = cancel_button(layout, page);
+pub fn delete_button(metrics: &ScreenMetrics, page: Rect) -> Rect {
+    let area = question_area(metrics, page);
+    let cancel = cancel_button(metrics, page);
     Rect::new(
         area.x + area.w - (cancel.x - area.x) - cancel.w,
         cancel.y,
@@ -217,10 +224,10 @@ pub fn delete_button(layout: &Layout, page: Rect) -> Rect {
 
 /// The three buttons of the question that also offers the note: cancel, note
 /// and delete.
-pub fn three_buttons(layout: &Layout, page: Rect) -> [Rect; 3] {
-    let s = |v| layout.scale(v);
-    let area = question_area(layout, page);
-    let y = cancel_button(layout, page).y;
+pub fn three_buttons(metrics: &ScreenMetrics, page: Rect) -> [Rect; 3] {
+    let s = |v| metrics.scale(v);
+    let area = question_area(metrics, page);
+    let y = cancel_button(metrics, page).y;
     [0, 1, 2].map(|i| Rect::new(area.x + s(30) + i * s(284), y, s(264), s(106)))
 }
 
@@ -232,12 +239,12 @@ fn dialog(
     under: Option<&str>,
     buttons: &[(Rect, &str, bool)],
 ) {
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
-    let area = question_area(&layout, page);
+    let metrics = context.metrics;
+    let s = |v| metrics.scale(v);
+    let area = question_area(&metrics, page);
     let line = |y, high| Rect::new(area.x + s(30), area.y + y, area.w - s(60), high);
     let mut nodes = vec![
-        panel(&layout, area, 6),
+        panel(&metrics, area, 6),
         text(line(s(60), s(70)), title, 46, true),
     ];
     for &(at, label, filled) in buttons {
@@ -255,10 +262,10 @@ fn dialog(
 }
 
 pub fn question(canvas: &mut Canvas, context: &mut Context, page: Rect, has_note: bool) {
-    let layout = context.layout;
+    let metrics = context.metrics;
     let buttons = [
-        (cancel_button(&layout, page), "Cancel", false),
-        (delete_button(&layout, page), "Delete", true),
+        (cancel_button(&metrics, page), "Cancel", false),
+        (delete_button(&metrics, page), "Delete", true),
     ];
     let under = has_note.then_some("Its note is deleted too.");
     dialog(
@@ -273,7 +280,7 @@ pub fn question(canvas: &mut Canvas, context: &mut Context, page: Rect, has_note
 
 /// What a held row of the list asks: the note, or away with the highlight.
 pub fn choose_for(canvas: &mut Canvas, context: &mut Context, page: Rect, has_note: bool) {
-    let [cancel, note, delete] = three_buttons(&context.layout, page);
+    let [cancel, note, delete] = three_buttons(&context.metrics, page);
     let write = if has_note { "Edit note" } else { "Add note" };
     let buttons = [
         (cancel, "Cancel", false),
@@ -286,10 +293,10 @@ pub fn choose_for(canvas: &mut Canvas, context: &mut Context, page: Rect, has_no
 
 /// "Discard" is where [`delete_button`] is.
 pub fn ask_to_discard(canvas: &mut Canvas, context: &mut Context, page: Rect) {
-    let layout = context.layout;
+    let metrics = context.metrics;
     let buttons = [
-        (cancel_button(&layout, page), "Keep writing", false),
-        (delete_button(&layout, page), "Discard", true),
+        (cancel_button(&metrics, page), "Keep writing", false),
+        (delete_button(&metrics, page), "Discard", true),
     ];
     dialog(canvas, context, page, "Discard changes?", None, &buttons);
 }

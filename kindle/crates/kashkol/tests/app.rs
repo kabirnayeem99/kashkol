@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 
 use kashkol::app::{App, Device, Ended, Event, Limits};
 use kashkol::canvas::Canvas;
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
-use kashkol::screens::{Refresh, Stats};
+use kashkol::screens::{Refresh, TestPageFacts};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
 
@@ -61,13 +61,13 @@ impl Folder {
 
     fn app(&self) -> App {
         let fonts = Fonts::open(&fonts_folder()).expect("set KASHKOL_FONTS to the font folder");
-        let library = Library::open(&self.0.join("books"), Some(self.0.join("cache")));
+        let covers = CoverCache::open(&self.0.join("books"), Some(self.0.join("cache")));
         App::new(
             fonts,
-            library,
-            Stats::default(),
+            covers,
+            TestPageFacts::default(),
             Log::new(self.0.join("log")),
-            Layout::compute(Key::PW4),
+            ScreenMetrics::compute(ScreenShape::PW4),
         )
     }
 
@@ -165,7 +165,7 @@ fn an_empty_and_a_missing_folder_still_show_a_screen_with_exit() {
             fs::remove_dir(folder.0.join("books")).unwrap();
         }
         let mut app = folder.app();
-        assert_eq!(app.library.error.is_some(), name == "missing");
+        assert_eq!(app.covers.error.is_some(), name == "missing");
         let (ended, _) = drive(&mut app, then_exit(vec![UP]), Limits::default());
         assert_eq!(ended, Ended::Exit);
     }
@@ -352,7 +352,7 @@ fn damaged_and_vanished_books_and_covers_are_shown_by_name() {
     fs::remove_file(gone).unwrap();
     let (ended, _) = drive(&mut app, then_exit(vec![]), Limits::default());
     assert_eq!(ended, Ended::Exit);
-    assert_eq!(app.library.books.len(), 3);
+    assert_eq!(app.covers.books.len(), 3);
     assert_eq!(fs::read(damaged).unwrap(), b"not really a book");
     assert_eq!(
         fs::read_dir(sdr).unwrap().count(),

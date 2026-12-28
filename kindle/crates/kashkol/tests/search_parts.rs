@@ -5,9 +5,9 @@ mod common;
 use std::fs;
 
 use common::{fonts_folder, zip};
-use kashkol::layout::{Key, Layout};
-use kashkol::screens::reading::Reading;
-use kashkol::screens::{Book, Shared, Sources};
+use kashkol::layout::{ScreenMetrics, ScreenShape};
+use kashkol::screens::reading::OpenBook;
+use kashkol::screens::{Shared, ShownBook, Sources};
 use kashkol_engine::{Document, Match};
 
 /// Numbered words in long paragraphs, so that pages break inside lines of a
@@ -57,15 +57,15 @@ fn a_phrase_over_the_border_of_two_parts_is_found_once() {
         fonts: fonts_folder(),
         ..Sources::default()
     };
-    let key = Key {
+    let shape = ScreenShape {
         width: 1072,
         height: 1448,
         dpi: 300,
         rotation: 0,
     };
-    let layout = Layout::load(None, key).0;
+    let metrics = ScreenMetrics::load(None, shape).0;
     let settings = Shared::new(sources.clone()).settings;
-    let reading = Reading::open(&path, &sources, &settings, &layout).unwrap();
+    let reading = OpenBook::open(&path, &sources, &settings, &metrics).unwrap();
     let document = reading.document().unwrap();
     let pages = document.page_count().unwrap();
     assert!(pages > 4, "{pages}");

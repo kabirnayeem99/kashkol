@@ -194,7 +194,7 @@ fn a_whole_session() {
         names(&folder),
         [".driveinfo.calibre", ".metadata.calibre", "مصنف"]
     );
-    let books = BookList::open(&folder).unwrap();
+    let books = CalibreList::open(&folder).unwrap();
     let listed: Vec<_> = books.books().collect();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].authors, ["مصنف"]);
@@ -293,7 +293,7 @@ fn books_are_deleted_only_if_the_user_says_so() {
         result.unwrap();
         assert!(!events.iter().any(|e| e.starts_with("Deleted")));
         assert_eq!(names(dir.path()), [".metadata.calibre", "a.epub", "b.epub"]);
-        assert_eq!(BookList::open(dir.path()).unwrap().len(), 2);
+        assert_eq!(CalibreList::open(dir.path()).unwrap().len(), 2);
     }
     assert_eq!(*asked.lock().unwrap(), [["a.epub", "b.epub"]]);
 }
@@ -330,7 +330,7 @@ fn hostile_names_and_sizes() {
     });
     result.unwrap();
     assert_eq!(names(&folder).len(), 6);
-    assert_eq!(BookList::open(&folder).unwrap().len(), 4);
+    assert_eq!(CalibreList::open(&folder).unwrap().len(), 4);
     assert_eq!(
         fs::read(folder.join("own.epub")).unwrap(),
         b"not from calibre"

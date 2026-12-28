@@ -10,7 +10,7 @@ use std::rc::Rc;
 use crate::canvas::{BLACK, PALE, Rect};
 use crate::screens::Block;
 use crate::text::{Fonts, Line, Style};
-use crate::widgets::{Kind, Look, Node};
+use crate::widgets::{Kind, Node, ScreenSize};
 
 pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
@@ -118,11 +118,11 @@ struct Row {
 }
 
 /// Where a row's words may go, from its left edge and width.
-fn column(look: Look, sort: Sort, rtl: bool, x: i32, width: i32) -> (i32, i32) {
+fn column(screen_size: ScreenSize, sort: Sort, rtl: bool, x: i32, width: i32) -> (i32, i32) {
     let indent = match sort {
-        Sort::Quote => look.s(48),
+        Sort::Quote => screen_size.s(48),
         Sort::Bullet { depth } | Sort::Numbered { depth, .. } => {
-            look.s(56) + i32::from(depth.min(3)) * look.s(44)
+            screen_size.s(56) + i32::from(depth.min(3)) * screen_size.s(44)
         }
         _ => 0,
     };
@@ -130,15 +130,15 @@ fn column(look: Look, sort: Sort, rtl: bool, x: i32, width: i32) -> (i32, i32) {
     (left, width - indent)
 }
 
-fn style_of(look: Look, sort: Sort) -> (i32, Style) {
-    sized(look, sort, (TEXT, HEADING))
+fn style_of(screen_size: ScreenSize, sort: Sort) -> (i32, Style) {
+    sized(screen_size, sort, (TEXT, HEADING))
 }
 
-fn sized(look: Look, sort: Sort, (text, heading): (i32, i32)) -> (i32, Style) {
+fn sized(screen_size: ScreenSize, sort: Sort, (text, heading): (i32, i32)) -> (i32, Style) {
     if sort == Sort::Heading {
-        (heading, look.text(heading).bold())
+        (heading, screen_size.text(heading).bold())
     } else {
-        (text, look.text(text))
+        (text, screen_size.text(text))
     }
 }
 
@@ -179,7 +179,7 @@ fn ellipsis(
 
 /// The lines of one paragraph, after one of sort `before`.
 fn paragraph_rows(
-    look: Look,
+    screen_size: ScreenSize,
     fonts: &mut Fonts,
     paragraph: &Paragraph,
     before: Option<Sort>,
@@ -190,8 +190,8 @@ fn paragraph_rows(
     let list = |s| matches!(s, Sort::Bullet { .. } | Sort::Numbered { .. });
     let gap = match before {
         None => 0,
-        Some(last) if list(last) && list(sort) => look.s(6),
-        Some(_) => look.s(18),
+        Some(last) if list(last) && list(sort) => screen_size.s(6),
+        Some(_) => screen_size.s(18),
     };
     let flat = Rc::new(flatten(&paragraph.runs));
     if sort == Sort::Divider {
@@ -205,15 +205,15 @@ fn paragraph_rows(
             rtl: false,
             first: true,
             gap: 0,
-            high: look.s(56),
+            high: screen_size.s(56),
         };
         return wanted.then_some(row).into_iter().collect();
     }
     if flat.text.is_empty() {
         return Vec::new();
     }
-    let (px, style) = sized(look, sort, sizes);
-    let (_, free) = column(look, sort, false, 0, width);
+    let (px, style) = sized(screen_size, sort, sizes);
+    let (_, free) = column(screen_size, sort, false, 0, width);
     let lines = fonts.wrap_flat(&flat.text, &flat.spans, style, free.max(1) as f32);
     let rows = lines.into_iter().enumerate().map(|(i, line)| Row {
         sort,
@@ -229,7 +229,7 @@ fn paragraph_rows(
 }
 
 fn rows(
-    look: Look,
+    screen_size: ScreenSize,
     fonts: &mut Fonts,
     paragraphs: &[Paragraph],
     width: i32,
@@ -238,7 +238,14 @@ fn rows(
     let mut rows: Vec<Row> = Vec::new();
     let mut before = None;
     for paragraph in paragraphs {
-        let more = paragraph_rows(look, fonts, paragraph, before, width, (TEXT, HEADING));
+        let more = paragraph_rows(
+            screen_size,
+            fonts,
+            paragraph,
+            before,
+            width,
+            (TEXT, HEADING),
+        );
         if !more.is_empty() {
             before = Some(paragraph.sort);
         }
@@ -265,7 +272,7 @@ fn rows(
 /// Returns a block a line, and the paragraphs that were laid out.
 #[allow(clippy::too_many_arguments)]
 pub fn window(
-    look: Look,
+    screen_size: ScreenSize,
     fonts: &mut Fonts,
     paragraphs: &[Paragraph],
     x: i32,
@@ -275,13 +282,23 @@ pub fn window(
     view: i32,
 ) -> (Vec<Block>, Range<usize>) {
     let sizes = (TEXT, HEADING);
-    window_sized(look, fonts, paragraphs, x, width, counts, top, view, sizes)
+    window_sized(
+        screen_size,
+        fonts,
+        paragraphs,
+        x,
+        width,
+        counts,
+        top,
+        view,
+        sizes,
+    )
 }
 
 /// As [`window`], in the larger sizes of a card.
 #[allow(clippy::too_many_arguments)]
 pub fn window_large(
-    look: Look,
+    screen_size: ScreenSize,
     fonts: &mut Fonts,
     paragraphs: &[Paragraph],
     x: i32,
@@ -290,12 +307,22 @@ pub fn window_large(
     top: usize,
     view: i32,
 ) -> (Vec<Block>, Range<usize>) {
-    window_sized(look, fonts, paragraphs, x, width, counts, top, view, LARGE)
+    window_sized(
+        screen_size,
+        fonts,
+        paragraphs,
+        x,
+        width,
+        counts,
+        top,
+        view,
+        LARGE,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn window_sized(
-    look: Look,
+    screen_size: ScreenSize,
     fonts: &mut Fonts,
     paragraphs: &[Paragraph],
     x: i32,
@@ -306,7 +333,7 @@ fn window_sized(
     sizes: (i32, i32),
 ) -> (Vec<Block>, Range<usize>) {
     counts.resize(paragraphs.len(), u16::MAX);
-    let line = look.s(sizes.0 * 135 / 100).max(1);
+    let line = screen_size.s(sizes.0 * 135 / 100).max(1);
     let screen = (view / line).max(1) as usize;
     let near = top.saturating_sub(screen)..top + 2 * screen;
     let mut blocks = Vec::new();
@@ -315,7 +342,7 @@ fn window_sized(
     for (i, (paragraph, count)) in paragraphs.iter().zip(counts).enumerate() {
         let guess = if *count == u16::MAX {
             let letters: usize = paragraph.runs.iter().map(|r| r.text.chars().count()).sum();
-            let wide = letters * look.s(sizes.0 / 2).max(1) as usize;
+            let wide = letters * screen_size.s(sizes.0 / 2).max(1) as usize;
             let least = usize::from(letters > 0 || paragraph.sort == Sort::Divider);
             wide.div_ceil(width.max(1) as usize).max(least)
         } else {
@@ -323,12 +350,15 @@ fn window_sized(
         };
         let from = blocks.len();
         if from < near.end && from + guess > near.start {
-            let rows = paragraph_rows(look, fonts, paragraph, before, width, sizes);
+            let rows = paragraph_rows(screen_size, fonts, paragraph, before, width, sizes);
             *count = rows.len().min(usize::from(u16::MAX) - 1) as u16;
             if !rows.is_empty() {
                 before = Some(paragraph.sort);
             }
-            blocks.extend(rows.into_iter().map(|row| placed(look, row, x, width)));
+            blocks.extend(
+                rows.into_iter()
+                    .map(|row| placed(screen_size, row, x, width)),
+            );
             laid = laid.start.min(i)..i + 1;
         } else {
             if guess > 0 {
@@ -347,31 +377,37 @@ fn window_sized(
 /// text scrolls by lines. With a `limit` it ends after that many lines, the last
 /// with an ellipsis; the second value says that it did.
 pub fn blocks(
-    look: Look,
+    screen_size: ScreenSize,
     fonts: &mut Fonts,
     paragraphs: &[Paragraph],
     x: i32,
     width: i32,
     limit: Option<usize>,
 ) -> (Vec<Block>, bool) {
-    let (mut rows, cut) = rows(look, fonts, paragraphs, width, limit.unwrap_or(usize::MAX));
+    let (mut rows, cut) = rows(
+        screen_size,
+        fonts,
+        paragraphs,
+        width,
+        limit.unwrap_or(usize::MAX),
+    );
     if cut && let Some(row) = rows.last_mut() {
-        let (_, style) = style_of(look, row.sort);
-        let (_, free) = column(look, row.sort, false, 0, width);
+        let (_, style) = style_of(screen_size, row.sort);
+        let (_, free) = column(screen_size, row.sort, false, 0, width);
         let (flat, range, _) = ellipsis(fonts, &row.flat, row.range.clone(), style, free as f32);
         row.flat = Rc::new(flat);
         row.range = range;
     }
     let blocks = rows
         .into_iter()
-        .map(|row| placed(look, row, x, width))
+        .map(|row| placed(screen_size, row, x, width))
         .collect();
     (blocks, cut)
 }
 
 /// A line with its quote bar or list marker.
-fn placed(look: Look, row: Row, x: i32, width: i32) -> Block {
-    let (left, free) = column(look, row.sort, row.rtl, x, width);
+fn placed(screen_size: ScreenSize, row: Row, x: i32, width: i32) -> Block {
+    let (left, free) = column(screen_size, row.sort, row.rtl, x, width);
     let height = row.gap + row.high;
     let at = |x, w| Rect::new(x, row.gap, w, row.high);
     let words = |flat, range| Kind::Rich {
@@ -385,13 +421,13 @@ fn placed(look: Look, row: Row, x: i32, width: i32) -> Block {
     match row.sort {
         Sort::Divider => {
             let wide = width / 3;
-            let thick = look.s(4).max(1);
+            let thick = screen_size.s(4).max(1);
             let line = Rect::new(x + (width - wide) / 2, row.high / 2, wide, thick);
             nodes.push(Node::new(line, Kind::Fill(PALE)));
         }
         sort => {
             if sort == Sort::Quote {
-                let thick = look.s(8).max(2);
+                let thick = screen_size.s(8).max(2);
                 let edge = if row.rtl { x + width - thick } else { x };
                 // Unbroken from line to line.
                 let top = if row.first { row.gap } else { 0 };
@@ -404,7 +440,7 @@ fn placed(look: Look, row: Row, x: i32, width: i32) -> Block {
                 _ => None,
             };
             if let Some(marker) = marker.filter(|_| row.first) {
-                let wide = look.s(56);
+                let wide = screen_size.s(56);
                 let beside = if row.rtl { left + free } else { left - wide };
                 let flat = Flat {
                     spans: vec![(marker.len(), 0)],

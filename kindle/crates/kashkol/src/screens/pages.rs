@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use kashkol_fixed::{Drawn, Failure, LAST, Options, Place, Viewer};
+use kashkol_fixed::{Drawn, Failure, LAST, PageFit, Screenful, Viewer};
 
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 use crate::picture;
 use crate::screens::busy::Busy;
 use crate::screens::links::Linked;
@@ -26,7 +26,7 @@ pub(super) struct Paged;
 
 /// How a book's pages are shown, kept with the book.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedView {
+pub struct BookPageFit {
     pub by_width: bool,
     pub trim: bool,
     /// Read from right to left: the left third goes on.
@@ -38,25 +38,25 @@ const UNCUT: &str = "kashkol_keep_margins";
 const RTL: &str = "kashkol_rtl";
 const STEP: &str = "kashkol_step";
 
-impl FixedView {
-    fn of(place: Option<&reading_data::Book>) -> FixedView {
-        let on = |key| place.and_then(|p| p.extra(key)) == Some(1.0);
-        FixedView {
+impl BookPageFit {
+    fn of(record: Option<&reading_data::ReadingRecord>) -> BookPageFit {
+        let on = |key| record.and_then(|p| p.extra(key)) == Some(1.0);
+        BookPageFit {
             by_width: on(WIDTH),
             trim: !on(UNCUT),
             rtl: on(RTL),
         }
     }
 
-    fn keep(self, place: &mut reading_data::Book) {
+    fn keep(self, record: &mut reading_data::ReadingRecord) {
         let number = |on| f64::from(u8::from(on));
-        place.set_extra(WIDTH, number(self.by_width));
-        place.set_extra(UNCUT, number(!self.trim));
-        place.set_extra(RTL, number(self.rtl));
+        record.set_extra(WIDTH, number(self.by_width));
+        record.set_extra(UNCUT, number(!self.trim));
+        record.set_extra(RTL, number(self.rtl));
     }
 
-    fn options(self) -> Options {
-        Options {
+    fn options(self) -> PageFit {
+        PageFit {
             by_width: self.by_width,
             trim: self.trim,
         }
@@ -64,9 +64,9 @@ impl FixedView {
 }
 
 /// Where a book is being read: its page is the reading screen's.
-pub(super) struct Pages {
+pub(super) struct FixedBook {
     viewer: Viewer,
-    view: FixedView,
+    view: BookPageFit,
     /// The step of the page, or [`LAST`] until it is drawn.
     step: u32,
     forward: bool,
@@ -77,7 +77,7 @@ pub(super) struct Pages {
     /// What is on the screen, kept while the one wanted is being drawn.
     shown: Vec<u8>,
     /// The neighbour asked for and not yet drawn.
-    ahead: Option<Place>,
+    ahead: Option<Screenful>,
     post: Arc<Mutex<Option<Post>>>,
     asked: Instant,
     /// There until the first screenful is drawn: left behind, the app ended
@@ -126,7 +126,7 @@ pub fn ended_while_opening(data: &Path) -> Option<Box<dyn Screen>> {
 }
 
 /// Links of fixed pages are not read yet.
-impl Linked for Pages {}
+impl Linked for FixedBook {}
 
 /// What a damaged or locked book is told with.
 pub(super) fn words(failure: Failure) -> &'static str {
@@ -144,22 +144,22 @@ fn page_words(failure: Failure) -> &'static str {
     }
 }
 
-impl Pages {
+impl FixedBook {
     /// Opens the book at `page`, and draws its first screenful.
     pub(super) fn open(
         path: &Path,
-        place: Option<&reading_data::Book>,
+        record: Option<&reading_data::ReadingRecord>,
         page: Option<u32>,
         fraction: Option<f64>,
-        layout: &Layout,
+        metrics: &ScreenMetrics,
         height: i32,
         data: Option<&Path>,
-    ) -> Result<(Pages, u32), Failure> {
+    ) -> Result<(FixedBook, u32), Failure> {
         let marker = Marker::set(data, path);
         let post: Arc<Mutex<Option<Post>>> = Arc::default();
         let theirs = post.clone();
-        let size = (layout.key.width as u32, height as u32);
-        let margin = layout.scale(MARGIN).max(0) as u32;
+        let size = (metrics.screen.width as u32, height as u32);
+        let margin = metrics.scale(MARGIN).max(0) as u32;
         let viewer = Viewer::open(path, size, margin, picture::dither, move || {
             let post = theirs.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(post) = post.as_ref() {
@@ -172,10 +172,10 @@ impl Pages {
             .or_else(|| Some((fraction? * f64::from(count)) as u32))
             .unwrap_or(0)
             .min(count.saturating_sub(1));
-        let mut pages = Pages {
+        let mut pages = FixedBook {
             viewer,
-            view: FixedView::of(place),
-            step: place.and_then(|p| p.extra(STEP)).map_or(0, |s| s as u32),
+            view: BookPageFit::of(record),
+            step: record.and_then(|p| p.extra(STEP)).map_or(0, |s| s as u32),
             forward: true,
             steps: 1,
             drawn: Vec::new(),
@@ -208,31 +208,31 @@ impl Pages {
         chapters
     }
 
-    pub(super) fn contents(&self) -> &[kashkol_fixed::Entry] {
+    pub(super) fn contents(&self) -> &[kashkol_fixed::ContentsEntry] {
         self.viewer.contents()
     }
 
-    pub(super) fn view(&self) -> FixedView {
+    pub(super) fn view(&self) -> BookPageFit {
         self.view
     }
 
-    fn wanted(&self, page: u32) -> Place {
-        Place {
+    fn wanted(&self, page: u32) -> Screenful {
+        Screenful {
             page,
             step: self.step,
         }
     }
 
-    fn find(&self, place: Place) -> Option<&Drawn> {
-        self.find_at(place).map(|i| &self.drawn[i])
+    fn find(&self, screenful: Screenful) -> Option<&Drawn> {
+        self.find_at(screenful).map(|i| &self.drawn[i])
     }
 
-    fn find_at(&self, place: Place) -> Option<usize> {
+    fn find_at(&self, screenful: Screenful) -> Option<usize> {
         let options = self.view.options();
         self.drawn.iter().rposition(|d| {
             d.options == options
-                && d.asked.page == place.page
-                && (d.asked.step == place.step || d.step == place.step)
+                && d.asked.page == screenful.page
+                && (d.asked.step == screenful.step || d.step == screenful.step)
         })
     }
 
@@ -275,29 +275,30 @@ impl Pages {
     }
 
     /// The step before or after, as `(page, step)`; `None` at either end.
-    fn beside(&self, page: u32, forward: bool) -> Option<Place> {
+    fn beside(&self, page: u32, forward: bool) -> Option<Screenful> {
         // Quick taps go through pages that were never drawn.
         let steps = self.find(self.wanted(page)).map_or(self.steps, |d| d.steps);
         let step = self.step.min(steps.saturating_sub(1));
         if forward {
             if step + 1 < steps {
-                return Some(Place {
+                return Some(Screenful {
                     page,
                     step: step + 1,
                 });
             }
-            (page + 1 < self.count()).then_some(Place {
+            (page + 1 < self.count()).then_some(Screenful {
                 page: page + 1,
                 step: 0,
             })
         } else {
             if step > 0 {
-                return Some(Place {
+                return Some(Screenful {
                     page,
                     step: step - 1,
                 });
             }
-            page.checked_sub(1).map(|page| Place { page, step: LAST })
+            page.checked_sub(1)
+                .map(|page| Screenful { page, step: LAST })
         }
     }
 
@@ -334,7 +335,7 @@ impl Pages {
     }
 
     /// The neighbour still to be made ready.
-    pub(super) fn unprepared(&self, page: u32) -> Option<Place> {
+    pub(super) fn unprepared(&self, page: u32) -> Option<Screenful> {
         if !self.ready(page) {
             return None;
         }
@@ -363,7 +364,7 @@ impl Pages {
     }
 
     /// Shows the pages another way, from the same page's start.
-    pub(super) fn set_view(&mut self, view: FixedView, page: u32) {
+    pub(super) fn set_view(&mut self, view: BookPageFit, page: u32) {
         if view.options() != self.view.options() {
             self.drawn.clear();
             self.step = 0;
@@ -372,10 +373,10 @@ impl Pages {
         self.request(page);
     }
 
-    pub(super) fn keep(&self, place: &mut reading_data::Book) {
-        self.view.keep(place);
+    pub(super) fn keep(&self, record: &mut reading_data::ReadingRecord) {
+        self.view.keep(record);
         if self.step != LAST {
-            place.set_extra(STEP, f64::from(self.step));
+            record.set_extra(STEP, f64::from(self.step));
         }
     }
 

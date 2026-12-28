@@ -5,6 +5,7 @@
 //! damaged areas on the panel. Nothing moves by itself and nothing is drawn
 //! again unless it changed.
 
+pub mod badges;
 pub mod book;
 pub mod canvas;
 pub mod credits;
@@ -12,7 +13,6 @@ pub mod data;
 pub mod draw;
 pub mod icons;
 pub mod keyboard;
-pub mod marks;
 pub mod quick;
 pub mod reading;
 pub mod rich;

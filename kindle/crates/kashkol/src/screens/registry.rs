@@ -9,7 +9,7 @@ use crate::screens::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Place {
+pub enum ScreenName {
     Search,
     /// In the open book.
     BookSearch,
@@ -25,18 +25,18 @@ pub enum Place {
     Wifi,
 }
 
-pub fn open(place: Place, context: &mut Context) -> Option<Box<dyn Screen>> {
-    match place {
-        Place::Search => search::open(context),
-        Place::BookSearch => book_search::open(context),
-        Place::Calibre => calibre::open(context),
-        Place::Collections => collections::open(context),
-        Place::Settings => settings::open(context),
-        Place::Appearance => appearance::open(context),
-        Place::Statistics => statistics::open(context),
-        Place::Highlights => highlights::open(context),
-        Place::Contents => contents::open(context),
-        Place::Wifi => wifi::open(context),
-        Place::QuickPanel => Some(Box::new(panel::open(context))),
+pub fn open(name: ScreenName, context: &mut Context) -> Option<Box<dyn Screen>> {
+    match name {
+        ScreenName::Search => search::open(context),
+        ScreenName::BookSearch => book_search::open(context),
+        ScreenName::Calibre => calibre::open(context),
+        ScreenName::Collections => collections::open(context),
+        ScreenName::Settings => settings::open(context),
+        ScreenName::Appearance => appearance::open(context),
+        ScreenName::Statistics => statistics::open(context),
+        ScreenName::Highlights => highlights::open(context),
+        ScreenName::Contents => contents::open(context),
+        ScreenName::Wifi => wifi::open(context),
+        ScreenName::QuickPanel => Some(Box::new(panel::open(context))),
     }
 }

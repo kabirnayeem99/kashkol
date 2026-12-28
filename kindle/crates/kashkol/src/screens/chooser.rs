@@ -12,13 +12,13 @@ use reading_data::SleepScreen;
 use ui::canvas::{BLACK, PALE, WHITE};
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
-use ui::widgets::{Kind, Look, Node, Row};
+use ui::widgets::{Kind, Node, Row, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 use crate::picture::Failure;
 use crate::screens::nodes::{self, Build};
-use crate::screens::{Context, Outcome, Refresh, Screen, Shared};
+use crate::screens::{Context, Refresh, Screen, ScreenRequest, Shared};
 use crate::sleep_pictures::{self, Preview, Previews};
 
 const HEAD: i32 = 112;
@@ -49,7 +49,7 @@ struct Previewed {
 /// What is looked at.
 enum At {
     /// Where pictures may be, by name.
-    Places(Vec<(String, PathBuf)>),
+    StartFolders(Vec<(String, PathBuf)>),
     Folder(PathBuf),
 }
 
@@ -73,7 +73,7 @@ struct Chooser {
     taps: Vec<(ui::canvas::Rect, Item)>,
 }
 
-fn places(shared: &Shared) -> Vec<(String, PathBuf)> {
+fn start_folders(shared: &Shared) -> Vec<(String, PathBuf)> {
     let mut list = Vec::new();
     if let Some(own) = sleep_pictures::own_folder(shared.sources.settings.as_deref()) {
         list.push(("Kashkol's pictures".to_owned(), own));
@@ -105,7 +105,7 @@ pub(super) fn open(context: &mut Context) -> Box<dyn Screen> {
     let (picture, folder) = sleep_pictures::chosen(setting, own.as_deref());
     let picture = picture.filter(|p| p.is_file());
     let mut screen = Chooser {
-        at: At::Places(Vec::new()),
+        at: At::StartFolders(Vec::new()),
         folders: Vec::new(),
         pictures: Vec::new(),
         gone: false,
@@ -120,7 +120,7 @@ pub(super) fn open(context: &mut Context) -> Box<dyn Screen> {
     };
     match folder.filter(|_| picture.is_some()) {
         Some(folder) => screen.enter(folder),
-        None => screen.at = At::Places(places(shared)),
+        None => screen.at = At::StartFolders(start_folders(shared)),
     }
     Box::new(screen)
 }
@@ -145,9 +145,9 @@ impl Chooser {
         self.fresh.clear();
     }
 
-    fn leave(&mut self, shared: &Shared) -> Outcome {
+    fn leave(&mut self, shared: &Shared) -> ScreenRequest {
         let At::Folder(folder) = &self.at else {
-            return Outcome::Back;
+            return ScreenRequest::Back;
         };
         let top = storage(shared);
         match folder.parent() {
@@ -156,19 +156,19 @@ impl Chooser {
                 self.enter(parent);
             }
             _ => {
-                self.at = At::Places(places(shared));
+                self.at = At::StartFolders(start_folders(shared));
                 (self.folders, self.pictures) = (Vec::new(), Vec::new());
                 self.stop();
                 self.previews = Vec::new();
                 self.top = 0;
             }
         }
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 
     fn folder_rows(&self) -> usize {
         match &self.at {
-            At::Places(places) => places.len(),
+            At::StartFolders(places) => places.len(),
             At::Folder(_) => self.folders.len(),
         }
     }
@@ -214,7 +214,7 @@ impl Chooser {
 
     fn title(&self) -> String {
         match &self.at {
-            At::Places(_) => "Choose a picture".to_owned(),
+            At::StartFolders(_) => "Choose a picture".to_owned(),
             At::Folder(folder) => {
                 let name = folder.file_name().unwrap_or(folder.as_os_str());
                 name.to_string_lossy().into_owned()
@@ -222,13 +222,14 @@ impl Chooser {
         }
     }
 
-    fn build(&self, layout: Layout) -> Build<Item> {
-        let key = layout.key;
-        let mut b: Build<Item> = Build::new(Look::new(key.width, key.height, key.dpi), 0);
-        let white = ui::canvas::Rect::new(0, 0, key.width, key.height);
+    fn build(&self, metrics: ScreenMetrics) -> Build<Item> {
+        let shape = metrics.screen;
+        let mut b: Build<Item> =
+            Build::new(ScreenSize::new(shape.width, shape.height, shape.dpi), 0);
+        let white = ui::canvas::Rect::new(0, 0, shape.width, shape.height);
         b.nodes.push(Node::new(white, Kind::Fill(WHITE)));
         let back = b.area(12, 0, 120, 110);
-        let arrow = Kind::Icon(Icon(&icons::PREVP), b.look.s(64));
+        let arrow = Kind::Icon(Icon(&icons::PREVP), b.screen.s(64));
         b.nodes.push(Node::new(back, arrow));
         b.taps.push((back, Item::Back));
         // Room for the count of a long folder.
@@ -240,7 +241,7 @@ impl Chooser {
                 continue;
             }
             let name = match &self.at {
-                At::Places(places) => places[row].0.clone(),
+                At::StartFolders(places) => places[row].0.clone(),
                 At::Folder(_) => {
                     let name = self.folders[row].file_name().unwrap_or_default();
                     name.to_string_lossy().into_owned()
@@ -325,19 +326,19 @@ impl Chooser {
             .filter_map(|path| Some((path.clone(), previews.kept(path)?)))
             .collect();
         self.previews.extend(missing);
-        let built = self.build(context.layout);
+        let built = self.build(context.metrics);
         self.taps = built.taps;
-        let look = built.look;
+        let screen = built.screen;
         // The previews are drawn over the nodes: all is painted again.
         self.screen.forget();
-        nodes::render(&mut self.screen, canvas, context.fonts, look, built.nodes);
-        let size = (look.s(PREVIEW.0) as usize, look.s(PREVIEW.1) as usize);
+        nodes::render(&mut self.screen, canvas, context.fonts, screen, built.nodes);
+        let size = (screen.s(PREVIEW.0) as usize, screen.s(PREVIEW.1) as usize);
         for (i, x, y) in self.shown() {
             let made = self.previews.iter().find(|p| p.0 == self.pictures[i]);
             if let Some((_, Ok(pixels))) = made
                 && pixels.len() == size.0 * size.1
             {
-                canvas.image(look.s(x), look.s(y), size.0 as u32, pixels);
+                canvas.image(screen.s(x), screen.s(y), size.0 as u32, pixels);
             }
         }
         self.ask(context, previews);
@@ -402,7 +403,7 @@ impl Chooser {
 }
 
 fn previews(context: &Context) -> Previews {
-    let side = |v| context.layout.scale(v).max(1) as usize;
+    let side = |v| context.metrics.scale(v).max(1) as usize;
     let size = (side(PREVIEW.0), side(PREVIEW.1));
     Previews::new(context.shared.sources.cache.as_deref(), size)
 }
@@ -420,13 +421,13 @@ fn sleep_on(picture: &Path, pixels: Option<Vec<u8>>, context: &mut Context) -> &
     name.clone_into(&mut shared.settings.sleep_picture);
     shared.settings.sleep_screen = SleepScreen::Pictures;
     shared.save_settings();
-    let key = context.layout.key;
+    let shape = context.metrics.screen;
     if let Some(pixels) = pixels {
         shared
-            .sleep_wish(key.width, key.height)
+            .sleep_request(shape.width, shape.height)
             .hand(picture.to_owned(), pixels);
     }
-    shared.prepare_sleep(key.width, key.height);
+    shared.prepare_sleep(shape.width, shape.height);
     "Sleep screen set"
 }
 
@@ -452,24 +453,26 @@ impl Screen for Chooser {
         if fresh.is_empty() { all } else { fresh }
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         self.stop();
         match self.item(x, y) {
             Some(Item::Back) => self.leave(context.shared),
             Some(Item::Folder(i)) => {
                 let folder = match &self.at {
-                    At::Places(places) => places.get(i).map(|p| p.1.clone()),
+                    At::StartFolders(places) => places.get(i).map(|p| p.1.clone()),
                     At::Folder(_) => self.folders.get(i).cloned(),
                 };
                 let Some(folder) = folder else {
-                    return Outcome::Nothing;
+                    return ScreenRequest::Nothing;
                 };
                 self.said = None;
                 self.enter(folder);
-                Outcome::Update(Refresh::Partial)
+                ScreenRequest::Update(Refresh::Partial)
             }
             Some(Item::Picture(i)) => match self.pictures.get(i) {
-                Some(path) if path.is_file() => Outcome::Push(Box::new(Full::new(path.clone()))),
+                Some(path) if path.is_file() => {
+                    ScreenRequest::Push(Box::new(Full::new(path.clone())))
+                }
                 // Taken away while the chooser was open.
                 Some(_) => {
                     if let At::Folder(folder) = &self.at {
@@ -478,36 +481,36 @@ impl Screen for Chooser {
                         self.top = top.min(self.rows().saturating_sub(1));
                     }
                     self.said = Some("This picture is no longer there.");
-                    Outcome::Update(Refresh::Partial)
+                    ScreenRequest::Update(Refresh::Partial)
                 }
-                None => Outcome::Nothing,
+                None => ScreenRequest::Nothing,
             },
-            None => Outcome::Nothing,
+            None => ScreenRequest::Nothing,
         }
     }
 
-    fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         self.stop();
         let Some(Item::Picture(i)) = self.item(x, y) else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
         let Some(path) = self.pictures.get(i).cloned() else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
         // One that is known to show nothing is not chosen.
         let unshown = |p: &(PathBuf, Preview)| p.0 == path && p.1.is_err();
         if self.previews.iter().any(unshown) {
             self.said = Some("This picture cannot be shown.");
-            return Outcome::Update(Refresh::Partial);
+            return ScreenRequest::Update(Refresh::Partial);
         }
         self.said = Some(sleep_on(&path, None, context));
         if context.shared.settings.sleep_picture == path.to_string_lossy() {
             self.chosen = Some(path);
         }
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 
-    fn swipe(&mut self, dy: i32, _: &mut Context) -> Outcome {
+    fn swipe(&mut self, dy: i32, _: &mut Context) -> ScreenRequest {
         self.stop();
         // By the rows in view, whole ones.
         let top = if dy < 0 {
@@ -523,26 +526,26 @@ impl Screen for Chooser {
             top
         };
         if top == self.top {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         self.top = top;
         self.said = None;
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 
-    fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
+    fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
         let Some(Previewed { stop, made, done }) = event.downcast_ref() else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
         // From a thread that was stopped.
         if !self.making.as_ref().is_some_and(|m| Arc::ptr_eq(m, stop)) {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
         self.previews.extend(made.iter().cloned());
         if *done {
             self.making = None;
         }
-        let at = |v| context.layout.scale(v);
+        let at = |v| context.metrics.scale(v);
         self.fresh = self
             .shown()
             .into_iter()
@@ -554,12 +557,12 @@ impl Screen for Chooser {
             if *done {
                 self.ask(context, previews(context));
             }
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         }
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 
-    fn release(&mut self) {
+    fn free_memory(&mut self) {
         self.stop();
         self.screen.forget();
         self.previews = Vec::new();
@@ -600,16 +603,16 @@ impl Screen for Full {
             Some(_) => "This picture cannot be shown.",
             None => "Opening…",
         };
-        let key = context.layout.key;
-        let mut b: Build<()> = Build::new(Look::new(key.width, key.height, key.dpi), 0);
+        let shape = context.metrics.screen;
+        let mut b: Build<()> = Build::new(ScreenSize::new(shape.width, shape.height, shape.dpi), 0);
         b.text(words, (60, 660, 952, 60), 40, false, true);
         canvas.clear();
-        let look = b.look;
+        let screen = b.screen;
         nodes::render(
             &mut Retained::default(),
             canvas,
             context.fonts,
-            look,
+            screen,
             b.nodes,
         );
         if !std::mem::replace(&mut self.asked, true) {
@@ -624,24 +627,24 @@ impl Screen for Full {
         }
     }
 
-    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> Outcome {
-        Outcome::Back
+    fn tap(&mut self, _: i32, _: i32, _: &mut Context) -> ScreenRequest {
+        ScreenRequest::Back
     }
 
-    fn hold(&mut self, _: i32, _: i32, context: &mut Context) -> Outcome {
+    fn hold(&mut self, _: i32, _: i32, context: &mut Context) -> ScreenRequest {
         if let Some(Ok(pixels)) = &self.pixels {
             sleep_on(&self.path, Some(pixels.clone()), context);
         }
-        Outcome::Back
+        ScreenRequest::Back
     }
 
-    fn event(&mut self, event: &dyn Any, _: &mut Context) -> Outcome {
+    fn event(&mut self, event: &dyn Any, _: &mut Context) -> ScreenRequest {
         match event.downcast_ref::<Shown>() {
             Some(Shown(path, made)) if *path == self.path => {
                 self.pixels = Some(made.clone());
-                Outcome::Redraw(Refresh::Full)
+                ScreenRequest::Redraw(Refresh::Full)
             }
-            _ => Outcome::Nothing,
+            _ => ScreenRequest::Nothing,
         }
     }
 }

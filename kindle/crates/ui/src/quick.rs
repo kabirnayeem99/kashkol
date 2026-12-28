@@ -12,7 +12,7 @@
 use crate::canvas::{BLACK, PALE, Rect, WHITE};
 use crate::icons::{self, Icon};
 use crate::text::Fonts;
-use crate::widgets::{Act, Kind, Look, Node, StatusBar};
+use crate::widgets::{Act, Kind, Node, ScreenSize, StatusBar};
 
 /// The most notices shown.
 pub const NOTICES: usize = 5;
@@ -105,8 +105,8 @@ pub enum Tap {
 
 /// How far down the panel reaches. It depends only on whether there is a warm
 /// light and on the number of notices, not on any state.
-pub fn height(look: Look, panel: &Panel) -> i32 {
-    let s = |v| look.s(v);
+pub fn height(screen_size: ScreenSize, panel: &Panel) -> i32 {
+    let s = |v| screen_size.s(v);
     let count = panel.notices.len().min(NOTICES) as i32;
     let notices = if count == 0 {
         0
@@ -116,7 +116,7 @@ pub fn height(look: Look, panel: &Panel) -> i32 {
     let warm = if panel.warm.is_some() { s(106) } else { 0 };
     // Status, buttons, rule, light, handle, border.
     let fixed = s(100) + s(192) + s(3) + s(16) + s(106) + s(16) + s(106) + s(4);
-    (fixed + warm + notices).min(look.height)
+    (fixed + warm + notices).min(screen_size.height)
 }
 
 fn act(node: Node, tap: Tap) -> Node {
@@ -197,9 +197,9 @@ fn switch(
 }
 
 /// The panel's nodes.
-pub fn panel(look: Look, fonts: &mut Fonts, panel: &Panel) -> Vec<Node> {
-    let s = |v| look.s(v);
-    let (width, tall, border) = (look.width, height(look, panel), s(4).max(1));
+pub fn panel(screen_size: ScreenSize, fonts: &mut Fonts, panel: &Panel) -> Vec<Node> {
+    let s = |v| screen_size.s(v);
+    let (width, tall, border) = (screen_size.width, height(screen_size, panel), s(4).max(1));
     let margin = s(60);
     let inner = width - 2 * margin;
     let mut nodes = vec![
@@ -260,7 +260,7 @@ pub fn panel(look: Look, fonts: &mut Fonts, panel: &Panel) -> Vec<Node> {
     for (i, button) in buttons.into_iter().enumerate() {
         let centre = margin + slot / 2 + (inner - slot) * i as i32 / steps;
         // A long word under a button runs on to the sides of its circle.
-        let style = look.text(32).bold();
+        let style = screen_size.text(32).bold();
         let word = fonts.single(button.label, style).width.ceil() as i32 + 2;
         let wide = word.max(slot).min(2 * centre).min(2 * (width - centre));
         let kind = Kind::Quick {
@@ -281,7 +281,7 @@ pub fn panel(look: Look, fonts: &mut Fonts, panel: &Panel) -> Vec<Node> {
         panel.warm.map(|warm| (warm, true)),
     ];
     for (light, warm) in lights.into_iter().flatten() {
-        light_line(look, fonts, &mut nodes, y, light, warm);
+        light_line(screen_size, fonts, &mut nodes, y, light, warm);
         y += s(106);
     }
     y += s(16);
@@ -325,14 +325,14 @@ pub fn panel(look: Look, fonts: &mut Fonts, panel: &Panel) -> Vec<Node> {
 /// A light or its warmth on one line: the picture, minus, the bar, plus and the
 /// number.
 fn light_line(
-    look: Look,
+    screen_size: ScreenSize,
     fonts: &mut Fonts,
     nodes: &mut Vec<Node>,
     y: i32,
     light: Light,
     warm: bool,
 ) {
-    let s = |v| look.s(v);
+    let s = |v| screen_size.s(v);
     let (margin, side, tall) = (s(60), s(56), s(106));
     let max = light.max.max(1);
     let level = light.level.map(|l| l.min(max));
@@ -351,7 +351,7 @@ fn light_line(
             Tap::LightStep(by)
         }
     };
-    let number = Rect::new(look.width - margin - s(50), y, s(50), tall);
+    let number = Rect::new(screen_size.width - margin - s(50), y, s(50), tall);
     let minus = Rect::new(picture.right(), y, s(100), tall);
     let plus = Rect::new(number.x - s(100), y, s(100), tall);
     for (area, icon, by) in [(minus, &icons::MINUS, -1), (plus, &icons::PLUS, 1)] {
@@ -374,7 +374,7 @@ fn light_line(
     };
     nodes.push(act(Node::new(bar, kind), tap));
     let digits = level.map_or_else(|| "…".into(), |l| l.to_string());
-    let wide = fonts.single(&digits, look.text(36)).width.ceil() as i32 + 1;
+    let wide = fonts.single(&digits, screen_size.text(36)).width.ceil() as i32 + 1;
     // Kept to the right edge, and as tall as its words only.
     let wide = wide.min(number.w);
     let text = Rect::new(number.right() - wide, number.y, wide, number.h);

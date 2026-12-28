@@ -5,13 +5,13 @@ use std::any::Any;
 
 use ui::canvas::{BLACK, Rect as Area, WHITE};
 use ui::draw::Retained;
-use ui::widgets::{Kind, Look, Node, Row, Tail};
+use ui::widgets::{Kind, Node, Row, ScreenSize, Tail};
 
 use crate::canvas::{Canvas, Rect};
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 use crate::screens::nodes::{self, Build};
-use crate::screens::pages::{FixedView, Paged};
-use crate::screens::{Context, Outcome, Refresh, Screen};
+use crate::screens::pages::{BookPageFit, Paged};
+use crate::screens::{Context, Refresh, Screen, ScreenRequest};
 use crate::text::Fonts;
 
 /// The sheet's height, for 300 ppi.
@@ -25,7 +25,7 @@ enum Tap {
 }
 
 struct ViewSheet {
-    view: FixedView,
+    view: BookPageFit,
     /// The page behind has still to be shown the new way.
     stale: bool,
     screen: Retained,
@@ -33,12 +33,12 @@ struct ViewSheet {
 }
 
 impl ViewSheet {
-    fn build(&self, layout: Layout) -> Build<Tap> {
-        let key = layout.key;
-        let look = Look::new(key.width, key.height, key.dpi);
-        let top = key.height - look.s(SHEET);
-        let mut b = Build::new(look, top);
-        let white = Area::new(0, top, key.width, key.height - top);
+    fn build(&self, metrics: ScreenMetrics) -> Build<Tap> {
+        let shape = metrics.screen;
+        let screen = ScreenSize::new(shape.width, shape.height, shape.dpi);
+        let top = shape.height - screen.s(SHEET);
+        let mut b = Build::new(screen, top);
+        let white = Area::new(0, top, shape.width, shape.height - top);
         b.nodes.push(Node::new(white, Kind::Fill(WHITE)));
         b.fill(0, 0, 1072, 4, BLACK);
         b.text("Page view", (60, 30, 600, 100), 48, true, false);
@@ -55,42 +55,47 @@ impl ViewSheet {
         b
     }
 
-    fn render(&mut self, canvas: &mut Canvas, layout: Layout, fonts: &mut Fonts) -> Vec<Rect> {
-        let built = self.build(layout);
+    fn render(
+        &mut self,
+        canvas: &mut Canvas,
+        metrics: ScreenMetrics,
+        fonts: &mut Fonts,
+    ) -> Vec<Rect> {
+        let built = self.build(metrics);
         self.taps = built.taps;
-        nodes::render(&mut self.screen, canvas, fonts, built.look, built.nodes)
+        nodes::render(&mut self.screen, canvas, fonts, built.screen, built.nodes)
     }
 }
 
 impl Screen for ViewSheet {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         self.screen.forget();
-        self.render(canvas, context.layout, context.fonts);
+        self.render(canvas, context.metrics, context.fonts);
     }
 
-    fn area(&self, layout: &Layout) -> Option<Rect> {
-        let height = layout.scale(SHEET);
+    fn area(&self, metrics: &ScreenMetrics) -> Option<Rect> {
+        let height = metrics.scale(SHEET);
         Some(Rect::new(
             0,
-            layout.key.height - height,
-            layout.key.width,
+            metrics.screen.height - height,
+            metrics.screen.width,
             height,
         ))
     }
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
-        self.render(canvas, context.layout, context.fonts)
+        self.render(canvas, context.metrics, context.fonts)
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        if let Some(area) = self.area(&context.layout)
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        if let Some(area) = self.area(&context.metrics)
             && y < area.y
         {
-            return Outcome::Back;
+            return ScreenRequest::Back;
         }
         let tap = self.taps.iter().rev().find(|(area, _)| area.contains(x, y));
         let Some(&(_, tap)) = tap else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
         match tap {
             Tap::Width(by_width) => self.view.by_width = by_width,
@@ -99,29 +104,29 @@ impl Screen for ViewSheet {
         }
         // Drawn by the book's own thread; the page shows when the sheet goes.
         if let Some(book) = context.book.as_mut() {
-            book.set_fixed_view(self.view);
+            book.set_page_fit(self.view);
             self.stale |= tap != Tap::Rtl;
         }
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 
     /// The page behind is shown its new way as soon as it is drawn.
-    fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
+    fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
         let ready = event.is::<Paged>() && context.book.as_mut().is_some_and(|b| b.page_ready());
         if ready && std::mem::take(&mut self.stale) {
-            Outcome::Redraw(Refresh::Page)
+            ScreenRequest::Redraw(Refresh::Page)
         } else {
-            Outcome::Nothing
+            ScreenRequest::Nothing
         }
     }
 
-    fn release(&mut self) {
+    fn free_memory(&mut self) {
         self.screen.forget();
     }
 }
 
 /// The sheet over the open book, for one of fixed pages.
-pub(super) fn open(view: FixedView) -> Box<dyn Screen> {
+pub(super) fn open(view: BookPageFit) -> Box<dyn Screen> {
     Box::new(ViewSheet {
         view,
         stale: false,

@@ -81,23 +81,23 @@ choice!(TextAlignment { Justified = "justified", Left = "left" });
 choice!(HighlightStyle { Underline = "underscore", Lighten = "lighten", Strikeout = "strikeout", Invert = "invert" });
 choice!(LibraryView { Grid = "grid", List = "list" });
 choice!(LibrarySort { Recent = "recent", Title = "title", Author = "author", Added = "added" });
-choice!(LibraryShow { All = "all", Unread = "unread", Reading = "reading", Read = "read" });
+choice!(LibraryShow { All = "all", Unread = "unread", Reading = "reading", Finished = "read" });
 choice!(LibraryLanguage { All = "all", English = "en", Bangla = "bn", Urdu = "ur" });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Catalogue {
+pub struct BookSource {
     pub name: String,
     pub url: String,
 }
 
 /// `name | url ;; name | url`
-impl Setting for Vec<Catalogue> {
+impl Setting for Vec<BookSource> {
     fn parse(text: &str) -> Option<Self> {
         text.split(";;")
             .filter(|part| !part.trim().is_empty())
             .map(|part| {
                 let (name, url) = part.split_once('|')?;
-                Some(Catalogue {
+                Some(BookSource {
                     name: name.trim().to_owned(),
                     url: url.trim().to_owned(),
                 })
@@ -153,7 +153,7 @@ macro_rules! settings {
     };
 }
 
-fn catalogues() -> Vec<Catalogue> {
+fn book_sources() -> Vec<BookSource> {
     [
         (
             "Project Gutenberg",
@@ -161,7 +161,7 @@ fn catalogues() -> Vec<Catalogue> {
         ),
         ("Standard Ebooks", "https://standardebooks.org/feeds/opds"),
     ]
-    .map(|(name, url)| Catalogue {
+    .map(|(name, url)| BookSource {
         name: name.to_owned(),
         url: url.to_owned(),
     })
@@ -279,7 +279,7 @@ settings! {
     /// 0 until worked out from the screen
     grid_columns: u32 = "library.columns", 0;
     cover_width: u32 = "library.cover_width", 0;
-    catalogues: Vec<Catalogue> = "catalogues", catalogues();
+    book_sources: Vec<BookSource> = "catalogues", book_sources();
 
     /// Seconds between saves of the place while pages are turned
     save_interval_seconds: u32 = "position.save_interval_seconds", 30;
@@ -340,7 +340,7 @@ impl AppSettings {
             zone::set(zone::Zone::fixed(self.utc_offset_minutes));
             return "chosen by hand";
         }
-        let found = zone::Places::default().find();
+        let found = zone::ZoneFiles::default().find();
         let (zone, place) = found.unwrap_or_else(|| {
             let fallback = zone::Zone::fixed(zone::FALLBACK_MINUTES);
             (fallback, "nothing found, the fallback")
@@ -414,7 +414,7 @@ mod tests {
             utc_offset_minutes: -210,
             ..AppSettings::default()
         };
-        s.catalogues.push(Catalogue {
+        s.book_sources.push(BookSource {
             name: "বই".to_owned(),
             url: "http://host/opds?a=1".to_owned(),
         });
@@ -428,10 +428,10 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("version = 7\n") && text.contains("new.key = a = b\n"));
 
-        s.catalogues.clear();
+        s.book_sources.clear();
         assert!(AppSettings::parse(s.text().as_bytes())
             .unwrap()
-            .catalogues
+            .book_sources
             .is_empty());
     }
 

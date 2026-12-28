@@ -1,4 +1,4 @@
-//! What every screen can reach besides its own state: settings, services, the
+//! What every screen can reach besides its own state: settings, workers, the
 //! `ui` crate's fonts, the book being read and a way to post results from
 //! another thread.
 
@@ -11,18 +11,18 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use kashkol_engine::{Chapter, Document, Look};
-use kashkol_services::Services;
+use kashkol_engine::{Chapter, Document, PageStyle};
+use kashkol_services::Workers;
 use reading_data::{AppSettings, Loaded, SleepScreen};
 use ui::quick::Wifi;
 
 use crate::app::Event;
 use crate::canvas::{Canvas, Rect};
 use crate::screens::hardware::{Report, Tools};
-use crate::screens::pages::FixedView;
+use crate::screens::pages::BookPageFit;
 use crate::screens::settings_data::LIGHT_MAX;
 use crate::settings::Writer;
-use crate::sleep_pictures::{Next, Wish};
+use crate::sleep_pictures::{PreparedSleepPicture, SleepPictureRequest};
 
 /// Minutes without use of the network after which Wi-Fi is switched off.
 const WIFI_UNUSED: u32 = 10;
@@ -65,8 +65,8 @@ impl PartialEq for Message {
 
 impl Eq for Message {}
 
-/// The message sent when one of [`Services`] has an answer to take.
-pub struct ServicesChanged;
+/// The message sent when one of [`Workers`] has an answer to take.
+pub struct WorkerAnswered;
 
 /// Sends results from any thread to the screens.
 #[derive(Clone, Default)]
@@ -107,7 +107,7 @@ impl Drop for Lent<'_> {
 }
 
 /// Draws with the `ui` crate onto the app's canvas.
-pub fn with_ui<T>(
+pub fn draw_with_ui<T>(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
     draw: impl FnOnce(&mut ui::canvas::Canvas, &mut Fonts) -> T,
@@ -135,7 +135,7 @@ pub struct Shared {
     pub fixed: Option<Fixed>,
     pub sources: Sources,
     pub settings: AppSettings,
-    pub services: Option<Services>,
+    pub workers: Option<Workers>,
     /// Whether Wi-Fi is on. Nothing uses the network while it is not.
     pub wifi: bool,
     /// The programs that ask the Kindle; none where there is no Kindle.
@@ -144,7 +144,7 @@ pub struct Shared {
     /// can be looked through is the folder it lies in.
     pub koreader: Option<PathBuf>,
     /// The sleep picture made ready.
-    pub next_sleep: Next,
+    pub next_sleep: PreparedSleepPicture,
     /// The light, the Wi-Fi and the free space as last known.
     pub light: Option<u8>,
     pub wifi_state: Option<Wifi>,
@@ -318,8 +318,8 @@ impl Shared {
     /// Call after changing `settings`. They are written off the event loop;
     /// [`Shared::release`] and dropping wait for it.
     /// What the next sleep picture is made after, on a screen of this size.
-    pub fn sleep_wish(&self, width: i32, height: i32) -> Wish {
-        Wish::new(
+    pub fn sleep_request(&self, width: i32, height: i32) -> SleepPictureRequest {
+        SleepPictureRequest::new(
             &self.settings,
             self.sources.settings.as_deref(),
             self.sources.cache.clone(),
@@ -333,9 +333,9 @@ impl Shared {
         if self.settings.sleep_screen != SleepScreen::Pictures {
             return;
         }
-        let wish = self.sleep_wish(width, height);
+        let request = self.sleep_request(width, height);
         // Without a thread it is made on going to sleep.
-        let _ = thread::Builder::new().spawn(move || wish.prepare());
+        let _ = thread::Builder::new().spawn(move || request.prepare());
     }
 
     pub fn save_settings(&self) {
@@ -348,8 +348,8 @@ impl Shared {
     pub fn release(&mut self) {
         // What cannot be written now is tried again at the next change.
         self.writer.flush(Duration::from_secs(2));
-        if let Some(services) = &self.services {
-            let _ = services.release();
+        if let Some(workers) = &self.workers {
+            let _ = workers.release();
         }
     }
 }
@@ -371,13 +371,13 @@ fn load_settings(sources: &Sources) -> AppSettings {
 
 /// The open book, for screens shown over its pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Preparation {
+pub enum LayoutState {
     Running,
     /// The second process could not lay the book out.
     Failed,
 }
 
-pub trait Book {
+pub trait ShownBook {
     fn path(&self) -> &Path;
     fn language(&self) -> &str;
     /// The page shown, from 0.
@@ -399,10 +399,10 @@ pub trait Book {
         self.document()?.page_of_place(place)
     }
     /// How fixed pages are shown; `None` for a laid out book.
-    fn fixed_view(&self) -> Option<FixedView> {
+    fn page_fit(&self) -> Option<BookPageFit> {
         None
     }
-    fn set_fixed_view(&mut self, _view: FixedView) {}
+    fn set_page_fit(&mut self, _view: BookPageFit) {}
     /// Takes in what was drawn of fixed pages. True if the page wanted is
     /// there to be shown.
     fn page_ready(&mut self) -> bool {
@@ -410,14 +410,14 @@ pub trait Book {
     }
     /// The book's place and highlights. Use this one
     /// object, so that saves do not undo each other.
-    fn sidecar(&mut self) -> Option<&mut reading_data::Book>;
+    fn record(&mut self) -> Option<&mut reading_data::ReadingRecord>;
     /// Turns to a page, which is drawn when the screens above are closed.
     fn go_to(&mut self, page: u32);
     /// Marks a search's results on the pages, with a bar to step through them.
     fn show_found(&mut self, _found: crate::screens::book_search::Found) {}
-    fn look(&self) -> &Look;
+    fn style(&self) -> &PageStyle;
     /// Lays the book out again, keeping the place. False if it could not.
-    fn set_look(&mut self, look: Look) -> bool;
+    fn set_style(&mut self, style: PageStyle) -> bool;
     /// The book's own fonts are used whatever was chosen, as its text cannot
     /// be read without them.
     fn fonts_forced(&self) -> bool {
@@ -425,7 +425,7 @@ pub trait Book {
     }
     /// Set while only a chapter is laid out: there is then no list of
     /// chapters, no search and no page numbers.
-    fn preparing(&self) -> Option<Preparation> {
+    fn preparing(&self) -> Option<LayoutState> {
         None
     }
     /// Whether the page changed since this was last asked.

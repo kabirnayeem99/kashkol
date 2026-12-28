@@ -9,9 +9,9 @@ use std::collections::BTreeSet;
 use common::{Sample, fonts, show};
 use ui::data::{Data, Key, List, Picture, Value};
 use ui::rich::{self, Paragraph};
-use ui::screens::Page;
+use ui::screens::ScreenId;
 use ui::ui::Reply;
-use ui::widgets::{Kind, Look};
+use ui::widgets::{Kind, ScreenSize};
 
 const ROWS: usize = 5000;
 
@@ -60,8 +60,8 @@ fn five_thousand_rows_to_the_end_and_back() {
     let mut fonts = fonts();
     let data = Counted(Sample::new(), RefCell::default());
     // A small screen, so that the test is quick.
-    let look = Look::new(600, 800, 167);
-    let (mut ui, mut canvas) = show(look, Page::Unreadable, &data, &mut fonts);
+    let screen_size = ScreenSize::new(600, 800, 167);
+    let (mut ui, mut canvas) = show(screen_size, ScreenId::Unreadable, &data, &mut fonts);
     let mut early = 0;
     let (mut turns, mut last) = (0, 0);
     for way in [-300, 300] {
@@ -98,12 +98,21 @@ fn a_long_text_is_laid_out_only_near_the_screen() {
     let text: Vec<Paragraph> = (0..600)
         .flat_map(|i| rich::plain(&format!("Paragraph {i}. {}", "Words go on. ".repeat(12))))
         .collect();
-    let look = Look::PW4;
+    let screen_size = ScreenSize::PW4;
     let mut counts = Vec::new();
     let mut top = 0;
     let mut reached = 0;
     loop {
-        let (blocks, laid) = rich::window(look, &mut fonts, &text, 50, 900, &mut counts, top, 1200);
+        let (blocks, laid) = rich::window(
+            screen_size,
+            &mut fonts,
+            &text,
+            50,
+            900,
+            &mut counts,
+            top,
+            1200,
+        );
         assert!(laid.len() <= 40, "{laid:?}");
         reached = reached.max(laid.end);
         let there = blocks.iter().skip(top).take(10);

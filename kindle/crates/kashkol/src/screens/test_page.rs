@@ -1,17 +1,17 @@
 //! What can only be learned on the device: screen facts, timings and touch.
 
 use crate::canvas::{BLACK, Canvas, Rect};
-use crate::layout::Layout;
+use crate::layout::ScreenMetrics;
 use crate::screens::{
-    Context, Outcome, Refresh, Screen, back_area, button_node, components, top_bar,
+    Context, Refresh, Screen, ScreenRequest, back_area, button_node, components, top_bar,
 };
 use crate::text::Placing;
 
 #[derive(Default)]
 pub struct TestPage;
 
-fn full_area(layout: &Layout) -> Rect {
-    let s = |v| layout.scale(v);
+fn full_area(metrics: &ScreenMetrics) -> Rect {
+    let s = |v| metrics.scale(v);
     Rect::new(s(36), s(760), s(360), s(80))
 }
 
@@ -21,9 +21,9 @@ fn ms(value: Option<u64>) -> String {
 
 impl Screen for TestPage {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
-        let layout = context.layout;
-        let s = |v| layout.scale(v);
-        let stats = context.stats;
+        let metrics = context.metrics;
+        let s = |v| metrics.scale(v);
+        let stats = context.facts;
         top_bar(canvas, context, "Test page", s(160), true);
         let touch = stats
             .touch
@@ -41,13 +41,13 @@ impl Screen for TestPage {
         ];
         let style = context.style(30);
         for (row, line) in lines.iter().enumerate() {
-            let y = layout.header() + s(70) + row as i32 * s(58);
+            let y = metrics.header() + s(70) + row as i32 * s(58);
             context.fonts.label(canvas, line, style, s(36), y);
         }
-        let full = button_node(full_area(&layout), "Full refresh", false);
+        let full = button_node(full_area(&metrics), "Full refresh", false);
         components(canvas, context, vec![full]);
         // The 16 greys.
-        let step = (layout.key.width - s(72)) / 16;
+        let step = (metrics.screen.width - s(72)) / 16;
         for level in 0..16 {
             let x = s(36) + level * step;
             canvas.fill(Rect::new(x, s(900), step, s(100)), (level * 17) as u8);
@@ -66,14 +66,14 @@ impl Screen for TestPage {
         }
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        let layout = context.layout;
-        if back_area(&layout).contains(x, y) {
-            Outcome::Back
-        } else if full_area(&layout).contains(x, y) {
-            Outcome::Redraw(Refresh::Full)
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        let metrics = context.metrics;
+        if back_area(&metrics).contains(x, y) {
+            ScreenRequest::Back
+        } else if full_area(&metrics).contains(x, y) {
+            ScreenRequest::Redraw(Refresh::Full)
         } else {
-            Outcome::Redraw(Refresh::Partial)
+            ScreenRequest::Redraw(Refresh::Partial)
         }
     }
 }

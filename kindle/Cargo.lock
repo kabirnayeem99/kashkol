@@ -379,12 +379,12 @@ dependencies = [
  "book-library",
  "book-meta",
  "evdev",
- "kashkol-cards",
  "kashkol-engine",
  "kashkol-fixed",
  "kashkol-reading-data",
  "kashkol-services",
  "kashkol-stats",
+ "kashkol-word-card",
  "luadata",
  "ornament",
  "png",
@@ -408,19 +408,6 @@ dependencies = [
  "tempfile",
  "thiserror",
 ]
-
-[[package]]
-name = "kashkol-cards"
-version = "0.1.0"
-dependencies = [
- "kashkol-services",
- "tempfile",
- "ui",
-]
-
-[[package]]
-name = "kashkol-categories"
-version = "0.1.0"
 
 [[package]]
 name = "kashkol-engine"
@@ -478,10 +465,10 @@ name = "kashkol-services"
 version = "0.1.0"
 dependencies = [
  "kashkol-calibre",
- "kashkol-categories",
  "kashkol-lookup",
  "kashkol-reading-data",
  "kashkol-stats",
+ "kashkol-subjects",
  "kashkol-wiki",
  "tempfile",
 ]
@@ -496,6 +483,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kashkol-subjects"
+version = "0.1.0"
+
+[[package]]
 name = "kashkol-wiki"
 version = "0.1.0"
 dependencies = [
@@ -505,6 +496,15 @@ dependencies = [
  "serde_json",
  "thiserror",
  "webpki-roots",
+]
+
+[[package]]
+name = "kashkol-word-card"
+version = "0.1.0"
+dependencies = [
+ "kashkol-services",
+ "tempfile",
+ "ui",
 ]
 
 [[package]]

@@ -7,15 +7,15 @@ use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use kashkol::app::{App, Device, Ended, Event, Limits, memory};
+use kashkol::cover_cache::CoverCache;
 use kashkol::desktop::{self, Pictures};
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::loading;
 use kashkol::log::Log;
 use kashkol::screens::logo;
-use kashkol::screens::{Post, ServicesChanged, Shared, Sources, Stats, preparing, reading};
+use kashkol::screens::{Post, Shared, Sources, TestPageFacts, WorkerAnswered, preparing, reading};
 use kashkol::text::Fonts;
-use kashkol_services::{Config, Services};
+use kashkol_services::{Config, Workers};
 use reading_data::import::Import;
 
 #[derive(Default)]
@@ -39,7 +39,7 @@ struct Arguments {
     /// Where the launcher's guard looks for a hang.
     busy: Option<PathBuf>,
     /// The size the desktop pictures pretend to be.
-    screen: Option<Key>,
+    screen: Option<ScreenShape>,
     untested: bool,
     power_pid: Option<PathBuf>,
     pictures: Option<PathBuf>,
@@ -87,10 +87,10 @@ fn arguments() -> Option<Arguments> {
 }
 
 /// `WIDTHxHEIGHT@DPI`.
-fn screen_size(text: &str) -> Option<Key> {
+fn screen_size(text: &str) -> Option<ScreenShape> {
     let (size, dpi) = text.split_once('@')?;
     let (width, height) = size.split_once('x')?;
-    Some(Key {
+    Some(ScreenShape {
         width: width.parse().ok()?,
         height: height.parse().ok()?,
         dpi: dpi.parse().ok()?,
@@ -103,47 +103,47 @@ fn screen_size(text: &str) -> Option<Key> {
 fn app(
     arguments: (PathBuf, Option<PathBuf>, Option<PathBuf>),
     import: Option<Import>,
-    key: Key,
+    shape: ScreenShape,
     fonts: Fonts,
-    stats: Stats,
+    facts: TestPageFacts,
     log: Log,
     events: mpsc::Sender<Event>,
 ) -> App {
-    let (books, cache, layout) = arguments;
+    let (books, cache, file) = arguments;
     // Kept covers are forgotten when the layout is a new one.
-    let (layout, fresh) = Layout::load(layout.as_deref(), key);
+    let (metrics, fresh) = ScreenMetrics::load(file.as_deref(), shape);
     let loading = loading::start(books, cache, fresh, import, events);
     let listed = loading.take(loading::UNNOTICED);
     let waiting = listed.is_none();
-    let library = listed.unwrap_or_else(Library::empty);
-    let mut app = App::new(fonts, library, stats, log, layout);
+    let covers = listed.unwrap_or_else(CoverCache::empty);
+    let mut app = App::new(fonts, covers, facts, log, metrics);
     if waiting {
         app.wait_for_books(loading);
     }
     app
 }
 
-/// The services, which open nothing until a screen asks.
-fn services(
+/// The workers, which open nothing until a screen asks.
+fn workers(
     data: &Path,
     dictionaries: &Path,
     covers: Option<PathBuf>,
     events: mpsc::Sender<Event>,
-) -> Services {
+) -> Workers {
     let post = Post::new(events);
-    Services::new(Config {
+    Workers::new(Config {
         dictionaries: dictionaries.to_owned(),
         statistics: reading_data::statistics_file(data),
         statistics_settings: Default::default(),
         data: data.to_owned(),
         app_version: env!("CARGO_PKG_VERSION").into(),
-        category_overrides: Vec::new(),
+        subject_overrides: Vec::new(),
         covers: Arc::new(move |book, _, _, jpeg| {
             if let Some(cache) = &covers {
-                kashkol::library::keep_cover(cache, book, jpeg);
+                kashkol::cover_cache::keep_cover(cache, book, jpeg);
             }
         }),
-        wake: Arc::new(move || post.send(ServicesChanged)),
+        wake: Arc::new(move || post.send(WorkerAnswered)),
     })
 }
 
@@ -166,10 +166,10 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
     }
     let fonts = Fonts::open(&arguments.fonts)
         .map_err(|e| std::io::Error::new(e.kind(), format!("fonts cannot be read: {e}")))?;
-    let stats = Stats {
+    let facts = TestPageFacts {
         mode: arguments.mode,
         memory: memory(),
-        ..Stats::default()
+        ..TestPageFacts::default()
     };
     let (sender, events) = mpsc::channel::<Event>();
     // Done once, before the books are listed for the first time.
@@ -200,10 +200,10 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
             ..app.shared.sources.clone()
         });
         app.shared.post = Post::new(post.clone());
-        app.shared.services = arguments.data.as_deref().map(|data| {
+        app.shared.workers = arguments.data.as_deref().map(|data| {
             let dictionaries = arguments.koreader.as_deref().unwrap_or(data);
             let covers = calibre_covers.clone();
-            services(data, &dictionaries.join("data/dict"), covers, post.clone())
+            workers(data, &dictionaries.join("data/dict"), covers, post.clone())
         });
         app.shared.koreader = arguments.koreader.clone();
         app.beat = arguments.busy.clone();
@@ -224,13 +224,13 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
             events: sender.clone(),
         };
         let script = arguments.script;
-        let key = arguments.screen.unwrap_or(Key::PW4);
+        let shape = arguments.screen.unwrap_or(ScreenShape::PW4);
         let files = (arguments.books, arguments.cache, arguments.layout);
-        let mut app = app(files, import, key, fonts, stats, log, sender.clone());
+        let mut app = app(files, import, shape, fonts, facts, log, sender.clone());
         places(&mut app);
         app.shared.sources.preparer = arguments.preparer;
         let player = std::thread::spawn(move || desktop::play(script, sender));
-        app.stats.screen = "desktop pictures".into();
+        app.facts.screen = "desktop pictures".into();
         if arguments.untested {
             app.warn_untested();
         }
@@ -254,19 +254,19 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
             &log,
         )?;
         let geometry = &device.geometry;
-        let (key, tested) = (geometry.key, geometry.tested);
+        let (shape, tested) = (geometry.screen, geometry.tested);
         let screen = format!(
             "{}x{}, {} ppi, line {}, rotation {}",
-            key.width, key.height, key.dpi, geometry.stride, key.rotation
+            shape.width, shape.height, shape.dpi, geometry.stride, shape.rotation
         );
         log.line(&screen);
         let _power = PowerEvents::start(sender.clone(), arguments.power_pid.as_deref(), &log);
         let files = (arguments.books, arguments.cache, arguments.layout);
-        let mut app = app(files, import, key, fonts, stats, log, sender);
+        let mut app = app(files, import, shape, fonts, facts, log, sender);
         places(&mut app);
         app.shared.sources.preparer = std::env::current_exe().ok();
         app.shared.tools = Some(kashkol::screens::panel::Tools::default());
-        app.stats.screen = screen;
+        app.facts.screen = screen;
         if !tested {
             app.warn_untested();
         }

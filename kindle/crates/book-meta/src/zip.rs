@@ -20,7 +20,7 @@ const LOCATOR_LENGTH: usize = 20;
 const STORED: u16 = 0;
 const DEFLATED: u16 = 8;
 
-pub(crate) struct Entry {
+pub(crate) struct ZipFile {
     /// Raw bytes: crengine matches names exactly, without case folding or Unicode normalisation.
     pub name: Vec<u8>,
     flags: u16,
@@ -33,7 +33,7 @@ pub(crate) struct Entry {
 pub(crate) struct Archive<R> {
     source: R,
     length: u64,
-    entries: Vec<Entry>,
+    entries: Vec<ZipFile>,
 }
 
 impl<R: Read + Seek> Archive<R> {
@@ -91,7 +91,7 @@ impl<R: Read + Seek> Archive<R> {
         })
     }
 
-    pub fn entries(&self) -> &[Entry] {
+    pub fn entries(&self) -> &[ZipFile] {
         &self.entries
     }
 
@@ -196,7 +196,7 @@ fn unpack(source: &mut impl Read, mut packed: u64, output: &mut [u8]) -> Result<
     }
 }
 
-fn parse_directory(directory: &[u8]) -> Result<Vec<Entry>, NotSure> {
+fn parse_directory(directory: &[u8]) -> Result<Vec<ZipFile>, NotSure> {
     let mut entries = Vec::new();
     let mut at = 0;
     while at < directory.len() {
@@ -218,7 +218,7 @@ fn parse_directory(directory: &[u8]) -> Result<Vec<Entry>, NotSure> {
             return Err(NotSure::Damaged("zero bytes in an entry name"));
         }
 
-        let mut entry = Entry {
+        let mut entry = ZipFile {
             name,
             flags: field16(directory, at + 8)?,
             crc: field32(directory, at + 16)?,
@@ -237,7 +237,7 @@ fn parse_directory(directory: &[u8]) -> Result<Vec<Entry>, NotSure> {
 }
 
 /// Replaces the 32-bit fields that are all ones with the values in the ZIP64 extra field.
-fn apply_zip64(entry: &mut Entry, extra: &[u8]) -> Result<(), NotSure> {
+fn apply_zip64(entry: &mut ZipFile, extra: &[u8]) -> Result<(), NotSure> {
     const OVERFLOWED: u64 = u32::MAX as u64;
     let mut at = 0;
     while let (Some(tag), Some(length)) = (le16(extra, at), le16(extra, at + 2)) {

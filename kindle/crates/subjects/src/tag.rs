@@ -1,6 +1,6 @@
 //! What one raw tag means.
 
-use crate::table::{CATEGORIES, EMPTY, PAIRS};
+use crate::table::{EMPTY, PAIRS, SUBJECTS};
 use crate::text::{clean, key};
 
 /// A part longer than this is a sentence, such as an uploader's advertisement
@@ -11,7 +11,7 @@ const MAX_TAG_BYTES: usize = 600;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Meaning {
-    /// A category of the table
+    /// A subject of the table
     Known(&'static str),
     /// Kept as it is written
     Other { key: String, name: String },
@@ -25,7 +25,7 @@ fn known(key: &str) -> Option<Vec<Meaning>> {
     if key.starts_with("sf_") && key != "sf_horror" {
         return Some(vec![Meaning::Known("Science Fiction")]);
     }
-    let find = |name: &str| CATEGORIES.iter().find(|c| c.1.contains(&name)).map(|c| c.0);
+    let find = |name: &str| SUBJECTS.iter().find(|c| c.1.contains(&name)).map(|c| c.0);
     find(key)
         .or_else(|| {
             // "horror tales" is horror, "love stories" is love
@@ -129,7 +129,7 @@ fn part(name: &str) -> Vec<Meaning> {
     }]
 }
 
-/// The categories a tag puts a book in. Takes a cleaned tag.
+/// The subjects a tag puts a book in. Takes a cleaned tag.
 pub(crate) fn meanings(tag: &str) -> Vec<Meaning> {
     if tag.len() > MAX_TAG_BYTES {
         return Vec::new();

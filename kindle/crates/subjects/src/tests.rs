@@ -1,12 +1,12 @@
 use super::*;
 
-/// The categories one book's tags lead to, before the size limit
+/// The subjects one book's tags lead to, before the size limit
 fn of(raw: &str) -> Vec<String> {
-    let mut shelf = Categories::default();
+    let mut subjects = Subjects::default();
     for id in 0..3 {
-        shelf.set_book(id, raw.as_bytes());
+        subjects.set_book(id, raw.as_bytes());
     }
-    let mut names: Vec<String> = shelf.categories().into_iter().map(|c| c.name).collect();
+    let mut names: Vec<String> = subjects.subjects().into_iter().map(|c| c.name).collect();
     names.sort();
     names
 }
@@ -102,62 +102,65 @@ fn spellings_and_scripts() {
     assert_eq!(of("\u{202B}باغبانی\u{202C}\u{200F}\u{7}"), ["باغبانی"]);
     assert_eq!(of("Gar\u{1}den \t  Sheds"), ["Gar den Sheds"]);
 
-    let mut shelf = Categories::default();
-    shelf.set_book(1, b"gardening");
-    shelf.set_book(2, b"Gardening");
-    shelf.set_book(3, b"Gardening");
-    assert_eq!(shelf.categories()[0].name, "Gardening");
+    let mut subjects = Subjects::default();
+    subjects.set_book(1, b"gardening");
+    subjects.set_book(2, b"Gardening");
+    subjects.set_book(3, b"Gardening");
+    assert_eq!(subjects.subjects()[0].name, "Gardening");
 }
 
 #[test]
 fn size_order_updates_and_books_without() {
-    let mut shelf = Categories::default();
+    let mut subjects = Subjects::default();
     for id in 1..=5 {
-        shelf.set_book(id, b"Poetry\nBees");
+        subjects.set_book(id, b"Poetry\nBees");
     }
     for id in 6..=8 {
-        shelf.set_book(id, b"Zoo\nArt");
+        subjects.set_book(id, b"Zoo\nArt");
     }
-    shelf.set_book(9, b"");
-    shelf.set_book(10, b"Rare Subject");
-    let names = |shelf: &Categories| -> Vec<(String, usize)> {
-        shelf
-            .categories()
+    subjects.set_book(9, b"");
+    subjects.set_book(10, b"Rare Subject");
+    let names = |subjects: &Subjects| -> Vec<(String, usize)> {
+        subjects
+            .subjects()
             .into_iter()
             .map(|c| (c.name, c.books.len()))
             .collect()
     };
     let n = |name: &str, books| (name.to_owned(), books);
     assert_eq!(
-        names(&shelf),
+        names(&subjects),
         [n("Bees", 5), n("Poetry", 5), n("Art", 3), n("Zoo", 3)]
     );
-    assert_eq!(shelf.without_category(), [9, 10]);
+    assert_eq!(subjects.without_subject(), [9, 10]);
 
-    shelf.remove_book(6);
-    shelf.set_book(1, b"Art");
-    assert_eq!(names(&shelf), [n("Bees", 4), n("Poetry", 4), n("Art", 3)]);
-    assert_eq!(shelf.without_category(), [9, 10]);
+    subjects.remove_book(6);
+    subjects.set_book(1, b"Art");
+    assert_eq!(
+        names(&subjects),
+        [n("Bees", 4), n("Poetry", 4), n("Art", 3)]
+    );
+    assert_eq!(subjects.without_subject(), [9, 10]);
     for id in 1..=10 {
-        shelf.remove_book(id);
+        subjects.remove_book(id);
     }
-    assert!(shelf.groups.is_empty() && shelf.books.is_empty());
+    assert!(subjects.groups.is_empty() && subjects.books.is_empty());
 }
 
 #[test]
 fn overrides() {
-    let mut shelf = Categories::new([
+    let mut subjects = Subjects::new([
         ("Bees".to_owned(), Override::Hidden),
         (
             "my SHELF".to_owned(),
-            Override::Category("thrillers".to_owned()),
+            Override::Subject("thrillers".to_owned()),
         ),
-        ("Poetry".to_owned(), Override::Category("Verse".to_owned())),
+        ("Poetry".to_owned(), Override::Subject("Verse".to_owned())),
     ]);
     for id in 0..3 {
-        shelf.set_book(id, b"bees\nMy shelf\npoetry\nSuspense");
+        subjects.set_book(id, b"bees\nMy shelf\npoetry\nSuspense");
     }
-    let names: Vec<_> = shelf.categories().into_iter().map(|c| c.name).collect();
+    let names: Vec<_> = subjects.subjects().into_iter().map(|c| c.name).collect();
     assert_eq!(names, ["Thriller", "Verse"]);
 }
 
@@ -170,19 +173,19 @@ fn awkward_input() {
     let many: String = (0..500).map(|i| format!("Subject number {i}\n")).collect();
     assert_eq!(of(&many).len(), 500);
 
-    let mut shelf = Categories::default();
+    let mut subjects = Subjects::default();
     for id in 0..3 {
-        shelf.set_book(id, b"Poetry\n\xff\xfe\xc3\nHistory");
+        subjects.set_book(id, b"Poetry\n\xff\xfe\xc3\nHistory");
     }
-    assert_eq!(shelf.categories().len(), 2);
+    assert_eq!(subjects.subjects().len(), 2);
 }
 
 #[test]
 fn every_table_name_is_written_as_a_key_and_used_once() {
     let mut seen = BTreeSet::new();
-    for (category, names) in table::CATEGORIES {
+    for (subject, names) in table::SUBJECTS {
         for name in *names {
-            assert_eq!(text::key(&text::clean(name)), *name, "{category}");
+            assert_eq!(text::key(&text::clean(name)), *name, "{subject}");
             assert!(seen.insert(*name), "{name}");
         }
     }

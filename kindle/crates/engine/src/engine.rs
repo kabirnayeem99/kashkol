@@ -65,7 +65,7 @@ extern "C" {
         css: *const c_char,
         dom_version: i32,
         language: *const c_char,
-        look: *const KkLook,
+        style: *const KkLook,
         error: *mut i32,
         watch: *const KkWatch,
         data: *const u8,
@@ -75,9 +75,9 @@ extern "C" {
     pub fn kk_save(doc: *mut KkDoc) -> i32;
     pub fn kk_adopt(saved: *const c_char, book: *const c_char) -> i32;
     pub fn kk_needs_book_fonts(doc: *mut KkDoc) -> i32;
-    pub fn kk_set_look(doc: *mut KkDoc, look: *const KkLook);
+    pub fn kk_set_look(doc: *mut KkDoc, style: *const KkLook);
     pub fn kk_page_count(doc: *mut KkDoc) -> i32;
-    pub fn kk_set_look_quick(doc: *mut KkDoc, look: *const KkLook) -> i32;
+    pub fn kk_set_look_quick(doc: *mut KkDoc, style: *const KkLook) -> i32;
     pub fn kk_is_partial(doc: *mut KkDoc) -> i32;
     pub fn kk_draw_place(
         doc: *mut KkDoc,

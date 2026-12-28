@@ -451,16 +451,16 @@ impl Text<'_> {
 }
 
 /// The files and the variable a zone is looked for in.
-pub struct Places {
+pub struct ZoneFiles {
     pub kindle: PathBuf,
     pub localtime: PathBuf,
     pub variable: Option<String>,
     pub zones: PathBuf,
 }
 
-impl Default for Places {
+impl Default for ZoneFiles {
     fn default() -> Self {
-        Places {
+        ZoneFiles {
             kindle: KINDLE.into(),
             localtime: LOCALTIME.into(),
             variable: std::env::var("TZ").ok(),
@@ -469,7 +469,7 @@ impl Default for Places {
     }
 }
 
-impl Places {
+impl ZoneFiles {
     /// The zone and where it was found; none if nothing usable is there.
     pub fn find(&self) -> Option<(Zone, &'static str)> {
         if let Some(zone) = Zone::from_file(&self.kindle) {
@@ -500,7 +500,7 @@ pub fn current() -> Arc<Zone> {
     if let Some(zone) = CURRENT.read().ok().and_then(|z| z.clone()) {
         return zone;
     }
-    let zone = Places::default()
+    let zone = ZoneFiles::default()
         .find()
         .map_or_else(|| Zone::fixed(FALLBACK_MINUTES), |z| z.0);
     let zone = Arc::new(zone);
@@ -632,7 +632,7 @@ mod tests {
     fn the_kindles_file_comes_first_and_a_factory_utc_counts_for_nothing() {
         let folder = tempfile::tempdir().unwrap();
         let at = |name: &str| folder.path().join(name);
-        let mut places = Places {
+        let mut places = ZoneFiles {
             kindle: at("tz"),
             localtime: at("localtime"),
             variable: None,

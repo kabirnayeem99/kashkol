@@ -50,16 +50,16 @@ use std::any::Any;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-pub use registry::Place;
-pub(crate) use shared::with_ui;
-pub use shared::{Book, Fixed, Message, Post, Preparation, ServicesChanged, Shared, Sources};
+pub use registry::ScreenName;
+pub(crate) use shared::draw_with_ui;
+pub use shared::{Fixed, LayoutState, Message, Post, Shared, ShownBook, Sources, WorkerAnswered};
 
 use ui::icons::{self, Icon};
-use ui::widgets::{Kind, Look, Node, StatusBar};
+use ui::widgets::{Kind, Node, ScreenSize, StatusBar};
 
 use crate::canvas::{BLACK, Canvas, Rect};
-use crate::layout::Layout;
-use crate::library::Library;
+use crate::cover_cache::CoverCache;
+use crate::layout::ScreenMetrics;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::text::{Fonts, Style};
 
@@ -77,7 +77,7 @@ pub enum Refresh {
 }
 
 /// What a touch or an event asks for.
-pub enum Outcome {
+pub enum ScreenRequest {
     Nothing,
     /// Everything visible is drawn again.
     Redraw(Refresh),
@@ -88,7 +88,7 @@ pub enum Outcome {
     /// Another screen instead of this one.
     Replace(Box<dyn Screen>),
     /// A screen by name.
-    Open(Place),
+    Open(ScreenName),
     /// Read this book.
     Read(PathBuf),
     /// Read this book from a place in it, without moving the saved one.
@@ -99,47 +99,49 @@ pub enum Outcome {
     Back,
     /// Close this one too, and give the tap at this place to the one under it,
     /// with one refresh for both.
-    Under(i32, i32),
+    CloseAndTap(i32, i32),
     /// Close all of them, back to the library.
     Home,
     /// End the app.
     Exit,
 }
 
-impl std::fmt::Debug for Outcome {
+impl std::fmt::Debug for ScreenRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Outcome::Nothing => f.write_str("Nothing"),
-            Outcome::Redraw(r) => write!(f, "Redraw({r:?})"),
-            Outcome::Update(r) => write!(f, "Update({r:?})"),
-            Outcome::Push(_) => f.write_str("Push"),
-            Outcome::Replace(_) => f.write_str("Replace"),
-            Outcome::Open(p) => write!(f, "Open({p:?})"),
-            Outcome::Read(p) => write!(f, "Read({})", p.display()),
-            Outcome::ReadAt(p, at) => write!(f, "ReadAt({}, {at})", p.display()),
-            Outcome::ReadWhole(p) => write!(f, "ReadWhole({})", p.display()),
-            Outcome::Back => f.write_str("Back"),
-            Outcome::Under(x, y) => write!(f, "Under({x}, {y})"),
-            Outcome::Home => f.write_str("Home"),
-            Outcome::Exit => f.write_str("Exit"),
+            ScreenRequest::Nothing => f.write_str("Nothing"),
+            ScreenRequest::Redraw(r) => write!(f, "Redraw({r:?})"),
+            ScreenRequest::Update(r) => write!(f, "Update({r:?})"),
+            ScreenRequest::Push(_) => f.write_str("Push"),
+            ScreenRequest::Replace(_) => f.write_str("Replace"),
+            ScreenRequest::Open(p) => write!(f, "Open({p:?})"),
+            ScreenRequest::Read(p) => write!(f, "Read({})", p.display()),
+            ScreenRequest::ReadAt(p, at) => write!(f, "ReadAt({}, {at})", p.display()),
+            ScreenRequest::ReadWhole(p) => write!(f, "ReadWhole({})", p.display()),
+            ScreenRequest::Back => f.write_str("Back"),
+            ScreenRequest::CloseAndTap(x, y) => write!(f, "Under({x}, {y})"),
+            ScreenRequest::Home => f.write_str("Home"),
+            ScreenRequest::Exit => f.write_str("Exit"),
         }
     }
 }
 
 /// A screen to be shown is equal to none.
-impl PartialEq for Outcome {
-    fn eq(&self, other: &Outcome) -> bool {
+impl PartialEq for ScreenRequest {
+    fn eq(&self, other: &ScreenRequest) -> bool {
         match (self, other) {
-            (Outcome::Nothing, Outcome::Nothing)
-            | (Outcome::Back, Outcome::Back)
-            | (Outcome::Home, Outcome::Home)
-            | (Outcome::Exit, Outcome::Exit) => true,
-            (Outcome::Under(a, b), Outcome::Under(c, d)) => (a, b) == (c, d),
-            (Outcome::Redraw(a), Outcome::Redraw(b)) => a == b,
-            (Outcome::Update(a), Outcome::Update(b)) => a == b,
-            (Outcome::Open(a), Outcome::Open(b)) => a == b,
-            (Outcome::Read(a), Outcome::Read(b))
-            | (Outcome::ReadWhole(a), Outcome::ReadWhole(b)) => a == b,
+            (ScreenRequest::Nothing, ScreenRequest::Nothing)
+            | (ScreenRequest::Back, ScreenRequest::Back)
+            | (ScreenRequest::Home, ScreenRequest::Home)
+            | (ScreenRequest::Exit, ScreenRequest::Exit) => true,
+            (ScreenRequest::CloseAndTap(a, b), ScreenRequest::CloseAndTap(c, d)) => {
+                (a, b) == (c, d)
+            }
+            (ScreenRequest::Redraw(a), ScreenRequest::Redraw(b)) => a == b,
+            (ScreenRequest::Update(a), ScreenRequest::Update(b)) => a == b,
+            (ScreenRequest::Open(a), ScreenRequest::Open(b)) => a == b,
+            (ScreenRequest::Read(a), ScreenRequest::Read(b))
+            | (ScreenRequest::ReadWhole(a), ScreenRequest::ReadWhole(b)) => a == b,
             _ => false,
         }
     }
@@ -147,7 +149,7 @@ impl PartialEq for Outcome {
 
 /// Facts shown on the test page.
 #[derive(Clone, Debug, Default)]
-pub struct Stats {
+pub struct TestPageFacts {
     pub mode: String,
     pub memory: String,
     pub screen: String,
@@ -160,22 +162,22 @@ pub struct Stats {
 
 pub struct Context<'a> {
     pub fonts: &'a mut Fonts,
-    pub library: &'a mut Library,
-    pub stats: &'a Stats,
-    pub layout: Layout,
+    pub covers: &'a mut CoverCache,
+    pub facts: &'a TestPageFacts,
+    pub metrics: ScreenMetrics,
     pub shared: &'a mut Shared,
     /// The open book, for a screen over its pages.
-    pub book: Option<&'a mut dyn Book>,
+    pub book: Option<&'a mut dyn ShownBook>,
 }
 
 impl Context<'_> {
     /// A text style whose size is given for 300 ppi.
     pub fn style(&self, px: i32) -> Style {
-        Style::own(self.layout.scale(px) as f32)
+        Style::own(self.metrics.scale(px) as f32)
     }
 
     pub fn whole(&self) -> Rect {
-        Rect::new(0, 0, self.layout.key.width, self.layout.key.height)
+        Rect::new(0, 0, self.metrics.screen.width, self.metrics.screen.height)
     }
 }
 
@@ -185,7 +187,7 @@ pub trait Screen {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context);
 
     /// The part of the screen it covers, if not all of it.
-    fn area(&self, _layout: &Layout) -> Option<Rect> {
+    fn area(&self, _layout: &ScreenMetrics) -> Option<Rect> {
         None
     }
 
@@ -193,12 +195,12 @@ pub trait Screen {
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         self.draw(canvas, context);
         vec![
-            self.area(&context.layout)
+            self.area(&context.metrics)
                 .unwrap_or_else(|| context.whole()),
         ]
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome;
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest;
 
     /// How long the finger must rest before [`Screen::rested`], if something
     /// was left to draw, so that it does not hold up what is typed.
@@ -211,18 +213,18 @@ pub trait Screen {
     }
 
     /// A finger held still, and still down.
-    fn hold(&mut self, _x: i32, _y: i32, _context: &mut Context) -> Outcome {
-        Outcome::Nothing
+    fn hold(&mut self, _x: i32, _y: i32, _context: &mut Context) -> ScreenRequest {
+        ScreenRequest::Nothing
     }
 
     /// It moves, after a hold.
-    fn drag(&mut self, _x: i32, _y: i32, _context: &mut Context) -> Outcome {
-        Outcome::Nothing
+    fn drag(&mut self, _x: i32, _y: i32, _context: &mut Context) -> ScreenRequest {
+        ScreenRequest::Nothing
     }
 
     /// It is lifted, after a hold.
-    fn lift(&mut self, _x: i32, _y: i32, _context: &mut Context) -> Outcome {
-        Outcome::Nothing
+    fn lift(&mut self, _x: i32, _y: i32, _context: &mut Context) -> ScreenRequest {
+        ScreenRequest::Nothing
     }
 
     /// A finger that moved and was let go, from one point to another. `None`
@@ -232,13 +234,13 @@ pub trait Screen {
         _from: (i32, i32),
         _to: (i32, i32),
         _context: &mut Context,
-    ) -> Option<Outcome> {
+    ) -> Option<ScreenRequest> {
         None
     }
 
     /// Told after every event whether the screen is in front, so that a book
     /// can count the time its pages are read.
-    fn seen(&mut self, _visible: bool, _context: &mut Context) {}
+    fn set_visible(&mut self, _visible: bool, _context: &mut Context) {}
 
     /// Whether something is under way that the Kindle's sleep would break.
     fn stays_awake(&self, _touched: Instant, _minute: Duration) -> Option<Instant> {
@@ -254,60 +256,60 @@ pub trait Screen {
     }
 
     /// A swipe up or down; negative is upwards.
-    fn swipe(&mut self, _dy: i32, _context: &mut Context) -> Outcome {
-        Outcome::Nothing
+    fn swipe(&mut self, _dy: i32, _context: &mut Context) -> ScreenRequest {
+        ScreenRequest::Nothing
     }
 
     /// A sideways swipe; negative is leftwards.
-    fn side(&mut self, _dx: i32, _context: &mut Context) -> Outcome {
-        Outcome::Nothing
+    fn swipe_sideways(&mut self, _dx: i32, _context: &mut Context) -> ScreenRequest {
+        ScreenRequest::Nothing
     }
 
-    /// A result from another thread: see [`Post`] and [`ServicesChanged`].
+    /// A result from another thread: see [`Post`] and [`WorkerAnswered`].
     /// Screens below the top one get it too, but what they ask for is ignored.
-    fn event(&mut self, _event: &dyn Any, _context: &mut Context) -> Outcome {
-        Outcome::Nothing
+    fn event(&mut self, _event: &dyn Any, _context: &mut Context) -> ScreenRequest {
+        ScreenRequest::Nothing
     }
 
     /// Writes what must not be lost: before sleep, before the end and when
     /// it closes.
-    fn pause(&mut self) {}
+    fn save_now(&mut self) {}
 
     /// Frees what can be had again, before sleep.
-    fn release(&mut self) {}
+    fn free_memory(&mut self) {}
 
     /// Whether there is deferred work.
-    fn busy(&self) -> bool {
+    fn has_idle_work(&self) -> bool {
         false
     }
 
     /// Whether what the work has drawn so far is worth showing before all of
     /// it is done.
-    fn ready(&mut self) -> bool {
+    fn has_partial_picture(&mut self) -> bool {
         false
     }
 
     /// Does one small piece of deferred work and says what it drew. It is shown
     /// when the screen is no longer busy.
-    fn work(&mut self, _canvas: &mut Canvas, _context: &mut Context) -> Vec<Rect> {
+    fn do_idle_work(&mut self, _canvas: &mut Canvas, _context: &mut Context) -> Vec<Rect> {
         Vec::new()
     }
 
     /// The book, if this is the screen reading it.
-    fn book(&mut self) -> Option<&mut dyn Book> {
+    fn book(&mut self) -> Option<&mut dyn ShownBook> {
         None
     }
 }
 
 /// The Exit button, at the top right of every screen.
-pub fn exit_area(layout: &Layout) -> Rect {
-    let s = |v| layout.scale(v);
-    Rect::new(layout.key.width - s(180), s(18), s(156), s(74))
+pub fn exit_area(metrics: &ScreenMetrics) -> Rect {
+    let s = |v| metrics.scale(v);
+    Rect::new(metrics.screen.width - s(180), s(18), s(156), s(74))
 }
 
 /// The Back button, at the top left.
-pub fn back_area(layout: &Layout) -> Rect {
-    let s = |v| layout.scale(v);
+pub fn back_area(metrics: &ScreenMetrics) -> Rect {
+    let s = |v| metrics.scale(v);
     Rect::new(s(12), s(18), s(120), s(74))
 }
 
@@ -317,9 +319,15 @@ fn theirs(area: Rect) -> ui::canvas::Rect {
 
 /// Draws components of the `ui` crate over what is on the canvas.
 pub fn components(canvas: &mut Canvas, context: &mut Context, nodes: Vec<Node>) {
-    let key = context.layout.key;
-    let look = Look::new(key.width, key.height, key.dpi);
-    nodes::render(&mut Default::default(), canvas, context.fonts, look, nodes);
+    let shape = context.metrics.screen;
+    let screen = ScreenSize::new(shape.width, shape.height, shape.dpi);
+    nodes::render(
+        &mut Default::default(),
+        canvas,
+        context.fonts,
+        screen,
+        nodes,
+    );
 }
 
 /// A button as the app's own screens have them: bold, the filled one larger.
@@ -335,11 +343,11 @@ pub fn button_node(area: Rect, label: &str, filled: bool) -> Node {
 /// The bar at the top of a screen: the title from `left` and the way out of it,
 /// which is the arrow at [`back_area`] with `back`, and else Exit.
 pub fn top_bar(canvas: &mut Canvas, context: &mut Context, title: &str, left: i32, back: bool) {
-    let layout = context.layout;
-    let exit = exit_area(&layout);
-    let foot = layout.header() - 4;
+    let metrics = context.metrics;
+    let exit = exit_area(&metrics);
+    let foot = metrics.header() - 4;
     let mut nodes = vec![Node::new(
-        ui::canvas::Rect::new(0, foot, layout.key.width, 2),
+        ui::canvas::Rect::new(0, foot, metrics.screen.width, 2),
         Kind::Fill(BLACK),
     )];
     if !title.is_empty() {
@@ -357,8 +365,8 @@ pub fn top_bar(canvas: &mut Canvas, context: &mut Context, title: &str, left: i3
         nodes.push(button_node(exit, "Exit", false));
     }
     if back {
-        let arrow = Kind::Icon(Icon(&icons::PREVP), layout.scale(64));
-        nodes.push(Node::new(theirs(back_area(&layout)), arrow));
+        let arrow = Kind::Icon(Icon(&icons::PREVP), metrics.scale(64));
+        nodes.push(Node::new(theirs(back_area(&metrics)), arrow));
     }
     components(canvas, context, nodes);
 }
@@ -366,8 +374,8 @@ pub fn top_bar(canvas: &mut Canvas, context: &mut Context, title: &str, left: i3
 /// The status line at the top: a tap or a swipe down on it opens the panel.
 pub const STATUS: i32 = 80;
 
-pub fn draw_status(canvas: &mut Canvas, context: &mut Context) {
-    let layout = context.layout;
+pub fn draw_status_bar(canvas: &mut Canvas, context: &mut Context) {
+    let metrics = context.metrics;
     let (now, charge) = match context.shared.fixed {
         Some(fixed) => (fixed.time, fixed.battery),
         None => (now(), battery()),
@@ -386,7 +394,7 @@ pub fn draw_status(canvas: &mut Canvas, context: &mut Context) {
         battery: charge.map_or_else(String::new, |(p, _)| format!("{p}%")),
         battery_icon: icons::battery(i64::from(percent), charging),
     };
-    let area = Rect::new(0, 0, layout.key.width, layout.scale(STATUS));
+    let area = Rect::new(0, 0, metrics.screen.width, metrics.scale(STATUS));
     components(
         canvas,
         context,
@@ -395,18 +403,18 @@ pub fn draw_status(canvas: &mut Canvas, context: &mut Context) {
 }
 
 /// The way back of a page with a status line: beside its title, under it.
-pub fn head_back_area(layout: &Layout) -> Rect {
-    let s = |v| layout.scale(v);
+pub fn head_back_area(metrics: &ScreenMetrics) -> Rect {
+    let s = |v| metrics.scale(v);
     Rect::new(s(18), s(STATUS + 3), s(106), s(106))
 }
 
 /// The status line, the arrow back and the title of a page. What the page
 /// holds starts at [`PAGE_TOP`].
 pub fn page_head(canvas: &mut Canvas, context: &mut Context, title: &str) {
-    draw_status(canvas, context);
-    let layout = context.layout;
-    let s = |v| layout.scale(v);
-    let back = head_back_area(&layout);
+    draw_status_bar(canvas, context);
+    let metrics = context.metrics;
+    let s = |v| metrics.scale(v);
+    let back = head_back_area(&metrics);
     let x = back.x + back.w - s(9);
     let text = Kind::Text {
         text: title.into(),
@@ -415,7 +423,7 @@ pub fn page_head(canvas: &mut Canvas, context: &mut Context, title: &str) {
         centred: false,
         lines: 1,
     };
-    let area = ui::canvas::Rect::new(x, s(STATUS), layout.key.width - x - s(24), s(112));
+    let area = ui::canvas::Rect::new(x, s(STATUS), metrics.screen.width - x - s(24), s(112));
     let arrow = Kind::Icon(Icon(&icons::PREVP), s(64));
     let nodes = vec![Node::new(theirs(back), arrow), Node::new(area, text)];
     components(canvas, context, nodes);

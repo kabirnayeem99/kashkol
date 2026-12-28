@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 use common::{fonts_folder, golden};
 use kashkol::app::{App, Device, Event, Limits};
 use kashkol::canvas::Canvas;
-use kashkol::layout::{Key, Layout};
-use kashkol::library::Library;
+use kashkol::cover_cache::CoverCache;
+use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
-use kashkol::screens::reading::{Reading, openable};
-use kashkol::screens::{Book, Fixed, Post, Refresh, Sources, Stats};
+use kashkol::screens::reading::{OpenBook, openable};
+use kashkol::screens::{Fixed, Post, Refresh, ShownBook, Sources, TestPageFacts};
 use kashkol::text::Fonts;
 use kashkol::touch::Gesture;
 use pdf::{Page, line, pdf};
@@ -91,13 +91,13 @@ impl Device for Taps {
 }
 
 /// The screens after each tap, the first before any.
-fn read(path: &Path, data: &Path, layout: &Layout, places: &[(i32, i32)]) -> Vec<Vec<u8>> {
+fn read(path: &Path, data: &Path, metrics: &ScreenMetrics, places: &[(i32, i32)]) -> Vec<Vec<u8>> {
     let mut app = App::new(
         Fonts::open(&fonts_folder()).unwrap(),
-        Library::empty(),
-        Stats::default(),
+        CoverCache::empty(),
+        TestPageFacts::default(),
         Log::default(),
-        *layout,
+        *metrics,
     );
     let sources = Sources {
         fonts: fonts_folder(),
@@ -111,7 +111,7 @@ fn read(path: &Path, data: &Path, layout: &Layout, places: &[(i32, i32)]) -> Vec
     });
     let (sender, events) = mpsc::channel();
     app.shared.post = Post::new(sender.clone());
-    let screen = Reading::open(path, &sources, &app.shared.settings, layout)
+    let screen = OpenBook::open(path, &sources, &app.shared.settings, metrics)
         .unwrap_or_else(|why| panic!("{why}"));
     app.start_with(Box::new(screen));
     let mut taps = Taps {
@@ -141,18 +141,18 @@ fn data_folder(root: &Path) -> PathBuf {
 }
 
 /// `without_clock` blanks the toolbar's status line, which tells the real time.
-fn canvas(layout: &Layout, pixels: &[u8], without_clock: bool) -> Canvas {
-    let mut canvas = Canvas::new(layout.key.width, layout.key.height);
+fn canvas(metrics: &ScreenMetrics, pixels: &[u8], without_clock: bool) -> Canvas {
+    let mut canvas = Canvas::new(metrics.screen.width, metrics.screen.height);
     canvas.pixels.copy_from_slice(pixels);
     if without_clock {
-        canvas.pixels[..75 * layout.key.width as usize].fill(255);
+        canvas.pixels[..75 * metrics.screen.width as usize].fill(255);
     }
     canvas
 }
 
 #[test]
 fn a_pdf_is_read_turned_shown_by_width_and_found_again() {
-    let layout = Layout::compute(Key::PW4);
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
     let root = tempfile::tempdir().unwrap();
     let data = data_folder(root.path());
     let path = root.path().join("Harbour.pdf");
@@ -170,7 +170,7 @@ fn a_pdf_is_read_turned_shown_by_width_and_found_again() {
     let shown = read(
         &path,
         &data,
-        &layout,
+        &metrics,
         &[next, back, middle, aa, by_width, above, middle, next, next],
     );
     let [
@@ -207,27 +207,27 @@ fn a_pdf_is_read_turned_shown_by_width_and_found_again() {
         ("fixed-width-step", step),
     ] {
         let toolbar = name == "fixed-toolbar" || name == "fixed-view-sheet";
-        golden(name, &canvas(&layout, pixels, toolbar));
+        golden(name, &canvas(&metrics, pixels, toolbar));
     }
 
     // It returns to the same part of the page, shown the same way.
-    let reopened = read(&path, &data, &layout, &[]);
+    let reopened = read(&path, &data, &metrics, &[]);
     assert!(&reopened[0] == over, "not the same part");
     let sources = Sources {
         fonts: fonts_folder(),
         data: Some(data.clone()),
         ..Sources::default()
     };
-    let screen = Reading::open(&path, &sources, &AppSettings::default(), &layout).unwrap();
+    let screen = OpenBook::open(&path, &sources, &AppSettings::default(), &metrics).unwrap();
     assert_eq!((screen.page(), screen.pages()), (0, 3));
-    let view = screen.fixed_view().unwrap();
+    let view = screen.page_fit().unwrap();
     assert!(view.by_width && view.trim && !view.rtl);
     assert!(!data.join("opening-book").exists());
 }
 
 #[test]
 fn contents_and_bookmarks_work_on_fixed_pages() {
-    let layout = Layout::compute(Key::PW4);
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
     let root = tempfile::tempdir().unwrap();
     let data = data_folder(root.path());
     let path = root.path().join("Harbour.pdf");
@@ -237,11 +237,11 @@ fn contents_and_bookmarks_work_on_fixed_pages() {
         data: Some(data.clone()),
         ..Sources::default()
     };
-    let mut screen = Reading::open(&path, &sources, &AppSettings::default(), &layout).unwrap();
+    let mut screen = OpenBook::open(&path, &sources, &AppSettings::default(), &metrics).unwrap();
     let titles: Vec<_> = screen.contents().iter().map(|c| c.title.clone()).collect();
     assert_eq!(titles, ["The harbour", "The boats", "Home again"]);
     // A bookmark is a page number, as KOReader keeps it.
-    assert_eq!(screen.sidecar().unwrap().extra("kashkol_nothing"), None);
+    assert_eq!(screen.record().unwrap().extra("kashkol_nothing"), None);
     screen.go_to(2);
     assert_eq!(screen.chapter_title(), "Home again");
     assert_eq!(screen.page_of_place("3"), Some(2));
@@ -250,7 +250,7 @@ fn contents_and_bookmarks_work_on_fixed_pages() {
 /// What KOReader kept of a PDF: the page, and a bookmark that names it.
 #[test]
 fn place_and_bookmark_are_taken_over_from_koreader() {
-    let layout = Layout::compute(Key::PW4);
+    let metrics = ScreenMetrics::compute(ScreenShape::PW4);
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("Harbour.pdf");
     fs::write(&path, book()).unwrap();
@@ -275,8 +275,8 @@ fn place_and_bookmark_are_taken_over_from_koreader() {
     )
     .unwrap();
     let data = data_folder(root.path());
-    let toolbar = &read(&path, &data, &layout, &[(536, 724)])[1];
-    let screen = Reading::open(
+    let toolbar = &read(&path, &data, &metrics, &[(536, 724)])[1];
+    let screen = OpenBook::open(
         &path,
         &Sources {
             fonts: fonts_folder(),
@@ -284,16 +284,16 @@ fn place_and_bookmark_are_taken_over_from_koreader() {
             ..Sources::default()
         },
         &AppSettings::default(),
-        &layout,
+        &metrics,
     )
     .unwrap();
     assert_eq!(screen.page(), 1);
     // The bookmark's sign is filled.
-    let width = layout.key.width as usize;
+    let width = metrics.screen.width as usize;
     let dark = (90..160)
         .flat_map(|y| (850..910).map(move |x| toolbar[y * width + x]))
         .filter(|&p| p < 128)
         .count();
     assert!(dark > 600, "{dark}");
-    golden("fixed-bookmarked", &canvas(&layout, toolbar, true));
+    golden("fixed-bookmarked", &canvas(&metrics, toolbar, true));
 }

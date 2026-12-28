@@ -4,7 +4,7 @@
 //! `store` with the mark `done` in it. Cut off at any point, it starts again.
 
 use crate::error::{IoContext, Result};
-use crate::location::{self, Folders, Locations, MetadataFolder};
+use crate::folders::{self, Folders, MetadataFolder, RecordFolders};
 use crate::lua;
 use crate::settings::{AppSettings, FullRefresh, Loaded};
 use crate::spelling::{self, canonical};
@@ -153,7 +153,7 @@ impl Import {
         books.sort();
         books.dedup();
 
-        let theirs = Locations::of_koreader(&self.koreader);
+        let theirs = RecordFolders::of_koreader(&self.koreader);
         let mut report = Report::default();
         for (done, book) in books.iter().enumerate() {
             progress(done, books.len());
@@ -207,7 +207,13 @@ impl Import {
         store::latest_first(list)
     }
 
-    fn book(&self, theirs: &Locations, book: &str, new: &Path, report: &mut Report) -> Result<()> {
+    fn book(
+        &self,
+        theirs: &RecordFolders,
+        book: &str,
+        new: &Path,
+        report: &mut Report,
+    ) -> Result<()> {
         // KOReader may have filed the book under either name of its path.
         let other = spelling::other(book);
         let mut all = vec![(Folders::of(theirs, book), book)];
@@ -215,10 +221,10 @@ impl Import {
             all.push((Folders::of(theirs, other), other.as_str()));
         }
         let mut candidates: Vec<_> = all.iter().flat_map(|(f, b)| f.candidates(b)).collect();
-        // Stable, so ties stay in the order of the locations
+        // Stable, so ties stay in the order of the folders
         candidates.sort_by_key(|found| std::cmp::Reverse(found.1));
         let mut sdr = new.join("docsettings").into_os_string();
-        sdr.push(format!("{}.sdr", location::stem(book)));
+        sdr.push(format!("{}.sdr", folders::stem(book)));
         let sdr = PathBuf::from(sdr);
         let mut taken = false;
 
@@ -226,9 +232,9 @@ impl Import {
         // What the record calls the file; the statistics know it by that even
         // if the file was replaced since.
         let mut recorded = None;
-        match location::read_first(candidates) {
+        match folders::read_first(candidates) {
             Ok(Some(found)) => {
-                let file = sdr.join(location::file_name(book));
+                let file = sdr.join(folders::file_name(book));
                 write(
                     &file,
                     |out| io::Write::write_all(out, &found.bytes),
@@ -293,7 +299,7 @@ impl Import {
 
         if taken {
             report.taken += 1;
-            let now = location::partial_md5(Path::new(book)).ok();
+            let now = folders::partial_md5(Path::new(book)).ok();
             for md5 in now
                 .iter()
                 .chain(recorded.iter().filter(|r| now.as_ref() != Some(r)))

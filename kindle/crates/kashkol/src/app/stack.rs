@@ -8,7 +8,7 @@ use super::{App, Device, Layer};
 use crate::canvas::Rect;
 use crate::screens::hardware::Report;
 use crate::screens::settings::StorageFree;
-use crate::screens::{Message, Outcome, Refresh, Screen};
+use crate::screens::{Message, Refresh, Screen, ScreenRequest};
 
 impl App {
     /// Puts a screen in front.
@@ -19,7 +19,7 @@ impl App {
         refresh: Refresh,
     ) -> io::Result<()> {
         let mut screen = screen;
-        let area = screen.area(&self.layout);
+        let area = screen.area(&self.metrics);
         let book = screen.book().is_some();
         let refresh = if book { Refresh::Full } else { refresh };
         self.drop_touches |= book;
@@ -56,14 +56,14 @@ impl App {
         let Some(mut layer) = self.stack.pop() else {
             return Ok(());
         };
-        layer.screen.pause();
+        layer.screen.save_now();
         let book_changed = self
             .stack
             .iter_mut()
             .rev()
             .find_map(|l| l.screen.book())
             .is_some_and(|b| b.take_changed());
-        let overlay = layer.screen.area(&self.layout).is_some();
+        let overlay = layer.screen.area(&self.metrics).is_some();
         drop(layer.screen);
         if overlay && !book_changed && layer.under.len() == self.canvas.pixels.len() {
             // Put back, not drawn again.
@@ -81,14 +81,14 @@ impl App {
         let Some(mut layer) = self.stack.pop() else {
             return Ok(false);
         };
-        layer.screen.pause();
+        layer.screen.save_now();
         drop(layer.screen);
         let kept = layer.under.len() == self.canvas.pixels.len();
         if kept {
             self.canvas.pixels = layer.under;
         }
         match self.with_screen(|s, _, context| s.tap(x, y, context)) {
-            Outcome::Update(refresh) if kept => {
+            ScreenRequest::Update(refresh) if kept => {
                 self.fonts.start_screen();
                 let mut areas = self.with_screen(|s, canvas, context| s.update(canvas, context));
                 self.fonts.end_screen();
@@ -97,7 +97,7 @@ impl App {
                 Ok(false)
             }
             // A whole screen is drawn and shows the rest.
-            outcome @ Outcome::Push(_) => self.apply(outcome, device),
+            request @ ScreenRequest::Push(_) => self.apply(request, device),
             _ => {
                 self.redraw(device, Refresh::Partial)?;
                 Ok(false)
@@ -106,32 +106,36 @@ impl App {
     }
 
     /// Does what a screen asked for. True to end the app.
-    pub(super) fn apply(&mut self, outcome: Outcome, device: &mut dyn Device) -> io::Result<bool> {
-        match outcome {
-            Outcome::Nothing => {}
-            Outcome::Exit => return Ok(true),
+    pub(super) fn apply(
+        &mut self,
+        request: ScreenRequest,
+        device: &mut dyn Device,
+    ) -> io::Result<bool> {
+        match request {
+            ScreenRequest::Nothing => {}
+            ScreenRequest::Exit => return Ok(true),
             // Drawn once the panel is free, so that of several quick taps
             // only where they end is drawn.
-            Outcome::Redraw(refresh @ (Refresh::Page | Refresh::Full)) => {
+            ScreenRequest::Redraw(refresh @ (Refresh::Page | Refresh::Full)) => {
                 let (before, since) = self.pending.unwrap_or((refresh, Instant::now()));
                 let full = before == Refresh::Full || refresh == Refresh::Full;
                 let refresh = if full { Refresh::Full } else { refresh };
                 self.pending = Some((refresh, since));
             }
-            Outcome::Redraw(refresh) => {
+            ScreenRequest::Redraw(refresh) => {
                 let refresh = self.pending.map_or(refresh, |p| p.0);
                 self.redraw(device, refresh)?;
             }
             // Shown once no touch is waiting: of presses made while the panel
             // is busy only where they end is shown, all of it in one change.
-            Outcome::Update(refresh) => {
+            ScreenRequest::Update(refresh) => {
                 self.fonts.start_screen();
                 let areas = self.with_screen(|s, canvas, context| s.update(canvas, context));
                 self.fonts.end_screen();
                 self.drawn(areas, refresh);
             }
-            Outcome::Push(screen) => self.push(screen, device, Refresh::Partial)?,
-            Outcome::Replace(screen) => {
+            ScreenRequest::Push(screen) => self.push(screen, device, Refresh::Partial)?,
+            ScreenRequest::Replace(screen) => {
                 if let Some(layer) = self.stack.pop()
                     && layer.under.len() == self.canvas.pixels.len()
                 {
@@ -139,22 +143,22 @@ impl App {
                 }
                 self.push(screen, device, Refresh::Partial)?;
             }
-            Outcome::Open(place) => return self.open_place(place, device),
-            Outcome::Read(path) => self.read(&path, false, device)?,
-            Outcome::ReadAt(path, at) => {
+            ScreenRequest::Open(name) => return self.open_screen(name, device),
+            ScreenRequest::Read(path) => self.read(&path, false, device)?,
+            ScreenRequest::ReadAt(path, at) => {
                 self.shared.sources.at = Some(at);
                 let read = self.read(&path, false, device);
                 self.shared.sources.at = None;
                 read?;
             }
-            Outcome::ReadWhole(path) => {
+            ScreenRequest::ReadWhole(path) => {
                 self.pause_screen();
                 self.stack.clear();
                 self.read(&path, true, device)?;
             }
-            Outcome::Back => self.pop(device)?,
-            Outcome::Under(x, y) => return self.tap_under(x, y, device),
-            Outcome::Home => {
+            ScreenRequest::Back => self.pop(device)?,
+            ScreenRequest::CloseAndTap(x, y) => return self.tap_under(x, y, device),
+            ScreenRequest::Home => {
                 self.pause_screen();
                 self.stack.clear();
                 self.redraw(device, Refresh::Partial)?;
@@ -181,13 +185,13 @@ impl App {
         if let Some(free) = message.0.downcast_ref::<StorageFree>() {
             self.shared.storage_free = Some(free.0.clone());
         }
-        let mut outcome = Outcome::Nothing;
+        let mut request = ScreenRequest::Nothing;
         for at in [None].into_iter().chain((0..self.stack.len()).map(Some)) {
             let answer = self.with_layer(at, |s, _, context| s.event(message.0.as_ref(), context));
             // Only the screen in front may change what is shown.
             if at == self.stack.len().checked_sub(1) {
-                outcome = answer;
-            } else if let (Some(at), Outcome::Replace(screen)) = (at, answer) {
+                request = answer;
+            } else if let (Some(at), ScreenRequest::Replace(screen)) = (at, answer) {
                 // A book can finish opening under the quick panel. It takes
                 // its place there, and shows once the panel closes.
                 self.stack[at].screen = screen;
@@ -196,7 +200,7 @@ impl App {
                 }
             }
         }
-        let exit = self.apply(outcome, device)?;
+        let exit = self.apply(request, device)?;
         if self.shared.wifi != wifi {
             self.show_wifi(device)?;
         }
@@ -206,7 +210,7 @@ impl App {
     /// Writes what the screens must not lose.
     pub(super) fn pause_screen(&mut self) {
         for layer in &mut self.stack {
-            layer.screen.pause();
+            layer.screen.save_now();
         }
     }
 }

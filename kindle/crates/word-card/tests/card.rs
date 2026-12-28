@@ -1,9 +1,9 @@
 //! The card with made-up words and answers, drawn with the real fonts.
 
-use kashkol_cards::{Card, Context, Meanings, Outcome, Pending, Source};
-use kashkol_services::lookup::{Block, Entry, How, Kind, Language};
+use kashkol_services::lookup::{Article as DictionaryArticle, Block, How, Kind, Language};
 use kashkol_services::wiki::{self, Article, Error, Match, Search, Summary};
-use kashkol_services::{Config, Services, stats};
+use kashkol_services::{Config, Workers, stats};
+use kashkol_word_card::{CardRequest, Context, Meanings, Pending, Source, WordCard};
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::Path;
@@ -14,7 +14,7 @@ use ui::canvas::Canvas;
 use ui::data::{Data, Key, Value};
 use ui::text::Fonts;
 use ui::ui::{Refresh, Retained};
-use ui::widgets::{self, Look, Node};
+use ui::widgets::{self, Node, ScreenSize};
 
 struct NoData;
 
@@ -65,14 +65,14 @@ impl Made {
     }
 }
 
-fn entry(n: usize) -> Entry {
+fn entry(n: usize) -> DictionaryArticle {
     let block = Block {
         kind: Kind::Paragraph,
         depth: 0,
         rtl: false,
         spans: Vec::new(),
     };
-    Entry {
+    DictionaryArticle {
         headword: format!("word {n}"),
         dictionary: format!("Made Up {n}"),
         blocks: vec![block],
@@ -131,12 +131,12 @@ impl Source for Made {
     }
 }
 
-fn open(source: &dyn Source) -> Card {
+fn open(source: &dyn Source) -> WordCard {
     let context = Context {
         word: "Word".to_owned(),
         language: "en-GB".to_owned(),
     };
-    Card::open(source, Look::PW4, context)
+    WordCard::open(source, ScreenSize::PW4, context)
 }
 
 /// The words the card shows
@@ -155,7 +155,7 @@ fn shown(nodes: &[Node]) -> String {
 }
 
 /// Taps the middle of the node that shows `label`
-fn tap(card: &mut Card, source: &dyn Source, fonts: &mut Fonts, label: &str) -> Outcome {
+fn tap(card: &mut WordCard, source: &dyn Source, fonts: &mut Fonts, label: &str) -> CardRequest {
     let nodes = card.nodes(fonts);
     let area = nodes
         .iter()
@@ -166,7 +166,7 @@ fn tap(card: &mut Card, source: &dyn Source, fonts: &mut Fonts, label: &str) -> 
 }
 
 /// The cross at the top right closes the card, whatever it shows.
-fn crossed(card: &mut Card, source: &dyn Source, fonts: &mut Fonts) {
+fn crossed(card: &mut WordCard, source: &dyn Source, fonts: &mut Fonts) {
     let nodes = card.nodes(fonts);
     let cross = nodes
         .iter()
@@ -174,13 +174,13 @@ fn crossed(card: &mut Card, source: &dyn Source, fonts: &mut Fonts) {
             matches!(&n.kind, widgets::Kind::Icon(..))
                 && n.act.is_some()
                 && n.area.y < card.area().y + 200
-                && n.area.right() > Look::PW4.width - 40
+                && n.area.right() > ScreenSize::PW4.width - 40
         })
         .expect("a cross")
         .area;
     assert!(cross.w >= 100 && cross.h >= 100, "{cross:?}");
-    let outcome = card.tap(source, cross.x + cross.w / 2, cross.y + cross.h / 2);
-    assert_eq!(outcome, Outcome::Close);
+    let request = card.tap(source, cross.x + cross.w / 2, cross.y + cross.h / 2);
+    assert_eq!(request, CardRequest::Close);
 }
 
 #[test]
@@ -201,9 +201,12 @@ fn dictionaries_are_paged_and_nothing_is_asked_of_wikipedia() {
     }
     // The right arrow is the last thing to tap
     let next = card.nodes(&mut fonts).last().unwrap().area;
-    assert_eq!(card.tap(&source, next.x + 5, next.y + 5), Outcome::Redraw);
+    assert_eq!(
+        card.tap(&source, next.x + 5, next.y + 5),
+        CardRequest::Redraw
+    );
     assert!(shown(&card.nodes(&mut fonts)).contains("Made Up 2"));
-    assert_eq!(card.tap(&source, 500, 100), Outcome::Close);
+    assert_eq!(card.tap(&source, 500, 100), CardRequest::Close);
     assert_eq!(*source.asked.borrow(), ["lookup Word English"]);
 }
 
@@ -223,8 +226,8 @@ fn wikipedia_offline_then_matches_summary_and_article() {
 
     tap(&mut card, &source, &mut fonts, "Search Wikipedia");
     card.poll(&source);
-    let outcome = tap(&mut card, &source, &mut fonts, "Turn on Wi-Fi");
-    assert_eq!(outcome, Outcome::TurnOnWifi);
+    let request = tap(&mut card, &source, &mut fonts, "Turn on Wi-Fi");
+    assert_eq!(request, CardRequest::TurnOnWifi);
     card.wifi_on();
     assert_eq!(
         source.asked.borrow().len(),
@@ -238,21 +241,21 @@ fn wikipedia_offline_then_matches_summary_and_article() {
     assert!(shown(&card.nodes(&mut fonts)).contains("A made-up summary."));
     let small = card.area();
     // The summary is longer than the card
-    assert_eq!(card.swipe(true), Outcome::Redraw);
+    assert_eq!(card.swipe(true), CardRequest::Redraw);
     card.nodes(&mut fonts);
-    assert_eq!(card.swipe(false), Outcome::Redraw);
+    assert_eq!(card.swipe(false), CardRequest::Redraw);
 
     source.article_fails.set(true);
     tap(&mut card, &source, &mut fonts, "Read more");
     card.poll(&source);
     tap(&mut card, &source, &mut fonts, "Try again");
     card.poll(&source);
-    assert_eq!(card.area().h, Look::PW4.height);
+    assert_eq!(card.area().h, ScreenSize::PW4.height);
     assert!(shown(&card.nodes(&mut fonts)).contains("CC BY-SA"));
     crossed(&mut card, &source, &mut fonts);
-    assert_eq!(card.swipe(true), Outcome::Redraw);
+    assert_eq!(card.swipe(true), CardRequest::Redraw);
     assert!(shown(&card.nodes(&mut fonts)).contains("made-up paragraph"));
-    assert_eq!(card.back(), Outcome::Redraw);
+    assert_eq!(card.back(), CardRequest::Redraw);
     assert_eq!(card.area(), small);
     assert!(shown(&card.nodes(&mut fonts)).contains("A made-up summary."));
 }
@@ -309,13 +312,13 @@ fn made_up_dictionary(folder: &Path) {
 fn a_real_lookup_is_drawn_inside_the_card() {
     let dir = tempfile::tempdir().unwrap();
     made_up_dictionary(&dir.path().join("dict"));
-    let services = Services::new(Config {
+    let workers = Workers::new(Config {
         dictionaries: dir.path().join("dict"),
         statistics: dir.path().join("statistics.sqlite3"),
         statistics_settings: stats::Settings::default(),
         data: dir.path().join("data"),
         app_version: "1".to_owned(),
-        category_overrides: Vec::new(),
+        subject_overrides: Vec::new(),
         covers: Arc::new(|_, _, _, _| {}),
         wake: Arc::new(|| {}),
     });
@@ -324,9 +327,9 @@ fn a_real_lookup_is_drawn_inside_the_card() {
         word: "glimmet,".to_owned(),
         language: "en".to_owned(),
     };
-    let mut card = Card::open(&services, Look::PW4, context);
+    let mut card = WordCard::open(&workers, ScreenSize::PW4, context);
     let start = Instant::now();
-    while !card.poll(&services) {
+    while !card.poll(&workers) {
         assert!(start.elapsed() < Duration::from_secs(10), "no answer");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -336,10 +339,10 @@ fn a_real_lookup_is_drawn_inside_the_card() {
         assert!(text.contains(wanted), "{text}");
     }
 
-    let look = Look::PW4;
-    let mut canvas = Canvas::new(look.width as u32, look.height as u32);
+    let screen_size = ScreenSize::PW4;
+    let mut canvas = Canvas::new(screen_size.width as u32, screen_size.height as u32);
     let damage = Retained::default().render(
-        look,
+        screen_size,
         &mut canvas,
         &mut fonts,
         &NoData,

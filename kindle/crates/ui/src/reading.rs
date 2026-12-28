@@ -8,7 +8,7 @@
 use crate::canvas::{BLACK, PALE, Rect, WHITE};
 use crate::icons::{self, Icon};
 use crate::text::{Fonts, Style};
-use crate::widgets::{Act, Kind, Look, Node, StatusBar};
+use crate::widgets::{Act, Kind, Node, ScreenSize, StatusBar};
 
 /// What a tap on the toolbar asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,9 +100,9 @@ fn words(text: &str, px: i32, bold: bool) -> Kind {
 }
 
 /// The top of the toolbar: the status line, the way back and the book's tools.
-pub fn top(look: Look, status: StatusBar, bookmarked: bool) -> Vec<Node> {
-    let s = |v| look.s(v);
-    let (width, thick) = (look.width, s(4).max(1));
+pub fn top(screen_size: ScreenSize, status: StatusBar, bookmarked: bool) -> Vec<Node> {
+    let s = |v| screen_size.s(v);
+    let (width, thick) = (screen_size.width, s(4).max(1));
     let mut nodes = vec![
         Node::new(Rect::new(0, 0, width, s(180)), Kind::Fill(WHITE)),
         Node::new(
@@ -141,10 +141,10 @@ pub fn top(look: Look, status: StatusBar, bookmarked: bool) -> Vec<Node> {
 
 /// The bottom of the toolbar: the chapter between its two buttons, the position
 /// bar and the row of figures.
-pub fn bottom(look: Look, fonts: &mut Fonts, book: &Toolbar) -> Vec<Node> {
-    let s = |v| look.s(v);
-    let width = look.width;
-    let y = look.height - s(310);
+pub fn bottom(screen_size: ScreenSize, fonts: &mut Fonts, book: &Toolbar) -> Vec<Node> {
+    let s = |v| screen_size.s(v);
+    let width = screen_size.width;
+    let y = screen_size.height - s(310);
     let mut nodes = vec![
         Node::new(Rect::new(0, y, width, s(310)), Kind::Fill(WHITE)),
         Node::new(Rect::new(0, y, width, s(4).max(1)), Kind::Fill(BLACK)),
@@ -189,7 +189,7 @@ pub fn bottom(look: Look, fonts: &mut Fonts, book: &Toolbar) -> Vec<Node> {
     });
 
     let known = |v: Option<String>| v.unwrap_or_else(|| "…".into());
-    let style = look.text(32);
+    let style = screen_size.text(32);
     let figure = |icon: Option<Icon>, text, style| Figure { icon, text, style };
     let figures = [
         figure(

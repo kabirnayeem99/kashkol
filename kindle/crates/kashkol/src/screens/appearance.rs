@@ -1,5 +1,5 @@
 //! The Aa sheet: how the open book looks. The same controls, on a page of
-//! their own, set the look of every book in one language.
+//! their own, set the appearance of every book in one language.
 //!
 //! A tap shows its choice on the sheet at once. The book is laid out again only
 //! when the taps have stopped for a moment, so that several make one change.
@@ -8,26 +8,27 @@ use std::any::Any;
 use std::thread;
 use std::time::Duration;
 
-use kashkol_engine::Look as PageLook;
-use reading_data::{Alignment, AppSettings, Look as BookLook};
+use kashkol_engine::PageStyle;
+use reading_data::{Alignment, AppSettings, Appearance};
 use ui::canvas::{BLACK, PALE, Rect as Area, WHITE};
 use ui::data::Shows;
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
-use ui::screens::Page;
-use ui::widgets::{Kind, Look, Node, Row, Tail};
+use ui::screens::ScreenId;
+use ui::widgets::{Kind, Node, Row, ScreenSize, Tail};
 
-use crate::canvas::{Canvas, Rect};
-use crate::layout::Layout;
-use crate::reading_look::{
-    Choice, FONTS, Face, GAMMAS, Language, MARGINS, SIZES, SPACINGS, Value, WEIGHTS, choice, face,
-    keep_as_defaults, margin_width, page_look, set_face, shaped, spacing_percent,
+use crate::appearance::{
+    FONTS, Face, GAMMAS, Language, MARGINS, ResolvedAppearance, SIZES, SPACINGS, Value, WEIGHTS,
+    choice, face, keep_as_defaults, margin_width, page_style, set_face, shaped, spacing_percent,
 };
+use crate::canvas::{Canvas, Rect};
+use crate::layout::ScreenMetrics;
+use crate::screens::ScreenRequest::{self, Push};
 use crate::screens::nodes::{self, Build};
 use crate::screens::reading::FORCED_FONTS;
 use crate::screens::settings_data::shows;
 use crate::screens::view_sheet;
-use crate::screens::{Context, Outcome, Refresh, Screen, settings};
+use crate::screens::{Context, Refresh, Screen, settings};
 
 /// How long after the last tap the book is laid out.
 const PAUSE: Duration = Duration::from_millis(600);
@@ -39,15 +40,14 @@ const TAB_BAR: i32 = 118;
 const ROW: i32 = 112;
 /// Between the line under the tabs and the first control.
 const GAP: i32 = 8;
-/// Segmented choices: where they begin, how wide all of them are together and
-/// how high each is. They keep clear of the lines above and below; the whole
-/// height of the row takes the tap.
+/// Segmented choices: where they begin, how wide all of them are together and how high each is.
+/// They keep clear of the lines above and below; the whole height of the row takes the tap.
 const CHOICES_X: i32 = 368;
 const CHOICES_W: i32 = 644;
 const CHOICE_H: i32 = 76;
 
 /// The taps have stopped, unless there have been more since.
-struct Settled(u32);
+struct TapsStopped(u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
@@ -113,7 +113,7 @@ enum Tap {
     Hyphenation,
     SameMargins,
     StatusLine,
-    OwnLook,
+    OwnAppearance,
     BookFonts(Option<bool>),
     ReadingDefaults,
 }
@@ -131,8 +131,7 @@ const ABOUT_HINTING: &str = "How the outlines of letters are fitted to the pixel
 const ABOUT_ALIGNMENT: &str = "Whether lines reach both margins or only the left one.";
 const ABOUT_HYPHENATION: &str = "Breaks long words at the end of a line.";
 
-/// A sheet being put together: its pieces, and the names that explain
-/// themselves when held.
+/// A sheet being put together: its pieces, and the names that explain themselves when held.
 struct Sheetful {
     b: Build<Tap>,
     names: Vec<(Area, &'static str)>,
@@ -184,7 +183,7 @@ impl Sheetful {
         let step = SIZES.iter().filter(|&&s| s as f32 <= size).count();
         for (x, icon, by) in [(230, &icons::MINUS, -1), (906, &icons::PLUS, 1)] {
             let area = self.b.area(x, y + 6, 106, 100);
-            let kind = Kind::Icon(Icon(icon), self.b.look.s(56));
+            let kind = Kind::Icon(Icon(icon), self.b.screen.s(56));
             self.b.nodes.push(Node::new(area, kind));
             self.b.taps.push((area, Tap::Size(by)));
         }
@@ -202,7 +201,7 @@ impl Sheetful {
         self.b.text(value, (646, y + 6, 260, 100), 40, false, true);
         for (x, icon, by) in [(540, &icons::MINUS, -1), (906, &icons::PLUS, 1)] {
             let area = self.b.area(x, y + 6, 106, 100);
-            let kind = Kind::Icon(Icon(icon), self.b.look.s(56));
+            let kind = Kind::Icon(Icon(icon), self.b.screen.s(56));
             self.b.nodes.push(Node::new(area, kind));
             self.b.taps.push((area, Tap::Step(stepper, by)));
         }
@@ -228,7 +227,7 @@ impl Sheetful {
         self.b.row(row, y + 2, 60, 952, tap);
     }
 
-    fn font_tab(&mut self, chosen: &Choice, y: i32) {
+    fn font_tab(&mut self, chosen: &ResolvedAppearance, y: i32) {
         self.fonts(&chosen.font, y);
         self.rule(y + ROW);
         self.size(chosen.size, y + ROW);
@@ -245,7 +244,7 @@ impl Sheetful {
         self.stepper("Fine weight", &weight, Stepper::FineWeight, y + ROW);
     }
 
-    fn layout_tab(&mut self, chosen: &Choice, y: i32) {
+    fn layout_tab(&mut self, chosen: &ResolvedAppearance, y: i32) {
         let on = SPACINGS
             .iter()
             .position(|&s| spacing_percent(s) == chosen.spacing);
@@ -285,7 +284,7 @@ impl Sheetful {
     /// The rest of KOReader's options. Bangla and Urdu are always fully
     /// shaped and never letter spaced, so they are not asked about that. A
     /// language's defaults have no alignment or hyphenation of their own.
-    fn text_tab(&mut self, chosen: &Choice, language: Language, book: bool, y: i32) {
+    fn text_tab(&mut self, chosen: &ResolvedAppearance, language: Language, book: bool, y: i32) {
         let mut y = y;
         let full = shaped(language);
         if !full {
@@ -377,9 +376,9 @@ struct Sheet {
     tab: Tab,
     language: Language,
     /// The book's own choices; for defaults, none.
-    own: BookLook,
-    /// The look the book has for those choices, as far as this sheet knows.
-    applied: Option<PageLook>,
+    own: Appearance,
+    /// The appearance the book has for those choices, as far as this sheet knows.
+    applied: Option<PageStyle>,
     /// The last wait that was started.
     wait: u32,
     screen: Retained,
@@ -392,7 +391,7 @@ struct Sheet {
 }
 
 impl Sheet {
-    fn new(target: Target, language: Language, own: BookLook) -> Sheet {
+    fn new(target: Target, language: Language, own: Appearance) -> Sheet {
         Sheet {
             target,
             tab: Tab::Font,
@@ -408,18 +407,18 @@ impl Sheet {
         }
     }
 
-    fn build(&self, layout: Layout, settings: &AppSettings) -> Sheetful {
-        let key = layout.key;
-        let look = Look::new(key.width, key.height, key.dpi);
+    fn build(&self, metrics: ScreenMetrics, settings: &AppSettings) -> Sheetful {
+        let (shape, high) = (metrics.screen, metrics.screen.height);
+        let size = ScreenSize::new(shape.width, high, shape.dpi);
         let chosen = choice(settings, self.language, &self.own);
         let book = self.target == Target::Book;
-        let top = if book { key.height - look.s(SHEET) } else { 0 };
+        let top = if book { high - size.s(SHEET) } else { 0 };
         let mut sheet = Sheetful {
-            b: Build::new(look, top),
+            b: Build::new(size, top),
             names: Vec::new(),
         };
         let b = &mut sheet.b;
-        let white = Area::new(0, top, key.width, key.height - top);
+        let white = Area::new(0, top, shape.width, high - top);
         b.nodes.push(Node::new(white, Kind::Fill(WHITE)));
         let (tabs, bar): (&[(Tab, &str)], i32) = if book {
             b.fill(0, 0, 1072, 4, BLACK);
@@ -432,7 +431,7 @@ impl Sheet {
             };
             let back = b.area(12, 30, 120, 110);
             b.nodes
-                .push(Node::new(back, Kind::Icon(Icon(&icons::PREVP), look.s(64))));
+                .push(Node::new(back, Kind::Icon(Icon(&icons::PREVP), size.s(64))));
             b.taps.push((back, Tap::Back));
             b.text(title, (150, 30, 800, 110), 56, true, false);
             (&DEFAULT_TABS, 150)
@@ -491,14 +490,14 @@ impl Sheet {
             Tab::Layout => sheet.layout_tab(&chosen, y),
             Tab::Text => sheet.text_tab(&chosen, self.language, book, y),
             Tab::More => {
-                if shows(Shows::Group(Page::StatusLine)) {
+                if shows(Shows::Group(ScreenId::StatusLine)) {
                     let mut row = Row::new("Status line");
                     row.chevron = true;
                     b.row(row, 125, 60, 952, Tap::StatusLine);
                 }
                 let mut row = Row::new("Ignore the publisher’s style");
                 row.tail = Tail::Switch(!chosen.styles);
-                b.row(row, 237, 60, 952, Tap::OwnLook);
+                b.row(row, 237, 60, 952, Tap::OwnAppearance);
                 b.text("Use the book’s fonts", (60, 362, 800, 70), 40, false, false);
                 if self.forced {
                     // Nothing to choose: the choice is greyed out.
@@ -544,22 +543,22 @@ impl Sheet {
     }
 
     fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
-        let built = self.build(context.layout, &context.shared.settings);
+        let built = self.build(context.metrics, &context.shared.settings);
         self.names = built.names;
         let b = built.b;
         self.taps = b.taps;
-        nodes::render(&mut self.screen, canvas, context.fonts, b.look, b.nodes)
+        nodes::render(&mut self.screen, canvas, context.fonts, b.screen, b.nodes)
     }
 
-    /// The look the open book should have now.
-    fn wanted(&self, context: &mut Context) -> Option<PageLook> {
+    /// The page style the open book should have now.
+    fn wanted(&self, context: &mut Context) -> Option<PageStyle> {
         let book = context.book.as_ref()?;
-        Some(page_look(
+        Some(page_style(
             &context.shared.settings,
             self.language,
             &self.own,
-            book.look(),
-            context.layout.key.dpi as u32,
+            book.style(),
+            context.metrics.screen.dpi as u32,
         ))
     }
 
@@ -572,7 +571,7 @@ impl Sheet {
         let (wait, post) = (self.wait, context.shared.post.clone());
         thread::spawn(move || {
             thread::sleep(PAUSE);
-            post.send(Settled(wait));
+            post.send(TapsStopped(wait));
         });
     }
 
@@ -582,27 +581,27 @@ impl Sheet {
         if wanted == self.applied {
             return false;
         }
-        let (Some(look), Some(book)) = (wanted, context.book.as_mut()) else {
+        let (Some(style), Some(book)) = (wanted, context.book.as_mut()) else {
             return false;
         };
-        let done = book.set_look(look.clone());
+        let done = book.set_style(style.clone());
         self.forced = book.fonts_forced();
         // One that cannot be had is not tried at every tap.
-        self.applied = Some(look);
+        self.applied = Some(style);
         done
     }
 
     /// Keeps the book's own choices with the book.
     fn keep_own(&self, context: &mut Context, reset: bool, fonts: bool) {
-        let Some(sidecar) = context.book.as_mut().and_then(|b| b.sidecar()) else {
+        let Some(record) = context.book.as_mut().and_then(|b| b.record()) else {
             return;
         };
         if reset {
-            sidecar.reset_look();
+            record.reset_appearance();
         }
-        sidecar.set_look(&self.own);
+        record.set_appearance(&self.own);
         if fonts {
-            sidecar.use_publisher_fonts(self.own.publisher_fonts);
+            record.use_publisher_fonts(self.own.publisher_fonts);
         }
     }
 
@@ -617,14 +616,14 @@ impl Sheet {
     fn change(&mut self, context: &mut Context, values: &[Value]) {
         if self.target == Target::Book {
             for value in values {
-                value.keep_in_book(&mut self.own);
+                value.save_to_book(&mut self.own);
             }
             self.keep_own(context, false, false);
         } else {
             let language = self.language;
             self.change_defaults(context, |s, _| {
                 for value in values {
-                    value.keep_for(s, language);
+                    value.save_as_default(s, language);
                 }
             });
         }
@@ -640,8 +639,8 @@ impl Sheet {
                 let percent = face(settings, self.language).scale;
                 let mut size = chosen.size;
                 for _ in 0..by.abs() {
-                    let from = Choice::pixels(size, percent);
-                    while Choice::pixels(size, percent) == from
+                    let from = ResolvedAppearance::pixels(size, percent);
+                    while ResolvedAppearance::pixels(size, percent) == from
                         && Value::Size(size + 0.5 * by.signum() as f32).clamped()
                             == Value::Size(size + 0.5 * by.signum() as f32)
                     {
@@ -677,15 +676,15 @@ impl Sheet {
         (next != now).then_some(next)
     }
 
-    fn act(&mut self, tap: Tap, context: &mut Context) -> Outcome {
+    fn act(&mut self, tap: Tap, context: &mut Context) -> ScreenRequest {
         let language = self.language;
         let chosen = choice(&context.shared.settings, language, &self.own);
         let book = self.target == Target::Book;
         match tap {
-            Tap::Back => return Outcome::Back,
+            Tap::Back => return ScreenRequest::Back,
             Tap::Tab(tab) => self.tab = tab,
             Tap::MySettings => {
-                self.own = BookLook::default();
+                self.own = Appearance::default();
                 self.keep_own(context, true, false);
             }
             Tap::Theme(i) => {
@@ -699,9 +698,9 @@ impl Sheet {
             }
             Tap::SaveAsMine => {
                 self.change_defaults(context, |s, _| keep_as_defaults(s, language, &chosen));
-                self.own = BookLook {
+                self.own = Appearance {
                     publisher_fonts: self.own.publisher_fonts,
-                    ..BookLook::default()
+                    ..Appearance::default()
                 };
                 self.keep_own(context, true, true);
             }
@@ -724,14 +723,14 @@ impl Sheet {
                     steps.rev().find(|&s| s < chosen.size)
                 };
                 let Some(size) = size else {
-                    return Outcome::Nothing;
+                    return ScreenRequest::Nothing;
                 };
                 self.change(context, &[Value::Size(size)]);
             }
             Tap::Set(value) => self.change(context, &[value]),
             Tap::Step(stepper, by) => {
                 let Some(value) = self.stepped(&context.shared.settings, stepper, by) else {
-                    return Outcome::Nothing;
+                    return ScreenRequest::Nothing;
                 };
                 self.change(context, &[value]);
             }
@@ -751,7 +750,7 @@ impl Sheet {
                 self.own.hyphenation = Some(!chosen.hyphenation);
                 self.keep_own(context, false, false);
             }
-            Tap::OwnLook => {
+            Tap::OwnAppearance => {
                 self.own.publisher_styles = Some(!chosen.styles);
                 self.keep_own(context, false, false);
             }
@@ -759,13 +758,13 @@ impl Sheet {
                 self.own.publisher_fonts = choice;
                 self.keep_own(context, false, true);
             }
-            Tap::StatusLine => return Outcome::Push(settings::open_at(context, Page::StatusLine)),
+            Tap::StatusLine => return Push(settings::open_at(context, ScreenId::StatusLine)),
             Tap::ReadingDefaults => {
-                return Outcome::Push(settings::open_at(context, Page::ReadingDefaults));
+                return ScreenRequest::Push(settings::open_at(context, ScreenId::ReadingDefaults));
             }
         }
         self.settle(context);
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 }
 
@@ -777,58 +776,59 @@ impl Screen for Sheet {
         self.settle(context);
     }
 
-    fn area(&self, layout: &Layout) -> Option<Rect> {
-        let height = layout.scale(SHEET);
+    fn area(&self, metrics: &ScreenMetrics) -> Option<Rect> {
+        let height = metrics.scale(SHEET);
+        let full = metrics.screen;
         (self.target == Target::Book)
-            .then(|| Rect::new(0, layout.key.height - height, layout.key.width, height))
+            .then(|| Rect::new(0, full.height - height, full.width, height))
     }
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
         self.render(canvas, context)
     }
 
-    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
-        if let Some(area) = self.area(&context.layout)
+    fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
+        if let Some(area) = self.area(&context.metrics)
             && y < area.y
         {
             // Closing does not wait.
             self.apply(context);
-            return Outcome::Back;
+            return ScreenRequest::Back;
         }
         if self.about.take().is_some() {
-            return Outcome::Update(Refresh::Partial);
+            return ScreenRequest::Update(Refresh::Partial);
         }
         let tap = self.taps.iter().rev().find(|(area, _)| area.contains(x, y));
         match tap {
             Some(&(_, tap)) => self.act(tap, context),
-            None => Outcome::Nothing,
+            None => ScreenRequest::Nothing,
         }
     }
 
     /// Ten steps of a stepper, or what a name means.
-    fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> Outcome {
+    fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         let tap = self.taps.iter().rev().find(|(area, _)| area.contains(x, y));
         if let Some(&(_, Tap::Step(stepper, by))) = tap {
             return self.act(Tap::Step(stepper, 10 * by), context);
         }
         let name = self.names.iter().find(|(area, _)| area.contains(x, y));
         let Some(&(_, about)) = name else {
-            return Outcome::Nothing;
+            return ScreenRequest::Nothing;
         };
         self.about = Some(about);
-        Outcome::Update(Refresh::Partial)
+        ScreenRequest::Update(Refresh::Partial)
     }
 
-    fn event(&mut self, event: &dyn Any, context: &mut Context) -> Outcome {
+    fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
         match event.downcast_ref() {
-            Some(&Settled(wait)) if wait == self.wait && self.apply(context) => {
-                Outcome::Redraw(Refresh::Page)
+            Some(&TapsStopped(wait)) if wait == self.wait && self.apply(context) => {
+                ScreenRequest::Redraw(Refresh::Page)
             }
-            _ => Outcome::Nothing,
+            _ => ScreenRequest::Nothing,
         }
     }
 
-    fn release(&mut self) {
+    fn free_memory(&mut self) {
         self.screen.forget();
     }
 }
@@ -836,23 +836,23 @@ impl Screen for Sheet {
 /// The sheet over the open book.
 pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
     let book = context.book.as_mut()?;
-    if let Some(view) = book.fixed_view() {
+    if let Some(view) = book.page_fit() {
         return Some(view_sheet::open(view));
     }
     let language = Language::of(book.language());
-    let own = book.sidecar().map(|s| s.look()).unwrap_or_default();
+    let own = book.record().map(|s| s.appearance()).unwrap_or_default();
     let mut sheet = Sheet::new(Target::Book, language, own);
     sheet.applied = sheet.wanted(context);
     sheet.forced = context.book.as_ref().is_some_and(|b| b.fonts_forced());
     Some(Box::new(sheet))
 }
 
-/// The look of every book in `language`.
+/// The appearance of every book in `language`.
 pub fn defaults(language: Language) -> Box<dyn Screen> {
     Box::new(Sheet::new(
         Target::Defaults(language),
         language,
-        BookLook::default(),
+        Appearance::default(),
     ))
 }
 
@@ -867,7 +867,7 @@ mod tests {
         let settings = AppSettings::default();
         let mut measured = 0;
         for (width, height, dpi) in [(600, 800, 167), (758, 1024, 212), (1072, 1448, 300)] {
-            let layout = Layout::compute(crate::layout::Key {
+            let metrics = ScreenMetrics::compute(crate::layout::ScreenShape {
                 width,
                 height,
                 dpi,
@@ -876,19 +876,19 @@ mod tests {
             for language in [Language::English, Language::Bangla, Language::Urdu] {
                 for target in [Target::Book, Target::Defaults(language)] {
                     for (tab, _) in TABS {
-                        let mut sheet = Sheet::new(target, language, BookLook::default());
+                        let mut sheet = Sheet::new(target, language, Appearance::default());
                         sheet.tab = tab;
-                        let built = sheet.build(layout, &settings).b;
+                        let built = sheet.build(metrics, &settings).b;
                         for node in &built.nodes {
                             let Kind::Segment { label, .. } = &node.kind else {
                                 continue;
                             };
-                            let mut style = built.look.text(38);
+                            let mut style = built.screen.text(38);
                             style.weight = ui::text::Weight::Bold;
                             let word = fonts.single(label, style).width.ceil() as i32;
                             let air = (node.area.w - word) / 2;
                             // 20 free, inside the frame
-                            assert!(air >= built.look.s(24), "{label}: {air} px at {dpi} ppi");
+                            assert!(air >= built.screen.s(24), "{label}: {air} px at {dpi} ppi");
                             measured += 1;
                         }
                     }
@@ -900,12 +900,12 @@ mod tests {
 
     #[test]
     fn a_book_that_needs_its_fonts_has_no_choice_of_them() {
-        let layout = Layout::compute(crate::layout::Key::PW4);
+        let metrics = ScreenMetrics::compute(crate::layout::ScreenShape::PW4);
         let settings = AppSettings::default();
-        let mut sheet = Sheet::new(Target::Book, Language::Bangla, BookLook::default());
+        let mut sheet = Sheet::new(Target::Book, Language::Bangla, Appearance::default());
         sheet.tab = Tab::More;
         let choices = |sheet: &Sheet| {
-            let built = sheet.build(layout, &settings).b;
+            let built = sheet.build(metrics, &settings).b;
             let taps = built.taps.iter();
             taps.filter(|t| matches!(t.1, Tap::BookFonts(_))).count()
         };

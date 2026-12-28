@@ -29,7 +29,7 @@ pub use book::{Book, partial_md5};
 pub use error::Error;
 pub use merge::Merged;
 pub use questions::{
-    BookPart, BookSummary, BookTime, Date, Finished, Streak, Totals, WeekComparison,
+    BookShare, BookSummary, BookTime, Date, Finished, Streak, Totals, WeekComparison,
 };
 pub use replay::{Seen, Unended, Visit};
 pub use session::Session;

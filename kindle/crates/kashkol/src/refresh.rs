@@ -1,4 +1,4 @@
-//! Which waveform the panel is asked for, as KOReader chooses them in
+//! Which waveform the display is asked for, as KOReader chooses them in
 //! `ffi/framebuffer_mxcfb.lua`: REAGL for a turned page, AUTO for the
 //! interface, a flashing GC16 to clear the screen.
 //!
@@ -31,7 +31,7 @@ pub fn mode(refresh: Refresh, reagl: bool, night: bool, faster: bool) -> (&'stat
 mod tests {
     use super::*;
 
-    /// What the panel is asked for over a few page turns, the last of them
+    /// What the display is asked for over a few page turns, the last of them
     /// the full refresh that comes every few pages, then a change on screen.
     fn reading(night: bool, faster: bool) -> Vec<(&'static str, bool)> {
         use Refresh::{Fast, Full, Page, Partial};

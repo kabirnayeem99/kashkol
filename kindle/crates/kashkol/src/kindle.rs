@@ -18,7 +18,7 @@ use crate::screen_info::{Geometry, parse};
 use crate::screens::Refresh;
 use crate::screens::panel::Tools;
 use crate::screens::settings::battery;
-use crate::touch::{Axis, Panel, RECORD, Recogniser};
+use crate::touch::{Axis, RECORD, Recogniser, TouchSensor};
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -70,7 +70,7 @@ pub struct Kindle {
     /// Everything is written inverted.
     night: bool,
     faster: bool,
-    /// The refresh in progress: `fbink` ends when the panel is done.
+    /// The refresh in progress: `fbink` ends when the display is done.
     refreshing: Option<Child>,
     pub geometry: Geometry,
     touch: evdev::Device,
@@ -101,12 +101,14 @@ impl Kindle {
         let framebuffer = OpenOptions::new().write(true).open(framebuffer)?;
         let (path, input) = find_touch()?;
         let touch = evdev::Device::from_fd(input.try_clone()?.into())?;
-        let panel = panel(&touch, &geometry);
-        eprintln!("touch: {}, {panel:?}", path.display());
+        let sensor = touch_sensor(&touch, &geometry);
+        // The log has always called this `Panel`.
+        let found = format!("{sensor:?}").replacen("TouchSensor", "Panel", 1);
+        eprintln!("touch: {}, {found}", path.display());
         std::thread::Builder::new()
             .name("touch".into())
             .stack_size(64 << 10)
-            .spawn(move || read_touches(input, panel, &events))?;
+            .spawn(move || read_touches(input, sensor, &events))?;
         Ok(Kindle {
             framebuffer,
             fbink,
@@ -175,10 +177,10 @@ fn find_touch() -> io::Result<(PathBuf, File)> {
 
 /// How the touchscreen's figures map to the screen. Without a range they are
 /// taken to be pixels already.
-fn panel(device: &evdev::Device, geometry: &Geometry) -> Panel {
-    let mut panel = Panel {
-        dpi: geometry.key.dpi,
-        ..Panel::default()
+fn touch_sensor(device: &evdev::Device, geometry: &Geometry) -> TouchSensor {
+    let mut sensor = TouchSensor {
+        dpi: geometry.screen.dpi,
+        ..TouchSensor::default()
     };
     if let Ok(axes) = device.get_absinfo() {
         for (code, info) in axes {
@@ -188,17 +190,17 @@ fn panel(device: &evdev::Device, geometry: &Geometry) -> Panel {
                 pixels,
             };
             if code == evdev::AbsoluteAxisCode::ABS_MT_POSITION_X {
-                panel.x = axis(geometry.key.width);
+                sensor.x = axis(geometry.screen.width);
             } else if code == evdev::AbsoluteAxisCode::ABS_MT_POSITION_Y {
-                panel.y = axis(geometry.key.height);
+                sensor.y = axis(geometry.screen.height);
             }
         }
     }
-    panel
+    sensor
 }
 
-fn read_touches(mut input: File, panel: Panel, events: &Sender<Event>) {
-    let mut recogniser = Recogniser::new(panel);
+fn read_touches(mut input: File, sensor: TouchSensor, events: &Sender<Event>) {
+    let mut recogniser = Recogniser::new(sensor);
     let mut record = [0; RECORD];
     let mut last = SystemTime::now();
     while input.read_exact(&mut record).is_ok() {
