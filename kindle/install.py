@@ -372,6 +372,11 @@ def copy(source: Path, target: Path) -> None:
         sidecar(target)
 
 
+def is_private_key(relative: str) -> bool:
+    """A key the Kindle's SSH server made for itself. It stays on the Kindle."""
+    return relative.startswith("kashkol/ssh/") and relative.endswith("_host_key")
+
+
 def backup(root: Path, folder: Path) -> Path:
     """Kashkol's files and reading data, copied to a new folder here."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -382,7 +387,7 @@ def backup(root: Path, folder: Path) -> Path:
         target = folder / f"{stamp}-{number}"
     if Path(os.path.realpath(target)).is_relative_to(os.path.realpath(root)):
         raise Problem("The backup folder must not be on the Kindle.")
-    files = installed(root, data=True)
+    files = [f for f in installed(root, data=True) if not is_private_key(f)]
     target.mkdir(parents=True, mode=0o700)
     hashes: dict[str, str] = {}
     for relative in files:

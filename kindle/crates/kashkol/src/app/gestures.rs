@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::run::Run;
 use super::{App, Device, Ended, Event};
+use crate::gesture_actions::{self, Action, InFront};
 use crate::screens::{Refresh, ScreenName, ScreenRequest};
 use crate::touch::Gesture;
 
@@ -61,19 +62,13 @@ impl App {
             return self.apply(request, device);
         }
         let started = Instant::now();
-        // From the top edge downwards, anywhere: the quick panel.
-        if let Gesture::Swipe { y, dy, .. } = gesture
-            && dy > 0
-            && y < self.metrics.screen.height * 8 / 100
-            && self.loading.is_none()
-            && !self.stack.last().is_some_and(|l| l.screen.is_quick_panel())
+        let loading = self.loading.is_some();
+        let action = self.meaning(gesture).filter(|_| !loading);
+        // For all that takes no notice of slants.
+        let gesture = gesture.otherwise();
+        if let Some(action) = action
+            && let Some(ended) = self.act(action, started, device)?
         {
-            let ended = self.open_screen(ScreenName::QuickPanel, device)?;
-            let light = self.shared.light.map_or("not known", |_| "known");
-            self.log.line(&format!(
-                "quick panel shown {} ms after the swipe, light {light}",
-                started.elapsed().as_millis()
-            ));
             return Ok(ended);
         }
         let travel = match gesture {
@@ -114,9 +109,11 @@ impl App {
                 }
                 self.with_screen(|s, _, context| s.lift(x, y, context))
             }
-            Gesture::Press { .. } | Gesture::Move { .. } | Gesture::Lift { .. } => {
-                ScreenRequest::Nothing
-            }
+            Gesture::Press { .. }
+            | Gesture::Move { .. }
+            | Gesture::Lift { .. }
+            | Gesture::TwoDown
+            | Gesture::Slant { .. } => ScreenRequest::Nothing,
         };
         let scrolled = matches!(gesture, Gesture::Swipe { .. })
             && matches!(request, ScreenRequest::Redraw(Refresh::Partial));
@@ -127,6 +124,39 @@ impl App {
             self.log.line(&format!("scroll {took} ms"));
         }
         Ok(ended)
+    }
+
+    /// Does what a movement means, if it is for the app or the screen.
+    fn act(
+        &mut self,
+        action: Action,
+        started: Instant,
+        device: &mut dyn Device,
+    ) -> io::Result<Option<bool>> {
+        if action == Action::QuickPanel {
+            let ended = self.open_screen(ScreenName::QuickPanel, device)?;
+            let light = self.shared.light.map_or("not known", |_| "known");
+            self.log.line(&format!(
+                "quick panel shown {} ms after the swipe, light {light}",
+                started.elapsed().as_millis()
+            ));
+            return Ok(Some(ended));
+        }
+        let request = self.with_screen(|s, _, context| s.carry_out(action, context));
+        request
+            .map(|request| self.apply(request, device))
+            .transpose()
+    }
+
+    fn meaning(&mut self, gesture: Gesture) -> Option<Action> {
+        let front = self.stack.last().map_or(InFront::Other, |top| {
+            if top.screen.is_quick_panel() {
+                InFront::QuickPanel
+            } else {
+                top.screen.in_front()
+            }
+        });
+        gesture_actions::movement(&self.shared.settings, &self.metrics, gesture, front)
     }
 
     /// The finger has been still long enough.
@@ -173,6 +203,7 @@ impl App {
     ) -> io::Result<Option<Ended>> {
         run.touched = Instant::now();
         self.idle.touched(run.touched);
+        self.shared.ahead.touched();
         self.used = true;
         // Touched while waiting for sleep: lit again at once.
         self.light.back();

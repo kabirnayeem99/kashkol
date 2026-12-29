@@ -5,7 +5,7 @@ use super::{Build, ScreenId};
 use crate::canvas::{BLACK, PALE, Rect};
 use crate::data::{Action, Data, Key, Shows, Value};
 use crate::quick;
-use crate::widgets::{Act, Kind, Node, height_of};
+use crate::widgets::{Act, Kind, Node, corner, height_of};
 
 impl Build<'_> {
     /// The quick panel, its taps turned into what the pages' controls do.
@@ -86,7 +86,7 @@ impl Build<'_> {
         let outside = Node::new(Rect::new(0, 0, w, self.screen_size.height), Kind::Hit);
         self.built.fixed.push(outside.act(Act::Back));
         let frame = Kind::Box {
-            radius: self.scaled(36),
+            radius: self.scaled(corner::BOX),
             border: self.scaled(4).max(1),
             ink: BLACK,
         };
@@ -158,7 +158,7 @@ impl Build<'_> {
         let outside = Node::new(Rect::new(0, 0, w, self.screen_size.height), Kind::Hit);
         self.built.fixed.push(outside.act(Act::Back));
         let frame = Kind::Box {
-            radius: self.scaled(36),
+            radius: self.scaled(corner::BOX),
             border: self.scaled(4).max(1),
             ink: BLACK,
         };

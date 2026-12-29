@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use kashkol_services::Task;
+use kashkol_services::lookup::Cancel;
 use kashkol_services::stats::Date;
 use reading_data::AppSettings;
 use reading_data::zone;
@@ -22,9 +24,11 @@ use crate::screens::hardware::{POWERD, Report};
 use crate::screens::library_update::{LibraryUpdate, Tick};
 use crate::screens::settings_data::language_of;
 use crate::screens::settings_data::{Facts, LIGHT_MAX, SettingsData, shows, storage_free};
+use crate::screens::ssh::SshShown;
 use crate::screens::test_page::TestPage;
 use crate::screens::{
-    Context, Refresh, Screen, ScreenName, ScreenRequest, Shared, appearance, chooser, draw_with_ui,
+    Context, Fixed, Refresh, Screen, ScreenName, ScreenRequest, Shared, WorkerAnswered, appearance,
+    chooser, draw_with_ui,
 };
 use crate::sleep_pictures;
 use crate::statistics::after;
@@ -118,7 +122,7 @@ fn next_zone(minutes: i32) -> i32 {
 }
 
 /// The regular file of each of [`crate::appearance::FONTS`], in its order.
-const FONT_FILES: [&str; 2] = ["Mutala-Regular.ttf", "NotoNastaliqUrdu-Regular.ttf"];
+const FONT_FILES: [&str; 2] = ["Mutala-Regular.ttf", "MutalaNastaliq-Regular.ttf"];
 
 /// What the rows call the chosen picture and its folder.
 fn picture_words(setting: &str, own: Option<&Path>) -> (String, String) {
@@ -154,14 +158,19 @@ struct Shown {
     charging: bool,
     wifi: bool,
     bars: u8,
+    /// A clock and battery that stand, for pictures that are compared.
+    fixed: Option<Fixed>,
+    /// How the SSH server stands.
+    ssh: SshShown,
 }
 
 impl Shown {
     fn load(&mut self, shared: &AppSettings) {
         self.settings.load(shared);
         self.picture = picture_words(&shared.sleep_picture, self.own.as_deref());
-        (self.clock, self.date) = clock_and_date(now(), shared);
-        let zone = shared.offset_minutes(now());
+        let time = self.fixed.map_or_else(now, |fixed| fixed.time);
+        (self.clock, self.date) = clock_and_date(time, shared);
+        let zone = shared.offset_minutes(time);
         let sign = if zone < 0 { '-' } else { '+' };
         let auto = if shared.time_automatic {
             "Automatic, "
@@ -174,7 +183,7 @@ impl Shown {
         } else {
             "12 hours"
         };
-        let battery = battery();
+        let battery = self.fixed.map_or_else(battery, |fixed| fixed.battery);
         self.battery = battery.map(|b| b.0);
         self.charging = battery.is_some_and(|b| b.1);
     }
@@ -186,6 +195,9 @@ impl Data for Shown {
     }
 
     fn get(&self, key: Key) -> Value<'_> {
+        if let Some(value) = self.ssh.get(key) {
+            return value;
+        }
         match key {
             Key::Clock => Value::Text(&self.clock),
             // An example, in the preview of the line under the page.
@@ -231,6 +243,10 @@ impl Data for Shown {
 struct Settings {
     ui: Ui,
     shown: Shown,
+    /// Whether the SSH server was asked how it stands.
+    asked_ssh: bool,
+    /// The dictionaries being looked for, for their page.
+    looking: Option<Task<Vec<String>, Cancel>>,
 }
 
 fn area(rect: ui::canvas::Rect) -> Rect {
@@ -250,6 +266,8 @@ impl Settings {
         ui.open(page);
         Settings {
             ui,
+            looking: None,
+            asked_ssh: false,
             shown: Shown {
                 settings: SettingsData::new(settings.clone(), facts),
                 clock: String::new(),
@@ -265,6 +283,8 @@ impl Settings {
                 charging: false,
                 wifi: false,
                 bars: 3,
+                fixed: None,
+                ssh: SshShown::default(),
             },
         }
     }
@@ -298,8 +318,39 @@ impl Settings {
         self.shown.samples = Some((language, made.into()));
     }
 
+    /// Looks for the dictionaries, off the event loop, the first time their
+    /// page is to be seen.
+    fn find_dictionaries(&mut self, shared: &Shared) {
+        if self.ui.page() != Some(ScreenId::Dictionaries)
+            || self.looking.is_some()
+            || self.shown.settings.knows_dictionaries()
+        {
+            return;
+        }
+        self.looking = shared.workers.as_ref().map(|workers| {
+            workers.dictionary.run(|dictionaries, _| {
+                let names = dictionaries.names();
+                dictionaries.release();
+                names
+            })
+        });
+    }
+
+    /// Its row and page show what is known; the server is asked when the
+    /// page is opened, or where one may be running.
+    fn show_ssh(&mut self, shared: &Shared) {
+        let page = self.ui.page() == Some(ScreenId::Ssh);
+        if !self.asked_ssh && (page || shared.ssh_may_run()) {
+            self.asked_ssh = true;
+            shared.ssh_refresh();
+        }
+        self.shown.ssh = shared.ssh_shown();
+    }
+
     fn render(&mut self, canvas: &mut Canvas, shared: &mut Shared, fonts: &mut Fonts) -> Vec<Rect> {
         self.make_samples(&shared.sources.fonts);
+        self.find_dictionaries(shared);
+        self.show_ssh(shared);
         let (ui, shown) = (&mut self.ui, &self.shown);
         draw_with_ui(canvas, fonts, |c, fonts| {
             ui.render(c, fonts, shown)
@@ -325,6 +376,10 @@ impl Settings {
         match reply {
             Reply::Nothing => ScreenRequest::Nothing,
             Reply::Redraw | Reply::Replaced(_) => ScreenRequest::Update(Refresh::Partial),
+            Reply::Changed(Key::Ssh) => {
+                context.shared.ssh_switch();
+                ScreenRequest::Update(Refresh::Partial)
+            }
             Reply::Changed(key) => {
                 self.keep(context);
                 if key == Key::Light {
@@ -338,6 +393,12 @@ impl Settings {
                 let settings = &mut self.shown.settings.settings;
                 match action {
                     Action::Exit => return ScreenRequest::Exit,
+                    // The launcher gives the Kindle its interface back, and
+                    // with it USB; leaving saves the place first.
+                    Action::AllowUsb => {
+                        context.shared.ssh_stop_now();
+                        return ScreenRequest::Exit;
+                    }
                     Action::TestPage => return ScreenRequest::Push(Box::new(TestPage)),
                     Action::ChoosePicture => return ScreenRequest::Push(chooser::open(context)),
                     Action::UpdateLibrary | Action::RebuildLibrary => {
@@ -377,6 +438,7 @@ impl Screen for Settings {
 
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         (self.shown.wifi, self.shown.bars) = (context.shared.wifi, context.shared.bars());
+        self.shown.fixed = context.shared.fixed;
         self.shown.load(&context.shared.settings);
         self.ui.forget();
         self.render(canvas, context.shared, context.fonts);
@@ -428,6 +490,17 @@ impl Screen for Settings {
             }
             (self.shown.wifi, self.shown.bars) = (context.shared.wifi, context.shared.bars());
             self.shown.load(&context.shared.settings);
+            return ScreenRequest::Update(Refresh::Partial);
+        }
+        if event.is::<WorkerAnswered>()
+            && let Some(names) = self.looking.as_ref().and_then(Task::try_take)
+        {
+            self.looking = None;
+            self.shown.settings.found_dictionaries(names);
+            return ScreenRequest::Update(Refresh::Partial);
+        }
+        let ssh_page = matches!(self.ui.page(), Some(ScreenId::Ssh | ScreenId::Settings));
+        if event.is::<WorkerAnswered>() && ssh_page && context.shared.ssh.is_some() {
             return ScreenRequest::Update(Refresh::Partial);
         }
         let Some(free) = event.downcast_ref::<StorageFree>() else {
@@ -489,6 +562,7 @@ mod tests {
     use super::*;
 
     const APP: &str = include_str!("../app.rs");
+    const STATISTICS: &str = include_str!("statistics.rs");
     const READER: &str = include_str!("reading.rs");
     const SLEEP: &str = include_str!("sleep.rs");
     const PICTURES: &str = include_str!("../sleep_pictures.rs");
@@ -496,22 +570,41 @@ mod tests {
     const WORDS: &str = include_str!("words.rs");
     const LIBRARY: &str = include_str!("library.rs");
     const ROWS: &str = include_str!("rows.rs");
+    const CARD: &str = include_str!("words/card.rs");
+    const PAGE: &str = include_str!("settings.rs");
+    const SSH: &str = include_str!("ssh.rs");
+    const SEARCH: &str = include_str!("search.rs");
+    const GESTURES: &str = include_str!("../gesture_actions.rs");
 
     /// Who makes a setting do something: its name in the settings file and the
     /// source that reads it. A new row needs a line here.
     fn served(key: Key) -> Option<(&'static str, &'static str)> {
         Some(match key {
             Key::NightMode => ("night_mode", APP),
+            Key::DictionaryOn(_) | Key::BaseForm => ("dictionary_choice", CARD),
+            Key::Wikipedia => ("without_wikipedia", CARD),
+            Key::Ssh => ("ssh_switch", PAGE),
+            Key::SshStopOnExit => ("ssh_off_on_close", SSH),
+            Key::KeyboardLanguageOn(_) => ("KeyboardLanguages::of", SEARCH),
             Key::SleepAfter => ("sleep_after_minutes", APP),
             Key::ShowClock => ("status_clock", READER),
             Key::ShowRead => ("status_read_percent", READER),
             Key::ShowChapterLeft => ("status_chapter_left", READER),
             Key::ShowBookLeft => ("status_book_left", READER),
+            Key::LeaveOutNotes => ("leave_out_notes", READER),
             Key::ShowProgressBar => ("status_progress_bar", READER),
+            Key::DailyGoal | Key::GoalAmount => ("goal::progress(&self.settings", STATISTICS),
             Key::ShowLowBattery => ("status_low_battery", READER),
             Key::RefreshEvery => ("full_refresh", READER),
             Key::RefreshAtChapter => ("refresh_at_chapter", READER),
             Key::Gesture(1) => ("swipe_pages", READER),
+            Key::Gesture(2) => ("swipe_top_panel", GESTURES),
+            Key::Gesture(3) => ("tap_toolbar", GESTURES),
+            Key::Gesture(5) => ("tap_bottom_left_light", GESTURES),
+            Key::Gesture(6) => ("tap_bottom_right_contents", GESTURES),
+            Key::EdgeSwipeLight | Key::Gesture(7) => ("swipe_left_edge_light", GESTURES),
+            Key::Gesture(8) => ("two_fingers_status", GESTURES),
+            Key::Gesture(9) => ("slant_swipe_refresh", GESTURES),
             Key::SleepScreen => ("sleep_screen", SLEEP),
             Key::BookFonts => ("book_fonts", APPEARANCE),
             Key::FontChosen(_) => ("set_face", APPEARANCE),
@@ -574,6 +667,8 @@ mod tests {
                             Action::ReadingFont(_)
                                 | Action::Exit
                                 | Action::TestPage
+                                // Ends the app: see tests/settings_pages.rs.
+                                | Action::AllowUsb
                                 | Action::UpdateLibrary
                                 // Opens the chooser: see tests/sleep_pictures.rs.
                                 | Action::ChoosePicture

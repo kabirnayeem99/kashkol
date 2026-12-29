@@ -177,8 +177,8 @@ impl Screen for Urdu {
 #[test]
 fn the_urdu_font_goes_with_the_urdu_also_after_deferred_work() {
     let fonts = Fonts::open(&fonts_folder()).unwrap();
-    if !fonts.folder().join("NotoNastaliqUrdu-Regular.ttf").exists() {
-        eprintln!("SKIPPED: no NotoNastaliqUrdu-Regular.ttf in the font folder");
+    if !fonts.folder().join("MutalaNastaliq-Regular.ttf").exists() {
+        eprintln!("SKIPPED: no MutalaNastaliq-Regular.ttf in the font folder");
         return;
     }
     let mut app = App::new(

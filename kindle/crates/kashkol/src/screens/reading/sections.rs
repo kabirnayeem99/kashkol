@@ -73,6 +73,7 @@ impl OpenBook {
         self.gave_up = None;
         self.spare = Vec::new();
         self.words.forget_layout();
+        self.mark.forget_layout();
     }
 
     /// Goes to a place or a link of the book, in whatever section it is.

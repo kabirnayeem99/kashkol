@@ -9,6 +9,11 @@ use crate::widgets::{Act, Kind, Node, ReadingLine, Row, Tail};
 
 /// The rows of the reading defaults that lead to a font list, each the list's
 /// heading too.
+/// A row with a switch, and the words said where a list is empty.
+const SWITCH_ROW: i32 = 110;
+const NOTE_PX: i32 = 34;
+const NOTE_ROOM: i32 = 20;
+
 const FONT_ROWS: [(&str, Language); 3] = [
     ("English font", Language::English),
     ("Bangla font", Language::Bangla),
@@ -34,6 +39,9 @@ pub fn reading_line(data: &dyn Data) -> ReadingLine {
         inset: 70,
     }
 }
+
+/// The least height of a row of the reading defaults.
+const ROW: i32 = 100;
 
 impl Build<'_> {
     pub(super) fn display(&mut self) {
@@ -103,7 +111,13 @@ impl Build<'_> {
         self.switch("Show close button", "", Key::CloseButton, 100);
         if d.shows(Shows::Group(ScreenId::StatusLine)) {
             let open = Act::Open(ScreenId::StatusLine);
-            self.open_at("Status line", "", open, 100);
+            self.open_at("Status line", "", open, ROW);
+        }
+        if d.shows(Shows::Group(ScreenId::DailyGoal)) {
+            let goal = ["Off", "Minutes", "Pages"];
+            let chosen = d.get(Key::DailyGoal).int().max(0) as usize;
+            let value = goal.get(chosen).copied().unwrap_or_default();
+            self.open_at("Daily goal", value, Act::Open(ScreenId::DailyGoal), ROW);
         }
         if d.shows(Shows::Action(Action::ChangeHighlightStyle)) {
             let act = Act::Do(Action::ChangeHighlightStyle);
@@ -162,8 +176,15 @@ impl Build<'_> {
             ("Progress bar", Key::ShowProgressBar),
             ("Battery when 40% or less", Key::ShowLowBattery),
         ] {
-            self.switch(title, "", key, 110);
+            self.switch(title, "", key, SWITCH_ROW);
         }
+        let notes = "In the percentage and the time left";
+        self.switch(
+            "Leave out notes at the end",
+            notes,
+            Key::LeaveOutNotes,
+            SWITCH_ROW,
+        );
         let area = Rect::new(0, self.scaled(80), self.wide, self.scaled(110));
         let line = Kind::ReadingLine(reading_line(self.data));
         self.push(area.bottom(), vec![Node::new(area, line)]);
@@ -179,13 +200,33 @@ impl Build<'_> {
             20,
         );
         let d = self.data;
-        for i in 0..d.get(Key::DictionaryCount).count() {
+        let found = d.get(Key::DictionaryCount);
+        let none = match found {
+            Value::None => Some("Looking for dictionaries…"),
+            _ if found.count() == 0 => Some("No dictionaries found on this Kindle."),
+            _ => None,
+        };
+        if let Some(words) = none {
+            self.para(words, NOTE_PX, true, NOTE_ROOM, NOTE_ROOM);
+        }
+        for i in 0..found.count() {
             let name = d.get(Key::DictionaryName(i)).text();
             let note = d.get(Key::DictionaryNote(i)).text();
-            self.switch(name, note, Key::DictionaryOn(i), 110);
+            self.switch(name, note, Key::DictionaryOn(i), SWITCH_ROW);
         }
         let title = "Try the base form of a word";
-        self.switch(title, "If the tapped word is not found", Key::BaseForm, 110);
+        self.switch(
+            title,
+            "If the tapped word is not found",
+            Key::BaseForm,
+            SWITCH_ROW,
+        );
+        self.switch(
+            "Wikipedia",
+            "Searched only when you tap",
+            Key::Wikipedia,
+            SWITCH_ROW,
+        );
     }
 
     pub(super) fn gestures(&mut self) {

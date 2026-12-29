@@ -19,7 +19,7 @@ pub use source::{Meanings, Pending, Source};
 
 use measures::*;
 
-use kashkol_services::lookup::Language;
+use kashkol_services::lookup::{How, Language};
 use kashkol_services::wiki::{Article, Error, Match, Search, Summary};
 use source::Job;
 use std::sync::Arc;
@@ -66,8 +66,13 @@ enum Tab {
 
 enum Dictionary {
     Looking(Job<Meanings>),
-    Found { meanings: Meanings, at: usize },
+    Found {
+        meanings: Meanings,
+        at: usize,
+    },
     Nothing,
+    /// Every dictionary is switched off.
+    AllOff,
 }
 
 /// What was last asked of Wikipedia, to ask again.
@@ -131,6 +136,8 @@ pub struct WordCard {
     tab: Tab,
     dictionary: Dictionary,
     wikipedia: Wikipedia,
+    /// Whether there is a Wikipedia tab.
+    offers_wikipedia: bool,
     text: Scrolled,
     /// As last returned by `nodes`, for taps.
     nodes: Vec<Node>,
@@ -188,10 +195,16 @@ impl WordCard {
             tab: Tab::Dictionary,
             dictionary: Dictionary::Looking(job),
             wikipedia: Wikipedia::NotAsked,
+            offers_wikipedia: true,
             text: Scrolled::default(),
             nodes: Vec::new(),
             screen_size,
         }
+    }
+
+    /// Leaves the Wikipedia tab and every way to it away.
+    pub fn without_wikipedia(&mut self) {
+        self.offers_wikipedia = false;
     }
 
     /// What the card covers: the bottom of the screen, or all of it while an
@@ -221,7 +234,9 @@ impl WordCard {
         if let Dictionary::Looking(job) = &mut self.dictionary
             && let Some(meanings) = job.try_take()
         {
-            self.dictionary = if meanings.entries.is_empty() {
+            self.dictionary = if meanings.how == How::AllOff {
+                Dictionary::AllOff
+            } else if meanings.entries.is_empty() {
                 Dictionary::Nothing
             } else {
                 Dictionary::Found { meanings, at: 0 }
@@ -544,14 +559,13 @@ impl WordCard {
         ));
         let head = Rect::new(0, area.y + border, area.w, tabs);
         nodes.push(cross(screen_size, area.w, head.y, tabs));
-        for (i, (label, tab, what)) in [
+        let all = [
             ("Dictionary", Tab::Dictionary, tapped::DICTIONARY),
             ("Wikipedia", Tab::Wikipedia, tapped::WIKIPEDIA),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let wide = (area.w - tabs) / 2;
+        ];
+        let count = if self.offers_wikipedia { all.len() } else { 1 };
+        for (i, (label, tab, what)) in all.into_iter().take(count).enumerate() {
+            let wide = (area.w - tabs) / count as i32;
             let half = Rect::new(i as i32 * wide, head.y, wide, head.h);
             let chosen = self.tab == tab;
             nodes.push(words(half, label, TAB_PX, chosen));
@@ -637,13 +651,16 @@ impl WordCard {
                 let line = format!("Looking up {}…", self.word);
                 self.state(rest, &icons::DLWAIT, &line, None, nodes);
             }
-            Dictionary::Nothing => self.state(
-                rest,
-                &icons::DICTNO,
-                "No meaning found",
-                Some(("Search Wikipedia", tapped::SEARCH)),
-                nodes,
-            ),
+            Dictionary::Nothing | Dictionary::AllOff => {
+                let line = if matches!(self.dictionary, Dictionary::Nothing) {
+                    "No meaning found"
+                } else {
+                    "All dictionaries are off"
+                };
+                let search = ("Search Wikipedia", tapped::SEARCH);
+                let search = self.offers_wikipedia.then_some(search);
+                self.state(rest, &icons::DICTNO, line, search, nodes);
+            }
             Dictionary::Found { meanings, at } => {
                 let (at, count) = (*at, meanings.entries.len());
                 let name = meanings

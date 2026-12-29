@@ -127,6 +127,9 @@ A new word is chosen in this order: a word of people who read books; a librarian
 | **Selection bar** | Buttons beside selected words. | Kindle | – |
 | **Sleep screen** | What shows while the Kindle sleeps. | Kindle | Sleep screen |
 | **Sleep picture** | A picture file chosen for the sleep screen. | Kindle | Choose a picture |
+| **Allowed key** | A public key that may log in over SSH. | Kindle | Allowed keys |
+| **Host key** | The key by which a computer knows the Kindle again. | Kindle | – |
+| **Keyboard language** | A language the keyboard's language key goes through. | Kindle | Keyboard |
 
 ## Replaced words
 

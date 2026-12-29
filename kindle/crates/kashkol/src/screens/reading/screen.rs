@@ -11,13 +11,15 @@ use super::place::Timed;
 use super::{OpenBook, PATIENCE, reading_line_height};
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
 use crate::decorations::chapter_star;
+use crate::gesture_actions::{self, Action, InFront};
 use crate::layout::ScreenMetrics;
 use crate::reading_time;
+use crate::screens::hardware::Report;
 use crate::screens::links::Linked;
 use crate::screens::pages;
 use crate::screens::preparing::Prepared;
 use crate::screens::settings::now;
-use crate::screens::{Context, Refresh, Screen, ScreenRequest, ShownBook, toolbar};
+use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, ShownBook, toolbar};
 use crate::section_log::LogEntry;
 use crate::text::Placing;
 
@@ -108,6 +110,7 @@ impl Screen for OpenBook {
             );
             self.toolbar = true;
         }
+        self.draw_mark(canvas, &metrics);
         if !self.toolbar {
             self.draw_reading_line(canvas, context);
             self.links.draw_back(canvas, context);
@@ -131,11 +134,17 @@ impl Screen for OpenBook {
             found.draw(canvas, context, document, self.page);
         }
         if self.toolbar {
-            self.bar = toolbar::draw(canvas, context, &self.toolbar_state());
+            let notes = self.notes_left_out(&context.shared.settings);
+            let bar = toolbar::draw(canvas, context, &self.toolbar_state(&notes));
+            self.bar = bar;
         }
+        self.edge_light.draw(canvas, context);
     }
 
     fn update(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
+        if let Some(area) = self.edge_light.update(canvas, context) {
+            return vec![area];
+        }
         canvas.clear();
         self.draw(canvas, context);
         let mut damage = self.words.take_damage();
@@ -150,6 +159,9 @@ impl Screen for OpenBook {
         self.record_touch(&context.shared.post);
         if self.toolbar || self.links.is_over() {
             return ScreenRequest::Nothing;
+        }
+        if !self.words.is_over() && self.hold_margin(x, y, &context.metrics) {
+            return ScreenRequest::Update(Refresh::Partial);
         }
         self.ask(|words, book| words.hold(book, x, y, context))
             .unwrap_or(ScreenRequest::Nothing)
@@ -177,7 +189,45 @@ impl Screen for OpenBook {
         Some(self)
     }
 
+    fn in_front(&self) -> InFront {
+        if self.toolbar || self.links.is_over() || self.words.is_over() {
+            InFront::Other
+        } else {
+            InFront::Page
+        }
+    }
+
+    fn carry_out(&mut self, action: Action, context: &mut Context) -> Option<ScreenRequest> {
+        match action {
+            Action::Light(steps) => {
+                self.record_touch(&context.shared.post);
+                Some(if self.edge_light.change(steps, self.page, context) {
+                    ScreenRequest::Update(Refresh::Partial)
+                } else {
+                    ScreenRequest::Nothing
+                })
+            }
+            Action::StatusLine => {
+                let settings = &mut context.shared.settings;
+                settings.status_line = !settings.status_line;
+                context.shared.save_settings();
+                self.edge_light.forget();
+                // The page keeps its room, so nothing is laid out again.
+                Some(ScreenRequest::Redraw(Refresh::Page))
+            }
+            Action::FullRefresh => Some(ScreenRequest::Redraw(Refresh::Full)),
+            // The app's own, as it is not only of a book.
+            Action::QuickPanel => None,
+            // Of taps, which `tap` does itself.
+            Action::Toolbar | Action::Contents | Action::Turn => None,
+        }
+    }
+
     fn set_visible(&mut self, visible: bool, context: &mut Context) {
+        // Under another screen it cannot be taken away: drawn anew after.
+        if !visible && self.edge_light.forget() {
+            self.changed = true;
+        }
         if let Some(fixed) = &mut self.fixed {
             fixed.set_post(&context.shared.post);
             // What came before there was anybody to tell.
@@ -283,12 +333,14 @@ impl Screen for OpenBook {
                 return self.follow(act);
             }
         }
-        let (width, height) = (metrics.screen.width, metrics.screen.height);
-        let middle = (width / 3..width - width / 3).contains(&x)
-            && (height / 3..height - height / 3).contains(&y);
-        if middle || y < height / 8 {
-            return self.show_toolbar(true);
+        match gesture_actions::page_tap(&context.shared.settings, &metrics, x, y) {
+            Action::Toolbar => return self.show_toolbar(true),
+            Action::Contents => return self.toolbar_act(Tap::Contents),
+            Action::QuickPanel => return ScreenRequest::Open(ScreenName::QuickPanel),
+            // Movements, not taps.
+            Action::Turn | Action::Light(_) | Action::StatusLine | Action::FullRefresh => {}
         }
+        let width = metrics.screen.width;
         // The left third goes back, the rest on, in every language; a book of
         // fixed pages may be told to run from the right.
         let rtl = self.fixed.as_ref().is_some_and(|f| f.view().rtl);
@@ -351,6 +403,13 @@ impl Screen for OpenBook {
             // Still not drawn: said over the page that was there.
             return ScreenRequest::Redraw(Refresh::Partial);
         }
+        // The level asked for by a swipe along the left edge.
+        if event.is::<Report>() && self.edge_light.answered(self.page, context) {
+            return ScreenRequest::Update(Refresh::Partial);
+        }
+        if event.is::<WakeUp>() && self.edge_light.expire() {
+            return ScreenRequest::Update(Refresh::Partial);
+        }
         if event.is::<ReopenFailed>() {
             return self.lost().unwrap_or(ScreenRequest::Nothing);
         }
@@ -408,6 +467,8 @@ impl Screen for OpenBook {
             return changed(&before, &canvas.pixels, &context.metrics);
         }
         if self.section_only.as_ref().is_some_and(SectionOnly::waiting) {
+            // The open book's own second process comes before those of others.
+            context.shared.ahead.stop();
             self.prepare(context.shared.post.clone());
             return line.into_iter().collect();
         }

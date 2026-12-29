@@ -18,6 +18,16 @@ Experimental means that it may be unstable. Kashkol says so at the start and let
 
 A Paperwhite 4 with other firmware is also not tested, but Kashkol shows no warning there. If you try another Kindle, [open an issue](https://github.com/kabirnayeem99/kashkol/issues) with the model, the firmware and what worked. Do not send the serial number.
 
+## Three ways to have it
+
+| Way | You need | You get |
+|---|---|---|
+| Kindle library | The jailbreak's scriptlet support | `Kashkol` among your books |
+| KUAL | [KUAL](https://kindlemodding.org/) | `Kashkol` in KUAL's menu |
+| KPM | The Kindle package manager | Install, update, start and remove by a command |
+
+The script, the zips and the KPM package all put in the entries for the library and for KUAL together. So choose how to install, and then start Kashkol from wherever you like.
+
 ## With the script
 
 [`kindle/install.py`](../kindle/install.py) needs Python 3.9 or later on macOS or Linux, and a Kindle that appears as a USB drive. Get the source with `git clone --depth 1 https://github.com/kabirnayeem99/kashkol`. Connect the Kindle. Then run in that folder:
@@ -52,6 +62,35 @@ A release zip has numbered folders that name the target. Its `INSTALL.txt` gives
 5. Copy the folder `dist/extensions/kashkol` into the Kindle's `extensions`.
 6. Copy the two files in `dist/documents` into the Kindle's `documents`.
 7. Eject the Kindle.
+
+## With one zip
+
+`kashkol-unpack-VERSION.zip` is unpacked straight onto the Kindle, for the first installation and for updates. Your reading data is not in it, so it stays as it is. Connect the Kindle. On a Mac or Linux, with the folder where the Kindle appears:
+
+    unzip -o kashkol-unpack-VERSION.zip -d /Volumes/Kindle
+
+On Windows, right-click the zip, choose "Extract All" and then the Kindle's drive. Eject the Kindle and open Kashkol.
+
+**On a Mac, do not drag the folders in Finder.** It replaces the whole folder `documents`, and that holds your books.
+
+## With KPM
+
+**Not tried on a real Kindle yet, and there is no release to get yet.** [KPM](https://github.com/KindleModding/KPM) is the package manager of the Kindle Modding community. The package needs firmware 5.16.3 or later. You still need KOReader.
+
+In a terminal on the Kindle (kTerm or SSH), once:
+
+    kpm add-repo https://github.com/kabirnayeem99/kashkol/releases/latest/download/kpm.json
+    kpm install kashkol
+
+After that:
+
+    kpm launch kashkol
+    kpm upgrade
+    kpm uninstall kashkol
+
+In the Kindle's search bar, put `;` before a command: `;kpm launch kashkol`. The search bar cannot add the repository.
+
+Close Kashkol first: KPM changes nothing while it runs. `uninstall` keeps your reading data, settings, SSH keys, sleep pictures and your own fonts in the folder `kashkol`. It makes no backup.
 
 ## With an AI agent
 
@@ -98,9 +137,27 @@ Wait 3 minutes. Kashkol's guard then stops the program. If nothing happens, hold
 
 ## Update and remove
 
-To update, install again with the script. Do not update by hand: the `kashkol` folder holds your reading data.
+To update, install again with the script, or run `kpm upgrade` if you installed with KPM. Or unpack a newer zip onto the Kindle. Do not update by copying folders: the `kashkol` folder holds your reading data.
 
-To remove Kashkol, run `python3 kindle/install.py remove --yes`. It keeps your reading data; `--data` deletes it too. By hand, delete `kashkol`, `extensions/kashkol` and the two files in `documents`. This also deletes your reading data, so copy `kashkol/data` first if you want to keep it.
+To remove Kashkol, run `python3 kindle/install.py remove --yes`, or `kpm uninstall kashkol` if you installed with KPM. Both keep your reading data and SSH keys; the script's `--data` deletes them too. By hand, delete `kashkol`, `extensions/kashkol` and the two files in `documents`. This also deletes your reading data, so copy `kashkol/data` first if you want to keep it.
+
+## SSH
+
+SSH lets a computer on the same Wi-Fi log in to the Kindle. It is off until you turn it on. It accepts keys only: passwords are always refused. Kashkol has no SSH server of its own and runs the one that KOReader brings. An SSH login is `root` and can change anything on the Kindle.
+
+1. On the computer, make a key if you have none: `ssh-keygen -t ed25519`.
+2. On the Kindle, open Settings, then SSH. This makes the folder `kashkol/ssh`.
+3. Connect the Kindle by USB and put your public key (the file that ends in `.pub`) into `kashkol/ssh/authorized_keys`, one key on each line.
+4. Turn on Wi-Fi, then SSH. The page shows the address.
+5. On the computer: `ssh -p 2222 root@192.168.1.20`, with the address from the page.
+
+Without a file of its own, Kashkol reads the keys that KOReader allows, from `koreader/settings/SSH/authorized_keys`, and the page says so. It never changes that file. As soon as `kashkol/ssh/authorized_keys` exists, only it counts, also when it is empty. Turn SSH off and on after you make it.
+
+To take a key's access away, remove its line, then turn SSH off. That also ends the sessions that are open.
+
+The Kindle's own key is kept in `kashkol/ssh`. It is made at the first login, so the computer asks once whether to trust it. Do not share the files in that folder.
+
+SSH also goes off when the Kindle sleeps, when Wi-Fi goes off, and when you allow USB. With "Turn off when the app closes" (on at first) it goes off when Kashkol ends.
 
 ## Your data
 

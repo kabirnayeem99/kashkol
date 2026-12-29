@@ -181,6 +181,13 @@ const KINDLE: &[Entry] = &[
         "Draws on the screen",
         "https://github.com/NiLuJe/FBInk",
     ),
+    text(
+        "Verso",
+        "Which Kindle services can rest, scripts for KPM",
+        "https://github.com/ShaderCompilation/Verso",
+        "AGPL 3",
+        "agpl-3.0.txt",
+    ),
     link("KUAL", "Starts Kashkol", ""),
 ];
 
@@ -267,8 +274,15 @@ const FONTS: &[Entry] = &[
         "tiro-bangla.txt",
     ),
     text(
+        "Gulzar",
+        "Urdu text, modified",
+        "https://github.com/googlefonts/gulzar",
+        "OFL 1.1",
+        "gulzar.txt",
+    ),
+    text(
         "Noto Nastaliq Urdu",
-        "Urdu text",
+        "Rare Urdu letters",
         "https://github.com/notofonts/nastaliq",
         "OFL 1.1",
         "noto-nastaliq.txt",

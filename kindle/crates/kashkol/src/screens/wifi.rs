@@ -19,6 +19,7 @@ use crate::canvas::{Canvas, Rect};
 use crate::idle;
 use crate::screens::hardware::Report;
 use crate::screens::settings::{battery, clock_and_date, now};
+use crate::screens::settings_data::KeyboardLanguages;
 use crate::screens::{
     Context, Post, Refresh, Screen, ScreenName, ScreenRequest, Shared, draw_with_ui, settings_data,
 };
@@ -141,6 +142,7 @@ struct View {
     /// The heading of the password's keyboard, and of the question.
     name: String,
     language: i64,
+    languages: KeyboardLanguages,
     clock: String,
     date: String,
     battery: Option<(u32, bool)>,
@@ -243,6 +245,7 @@ impl Data for View {
             Key::Entry => Value::Text(&self.password),
             Key::PasswordFor => Value::Text(&self.name),
             Key::KeyboardLanguage => Value::Int(self.language),
+            Key::KeyboardLanguageOn(i) => self.languages.on(i),
             Key::Clock => Value::Text(&self.clock),
             Key::Date => Value::Text(&self.date),
             Key::Battery => self.battery.map_or(Value::None, |b| Value::Int(b.0.into())),
@@ -478,6 +481,7 @@ impl WifiScreen {
 impl Screen for WifiScreen {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         (self.view.clock, self.view.date) = clock_and_date(now(), &context.shared.settings);
+        self.view.languages = KeyboardLanguages::of(&context.shared.settings);
         self.ui.forget();
         self.render(canvas, context);
     }

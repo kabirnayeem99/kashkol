@@ -18,14 +18,15 @@ use crate::section_log::STRIKES;
 /// Below this much free memory no page is prepared.
 const SPARE_NEEDS_KB: u64 = 32 << 10;
 
+/// None where the system does not say.
+pub(crate) fn available_memory_kb() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = text.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    line.split_whitespace().next()?.parse().ok()
+}
+
 pub(super) fn memory_is_low() -> bool {
-    let Ok(text) = std::fs::read_to_string("/proc/meminfo") else {
-        return false;
-    };
-    text.lines()
-        .find_map(|l| l.strip_prefix("MemAvailable:"))
-        .and_then(|l| l.split_whitespace().next()?.parse::<u64>().ok())
-        .is_some_and(|free| free < SPARE_NEEDS_KB)
+    available_memory_kb().is_some_and(|free| free < SPARE_NEEDS_KB)
 }
 
 /// Posted when the whole book could not be opened, nor the section again.
@@ -268,7 +269,7 @@ impl OpenBook {
         let page = document.page_of_place(&at);
         self.page = page.unwrap_or(0).min(pages.saturating_sub(1));
         self.pages = pages;
-        self.chapters = chapters_of(&document);
+        (self.chapters, self.notes) = chapters_of(&document);
         self.section_only = None;
         // The place stays as it was saved; only its share of the book is new.
         if let Some(place) = &mut self.record

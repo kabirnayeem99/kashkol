@@ -15,6 +15,7 @@ use super::overlay::{self, ours, render, screen_size};
 use crate::canvas::{Canvas, Rect};
 use crate::layout::ScreenMetrics;
 use crate::screens::inbook::status_bar;
+use crate::screens::settings_data::dictionary_choice;
 use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, WorkerAnswered};
 
 /// The workers, which reach the network only while Wi-Fi is on.
@@ -99,7 +100,17 @@ pub fn open(text: &str, language: &str, bar: (Rect, bool), context: &mut Context
         word: word.to_owned(),
         language: language.to_owned(),
     };
-    let card = WordCard::open(&source, screen_size(&context.metrics), asked);
+    // Jobs run in order: the lookup that follows goes by this.
+    let choice = dictionary_choice(&shared.settings);
+    drop(
+        workers
+            .dictionary
+            .run(move |dictionaries, _| dictionaries.choose(choice)),
+    );
+    let mut card = WordCard::open(&source, screen_size(&context.metrics), asked);
+    if !shared.settings.wikipedia {
+        card.without_wikipedia();
+    }
     ScreenRequest::Push(Box::new(WordCardScreen { card, bar }))
 }
 

@@ -4,12 +4,16 @@
 
 mod book;
 mod controls;
+mod light;
+mod mark;
 mod open;
 mod parts;
 mod place;
+mod plan;
 mod screen;
 mod sections;
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -18,9 +22,12 @@ use reading_data::{AppSettings, FullRefresh};
 use ui::draw::{Refresh as Ink, Retained};
 use ui::widgets::{self, Kind, Node, ReadingLine};
 
+use self::mark::MarkInMargin;
 use self::parts::{LayoutProcess, SectionOnly, wake_in};
 use self::place::{Asked, Timed};
 use crate::canvas::{Canvas, Rect, WHITE};
+use crate::counted::NotePages;
+use crate::gesture_actions::status_line_shown;
 use crate::layout::ScreenMetrics;
 use crate::reading_time;
 use crate::screens::book_search::Found;
@@ -31,7 +38,10 @@ use crate::screens::words::Words;
 use crate::screens::{Context, Refresh, Screen, ScreenRequest, draw_with_ui, toolbar};
 use crate::section_log::SectionLog;
 
+pub(crate) use open::is_laid_out;
 pub use open::{LAYOUT_CACHE, NOT_OPENABLE, openable};
+pub(crate) use parts::available_memory_kb;
+pub(crate) use plan::LayoutPlan;
 
 /// The height of the line under the page, with its progress bar.
 fn reading_line_height(metrics: &ScreenMetrics) -> i32 {
@@ -85,6 +95,9 @@ pub struct OpenBook {
     pages: u32,
     /// Where each chapter starts, with its title.
     chapters: Vec<(u32, String)>,
+    /// The pages of notes among them.
+    notes: NotePages,
+    mark: MarkInMargin,
     /// The page drawn in advance, and which it is.
     spare: Vec<u8>,
     ready: Option<u32>,
@@ -93,6 +106,8 @@ pub struct OpenBook {
     forward: bool,
     turns: u32,
     toolbar: bool,
+    /// The light as swiped along the left edge.
+    edge_light: light::EdgeLight,
     /// What the toolbar last drew, for taps.
     bar: toolbar::Targets,
     /// The toolbar appeared or went, and the panel does not know yet.
@@ -120,6 +135,15 @@ impl OpenBook {
         self.chapters.iter().rposition(|c| c.0 <= page)
     }
 
+    /// The pages that do not count, as the settings have it.
+    fn notes_left_out(&self, settings: &AppSettings) -> Cow<'_, NotePages> {
+        if settings.leave_out_notes {
+            Cow::Borrowed(&self.notes)
+        } else {
+            Cow::Owned(NotePages::default())
+        }
+    }
+
     /// The page the next turn would most likely show.
     fn neighbour(&self) -> Option<u32> {
         if self.forward {
@@ -140,6 +164,7 @@ impl OpenBook {
 
     fn turn(&mut self, forward: bool, settings: &AppSettings) -> ScreenRequest {
         self.forward = forward;
+        self.leave_mark_behind(forward);
         let chapter = if let Some(fixed) = &mut self.fixed {
             let Some(next) = fixed.turn(self.page, forward) else {
                 return ScreenRequest::Nothing;
@@ -161,12 +186,14 @@ impl OpenBook {
             true
         };
         self.toast = None;
+        self.edge_light.forget();
         self.warn_of_battery(settings, battery());
         self.spare_battery(battery());
         self.turns += 1;
         self.words.page_changed();
         self.links.page_changed();
         self.mark_place_unsaved();
+        self.note_share(settings);
         let every = match settings.full_refresh {
             FullRefresh::EveryPage => 1,
             FullRefresh::Every12Pages => 12,
@@ -218,6 +245,9 @@ impl OpenBook {
         let top = height - reading_line_height(&metrics);
         canvas.fill(Rect::new(0, top, width, height - top), WHITE);
         let settings = &context.shared.settings;
+        if !status_line_shown(settings) {
+            return;
+        }
         let fixed = context.shared.fixed;
         let (now, charge) = match fixed {
             Some(fixed) => (fixed.time, fixed.battery),
@@ -225,8 +255,7 @@ impl OpenBook {
         };
         // It comes from the pace of real reading: no part of a fixed picture.
         let left = self.left.filter(|_| fixed.is_none());
-        let percent =
-            (u64::from(self.page + 1) * 100 / u64::from(self.pages.max(1))).min(100) as i64;
+        let percent = i64::from(self.notes_left_out(settings).percent(self.page, self.pages));
         let mut line = ReadingLine {
             clock: settings
                 .status_clock

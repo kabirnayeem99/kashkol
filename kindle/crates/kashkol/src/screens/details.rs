@@ -8,7 +8,7 @@ use ui::canvas::PALE;
 use ui::icons::{self, Icon};
 use ui::rich::{self, Paragraph};
 use ui::screens::Block;
-use ui::widgets::{Act, Kind, Node, Row, ScreenSize};
+use ui::widgets::{Act, Kind, Node, Row, ScreenSize, corner};
 
 use crate::canvas::{BLACK, Canvas, Rect};
 use crate::catalogue::{Book, ReadingStatus};
@@ -637,7 +637,7 @@ impl Screen for Delete {
         let s = |v| metrics.scale(v);
         let whole = Self::whole(&metrics);
         let panel = Kind::Box {
-            radius: s(36),
+            radius: s(corner::BOX),
             border: s(4).max(1),
             ink: BLACK,
         };

@@ -475,8 +475,8 @@ fn search_selection(
 
 #[test]
 fn screens_about_the_book() {
-    if !fonts_folder().join("NotoNastaliqUrdu-Regular.ttf").exists() {
-        eprintln!("SKIPPED: no NotoNastaliqUrdu-Regular.ttf in the font folder");
+    if !fonts_folder().join("MutalaNastaliq-Regular.ttf").exists() {
+        eprintln!("SKIPPED: no MutalaNastaliq-Regular.ttf in the font folder");
         return;
     }
     let root = std::env::temp_dir().join(format!("kashkol-inbook-{}", std::process::id()));

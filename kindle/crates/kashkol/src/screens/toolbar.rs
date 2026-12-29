@@ -8,6 +8,7 @@ use ui::reading::{self, Tap, Toolbar};
 use ui::widgets::{Act, Kind, Node, ScreenSize, StatusBar};
 
 use crate::canvas::{Canvas, Rect};
+use crate::counted::NotePages;
 use crate::layout::ScreenMetrics;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::{Context, draw_with_ui};
@@ -31,6 +32,8 @@ pub struct ToolbarState<'a> {
     pub pace: Option<f64>,
     /// Fixed pages, which cannot be searched yet.
     pub fixed: bool,
+    /// The pages that count neither as read nor as left to read.
+    pub notes: &'a NotePages,
 }
 
 impl ToolbarState<'_> {
@@ -61,8 +64,7 @@ impl ToolbarState<'_> {
     }
 
     fn shown(&self) -> Toolbar {
-        let left = |end: u32| {
-            let pages = end.saturating_sub(self.page + 1);
+        let left = |pages: u32| {
             // In time where the pace is known, else in pages.
             if let Some(pace) = self.pace {
                 return Some(time_words((f64::from(pages) * pace).round() as u64));
@@ -96,11 +98,13 @@ impl ToolbarState<'_> {
             position: Some(self.permille(self.page)),
             chapters: self.chapters.iter().map(|c| self.permille(c.0)).collect(),
             page: Some((self.page + 1, self.pages)),
-            percent: Some(
-                (u64::from(self.page + 1) * 100 / u64::from(self.pages.max(1))).min(100) as u8,
+            percent: Some(self.notes.percent(self.page, self.pages)),
+            chapter_left: left(
+                self.next()
+                    .unwrap_or(self.pages)
+                    .saturating_sub(self.page + 1),
             ),
-            chapter_left: left(self.next().unwrap_or(self.pages)),
-            book_left: left(self.pages),
+            book_left: left(self.notes.left(self.page, self.pages)),
         }
     }
 }
@@ -223,6 +227,7 @@ mod left_tests {
             marked: None,
             pace: None,
             fixed: false,
+            notes: &NotePages::default(),
         };
         assert_eq!(state.shown().chapter_left.as_deref(), Some("5 pages"));
         state.pace = Some(60.0);

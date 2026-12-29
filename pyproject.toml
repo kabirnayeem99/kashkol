@@ -13,8 +13,8 @@
 line-length = 100
 target-version = "py39"
 # Where the tools import each other from
-src = ["kindle", "kindle/crates/kashkol/pictures"]
-extend-include = ["kindle/fonts/build-fonts"]
+src = ["kindle", "kindle/crates/kashkol/pictures", "kindle/fonts"]
+extend-include = ["kindle/fonts/build-fonts", "kindle/fonts/build-urdu"]
 extend-exclude = ["vendor", "kindle/crates/mupdf/source"]
 
 [tool.ruff.lint]
@@ -57,7 +57,7 @@ max-branches = 14
 [tool.mypy]
 strict = true
 python_version = "3.9"
-mypy_path = "typings:kindle:kindle/crates/kashkol/pictures"
+mypy_path = "typings:kindle:kindle/crates/kashkol/pictures:kindle/fonts"
 no_site_packages = true
 warn_unreachable = true
 # So that two scripts without an ending are not both "__main__"
@@ -72,7 +72,7 @@ stubPath = "typings"
 reportMissingModuleSource = false
 # For editors: check.sh names the files
 exclude = ["vendor", "**/target", "kindle/crates/mupdf/source", "**/__pycache__"]
-extraPaths = ["kindle", "kindle/crates/kashkol/pictures"]
+extraPaths = ["kindle", "kindle/crates/kashkol/pictures", "kindle/fonts"]
 executionEnvironments = [
     # The tests reach into the installer's own search for a Kindle.
     { root = "kindle/tests", reportPrivateUsage = false, extraPaths = ["kindle"] },

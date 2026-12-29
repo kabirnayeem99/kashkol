@@ -6,10 +6,12 @@ use std::time::Instant;
 use kashkol_engine::{Document, Opening, PageStyle, Setup, WhichSection};
 use reading_data::{AppSettings, ReadingStatus, RecordFolders};
 
+use super::mark::MarkInMargin;
 use super::parts::{LayoutProcess, SectionOnly};
 use super::{FORCED_FONTS, OpenBook, reading_line_height};
 use crate::appearance::{Language, page_style};
 use crate::canvas::Rect;
+use crate::counted::NotePages;
 use crate::layout::ScreenMetrics;
 use crate::log;
 use crate::reading_time;
@@ -35,19 +37,21 @@ pub fn openable(path: &Path) -> bool {
 
 pub const NOT_OPENABLE: &str = "Kashkol cannot open this kind of book yet. Open it in KOReader.";
 
-/// Laid out books are kept up to this size.
-pub const LAYOUT_CACHE: u32 = 32 << 20;
+/// Laid out books are kept up to this size, those made ahead among them.
+pub const LAYOUT_CACHE: u32 = 64 << 20;
 
-const FONTS: [&str; 5] = [
+const FONTS: [&str; 7] = [
     "Mutala-Regular.ttf",
     "Mutala-Bold.ttf",
     "Mutala-Italic.ttf",
     "Mutala-BoldItalic.ttf",
+    "MutalaNastaliq-Regular.ttf",
+    "MutalaNastaliq-Bold.ttf",
     "NotoNastaliqUrdu-Regular.ttf",
 ];
 
 /// The page style the settings and the book give this language.
-fn style_for(
+pub(super) fn style_for(
     settings: &AppSettings,
     language: &str,
     place: Option<&reading_data::ReadingRecord>,
@@ -103,15 +107,14 @@ pub(super) fn words(error: &kashkol_engine::Error) -> &'static str {
     }
 }
 
-pub(super) fn chapters_of(document: &Document) -> Vec<(u32, String)> {
-    let mut chapters: Vec<(u32, String)> = document
-        .contents()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|c| (c.page, c.title))
-        .collect();
+/// Where each chapter starts, with its title, and which pages are notes.
+pub(super) fn chapters_of(document: &Document) -> (Vec<(u32, String)>, NotePages) {
+    let contents = document.contents().unwrap_or_default();
+    let notes = NotePages::of(&contents);
+    let mut chapters: Vec<(u32, String)> =
+        contents.into_iter().map(|c| (c.page, c.title)).collect();
     chapters.sort_by_key(|c| c.0);
-    chapters
+    (chapters, notes)
 }
 
 /// The hyphenation patterns: beside the fonts on the Kindle, and with the
@@ -126,7 +129,7 @@ fn hyphenation_folder(fonts: &Path) -> Option<PathBuf> {
 }
 
 /// Starts the engine, if it has not started, and says with what.
-fn set_up(path: &Path, sources: &Sources) -> Result<Setup, &'static str> {
+pub(super) fn set_up(path: &Path, sources: &Sources) -> Result<Setup, &'static str> {
     if !path.is_file() {
         return Err("This book is no longer there.");
     }
@@ -153,6 +156,11 @@ pub(super) fn count(document: &Document) -> Result<u32, kashkol_engine::Error> {
 
 /// Books of fixed pages.
 const FIXED: [&str; 1] = [".pdf"];
+
+/// Whether the engine lays this book out, which can be done ahead.
+pub(crate) fn is_laid_out(path: &Path) -> bool {
+    openable(path) && !fixed_pages(path)
+}
 
 fn fixed_pages(path: &Path) -> bool {
     let name = path.to_string_lossy().to_ascii_lowercase();
@@ -227,6 +235,7 @@ struct OpenedPages {
     pages: u32,
     page: u32,
     chapters: Vec<(u32, String)>,
+    notes: NotePages,
 }
 
 /// Opens a book of fixed pages.
@@ -264,6 +273,7 @@ fn open_fixed(
         pages: count,
         page,
         chapters,
+        notes: NotePages::default(),
     })
 }
 
@@ -316,7 +326,7 @@ fn open_laid_out(
         .or_else(|| Some((at.as_ref()?.fraction? * f64::from(pages)) as u32))
         .unwrap_or(0)
         .min(pages.saturating_sub(1));
-    let chapters = chapters_of(&document);
+    let (chapters, notes) = chapters_of(&document);
     let opened = OpenedPages {
         document: Some(document),
         fixed: None,
@@ -324,6 +334,7 @@ fn open_laid_out(
         pages,
         page,
         chapters,
+        notes,
     };
     Ok((opened, preparer))
 }
@@ -427,7 +438,12 @@ impl OpenBook {
             pages,
             page,
             chapters,
+            notes,
         } = opened;
+        let mark = record
+            .as_ref()
+            .and_then(reading_data::ReadingRecord::reading_mark);
+        let mark = MarkInMargin::new(mark);
         let awaited = fixed
             .as_ref()
             .is_some_and(|f| !f.ready(page))
@@ -463,12 +479,15 @@ impl OpenBook {
             page,
             pages,
             chapters,
+            notes,
+            mark,
             spare: Vec::new(),
             ready: None,
             gave_up: None,
             forward: true,
             turns: 0,
             toolbar: false,
+            edge_light: Default::default(),
             bar: toolbar::Targets::default(),
             bar_changed: false,
             unsaved: false,

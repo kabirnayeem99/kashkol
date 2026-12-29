@@ -54,6 +54,6 @@ Kashkol is not connected with Amazon. Kindle is a trademark of Amazon.
 
 ## Thanks
 
-Kashkol owes the most to KOReader and its contributors: see the [acknowledgements](acknowledgements.md).
+Kashkol owes the most to KOReader and its contributors. Some of its code and ideas come from [Verso](https://github.com/ShaderCompilation/Verso), another reader for the Kindle. All the others are in the [acknowledgements](acknowledgements.md).
 
 [AGPL v3](LICENSE).

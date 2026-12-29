@@ -1,15 +1,19 @@
 //! Kashkol: the library, book details and test page of an e-reader made for the
 //! Kindle Paperwhite 4.
 
+pub mod ahead;
 pub mod app;
 pub mod appearance;
 pub mod backlight;
 pub mod canvas;
 pub mod catalogue;
+pub mod counted;
 pub mod cover_cache;
 pub mod decorations;
 pub mod description;
 pub mod desktop;
+pub mod gesture_actions;
+pub mod goal;
 pub mod idle;
 #[cfg(target_os = "linux")]
 pub mod kindle;

@@ -271,7 +271,7 @@ check_syntax() {
     cd "$ROOT_DIR"
     for script in "${SHELL_SCRIPTS[@]}"; do
         case "$script" in
-            kindle/launcher/* | kindle/scriptlet/*) "${small_shell[@]}" -n "$script" || status=1 ;;
+            kindle/launcher/* | kindle/scriptlet/* | kindle/kpm/*) "${small_shell[@]}" -n "$script" || status=1 ;;
             *) ;;
         esac
     done

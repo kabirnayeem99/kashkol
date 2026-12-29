@@ -3,6 +3,7 @@
 
 mod args;
 mod engine;
+mod page_style;
 mod section;
 
 pub use kashkol_mupdf::{cover_grey, grey_alpha, pdf_page_grey};
@@ -135,40 +136,6 @@ pub enum Align {
     /// Against the left edge, the right one in right to left text
     Left,
     Justified,
-}
-
-impl Default for PageStyle {
-    /// For a Kindle Paperwhite 4
-    fn default() -> PageStyle {
-        PageStyle {
-            font: "Mutala".into(),
-            // Each covers letters the other lacks
-            fallback_fonts: vec!["Noto Nastaliq Urdu".into(), "Mutala".into()],
-            width: 1072,
-            height: 1448,
-            margin_x: 70,
-            margin_y: 70,
-            margin_bottom: 70,
-            font_size: 40,
-            line_spacing: 100,
-            space_width: 100,
-            min_space: 80,
-            two_columns: false,
-            kerning: 3,
-            gamma: 15,
-            hinting: 2,
-            word_expansion: 0,
-            dpi: 96,
-            book_styles: true,
-            book_fonts: false,
-            font_weight: 400,
-            align: Align::Book,
-            hyphenation: true,
-            paper: 255,
-            ink: 0,
-            dither: false,
-        }
-    }
 }
 
 impl PageStyle {

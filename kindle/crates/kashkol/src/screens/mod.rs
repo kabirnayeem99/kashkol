@@ -38,6 +38,7 @@ pub mod settings;
 pub mod settings_data;
 mod shared;
 pub mod sleep;
+pub mod ssh;
 pub mod statistics;
 pub mod test_page;
 pub mod toolbar;
@@ -59,6 +60,7 @@ use ui::widgets::{Kind, Node, ScreenSize, StatusBar};
 
 use crate::canvas::{BLACK, Canvas, Rect};
 use crate::cover_cache::CoverCache;
+use crate::gesture_actions::{Action, InFront};
 use crate::layout::ScreenMetrics;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::text::{Fonts, Style};
@@ -253,6 +255,16 @@ pub trait Screen {
     }
     fn is_quick_panel(&self) -> bool {
         false
+    }
+
+    /// What is in front, for the meaning of a gesture.
+    fn in_front(&self) -> InFront {
+        InFront::Other
+    }
+
+    /// Does what a gesture means. `None` if it is not this screen's to do.
+    fn carry_out(&mut self, _action: Action, _context: &mut Context) -> Option<ScreenRequest> {
+        None
     }
 
     /// A swipe up or down; negative is upwards.

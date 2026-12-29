@@ -5,7 +5,7 @@
 use kashkol_engine::Chapter;
 use ui::canvas::{BLACK, Rect as Area};
 use ui::draw::Retained;
-use ui::widgets::{Kind, Node, Row};
+use ui::widgets::{Kind, Node, Row, corner};
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::ScreenMetrics;
@@ -40,7 +40,7 @@ enum Tab {
 fn question(b: &mut Build<Tap>) {
     b.taps.clear();
     let panel = Kind::Box {
-        radius: b.screen.s(24),
+        radius: b.screen.s(corner::BOX),
         border: b.screen.s(6).max(1),
         ink: BLACK,
     };

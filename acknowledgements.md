@@ -26,6 +26,7 @@
 ## Kindle
 
 - [FBInk](https://github.com/NiLuJe/FBInk): Draws on the screen
+- [Verso](https://github.com/ShaderCompilation/Verso): Which Kindle services can rest, scripts for KPM
 - KUAL: Starts Kashkol
 
 ## Words
@@ -55,7 +56,8 @@
 
 - [Literata](https://github.com/googlefonts/literata): English text
 - [Tiro Bangla](https://github.com/TiroTypeworks/Indigo): Bengali text
-- [Noto Nastaliq Urdu](https://github.com/notofonts/nastaliq): Urdu text
+- [Gulzar](https://github.com/googlefonts/gulzar): Urdu text, modified
+- [Noto Nastaliq Urdu](https://github.com/notofonts/nastaliq): Rare Urdu letters
 - [Phosphor Icons](https://phosphoricons.com): Icons
 - [tex-hyphen](https://github.com/hyphenation/tex-hyphen): Hyphenation patterns
 

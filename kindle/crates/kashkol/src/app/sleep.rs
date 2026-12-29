@@ -99,9 +99,12 @@ impl App {
             device.show(&self.canvas, Refresh::Full)?;
             device.wait()?;
         }
+        self.shared.ahead.stop();
         for layer in &mut self.stack {
             layer.screen.free_memory();
         }
+        // Nothing listens while the Kindle sleeps.
+        self.shared.ssh_stop_now();
         self.shared.release();
         self.fonts.release();
         // With the app's own picture up, the touchscreen stays the
@@ -169,6 +172,7 @@ impl App {
         // Travel, or the change of the clocks.
         self.use_zone();
         self.shared.search_anew();
+        self.shared.ahead.look_again();
         self.read_link();
         self.redraw(device, Refresh::Full)?;
         // The page first, then the light.

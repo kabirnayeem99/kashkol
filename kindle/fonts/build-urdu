@@ -1,0 +1,697 @@
+#!/usr/bin/env python3
+"""Build Mutala Nastaliq, the Urdu font, from Gulzar.
+
+usage: build-urdu SOURCE_DIR [--out DIR]
+
+SOURCE_DIR holds Gulzar-Regular.ttf and its OFL.txt. Needs fontTools 4.68,
+freetype-py 2.5.1 (its FreeType makes the bold) and uharfbuzz 0.57.0 (it finds
+the word space, and packs the tables). Same input, same output.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import itertools
+import shutil
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Final, Union
+
+# A tool that is not there is told in one line, not as a Python traceback.
+try:
+    import uharfbuzz
+    from fontTools import subset
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.scaleUpem import scale_upem
+    from fontTools.ttLib.tables import otTables
+    from fontTools.ttLib.tables.otBase import ValueRecord
+
+    import shared
+    from shared import unwrapped
+except ImportError as error:
+    sys.exit(
+        f"build-urdu: it needs fontTools 4.68, freetype-py 2.5.1 and uharfbuzz 0.57.0: {error}"
+    )
+
+PROG: Final = "build-urdu"
+FAMILY: Final = "Mutala Nastaliq"
+VERSION: Final = "1.000"
+SOURCE: Final = "Gulzar-Regular.ttf"
+
+# Both fonts have 1000 units per em. Scaled so, the alif is as tall (700) as
+# Mutala's capitals (701).
+SCALE: Final = 1.2
+
+# Gulzar has no bold. So many units across and up, on the scaled outlines, give
+# a step like Mutala's from regular to bold without closing the small loops.
+BOLD_X: Final = 36
+BOLD_Y: Final = 18
+
+# Gulzar sets words apart by a space of its own, 240 wide once scaled: too
+# little to tell words apart on an e-ink page.
+SPACE_ADVANCE: Final = 300
+
+# Gulzar's kerning does not see the space between two words (nor the comma), and
+# pulls the next word under the last letter as far as it would pull the next
+# letter of the same word, so that words look like one. Between words no pull is
+# more than so many units. 80 keeps the gap of an ordinary pair about as it was,
+# and undoes the worst of the pulls; inside a word nothing changes.
+PULL_LIMIT: Final = 80
+
+# A list of rules longer than this is sorted into a tree, so that a text engine
+# does not try hundreds of rules one by one at every letter.
+LEAF: Final = 25
+
+# Optional alternate shapes that the app never turns on.
+UNUSED_FEATURES: Final = frozenset({"jalt", "swsh", "ss01", "ss02", "ss03", "ss04"})
+
+# The Arabic script's blocks, and the two spaces between words.
+KEPT: Final = (
+    range(0x0600, 0x0700),
+    range(0x0750, 0x0780),
+    range(0x08A0, 0x0900),
+    range(0xFB50, 0xFE00),
+    range(0xFE70, 0xFF00),
+    range(0x1EE00, 0x1EF00),
+    (0x20, 0xA0),
+)
+# Zero-width space, non-joiner, joiner and direction marks. Without them in the
+# font, a text engine may take another font in the middle of a word.
+ZERO_WIDTH: Final = range(0x200B, 0x2010)
+ARABIC_PERCENT: Final = 0x066A
+
+# Line box in font units, the same for both styles. Of 148,465 words of running
+# Urdu text 99.41% stay within it (63 reach above, 810 below), and 99.92% of
+# those without the sign ﷺ, whose words make up 758 of the 810. The highest ink
+# is 2987 and the lowest 1089. Gulzar's own box, scaled, is 1800 and 1440.
+ASCENT: Final = 2250
+DESCENT: Final = 850
+
+
+def check_tools() -> None:
+    """Other tools would give other bytes: better to stop."""
+    shared.check_versions(
+        (("fontTools", "4.68."), ("freetype-py", "2.5.1"), ("uharfbuzz", "0.57.0"))
+    )
+
+
+def shape(font: uharfbuzz.Font, text: str) -> list[tuple[int, int]]:
+    """The glyphs of an Urdu text without kerning: number and place in the text."""
+    buffer = uharfbuzz.Buffer()
+    buffer.add_str(text)
+    buffer.script = "arab"
+    buffer.language = "ur"
+    buffer.direction = "rtl"
+    uharfbuzz.shape(font, buffer, {"kern": False})
+    return [(info.codepoint, info.cluster) for info in buffer.glyph_infos]
+
+
+def word_space(path: Path) -> int:
+    """The glyph Gulzar puts where the text has a space."""
+    font = uharfbuzz.Font(uharfbuzz.Face(uharfbuzz.Blob.from_file_path(path)))
+    buffer = uharfbuzz.Buffer()
+    buffer.add_str(" ")
+    buffer.script = "arab"
+    buffer.language = "ur"
+    buffer.direction = "rtl"
+    uharfbuzz.shape(font, buffer, {})
+    return buffer.glyph_infos[0].codepoint
+
+
+# A chain rule by classes, of a substitution or of a position, and the list of
+# them for one class.
+Rule = Union[otTables.ChainSubClassRule, otTables.ChainPosClassRule]
+RuleSet = Union[otTables.ChainSubClassSet, otTables.ChainPosClassSet]
+
+
+class Tree:
+    """Sorts long lists of chain rules into trees of shorter lists.
+
+    The rules of one list are all for the same class of input glyph. The first
+    that matches wins, so their order is kept wherever two of them can match the
+    same text.
+    """
+
+    def __init__(
+        self, layout: otTables.LayoutTable, lookup: otTables.Lookup, sub: otTables.SubTable
+    ) -> None:
+        """For `sub`, the only subtable of `lookup` in `layout`."""
+        self.lookups = layout.table.LookupList.Lookup
+        self.lookup = lookup
+        self.sub = sub
+        self.substitutes = hasattr(sub, "ChainSubClassSet")
+
+    def sets(self) -> list[RuleSet | None]:
+        """The rule lists, one a class of input glyph."""
+        if self.substitutes:
+            return list(self.sub.ChainSubClassSet)
+        return list(self.sub.ChainPosClassSet)
+
+    def with_sets(self, sets: Sequence[RuleSet | None]) -> otTables.Lookup:
+        """A lookup like the old one, with these rule lists."""
+        sub = copy.copy(self.sub)
+        lookup = otTables.Lookup()
+        if self.substitutes:
+            sub.ChainSubClassSet = [s for s in sets if not isinstance(s, otTables.ChainPosClassSet)]
+            lookup.LookupType = 6
+        else:
+            sub.ChainPosClassSet = [s for s in sets if not isinstance(s, otTables.ChainSubClassSet)]
+            lookup.LookupType = 8
+        lookup.LookupFlag = self.lookup.LookupFlag
+        lookup.SubTable = [sub]
+        lookup.SubTableCount = 1
+        if hasattr(self.lookup, "MarkFilteringSet"):
+            lookup.MarkFilteringSet = self.lookup.MarkFilteringSet
+        return lookup
+
+    def rule_set(self, rules: Sequence[Rule]) -> RuleSet:
+        """The rules as the list of one class."""
+        if self.substitutes:
+            subs = otTables.ChainSubClassSet()
+            subs.ChainSubClassRule = [r for r in rules if isinstance(r, otTables.ChainSubClassRule)]
+            subs.ChainSubClassRuleCount = len(rules)
+            return subs
+        positions = otTables.ChainPosClassSet()
+        positions.ChainPosClassRule = [
+            r for r in rules if isinstance(r, otTables.ChainPosClassRule)
+        ]
+        positions.ChainPosClassRuleCount = len(rules)
+        return positions
+
+    def jump(self, first: Rule, depth: int, to: int) -> Rule:
+        """A rule that hands all text beginning like `first` to another lookup."""
+        rule: Rule
+        if self.substitutes:
+            rule = otTables.ChainSubClassRule()
+            substitution = otTables.SubstLookupRecord()
+            substitution.SequenceIndex, substitution.LookupListIndex = 0, to
+            rule.SubstLookupRecord, rule.SubstCount = [substitution], 1
+        else:
+            rule = otTables.ChainPosClassRule()
+            position = otTables.PosLookupRecord()
+            position.SequenceIndex, position.LookupListIndex = 0, to
+            rule.PosLookupRecord, rule.PosCount = [position], 1
+        rule.Backtrack = []
+        rule.BacktrackGlyphCount = 0
+        rule.Input = list(first.Input)
+        rule.InputGlyphCount = 1 + len(first.Input)
+        rule.LookAhead = list(first.LookAhead[:depth])
+        rule.LookAheadGlyphCount = depth
+        return rule
+
+    def split(self, rules: list[Rule], number: int, depth: int) -> list[Rule]:
+        """Rules that act as `rules` do, which all agree on the first `depth` glyphs ahead.
+
+        `number` is their class of input glyph.
+        """
+        if len(rules) <= LEAF:
+            return rules
+        short = [r for r in rules if len(r.LookAhead) <= depth]
+        keys = dict.fromkeys(r.LookAhead[depth] for r in rules if len(r.LookAhead) > depth)
+        top: list[Rule] = []
+        for key in keys:
+            branch = [r for r in rules if len(r.LookAhead) <= depth or r.LookAhead[depth] == key]
+            longer = [r for r in branch if len(r.LookAhead) > depth]
+            # A few rules stay here, unless a shorter one has to be tried first.
+            if len(longer) <= 3 and branch[: len(longer)] == longer:
+                top += longer
+            else:
+                only: list[RuleSet | None] = [None] * len(self.sets())
+                only[number] = self.rule_set(self.split(branch, number, depth + 1))
+                self.lookups.append(self.with_sets(only))
+                top.append(self.jump(longer[0], depth + 1, len(self.lookups) - 1))
+        return top + short
+
+
+def rules_of(rule_set: RuleSet | None) -> list[Rule]:
+    """The rules of one class, none if there is no list."""
+    if rule_set is None:
+        return []
+    if isinstance(rule_set, otTables.ChainSubClassSet):
+        return list(rule_set.ChainSubClassRule)
+    return list(rule_set.ChainPosClassRule)
+
+
+def sort_rules(font: TTFont) -> None:
+    """Sorts the long rule lists of the substitutions and positions into trees."""
+    for layout, chain, extension in ((font["GSUB"], 6, 7), (font["GPOS"], 8, 9)):
+        table = layout.table.LookupList
+        for index, lookup in enumerate(list(table.Lookup)):
+            if len(lookup.SubTable) != 1:
+                continue
+            kind, sub = unwrapped(lookup.LookupType, lookup.SubTable[0], extension)
+            if kind != chain or sub.Format != 2:
+                continue
+            tree = Tree(layout, lookup, sub)
+            sets = tree.sets()
+            changed = False
+            for number, rule_set in enumerate(sets):
+                rules = rules_of(rule_set)
+                # Shorter lists are quick enough, and only rules of one input are sorted.
+                if len(rules) < 40 or any(r.Input != rules[0].Input for r in rules):
+                    continue
+                sets[number] = tree.rule_set(tree.split(rules, number, 0))
+                changed = True
+            if changed:
+                table.Lookup[index] = tree.with_sets(sets)
+        table.LookupCount = len(table.Lookup)
+
+
+def enlarge(font: TTFont) -> None:
+    """Makes the letters larger on the same em, and drops the hinting.
+
+    The hints are for the old outlines, and are not wanted at 300 ppi.
+    """
+    em = font["head"].unitsPerEm
+    scale_upem(font, round(em * SCALE))
+    font["head"].unitsPerEm = em
+    for tag in ("cvt ", "fpgm", "prep", "gasp"):
+        if tag in font:
+            del font[tag]
+    glyf = font["glyf"]
+    for name in glyf.keys():  # noqa: SIM118 - the table is no mapping
+        glyf[name].removeHinting()
+
+
+def embolden(font: TTFont) -> None:
+    """Makes every outline heavier about where it was.
+
+    Advances and anchors stay: in Nastaliq the letters are placed on each other,
+    and a wider advance would tear them apart.
+    """
+    glyf = font["glyf"]
+    for name in font.getGlyphOrder():
+        glyph = glyf[name]
+        if glyph.isComposite() or glyph.numberOfContours <= 0:
+            continue
+        for i, (x, y) in enumerate(shared.embolden_glyph(glyph, BOLD_X, BOLD_Y)):
+            glyph.coordinates[i] = (round(x - BOLD_X / 2), round(y - BOLD_Y / 2))
+    shared.set_left_bearings(font)
+
+
+def pulls(kind: int, sub: otTables.SubTable) -> list[tuple[ValueRecord | otTables.Value, int]]:
+    """The values of a lookup that pull further than words may be pulled, with that limit.
+
+    A pair list may pull by PULL_LIMIT. A single adjustment, which further kern
+    rules add on top of a pair's, may not pull at all.
+    """
+    found: list[tuple[ValueRecord | otTables.Value, int]] = []
+    if kind == 2 and sub.Format == 1:
+        for pairs in sub.PairSet:
+            for record in pairs.PairValueRecord:
+                for value in (record.Value1, record.Value2):
+                    if value and getattr(value, "XAdvance", 0) < -PULL_LIMIT:
+                        found.append((value, -PULL_LIMIT))
+    elif kind == 1:
+        values = sub.Value if isinstance(sub.Value, list) else [sub.Value]
+        found = [(value, 0) for value in values if getattr(value, "XAdvance", 0) < 0]
+    return found
+
+
+def coverage(glyphs: Sequence[str]) -> otTables.Coverage:
+    """A list of glyphs, as the tables hold it."""
+    out = otTables.Coverage()
+    out.glyphs = list(glyphs)
+    return out
+
+
+def context(at: Sequence[str], between: Sequence[str], side: str, lookup: int) -> otTables.SubTable:
+    """A rule: at a glyph of `at`, apply `lookup`.
+
+    Only with one of `between` next (`side` is "after") or before (`side` is
+    "before"); `side` "" asks for nothing around it.
+    """
+    rule = otTables.ChainContextPos()
+    rule.Format = 3
+    rule.BacktrackCoverage = [coverage(between)] if side == "before" else []
+    rule.BacktrackGlyphCount = len(rule.BacktrackCoverage)
+    rule.InputCoverage = [coverage(at)]
+    rule.InputGlyphCount = 1
+    rule.LookAheadCoverage = [coverage(between)] if side == "after" else []
+    rule.LookAheadGlyphCount = len(rule.LookAheadCoverage)
+    record = otTables.PosLookupRecord()
+    record.SequenceIndex = 0
+    record.LookupListIndex = lookup
+    rule.PosLookupRecord = [record]
+    rule.PosCount = 1
+    return rule
+
+
+def limit_pulls(font: TTFont) -> None:
+    """Limits how far the next word is pulled under the one before.
+
+    The kern rules skip the word space, so their lookups also move the first
+    letter of the next word. Each such lookup becomes two rules: where the space
+    (or the comma) is between, a copy with its pulls limited, and everywhere
+    else the lookup itself. So nothing moves inside a word.
+    """
+    classes = font["GDEF"].table.GlyphClassDef.classDefs
+    order = font.getGlyphOrder()
+    # Class 2 is "ligature", which the kern rules skip. Gulzar gives it to the
+    # word space and the comma only, to nothing inside a word.
+    between = sorted((name for name, c in classes.items() if c == 2), key=order.index)
+    layout = font["GPOS"].table
+    table = layout.LookupList.Lookup
+    direct = {i for f in layout.FeatureList.FeatureRecord for i in f.Feature.LookupListIndex}
+    for index, lookup in enumerate(list(table)):
+        parts = [unwrapped(lookup.LookupType, wrapped, 9) for wrapped in lookup.SubTable]
+        kind = parts[0][0]
+        # Lookups that other rules call: two rules can stand for those only.
+        if kind not in (1, 2) or index in direct or not any(pulls(*part) for part in parts):
+            continue
+        limited = copy.deepcopy(lookup)
+        for wrapped in limited.SubTable:
+            for value, limit in pulls(*unwrapped(limited.LookupType, wrapped, 9)):
+                value.XAdvance = limit
+        covered = {glyph for _, sub in parts for glyph in sub.Coverage.glyphs}
+        first = sorted(covered, key=order.index)
+        table.append(lookup)
+        table.append(limited)
+        # A pair is kerned at its first glyph, before the space; a single
+        # adjustment is made at the glyph itself, behind the space.
+        side = "after" if kind == 2 else "before"
+        rules = otTables.Lookup()
+        rules.LookupType = 8
+        # Bit 2 of the flag (skip ligatures) off, so that the rules see the space.
+        rules.LookupFlag = lookup.LookupFlag & ~4
+        rules.SubTable = [
+            context(first, between, side, len(table) - 1),
+            context(first, between, "", len(table) - 2),
+        ]
+        rules.SubTableCount = 2
+        if hasattr(lookup, "MarkFilteringSet"):
+            rules.MarkFilteringSet = lookup.MarkFilteringSet
+        table[index] = rules
+    layout.LookupList.LookupCount = len(table)
+
+
+def class_table(sub: otTables.SubTable) -> otTables.SubTable:
+    """A list of pairs as a table of its distinct rows and columns, with the same values."""
+    side = "Value1" if sub.ValueFormat1 else "Value2"
+    firsts = sub.Coverage.glyphs
+    rows: list[dict[str, int]] = []
+    for pairs in sub.PairSet:
+        values: dict[str, int] = {}
+        for record in pairs.PairValueRecord:
+            value = record.Value1 if side == "Value1" else record.Value2
+            advance = getattr(value, "XAdvance", 0)
+            if advance:
+                values[record.SecondGlyph] = advance
+        rows.append(values)
+
+    # Glyphs with equal rows, and glyphs with equal columns, share a class.
+    row_keys: dict[tuple[tuple[str, int], ...], int] = {}
+    row_of = {
+        glyph: row_keys.setdefault(tuple(sorted(row.items())), len(row_keys))
+        for glyph, row in zip(firsts, rows)
+    }
+    distinct = [dict(key) for key in row_keys]
+    column_keys: dict[tuple[int, ...], int] = {(0,) * len(row_keys): 0}
+    column_of = {
+        glyph: column_keys.setdefault(
+            tuple(row.get(glyph, 0) for row in distinct), len(column_keys)
+        )
+        for glyph in sorted({glyph for row in rows for glyph in row})
+    }
+
+    out = otTables.PairPos()
+    out.Format = 2
+    out.Coverage = sub.Coverage
+    out.ValueFormat1, out.ValueFormat2 = sub.ValueFormat1, sub.ValueFormat2
+    out.ClassDef1 = otTables.ClassDef()
+    out.ClassDef1.classDefs = {glyph: c for glyph, c in row_of.items() if c}
+    out.ClassDef2 = otTables.ClassDef()
+    out.ClassDef2.classDefs = {glyph: c for glyph, c in column_of.items() if c}
+    out.Class1Count, out.Class2Count = len(row_keys), len(column_keys)
+    columns = list(column_keys)
+    out.Class1Record = []
+    for row in range(len(row_keys)):
+        first = otTables.Class1Record()
+        first.Class2Record = []
+        for column in columns:
+            second = otTables.Class2Record()
+            second.Value1 = second.Value2 = None
+            advance_only = ValueRecord(4)
+            advance_only.XAdvance = column[row]
+            setattr(second, side, advance_only)
+            first.Class2Record.append(second)
+        out.Class1Record.append(first)
+    return out
+
+
+def merge_pairs(font: TTFont) -> None:
+    """Turns the pair lists into class tables: much smaller, and quicker to search."""
+    table = font["GPOS"].table.LookupList.Lookup
+    for index, lookup in enumerate(table):
+        if len(lookup.SubTable) != 1:
+            continue
+        kind, sub = unwrapped(lookup.LookupType, lookup.SubTable[0], 9)
+        # Only lists that change one advance and nothing else.
+        if (
+            kind != 2
+            or sub.Format != 1
+            or (sub.ValueFormat1, sub.ValueFormat2) not in ((4, 0), (0, 4))
+        ):
+            continue
+        out = otTables.Lookup()
+        out.LookupType = 2
+        out.LookupFlag = lookup.LookupFlag
+        out.SubTable = [class_table(sub)]
+        out.SubTableCount = 1
+        if hasattr(lookup, "MarkFilteringSet"):
+            out.MarkFilteringSet = lookup.MarkFilteringSet
+        table[index] = out
+
+
+# One substitution of a reverse chain: the glyph, the glyph it becomes, and for
+# every place around it the glyphs that may stand there.
+Box = tuple[str, str, tuple[frozenset[str], ...]]
+
+
+def joined(boxes: list[Box], place: int) -> list[Box]:
+    """Joins the substitutions that differ in the glyphs of one place only."""
+    groups: dict[tuple[str, str, tuple[frozenset[str], ...], tuple[frozenset[str], ...]], set[str]]
+    groups = {}
+    for glyph, to, around in boxes:
+        key = (glyph, to, around[:place], around[place + 1 :])
+        groups.setdefault(key, set()).update(around[place])
+    return [
+        (glyph, to, (*before, frozenset(there), *after))
+        for (glyph, to, before, after), there in groups.items()
+    ]
+
+
+def fewest_tables(
+    rules: dict[tuple[str, ...], str], places: int
+) -> list[tuple[tuple[frozenset[str], ...], dict[str, str]]]:
+    """The substitutions as few tables, each of one surrounding.
+
+    `rules` gives for a glyph and the glyphs around it what it becomes. No two
+    of them match the same text, so they may be joined and tried in any order.
+    """
+    best: list[tuple[tuple[frozenset[str], ...], dict[str, str]]] = []
+    for order in itertools.permutations(range(places)):
+        boxes: list[Box] = [
+            (text[0], to, tuple(frozenset((g,)) for g in text[1:])) for text, to in rules.items()
+        ]
+        for place in order:
+            boxes = joined(boxes, place)
+        tables: dict[tuple[frozenset[str], ...], dict[str, str]] = {}
+        # No text is in two boxes, so a glyph has each surrounding once.
+        for glyph, to, around in boxes:
+            tables.setdefault(around, {})[glyph] = to
+        if not best or len(tables) < len(best):
+            best = list(tables.items())
+    return best
+
+
+def merged_reverse(
+    subs: list[otTables.ReverseChainSingleSubst], font: TTFont
+) -> list[otTables.SubTable]:
+    """One lookup's reverse chain rules as few subtables that act the same."""
+    before = subs[0].BacktrackGlyphCount
+    places = before + subs[0].LookAheadGlyphCount
+    rules: dict[tuple[str, ...], str] = {}
+    for sub in subs:
+        if (sub.BacktrackGlyphCount, sub.LookAheadGlyphCount) != (before, places - before):
+            raise shared.BuildError("reverse chain rules of different shapes")
+        around = [c.glyphs for c in (*sub.BacktrackCoverage, *sub.LookAheadCoverage)]
+        for glyph, to in zip(sub.Coverage.glyphs, sub.Substitute):
+            for text in itertools.product([glyph], *around):
+                # The first rule that matches wins.
+                rules.setdefault(text, to)
+
+    order = font.getGlyphID
+    out: list[otTables.SubTable] = []
+    for around_sets, table in fewest_tables(rules, places):
+        sub = otTables.ReverseChainSingleSubst()
+        sub.Format = 1
+        glyphs = sorted(table, key=order)
+        sub.Coverage = coverage(glyphs)
+        sub.Substitute = [table[g] for g in glyphs]
+        sub.GlyphCount = len(glyphs)
+        sets = [coverage(sorted(there, key=order)) for there in around_sets]
+        sub.BacktrackCoverage, sub.LookAheadCoverage = sets[:before], sets[before:]
+        sub.BacktrackGlyphCount, sub.LookAheadGlyphCount = before, places - before
+        out.append(sub)
+    return out
+
+
+def merge_reverse(font: TTFont) -> None:
+    """Joins the thousands of reverse chain rules of Gulzar.
+
+    A text engine tries them one by one at every glyph one of them covers.
+    """
+    for lookup in font["GSUB"].table.LookupList.Lookup:
+        parts = [unwrapped(lookup.LookupType, wrapped, 7) for wrapped in lookup.SubTable]
+        if parts[0][0] != 8:
+            continue
+        rules = [s for _, s in parts if isinstance(s, otTables.ReverseChainSingleSubst)]
+        made = merged_reverse(rules, font)
+        if lookup.LookupType == 7:
+            wrappers: list[otTables.SubTable] = []
+            for sub in made:
+                wrapper = otTables.ExtensionSubst()
+                wrapper.Format, wrapper.ExtensionLookupType, wrapper.ExtSubTable = 1, 8, sub
+                wrappers.append(wrapper)
+            made = wrappers
+        lookup.SubTable = made
+        lookup.SubTableCount = len(made)
+
+
+def add_characters(font: TTFont) -> None:
+    """The zero-width characters, and the Arabic percent sign as Gulzar's percent sign."""
+    best = font.getBestCmap()
+    # The non-joiner's glyph is empty and of no width: the others share it.
+    added = dict.fromkeys(ZERO_WIDTH, best[0x200C])
+    added[ARABIC_PERCENT] = best[ord("%")]
+    for table in font["cmap"].tables:
+        if table.isUnicode():
+            table.cmap.update(added)
+
+
+def keep_arabic(font: TTFont) -> None:
+    """Drops what is not Arabic script, and the features never used."""
+    options = subset.Options()
+    options.layout_features = sorted(
+        {
+            record.FeatureTag
+            for layout in (font["GSUB"], font["GPOS"])
+            for record in layout.table.FeatureList.FeatureRecord
+        }
+        - UNUSED_FEATURES
+    )
+    options.glyph_names = False
+    options.name_IDs = ["*"]
+    options.notdef_outline = True
+    options.hinting = False
+    subsetter = subset.Subsetter(options)
+    subsetter.populate(
+        unicodes=[
+            c for c in font.getBestCmap() if c in ZERO_WIDTH or any(c in block for block in KEPT)
+        ]
+    )
+    subsetter.subset(font)
+
+
+def set_line_box(font: TTFont) -> None:
+    """Gives all three line boxes of the font the same size."""
+    hhea, os2 = font["hhea"], font["OS/2"]
+    hhea.ascent, hhea.descent, hhea.lineGap = ASCENT, -DESCENT, 0
+    os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = ASCENT, -DESCENT, 0
+    os2.usWinAscent, os2.usWinDescent = ASCENT, DESCENT
+
+
+def set_style(font: TTFont, style: str, notice: str) -> None:
+    """Names the style, and marks the bold as bold."""
+    postscript = f"{FAMILY.replace(' ', '')}-{style}"
+    names = {
+        0: notice,
+        1: FAMILY,
+        2: style,
+        3: f"{VERSION};{postscript}",
+        4: f"{FAMILY} {style}",
+        5: f"Version {VERSION}",
+        6: postscript,
+        10: "A modified version of Gulzar for the Kashkol e-reader, not endorsed "
+        "by its authors; the bold is made from the regular.",
+        **shared.LICENCE_NAMES,
+    }
+    shared.set_names(font, names)
+    if style == "Bold":
+        os2 = font["OS/2"]
+        os2.usWeightClass = 700
+        # Bit 5 says bold, bit 6 says regular.
+        os2.fsSelection = os2.fsSelection & ~0x40 | 0x20
+        font["head"].macStyle |= 1
+
+
+def build(source: Path, out: Path, style: str) -> None:
+    """Builds one style into `out`."""
+    path = source / SOURCE
+    font = shared.load(path)
+    # Found in Gulzar as it is, before anything is changed.
+    space = font.getGlyphOrder()[word_space(path)]
+    notice = shared.copyright_notice(font, path)
+
+    sort_rules(font)
+    enlarge(font)
+    if style == "Bold":
+        embolden(font)
+    font["hmtx"][space] = (SPACE_ADVANCE, 0)
+    limit_pulls(font)
+    merge_pairs(font)
+    add_characters(font)
+    keep_arabic(font)
+    merge_reverse(font)
+    set_line_box(font)
+    set_style(font, style, notice)
+    font.save(out / f"{FAMILY.replace(' ', '')}-{style}.ttf")
+
+
+def build_all(source: Path, out: Path) -> None:
+    """Builds both styles and copies the licence."""
+    check_tools()
+    out.mkdir(parents=True, exist_ok=True)
+    for style in ("Regular", "Bold"):
+        build(source, out, style)
+    shutil.copyfile(source / "OFL.txt", out / "OFL-Gulzar.txt")
+
+
+def command_line() -> argparse.ArgumentParser:
+    """The parser."""
+    parser = argparse.ArgumentParser(
+        prog=PROG,
+        description="Build Mutala Nastaliq, the Urdu font, from Gulzar.",
+        epilog="example: ./build-urdu path/to/gulzar --out /tmp/fonts",
+    )
+    parser.add_argument(
+        "source", type=Path, metavar="SOURCE_DIR", help=f"holds {SOURCE} and OFL.txt"
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        metavar="DIR",
+        default=Path(__file__).parent,
+        help="where the fonts go (default: this script's folder)",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s: {FAMILY} {VERSION}")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Runs the command line and returns the exit status."""
+
+    def command() -> None:
+        args = command_line().parse_args(argv)
+        source: Path = args.source
+        out: Path = args.out
+        build_all(source, out)
+
+    return shared.run(PROG, command)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

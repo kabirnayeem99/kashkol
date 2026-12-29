@@ -1,21 +1,25 @@
 //! Shaping (rustybuzz), right-to-left order (unicode-bidi) and drawing of text.
 //!
 //! The Latin and Bengali fonts stay loaded. The italics are read when first set.
-//! The Urdu Nastaliq font is read when Urdu text is first drawn and dropped
-//! after a screen without any.
+//! The Urdu font, Mutala Nastaliq, is read when Urdu text is first drawn, its
+//! bold only for bold Urdu, and Noto Nastaliq Urdu only for a letter the Urdu
+//! font lacks. All are dropped after a screen without Urdu.
 //!
 //! Taken over from the app's `text.rs`. What differs: the rasteriser and a
-//! shaping buffer are kept and reused (so `draw` takes `&mut self`), figures are
-//! lining and tabular as in the design, `Fonts::middle` places a line around a
+//! shaping buffer are kept and reused (so `draw` takes `&mut self`), digits are
+//! lining and equally wide as in the design, `Fonts::middle` places a line around a
 //! height, and `paragraph`, `label` and `label_centred` are gone (the widgets
 //! place their own lines).
 
+use file::FontFile;
+use scripts::{Script, break_points, script_of, script_runs};
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use urdu::{URDU_ABOVE, URDU_BELOW, URDU_SIZE, Urdu};
 
 use ab_glyph_rasterizer::Rasterizer;
-use rustybuzz::{Direction, Face, Feature, UnicodeBuffer, script};
+use rustybuzz::{Direction, Feature, UnicodeBuffer, script};
 use unicode_bidi::{BidiInfo, Level};
 
 use crate::canvas::{Canvas, Rect};
@@ -23,22 +27,16 @@ use crate::rich::{BOLD, ITALIC, SUBSCRIPT, SUPERSCRIPT, UNDERLINE};
 use outline::rasterize;
 pub use sample::sample;
 
+mod file;
 mod outline;
 mod sample;
+mod scripts;
+mod urdu;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weight {
     Regular,
     Bold,
-}
-
-/// Which shapes the digits take.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Figures {
-    /// Lining and of one width each, as in the design.
-    Lining,
-    /// Whatever the font gives without being asked.
-    Own,
 }
 
 /// Which font an ellipsis comes from.
@@ -55,7 +53,6 @@ pub struct Style {
     pub px: f32,
     pub weight: Weight,
     pub ink: u8,
-    pub figures: Figures,
     pub dots: Dots,
 }
 
@@ -65,15 +62,13 @@ impl Style {
             px,
             weight: Weight::Regular,
             ink: 0,
-            figures: Figures::Lining,
             dots: Dots::Neighbour,
         }
     }
 
-    /// The font's own figures, and the ellipsis of the main font.
+    /// The ellipsis of the main font.
     pub const fn own(px: f32) -> Self {
         let mut style = Style::new(px);
-        style.figures = Figures::Own;
         style.dots = Dots::Main;
         style
     }
@@ -89,61 +84,6 @@ impl Style {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Script {
-    Latin,
-    Bengali,
-    Arabic,
-}
-
-fn script_of(c: char) -> Option<Script> {
-    match u32::from(c) {
-        0x0980..=0x09ff => Some(Script::Bengali),
-        0x0600..=0x06ff | 0x0750..=0x077f | 0x08a0..=0x08ff | 0xfb50..=0xfdff | 0xfe70..=0xfeff => {
-            Some(Script::Arabic)
-        }
-        _ if c.is_alphabetic() => Some(Script::Latin),
-        // Spaces, digits, punctuation and joiners follow their neighbours.
-        _ => None,
-    }
-}
-
-/// Splits a run of one direction into pieces of one script, in reading order.
-fn script_runs(text: &str, dots: Dots) -> Vec<(Script, Range<usize>)> {
-    let script_of = |c| match (c, dots) {
-        ('…', Dots::Main) => Some(Script::Latin),
-        _ => script_of(c),
-    };
-    let first = text.chars().find_map(script_of).unwrap_or(Script::Latin);
-    let mut runs: Vec<(Script, Range<usize>)> = Vec::new();
-    for (at, c) in text.char_indices() {
-        let end = at + c.len_utf8();
-        let kind = script_of(c);
-        match runs.last_mut() {
-            Some((current, range)) if kind.is_none_or(|k| k == *current) => range.end = end,
-            _ => runs.push((kind.unwrap_or(first), at..end)),
-        }
-    }
-    runs
-}
-
-struct FontFile(Vec<u8>);
-
-impl FontFile {
-    fn load(path: &Path) -> io::Result<Self> {
-        let data = std::fs::read(path)?;
-        if Face::from_slice(&data, 0).is_none() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "not a font"));
-        }
-        Ok(FontFile(data))
-    }
-
-    fn face(&self) -> Face<'_> {
-        // Checked when it was loaded.
-        Face::from_slice(&self.0, 0).expect("a checked font")
-    }
-}
-
 pub struct Fonts {
     folder: PathBuf,
     regular: FontFile,
@@ -153,9 +93,8 @@ pub struct Fonts {
     italic: Option<FontFile>,
     bold_italic: Option<FontFile>,
     italic_read: bool,
-    urdu: Option<FontFile>,
+    urdu: Urdu,
     urdu_used: bool,
-    urdu_missing: bool,
     /// How many screens have been started and not ended.
     screens: u32,
     rasterizer: Rasterizer,
@@ -200,6 +139,9 @@ pub struct Line {
     pub range: Range<usize>,
     glyphs: Vec<Glyph>,
     pub width: f32,
+    /// The part of the width that is ink of the last letter past its place: a
+    /// Nastaliq kaf's stroke reaches far to the right.
+    overhang: f32,
     pub ascent: f32,
     pub height: f32,
     pub rtl: bool,
@@ -229,9 +171,8 @@ impl Fonts {
             italic: None,
             bold_italic: None,
             italic_read: false,
-            urdu: None,
+            urdu: Urdu::new(),
             urdu_used: false,
-            urdu_missing: false,
             screens: 0,
             rasterizer: Rasterizer::new(1, 1),
         })
@@ -255,15 +196,15 @@ impl Fonts {
             return;
         }
         if !self.urdu_used {
-            self.urdu = None;
+            self.urdu.drop_fonts();
         }
         self.rasterizer = Rasterizer::new(0, 0);
     }
 
-    /// Gives back everything that can be read again: the Urdu font, the italics
+    /// Gives back everything that can be read again: the Urdu fonts, the italics
     /// and the drawing buffer. No glyphs are kept anywhere.
     pub fn release(&mut self) {
-        self.urdu = None;
+        self.urdu.drop_fonts();
         self.italic = None;
         self.bold_italic = None;
         self.italic_read = false;
@@ -271,21 +212,32 @@ impl Fonts {
     }
 
     pub fn urdu_loaded(&self) -> bool {
-        self.urdu.is_some()
+        self.urdu.regular.font.is_some()
     }
 
-    fn need(&mut self, text: &str) {
+    /// Reads what the Urdu in `text` needs, bold if any of it is.
+    fn need(&mut self, text: &str, bold: bool) {
         if !text.chars().any(|c| script_of(c) == Some(Script::Arabic)) {
             return;
         }
         self.urdu_used = true;
-        if self.urdu.is_none() && !self.urdu_missing {
-            match FontFile::load(&self.folder.join("NotoNastaliqUrdu-Regular.ttf")) {
-                Ok(font) => self.urdu = Some(font),
-                // Shown as empty boxes rather than ending the program.
-                Err(_) => self.urdu_missing = true,
-            }
+        self.urdu.regular.read(&self.folder);
+        if bold {
+            self.urdu.bold.read(&self.folder);
         }
+        let face = self.urdu.regular.font.as_ref().map(FontFile::face);
+        if Urdu::lacks(face, text) {
+            self.urdu.noto.read(&self.folder);
+        }
+    }
+
+    /// [`Fonts::need`] for a formatted text.
+    fn need_spans(&mut self, text: &str, spans: &[(usize, u8)], style: Style) {
+        let bold = style.weight == Weight::Bold
+            || text.char_indices().any(|(at, c)| {
+                script_of(c) == Some(Script::Arabic) && bits_at(spans, at) & BOLD != 0
+            });
+        self.need(text, bold);
     }
 
     /// Reads the italics if a span asks for them.
@@ -319,17 +271,25 @@ impl Fonts {
             Weight::Regular => regular,
             Weight::Bold => bold,
         };
-        match (script, &self.urdu, &self.bengali) {
-            (Script::Arabic, Some(urdu), _) => urdu,
-            (Script::Bengali, _, Some((regular, bold))) => pick(regular, bold),
+        let urdu = match script {
+            Script::Arabic if weight == Weight::Bold => {
+                let bold = self.urdu.bold.font.as_ref();
+                bold.or(self.urdu.regular.font.as_ref())
+            }
+            Script::Arabic => self.urdu.regular.font.as_ref(),
+            Script::Rare => self.urdu.noto.font.as_ref(),
+            Script::Latin | Script::Bengali => None,
+        };
+        match (urdu, script, &self.bengali) {
+            (Some(urdu), ..) => urdu,
+            (None, Script::Bengali, Some((regular, bold))) => pick(regular, bold),
             _ => pick(&self.regular, &self.bold),
         }
     }
 
-    /// Nastaliq hangs far below its baseline and looks large, so it is set smaller.
     fn size(script: Script, px: f32) -> f32 {
-        if script == Script::Arabic {
-            px * 0.85
+        if matches!(script, Script::Arabic | Script::Rare) {
+            px * URDU_SIZE
         } else {
             px
         }
@@ -361,22 +321,17 @@ impl Fonts {
         buffer.set_script(match kind {
             Script::Latin => script::LATIN,
             Script::Bengali => script::BENGALI,
-            Script::Arabic => script::ARABIC,
+            Script::Arabic | Script::Rare => script::ARABIC,
         });
-        if kind == Script::Arabic
-            && let Ok(urdu) = "ur".parse()
-        {
+        let urdu = matches!(kind, Script::Arabic | Script::Rare);
+        if urdu && let Ok(urdu) = "ur".parse() {
             buffer.set_language(urdu);
         }
         let figures = [
             Feature::new(rustybuzz::ttf_parser::Tag::from_bytes(b"lnum"), 1, ..),
             Feature::new(rustybuzz::ttf_parser::Tag::from_bytes(b"tnum"), 1, ..),
         ];
-        let features: &[Feature] = match style.figures {
-            Figures::Lining => &figures,
-            Figures::Own => &[],
-        };
-        let shaped = rustybuzz::shape(&face, features, buffer);
+        let shaped = rustybuzz::shape(face, &figures, buffer);
         for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
             line.glyphs.push(Glyph {
                 cluster: offset + info.cluster as usize,
@@ -391,11 +346,11 @@ impl Fonts {
             });
             line.width += position.x_advance as f32 * scale;
         }
-        // The merged font's own metrics leave far too much room, so only
-        // Nastaliq, which needs it, is measured.
-        if kind == Script::Arabic {
-            let ascent = f32::from(face.ascender()) * scale;
-            let descent = -f32::from(face.descender()) * scale;
+        // Nastaliq needs more room than a line of the other scripts. The fonts'
+        // own line boxes leave far too much, so it is given here.
+        if urdu {
+            let ascent = URDU_ABOVE * style.px * share;
+            let descent = URDU_BELOW * style.px * share;
             let below = (line.height - line.ascent).max(descent);
             line.ascent = line.ascent.max(ascent);
             line.height = line.ascent + below;
@@ -414,6 +369,7 @@ impl Fonts {
             px: style.px,
             glyphs: Vec::new(),
             width: 0.0,
+            overhang: 0.0,
             ascent: style.px,
             height: style.px * 1.4,
             rtl: false,
@@ -448,22 +404,26 @@ impl Fonts {
                     }
                 }
                 cuts.push(end);
-                let mut parts: Vec<_> = cuts.windows(2).map(|w| w[0]..w[1]).collect();
+                let mut parts: Vec<_> = cuts
+                    .windows(2)
+                    .flat_map(|w| self.by_font(bidi.text, kind, w[0]..w[1]))
+                    .collect();
                 if rtl {
                     parts.reverse();
                 }
-                for part in parts {
+                for (kind, part) in parts {
                     let at = part.start;
                     let text = &bidi.text[part];
                     self.shape_run(text, at, kind, rtl, style, spans, &mut line);
                 }
             }
         }
+        self.take_in_overhang(style, &mut line);
         line
     }
 
     pub fn single(&mut self, text: &str, style: Style) -> Line {
-        self.need(text);
+        self.need(text, style.weight == Weight::Bold);
         let bidi = BidiInfo::new(text, None);
         self.line(&bidi, 0..text.len(), style, &[])
     }
@@ -479,7 +439,8 @@ impl Fonts {
     ) -> Vec<Line> {
         // A word too wide for a line first makes the text smaller, down to a
         // limit, and only then is cut.
-        self.need(text);
+        let bold = style.weight == Weight::Bold;
+        self.need(text, bold);
         let smallest = style.px * SMALLEST;
         let widest = |fonts: &Fonts, style: Style| {
             text.split_whitespace()
@@ -501,7 +462,7 @@ impl Fonts {
             if paragraph.is_empty() {
                 continue;
             }
-            self.need(&paragraph);
+            self.need(&paragraph, bold);
             let left = max_lines - lines.len();
             self.wrap_paragraph(&paragraph, &[], style, width, left, &mut lines);
         }
@@ -516,7 +477,7 @@ impl Fonts {
         style: Style,
         width: f32,
     ) -> Vec<Line> {
-        self.need(text);
+        self.need_spans(text, spans, style);
         self.need_italic(spans);
         let mut lines = Vec::new();
         self.wrap_paragraph(text, spans, style, width, usize::MAX, &mut lines);
@@ -532,7 +493,7 @@ impl Fonts {
         range: Range<usize>,
         style: Style,
     ) -> Line {
-        self.need(text);
+        self.need_spans(text, spans, style);
         self.need_italic(spans);
         self.line(&BidiInfo::new(text, None), range, style, spans)
     }
@@ -547,8 +508,18 @@ impl Fonts {
         lines: &mut Vec<Line>,
     ) {
         let bidi = BidiInfo::new(text, None);
-        let measure = |range: Range<usize>| self.line(&bidi, range, style, spans).width;
-        let space = self.line(&BidiInfo::new(" ", None), 0..1, style, &[]).width;
+        // Only the line's last letter may reach past it, so the words are summed
+        // without that.
+        let advance_of = |line: Line| line.width - line.overhang;
+        let measure = |range: Range<usize>| advance_of(self.line(&bidi, range, style, spans));
+        let width_of = |alone: &str| {
+            let bidi = BidiInfo::new(alone, None);
+            advance_of(self.line(&bidi, 0..alone.len(), style, &[]))
+        };
+        let space = width_of(" ");
+        // Between Urdu words the space is the Urdu font's, which is wider.
+        let urdu = text.chars().any(|c| script_of(c) == Some(Script::Arabic));
+        let urdu_space = urdu.then(|| width_of("ا ") - width_of("ا"));
         let mut start = 0;
         let mut made = 0;
         while start < text.len() && made < max_lines {
@@ -560,7 +531,10 @@ impl Fonts {
                 if used + advance > width {
                     break;
                 }
-                used += advance + space;
+                let arabic = trimmed
+                    .chars()
+                    .any(|c| script_of(c) == Some(Script::Arabic));
+                used += advance + urdu_space.filter(|_| arabic).unwrap_or(space);
                 end += word.len();
             }
             if end == start {
@@ -574,12 +548,23 @@ impl Fonts {
                 }
             }
             made += 1;
-            let shown = start + text[start..end].trim_end().len();
+            let mut shown = start + text[start..end].trim_end().len();
+            let mut line = self.line(&bidi, start..shown, style, spans);
+            // Urdu words may be wider together than one by one: the last one
+            // then goes to the next line.
+            while urdu && line.width > width {
+                let Some(space_at) = text[start..shown].rfind(' ') else {
+                    break;
+                };
+                end = start + space_at + 1;
+                shown = start + text[start..end].trim_end().len();
+                line = self.line(&bidi, start..shown, style, spans);
+            }
             if made == max_lines && end < text.len() {
                 lines.push(self.ellipsis(&text[start..shown], style, width));
                 return;
             }
-            lines.push(self.line(&bidi, start..shown, style, spans));
+            lines.push(line);
             start = end;
         }
     }
@@ -661,10 +646,8 @@ impl Fonts {
                 let under = (baseline + style.px * 0.14).round() as i32;
                 canvas.fill(Rect::new(from, under, to - from, thick), style.ink);
             }
-            // Urdu has no bold face: drawn twice, a hair apart.
-            let thicken = glyph.script == Script::Arabic && glyph.bits & BOLD != 0;
             let origin = (x + glyph.x, baseline + glyph.y);
-            let Some((left, top)) = rasterize(&mut rasterizer, &face, glyph.id, scale, origin)
+            let Some((left, top)) = rasterize(&mut rasterizer, face, glyph.id, scale, origin)
             else {
                 continue;
             };
@@ -673,10 +656,6 @@ impl Fonts {
                 if coverage > 0 {
                     let (cx, cy) = (left + px as i32, top + py as i32);
                     canvas.blend(cx, cy, style.ink, coverage);
-                    if thicken {
-                        let by = (style.px / 40.0).round().max(1.0) as i32;
-                        canvas.blend(cx + by, cy, style.ink, coverage);
-                    }
                 }
             });
         }
@@ -695,54 +674,6 @@ impl Fonts {
 
 /// How far a long word may shrink the text before it is cut.
 const SMALLEST: f32 = 0.75;
-
-/// Whether an Arabic-script letter never joins the one after it.
-fn ends_a_joined_part(c: char) -> bool {
-    matches!(
-        c,
-        'ء' | 'آ'
-            | 'أ'
-            | 'ؤ'
-            | 'إ'
-            | 'ا'
-            | 'د'
-            | 'ذ'
-            | 'ر'
-            | 'ز'
-            | 'و'
-            | 'ڈ'
-            | 'ڑ'
-            | 'ژ'
-            | 'ۃ'
-            | 'ے'
-            | 'ۓ'
-    )
-}
-
-/// Byte offsets where a word may be cut: not before a combining mark or a joiner,
-/// nor after a Bengali hasanta, nor between two joined Urdu letters.
-fn break_points(word: &str) -> Vec<usize> {
-    let mut points = Vec::new();
-    let mut previous = None;
-    // The last letter, past any marks.
-    let mut letter = None;
-    for (at, c) in word.char_indices() {
-        let joined = matches!(u32::from(c),
-            0x0300..=0x036f | 0x064b..=0x065f | 0x0670 | 0x06d6..=0x06ed
-            | 0x0981..=0x0983 | 0x09bc | 0x09be..=0x09cd | 0x09d7 | 0x200c | 0x200d);
-        let arabic = |c: char| script_of(c) == Some(Script::Arabic) && c.is_alphabetic();
-        let inside_part = arabic(c) && letter.is_some_and(|p| arabic(p) && !ends_a_joined_part(p));
-        if at > 0 && !joined && !inside_part && !matches!(previous, Some('\u{09cd}' | '\u{200d}')) {
-            points.push(at);
-        }
-        previous = Some(c);
-        if !joined {
-            letter = Some(c);
-        }
-    }
-    points.push(word.len());
-    points
-}
 
 #[cfg(test)]
 mod tests;

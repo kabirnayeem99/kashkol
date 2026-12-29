@@ -35,7 +35,7 @@ pub mod zone;
 
 pub use annotation::{Annotation, AnnotationId, NewHighlight};
 pub use appearance::{Alignment, Appearance};
-pub use book::{Place, ReadingRecord, Saved, SavedPlace};
+pub use book::{Place, ReadingMark, ReadingRecord, Saved, SavedPlace};
 pub use error::{Error, Result};
 pub use folders::{MetadataFolder, RecordFolders};
 pub use highlight::{Highlight, PageBox, ReadingStatus};

@@ -6,6 +6,8 @@
 #![cfg(unix)]
 
 mod common;
+#[path = "section/ahead.rs"]
+mod laid_out_ahead;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -30,6 +32,7 @@ use kashkol::screens::{
 use kashkol::statistics;
 use kashkol::text::Fonts;
 use kashkol_services::{Config, Workers};
+use laid_out_ahead::alive;
 use reading_data::{RecordFolders, SleepScreen};
 
 fn book(chapters: u32) -> Vec<u8> {
@@ -183,15 +186,6 @@ fn place(screen: &OpenBook) -> String {
     screen.document().unwrap().place(screen.page()).unwrap()
 }
 
-fn alive(process: u32) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", &process.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
-}
-
 fn script(root: &Path, name: &str, text: &str) -> PathBuf {
     let path = root.join(name);
     fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
@@ -256,6 +250,8 @@ fn a_first_opening() {
     fails_after_a_new_look(&mut desk, &real, &fails);
     counts_across_a_new_look(&mut desk, &real);
     hides_results_over_a_chapter(&mut desk, &real, &slow);
+    laid_out_ahead::is_laid_out_ahead(&mut desk, &real, &slow);
+    laid_out_ahead::makes_way_while_laid_out_ahead(&mut desk, &slow, &fails);
     fs::remove_dir_all(&root).unwrap();
 }
 

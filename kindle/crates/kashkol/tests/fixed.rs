@@ -245,6 +245,11 @@ fn contents_and_bookmarks_work_on_fixed_pages() {
     screen.go_to(2);
     assert_eq!(screen.chapter_title(), "Home again");
     assert_eq!(screen.page_of_place("3"), Some(2));
+    drop(screen);
+    // The bottom right corner shows the contents, not the next page.
+    let corner = read(&path, &data, &metrics, &[(1000, 1400)]);
+    let turned = read(&path, &data, &metrics, &[(900, 724)]);
+    assert!(corner[1] != corner[0] && corner[1] != turned[1]);
 }
 
 /// What KOReader kept of a PDF: the page, and a bookmark that names it.

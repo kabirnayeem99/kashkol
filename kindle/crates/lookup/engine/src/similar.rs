@@ -7,12 +7,13 @@ use crate::unicode;
 type Form = fn(&[u8]) -> Vec<u8>;
 type Lookup<'a, E> = dyn FnMut(&[u8]) -> Result<bool, E> + 'a;
 
-/// Calls `lookup` on each form until one is found.
-pub fn search<E>(word: &[u8], lookup: &mut Lookup<'_, E>) -> Result<bool, E> {
+/// Calls `lookup` on each form until one is found. Without `endings` only
+/// another letter case is tried.
+pub fn search<E>(word: &[u8], endings: bool, lookup: &mut Lookup<'_, E>) -> Result<bool, E> {
     if other_case(word, lookup)? {
         return Ok(true);
     }
-    if !word.is_ascii() {
+    if !endings || !word.is_ascii() {
         return Ok(false);
     }
     english_stem(word, lookup)
@@ -186,7 +187,7 @@ mod tests {
 
     fn tried(word: &str) -> Vec<String> {
         let mut forms = Vec::new();
-        let found = super::search::<Infallible>(word.as_bytes(), &mut |form| {
+        let found = super::search::<Infallible>(word.as_bytes(), true, &mut |form| {
             forms.push(String::from_utf8_lossy(form).into_owned());
             Ok(false)
         });

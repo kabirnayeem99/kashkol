@@ -8,21 +8,56 @@ use std::time::{Duration, Instant};
 
 use ui::draw::{Refresh as Ink, Retained};
 use ui::quick::{self, Light, Panel, Tap, Toggle, Wifi};
+use ui::screens::ScreenId;
 use ui::widgets::{Node, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::ScreenMetrics;
 pub use crate::screens::hardware::Tools;
 use crate::screens::hardware::{CONNECTED, POWERD, Report, WIFID};
-use crate::screens::settings::{battery, clock_and_date, now};
+use crate::screens::settings::{self, battery, clock_and_date, now};
+use crate::screens::ssh::PanelTap;
 use crate::screens::{
-    Context, Post, Refresh, Screen, ScreenName, ScreenRequest, Shared, draw_with_ui, registry,
+    Context, Post, Refresh, Screen, ScreenName, ScreenRequest, Shared, WorkerAnswered,
+    draw_with_ui, registry,
 };
 
+/// The stack of a thread that only starts programs.
+const THREAD_STACK: usize = 128 << 10;
 /// The brightest the Paperwhite 4's light goes.
 const LIGHT_MAX: u8 = 24;
 /// How long joining a network is waited for.
 const JOINING: Duration = Duration::from_secs(20);
+
+/// The level `steps` brighter, or dimmer for fewer than none.
+pub(crate) fn stepped(level: u8, steps: i32) -> u8 {
+    i32::from(level)
+        .saturating_add(steps)
+        .clamp(0, i32::from(LIGHT_MAX)) as u8
+}
+
+/// The light told from a screen other than the panel, in the same way.
+pub(crate) struct LightLine(Option<Sender<Order>>);
+
+impl LightLine {
+    pub(crate) fn open(shared: &Shared) -> LightLine {
+        let tools = shared.tools.clone().unwrap_or_default();
+        let (post, changes) = (shared.post.clone(), shared.changes);
+        let (commands, received) = mpsc::channel();
+        let started = std::thread::Builder::new()
+            .name("light".into())
+            .stack_size(THREAD_STACK)
+            .spawn(move || serve(&tools, &received, &post, changes));
+        LightLine(started.is_ok().then_some(commands))
+    }
+
+    pub(crate) fn set(&self, level: u8) {
+        if let Some(commands) = &self.0 {
+            // The thread only ends when this end is dropped.
+            let _ = commands.send(Order::Light(level));
+        }
+    }
+}
 
 enum Order {
     Wifi(bool),
@@ -115,6 +150,14 @@ pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
     } else {
         Toggle::Off
     };
+    if context.shared.ssh_may_run() {
+        context.shared.ssh_refresh();
+    }
+    let ssh = context
+        .shared
+        .ssh
+        .as_ref()
+        .map(|_| context.shared.ssh_panel());
     let (commands, received) = mpsc::channel();
     let post = context.shared.post.clone();
     let changes = context.shared.changes;
@@ -122,7 +165,7 @@ pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
     tools.check_wifi(&post, changes);
     let started = std::thread::Builder::new()
         .name("panel".into())
-        .stack_size(128 << 10)
+        .stack_size(THREAD_STACK)
         .spawn(move || serve(&tools, &received, &post, changes));
     QuickPanel {
         panel: Panel {
@@ -141,6 +184,8 @@ pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
                 level: context.shared.light,
                 max: LIGHT_MAX,
             },
+            usb: Some(Toggle::Off),
+            ssh,
             ..Panel::default()
         },
         screen: ScreenSize::new(shape.width, shape.height, shape.dpi),
@@ -174,7 +219,7 @@ impl QuickPanel {
     }
 
     fn set_light(&mut self, level: i32, shared: &mut Shared) -> ScreenRequest {
-        let level = level.clamp(0, i32::from(LIGHT_MAX)) as u8;
+        let level = stepped(0, level);
         if self.panel.light.level == Some(level) {
             return ScreenRequest::Nothing;
         }
@@ -227,14 +272,20 @@ impl QuickPanel {
             }
             Tap::Settings => registry::open(ScreenName::Settings, context)
                 .map_or(ScreenRequest::Nothing, ScreenRequest::Replace),
+            Tap::Usb => ScreenRequest::Replace(settings::open_at(context, ScreenId::Usb)),
+            Tap::Ssh => match context.shared.ssh_tapped() {
+                PanelTap::Done => {
+                    self.panel.ssh = Some(context.shared.ssh_panel());
+                    ScreenRequest::Update(Refresh::Fast)
+                }
+                PanelTap::ShowPage => {
+                    ScreenRequest::Replace(settings::open_at(context, ScreenId::Ssh))
+                }
+            },
             // Not shown, or nothing to do.
-            Tap::Warm(_)
-            | Tap::WarmStep(_)
-            | Tap::Ssh
-            | Tap::Usb
-            | Tap::ClearNotice(_)
-            | Tap::ClearAll
-            | Tap::Inside => ScreenRequest::Nothing,
+            Tap::Warm(_) | Tap::WarmStep(_) | Tap::ClearNotice(_) | Tap::ClearAll | Tap::Inside => {
+                ScreenRequest::Nothing
+            }
         }
     }
 }
@@ -307,6 +358,10 @@ impl Screen for QuickPanel {
     }
 
     fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
+        if event.is::<WorkerAnswered>() && self.panel.ssh.is_some() {
+            self.panel.ssh = Some(context.shared.ssh_panel());
+            return ScreenRequest::Update(Refresh::Partial);
+        }
         let Some(report) = event.downcast_ref::<Report>() else {
             return ScreenRequest::Nothing;
         };

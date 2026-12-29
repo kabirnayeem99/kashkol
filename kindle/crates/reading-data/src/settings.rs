@@ -50,6 +50,18 @@ impl Setting for String {
     }
 }
 
+/// `name ;; name`
+impl Setting for Vec<String> {
+    fn parse(text: &str) -> Option<Self> {
+        let names = text.split(";;").map(str::trim);
+        Some(names.filter(|n| !n.is_empty()).map(str::to_owned).collect())
+    }
+    fn text(&self) -> String {
+        let clean = |s: &String| s.text().replace(";;", ";");
+        self.iter().map(clean).collect::<Vec<_>>().join(" ;; ")
+    }
+}
+
 macro_rules! choice {
     ($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),+ }) => {
         $(#[$meta])*
@@ -82,6 +94,9 @@ choice!(HighlightStyle { Underline = "underscore", Lighten = "lighten", Strikeou
 choice!(LibraryView { Grid = "grid", List = "list" });
 choice!(LibrarySort { Recent = "recent", Title = "title", Author = "author", Added = "added" });
 choice!(LibraryShow { All = "all", Unread = "unread", Reading = "reading", Finished = "read" });
+/// Minutes or pages a day, until the reader chooses.
+const GOAL_AT_FIRST: u32 = 20;
+choice!(GoalKind { Off = "off", Minutes = "minutes", Pages = "pages" });
 choice!(LibraryLanguage { All = "all", English = "en", Bangla = "bn", Urdu = "ur" });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,9 +208,9 @@ settings! {
     bangla_font: String = "reading.bn.font", "Literata".to_owned();
     bangla_size: u32 = "reading.bn.size", 28;
     bangla_scale: u32 = "reading.bn.scale", 100;
-    urdu_font: String = "reading.ur.font", "Noto Nastaliq Urdu".to_owned();
+    urdu_font: String = "reading.ur.font", "Mutala Nastaliq".to_owned();
     urdu_size: u32 = "reading.ur.size", 28;
-    urdu_scale: u32 = "reading.ur.scale", 140;
+    urdu_scale: u32 = "reading.ur.scale", 110;
     /// The finer options of a language, as the Aa sheet keeps them; what is
     /// not named follows the settings above
     english_text: String = "reading.en.text", String::new();
@@ -225,12 +240,28 @@ settings! {
     status_progress_bar: bool = "status.progress_bar", true;
     status_low_battery: bool = "status.low_battery", true;
 
+    /// Notes at the end of a chapter or the book count neither as read nor as
+    /// left to read
+    leave_out_notes: bool = "status.leave_out_notes", true;
+
+    /// How much to read in a day
+    goal: GoalKind = "goal.kind", GoalKind::Off;
+    goal_minutes: u32 = "goal.minutes", GOAL_AT_FIRST;
+    goal_pages: u32 = "goal.pages", GOAL_AT_FIRST;
+
     dictionary_english: bool = "dictionary.en", true;
     dictionary_urdu: bool = "dictionary.ur", true;
     dictionary_bangla: bool = "dictionary.bn", true;
     dictionary_base_forms: bool = "dictionary.base_forms", true;
+    /// The dictionaries switched off, by name
+    dictionaries_off: Vec<String> = "dictionary.off", Vec::new();
     /// Whether the dictionary card has a Wikipedia tab
     wikipedia: bool = "dictionary.wikipedia", true;
+
+    /// The languages the keyboard's language key goes through
+    keyboard_english: bool = "keyboard.en", true;
+    keyboard_bangla: bool = "keyboard.bn", true;
+    keyboard_urdu: bool = "keyboard.ur", true;
 
     tap_sides: bool = "gesture.tap_sides", true;
     /// Sideways swipes turn pages too

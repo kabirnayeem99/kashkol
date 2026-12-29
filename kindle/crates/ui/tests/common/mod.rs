@@ -40,6 +40,24 @@ impl Sample {
         self.set(key, Value::Bool(true));
     }
 
+    fn sleep(&mut self) {
+        self.int(Key::SleepScreen, 2);
+        self.int(Key::SleepAfter, 1);
+        self.int(Key::BatteryShownBelow, 2);
+    }
+
+    /// Twenty minutes a day, with the notes at the end left out.
+    fn daily_goal(&mut self) {
+        let minutes = ["10", "20", "30", "45", "60", "90"];
+        self.int(Key::DailyGoal, 1);
+        self.int(Key::GoalChoices, minutes.len() as i64);
+        for (i, minutes) in minutes.into_iter().enumerate() {
+            self.text(Key::GoalChoice(i), minutes);
+        }
+        self.int(Key::GoalAmount, 1);
+        self.yes(Key::LeaveOutNotes);
+    }
+
     pub fn new() -> Self {
         let mut s = Sample::default();
         s.text(Key::Clock, "10:42");
@@ -99,11 +117,11 @@ impl Sample {
         s.int(Key::Alignment, 0);
         s.text(Key::EnglishAppearance, "Size 28 · 100%");
         s.text(Key::BanglaAppearance, "Size 28 · 100%");
-        s.text(Key::UrduAppearance, "Size 30 · 140%");
+        s.text(Key::UrduAppearance, "Size 30 · 110%");
         for (language, font) in [
             (Language::English, "Mutala"),
             (Language::Bangla, "Mutala"),
-            (Language::Urdu, "Noto Nastaliq Urdu"),
+            (Language::Urdu, "Mutala Nastaliq"),
         ] {
             s.put(Key::BookFonts, Value::Bool(true));
             s.text(Key::Font(language), &format!("Default · {font}"));
@@ -132,9 +150,8 @@ impl Sample {
         for i in 2..10 {
             s.yes(Key::Gesture(i));
         }
-        s.int(Key::SleepScreen, 2);
-        s.int(Key::SleepAfter, 1);
-        s.int(Key::BatteryShownBelow, 2);
+        s.daily_goal();
+        s.sleep();
         s.text(Key::PictureName, "heron.png");
         s.text(Key::PictureFolder, "Kashkol's pictures");
         s.text(Key::TimeZone, "UTC +6");
@@ -291,7 +308,7 @@ pub fn fonts() -> Fonts {
     Fonts::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts")).expect("the fonts")
 }
 
-pub const PAGES: [(&str, ScreenId); 31] = [
+pub const PAGES: [(&str, ScreenId); 32] = [
     ("settings", ScreenId::Settings),
     ("wifi", ScreenId::Wifi),
     ("ssh", ScreenId::Ssh),
@@ -303,6 +320,7 @@ pub const PAGES: [(&str, ScreenId); 31] = [
     ("status-line", ScreenId::StatusLine),
     ("dictionaries", ScreenId::Dictionaries),
     ("gestures", ScreenId::Gestures),
+    ("daily-goal", ScreenId::DailyGoal),
     ("sleep", ScreenId::Sleep),
     ("sleep-picture", ScreenId::SleepPicture),
     ("time-sync", ScreenId::TimeSync),

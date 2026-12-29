@@ -1,0 +1,3 @@
+class ValueRecord:
+    XAdvance: int
+    def __init__(self, valueFormat: int) -> None: ...

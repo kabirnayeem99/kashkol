@@ -195,7 +195,8 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     assert_eq!(desk.draw(&mut screen), marked, "{language}");
 
     // From the list: to its page, and away.
-    desk.tap(&mut screen, (900, 700));
+    // Below the marked lines, which would take the tap themselves.
+    desk.tap(&mut screen, (900, 1100));
     assert_eq!(screen.page(), 1);
     let mut list = desk
         .with(|_, context| highlights::open(context))

@@ -7,6 +7,11 @@ use crate::data::{Action, Key, List, Purpose, Shows};
 use crate::icons::{self, Icon};
 use crate::widgets::{Act, Kind, Node, Row, Tail, height_of, row_button};
 
+/// A row with a switch, and the words about what a page cannot do.
+const SWITCH_ROW: i32 = 110;
+const NOTE_PX: i32 = 34;
+const NOTE_ROOM: i32 = 20;
+
 impl Build<'_> {
     pub(super) fn wifi(&mut self) {
         self.head("Wi-Fi", true);
@@ -66,20 +71,32 @@ impl Build<'_> {
     pub(super) fn ssh(&mut self) {
         self.head("SSH", true);
         let d = self.data;
-        self.switch("SSH server", "Off until you turn it on", Key::Ssh, 110);
+        let sub = "Off until you turn it on";
+        if d.get(Key::SshBlocked).on() {
+            let mut row = Row::new("SSH server");
+            row.sub = sub.into();
+            row.tail = Tail::Switch(false);
+            self.row(row, None, SWITCH_ROW);
+        } else {
+            self.switch("SSH server", sub, Key::Ssh, SWITCH_ROW);
+        }
+        let note = d.get(Key::SshNote).text();
+        if !note.is_empty() {
+            self.para(note, NOTE_PX, false, NOTE_ROOM, NOTE_ROOM);
+        }
         let mut login = Row::new("Login");
         login.sub = "Keys only. Passwords are always refused.".into();
         login.value = "Key only".into();
         self.row(login, None, 110);
         self.simple("Port", &d.get(Key::SshPort).int().to_string(), None);
         let mut keys = Row::new("Allowed keys");
-        keys.sub = "Read from the authorized_keys file".into();
+        keys.sub = d.get(Key::SshKeysNote).text().into();
         let count = d.get(Key::SshKeys).int();
         keys.value = format!("{count} key{}", if count == 1 { "" } else { "s" });
         self.row(keys, None, 110);
         self.switch("Turn off when the app closes", "", Key::SshStopOnExit, 110);
         self.para(
-            "Turning SSH on opens only its own port. Turning it off or closing the app closes it.",
+            "Turning SSH on opens only its own port. Turning it off closes it.",
             34,
             false,
             30,

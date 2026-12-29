@@ -97,7 +97,7 @@ fn library_page() {
     let mut screen = desk.with(|_, context| settings::open(context)).unwrap();
     desk.draw(screen.as_mut());
     // The row of the settings that leads here.
-    desk.tap(screen.as_mut(), 500, 355);
+    desk.tap(screen.as_mut(), 500, 465);
     let (update, rebuild) = (357, 500);
 
     fs::write(books.join("Lamp - A. Writer.epub"), b"made up").unwrap();

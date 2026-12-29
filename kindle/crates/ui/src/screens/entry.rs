@@ -8,7 +8,7 @@ use crate::data::{Action, Data, Key, List, Purpose, Value};
 use crate::icons::{self, Icon, Shape};
 use crate::keyboard::{self, Board, KeyboardLanguage as Script, Press, Shift};
 use crate::text::Fonts;
-use crate::widgets::{Act, Kind, Node, Row, Tail};
+use crate::widgets::{Act, Kind, Node, Row, Tail, corner};
 
 /// Whether a keyboard language takes part: all do unless switched off.
 pub fn language_on(data: &dyn Data, language: Script) -> bool {
@@ -173,7 +173,7 @@ impl Build<'_> {
     /// password, "Show".
     fn field(&mut self, area: Rect, purpose: Purpose, state: &State) {
         let frame = Kind::Box {
-            radius: area.h / 2,
+            radius: self.scaled(corner::BUTTON),
             border: self.scaled(4).max(1),
             ink: BLACK,
         };

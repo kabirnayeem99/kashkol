@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use kashkol_lookup::{Article, Cancel, Cancelled, Dictionaries, How, Language, LookupResult};
+use kashkol_lookup::{
+    Article, Cancel, Cancelled, Choice, Dictionaries, How, Language, LookupResult, listed,
+};
 
 struct Folder(PathBuf);
 
@@ -156,4 +158,129 @@ fn nothing_is_read_before_the_first_lookup() {
     assert_eq!(look(&mut all, "run", Language::English, false).1.len(), 1);
     all.release();
     assert_eq!(look(&mut all, "run", Language::English, false).1.len(), 2);
+}
+
+fn names_of(dictionaries: &mut Dictionaries, language: Language) -> Vec<String> {
+    let (_, found) = look(dictionaries, "run", language, false);
+    found.iter().map(|e| e.dictionary.clone()).collect()
+}
+
+fn dictionaries(name: &str) -> Folder {
+    let folder = Folder::new(name);
+    folder.add("a", "Wiktionary Bengali-English", &["run", "تکنا"]);
+    folder.add("b", "Urdu-English", &["run", "تکنا"]);
+    folder.add("c", "English", &["run", "zebra"]);
+    folder.add("d", "Oxford English", &["run"]);
+    folder.add("e", "Medical terms", &["run"]);
+    folder
+}
+
+#[test]
+fn the_book_language_comes_first_and_then_the_order_of_the_page() {
+    let folder = dictionaries("page-order");
+    let mut all = Dictionaries::new(folder.path());
+    let page: Vec<String> = listed(&all.names(), &Choice::default())
+        .into_iter()
+        .map(|l| l.name)
+        .collect();
+    let bengali = "Wiktionary Bengali-English";
+    let wanted = [
+        "English",
+        "Oxford English",
+        "Urdu-English",
+        bengali,
+        "Medical terms",
+    ];
+    assert_eq!(page, wanted);
+    assert_eq!(
+        names_of(&mut all, Language::Other),
+        [
+            "Medical terms",
+            "English",
+            "Oxford English",
+            "Urdu-English",
+            bengali
+        ]
+    );
+    assert_eq!(
+        names_of(&mut all, Language::Bangla)[..2],
+        [bengali, "English"]
+    );
+}
+
+#[test]
+fn what_is_off_is_not_asked_and_not_opened() {
+    let folder = dictionaries("off");
+    let mut all = Dictionaries::new(folder.path());
+    let names = all.names();
+    let mut choice = Choice::default();
+    // The first of a language has the settings file's own switch.
+    choice.switch(&names, "English", false);
+    assert!(!choice.english && choice.urdu && choice.bangla);
+    choice.switch(&names, "Medical terms", false);
+    assert!(!choice.english && choice.off.contains(&"Medical terms".to_owned()));
+    // Damaged: opening it would be noticed.
+    fs::write(folder.path().join("c.idx"), b"x").unwrap();
+    all.choose(choice.clone());
+    let asked = names_of(&mut all, Language::English);
+    assert_eq!(
+        asked,
+        [
+            "Oxford English",
+            "Urdu-English",
+            "Wiktionary Bengali-English"
+        ]
+    );
+    assert!(all.problems().is_empty());
+    let on: Vec<bool> = listed(&names, &choice).iter().map(|l| l.on).collect();
+    assert_eq!(on, [false, true, true, true, false]);
+    choice.switch(&names, "English", true);
+    assert!(choice.english && !choice.off.contains(&"English".to_owned()));
+}
+
+#[test]
+fn a_new_dictionary_before_the_first_takes_nothing_over() {
+    let names = |list: &[&str]| -> Vec<String> { list.iter().map(|&n| n.to_owned()).collect() };
+    let mut choice = Choice::default();
+    choice.switch(&names(&["English"]), "English", false);
+    let grown = names(&["A new English", "English"]);
+    let old = &listed(&grown, &choice)[1];
+    assert_eq!((old.name.as_str(), old.on), ("English", false));
+}
+
+#[test]
+fn all_off_is_said_and_base_forms_can_be_off() {
+    let folder = dictionaries("all-off");
+    let mut all = Dictionaries::new(folder.path());
+    let names = all.names();
+    let mut choice = Choice {
+        base_forms: false,
+        ..Choice::default()
+    };
+    all.choose(choice.clone());
+    // Another case still finds the word; an ending or an Urdu form does not.
+    assert_eq!(
+        look(&mut all, "Zebra", Language::English, false).0.how,
+        How::Direct
+    );
+    assert_eq!(
+        look(&mut all, "zebras", Language::English, false).0.how,
+        How::Nothing
+    );
+    assert_eq!(
+        look(&mut all, "تکتے", Language::Urdu, false).0.how,
+        How::Nothing
+    );
+    all.choose(Choice::default());
+    assert_eq!(
+        look(&mut all, "zebras", Language::English, false).0.how,
+        How::Direct
+    );
+
+    for name in &names {
+        choice.switch(&names, name, false);
+    }
+    all.choose(choice);
+    let (result, found) = look(&mut all, "run", Language::English, true);
+    assert_eq!((result.how, found.len()), (How::AllOff, 0));
 }

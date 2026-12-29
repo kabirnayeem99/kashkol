@@ -13,6 +13,7 @@ use ui::widgets::{Act, Kind, ScreenSize};
 use crate::canvas::{Canvas, DARK, Rect};
 use crate::screens::details::BookDetailsScreen;
 use crate::screens::settings::{battery, clock_and_date, now};
+use crate::screens::settings_data::KeyboardLanguages;
 use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, draw_with_ui};
 use crate::search::Index;
 use crate::text::Placing;
@@ -30,6 +31,8 @@ struct Found {
     typed: String,
     /// The keyboard's language, as [`Key::KeyboardLanguage`] numbers it.
     language: i64,
+    /// Those the language key goes through.
+    languages: KeyboardLanguages,
     books: Vec<SearchRow>,
     index: Index,
     results: Vec<u32>,
@@ -47,6 +50,7 @@ impl Found {
     fn load(&mut self, context: &Context) {
         let library = &context.covers.library;
         (self.clock, _) = clock_and_date(now(), &context.shared.settings);
+        self.languages = KeyboardLanguages::of(&context.shared.settings);
         if self.version == library.version {
             return;
         }
@@ -93,6 +97,7 @@ impl Data for Found {
             Key::Entry => Value::Text(&self.typed),
             Key::PastSearch(i) => self.past.get(i).map_or(Value::None, |s| Value::Text(s)),
             Key::KeyboardLanguage => Value::Int(self.language),
+            Key::KeyboardLanguageOn(i) => self.languages.on(i),
             Key::Clock => Value::Text(&self.clock),
             Key::Battery => self.battery.map_or(Value::None, |b| Value::Int(b.0.into())),
             Key::Charging => Value::Bool(self.battery.is_some_and(|b| b.1)),

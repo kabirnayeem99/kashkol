@@ -11,6 +11,8 @@ class Options:
     notdef_outline: bool
     drop_tables: list[str]
     recalc_timestamp: bool
+    name_IDs: list[str]
+    legacy_kern: bool
 
 def load_font(fontFile: Path, options: Options, *, lazy: bool = ...) -> TTFont: ...
 

@@ -15,7 +15,8 @@ use kashkol::log::Log;
 use kashkol::screens::logo;
 use kashkol::screens::{Post, Shared, Sources, TestPageFacts, WorkerAnswered, preparing, reading};
 use kashkol::text::Fonts;
-use kashkol_services::{Config, Workers};
+use kashkol_services::ssh::{Places, Programs};
+use kashkol_services::{Config, Ssh, Workers};
 use reading_data::import::Import;
 
 #[derive(Default)]
@@ -47,6 +48,8 @@ struct Arguments {
     /// With `--pictures`: the program that lays books out in a second
     /// process, so that this can be tried without the Kindle's screen.
     preparer: Option<PathBuf>,
+    /// A folder in memory for the SSH server.
+    ssh_run: Option<PathBuf>,
 }
 
 fn arguments() -> Option<Arguments> {
@@ -80,6 +83,7 @@ fn arguments() -> Option<Arguments> {
             "--pictures" => parsed.pictures = Some(rest.next()?.into()),
             "--script" => parsed.script = rest.next()?.into_string().ok()?,
             "--preparer" => parsed.preparer = Some(rest.next()?.into()),
+            "--ssh-run" => parsed.ssh_run = Some(rest.next()?.into()),
             _ => return None,
         }
     }
@@ -157,22 +161,9 @@ fn since_launch() -> Option<u64> {
     Some(now.checked_sub(start)? * 10)
 }
 
-fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
-    let started = Instant::now();
-    let before = since_launch();
-    let limits = Limits::default();
-    if let Some(pages) = &arguments.pages {
-        preparing::clear(pages);
-    }
-    let fonts = Fonts::open(&arguments.fonts)
-        .map_err(|e| std::io::Error::new(e.kind(), format!("fonts cannot be read: {e}")))?;
-    let facts = TestPageFacts {
-        mode: arguments.mode,
-        memory: memory(),
-        ..TestPageFacts::default()
-    };
-    let (sender, events) = mpsc::channel::<Event>();
-    // Done once, before the books are listed for the first time.
+/// What is taken over from KOReader, done once, before the books are listed
+/// for the first time.
+fn first_import(arguments: &Arguments) -> Option<Import> {
     let import = arguments.data.clone().map(|data| Import {
         koreader: arguments
             .koreader
@@ -189,6 +180,43 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         // The rest is taken over off the event loop; this tries again there.
         let _ = import.take_settings();
     }
+    import
+}
+
+/// The SSH server, where there is a folder to run it from. Its keys are kept
+/// beside the settings.
+fn ssh_server(
+    settings: Option<&Path>,
+    run: Option<PathBuf>,
+    koreader: Option<PathBuf>,
+    post: mpsc::Sender<Event>,
+) -> Option<Ssh> {
+    let places = Places {
+        koreader,
+        own: settings.and_then(Path::parent)?.join("ssh"),
+        run: run?,
+    };
+    let post = Post::new(post);
+    let wake = Arc::new(move || post.send(WorkerAnswered));
+    Some(Ssh::new(places, Programs::default(), wake))
+}
+
+fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
+    let started = Instant::now();
+    let before = since_launch();
+    let limits = Limits::default();
+    if let Some(pages) = &arguments.pages {
+        preparing::clear(pages);
+    }
+    let fonts = Fonts::open(&arguments.fonts)
+        .map_err(|e| std::io::Error::new(e.kind(), format!("fonts cannot be read: {e}")))?;
+    let facts = TestPageFacts {
+        mode: arguments.mode.clone(),
+        memory: memory(),
+        ..TestPageFacts::default()
+    };
+    let (sender, events) = mpsc::channel::<Event>();
+    let import = first_import(&arguments);
     // What `app` cannot know: the places the launcher names.
     let post = sender.clone();
     let calibre_covers = arguments.cache.clone();
@@ -206,6 +234,12 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
             workers(data, &dictionaries.join("data/dict"), covers, post.clone())
         });
         app.shared.koreader = arguments.koreader.clone();
+        app.shared.ssh = ssh_server(
+            arguments.settings.as_deref(),
+            arguments.ssh_run.clone(),
+            arguments.koreader.clone(),
+            post.clone(),
+        );
         app.beat = arguments.busy.clone();
         // A file that ends the program must not end it at every start.
         let data = arguments.data.as_deref();
@@ -235,6 +269,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
             app.warn_untested();
         }
         let ended = app.run(&mut device, &events, limits, started, before);
+        app.shared.ssh_close();
         // A panic in the script stands for a crash of the program.
         if player.join().is_err() {
             std::process::abort();
@@ -270,13 +305,15 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         if !tested {
             app.warn_untested();
         }
-        app.run(
+        let ended = app.run(
             &mut device as &mut dyn Device,
             &events,
             limits,
             started,
             before,
-        )
+        );
+        app.shared.ssh_close();
+        ended
     }
     #[cfg(not(target_os = "linux"))]
     {

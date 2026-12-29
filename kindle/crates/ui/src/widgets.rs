@@ -22,6 +22,16 @@ use crate::keyboard::Press;
 use crate::screens::ScreenId;
 use crate::text::Style;
 
+/// How round corners are, in the design's pixels.
+pub mod corner {
+    /// A box over a page: a dialog, menu, sheet or card.
+    pub const BOX: i32 = 16;
+    /// A button, segment, choice, field or chip.
+    pub const BUTTON: i32 = 12;
+    /// A small part: a key, or a button in a row or bar.
+    pub const SMALL: i32 = 8;
+}
+
 /// The screen's size and density. Figures are written for 300 ppi.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenSize {

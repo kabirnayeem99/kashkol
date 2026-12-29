@@ -30,6 +30,11 @@ use kashkol_stats::Statistics;
 use reading_data::{AppSettings, SleepScreen, Spacing};
 
 fn book(sentence: &str, language: &str) -> Vec<u8> {
+    book_of(sentence, language, ["Part 1", "Part 2"])
+}
+
+/// A book of two chapters, with their titles in the table of contents.
+fn book_of(sentence: &str, language: &str, titles: [&str; 2]) -> Vec<u8> {
     let chapter = |n: u32| {
         let text = format!("<p>{}</p>", sentence.repeat(2)).repeat(150);
         format!(
@@ -41,9 +46,10 @@ fn book(sentence: &str, language: &str) -> Vec<u8> {
     );
     let points: String = [(1, "a"), (2, "b")]
         .iter()
-        .map(|(n, file)| {
+        .zip(titles)
+        .map(|((n, file), title)| {
             format!(
-                r#"<navPoint id="p{n}" playOrder="{n}"><navLabel><text>Part {n}</text></navLabel><content src="{file}.xhtml"/></navPoint>"#
+                r#"<navPoint id="p{n}" playOrder="{n}"><navLabel><text>{title}</text></navLabel><content src="{file}.xhtml"/></navPoint>"#
             )
         })
         .collect();
@@ -163,6 +169,13 @@ fn refused(
     }
 }
 
+/// What is drawn over and beside the page, and what it says.
+fn around_the_page(desk: &mut Desk, sources: &Sources, metrics: &ScreenMetrics, root: &Path) {
+    toolbar(desk, sources, metrics, root);
+    reading_mark(desk, sources, metrics, root);
+    notes_do_not_count(desk, sources, metrics, root);
+}
+
 /// The toolbar over an English book and over one read from the right.
 fn toolbar(desk: &mut Desk, sources: &Sources, metrics: &ScreenMetrics, root: &Path) {
     // The buttons beside the chapter, and the position bar under them.
@@ -218,6 +231,69 @@ fn toolbar(desk: &mut Desk, sources: &Sources, metrics: &ScreenMetrics, root: &P
         assert!(!screen.toolbar_open());
         assert_eq!(screen.page(), last);
     }
+}
+
+/// Holding the margin marks a line, for the next opening too, until the page is
+/// turned or the line is held again.
+fn reading_mark(desk: &mut Desk, sources: &Sources, metrics: &ScreenMetrics, root: &Path) {
+    let path = root.join("marked.epub");
+    fs::write(&path, book("Nets dried along the wall. ", "en")).unwrap();
+    let mut screen = open(&path, sources, &desk.shared.settings, metrics);
+    let clean = desk.draw(&mut screen);
+    let hold = |desk: &mut Desk, screen: &mut OpenBook, x, y| {
+        let request = desk.with(|_, context| screen.hold(x, y, context));
+        assert_eq!(request, ScreenRequest::Update(Refresh::Partial));
+        desk.draw(screen)
+    };
+    let marked = hold(desk, &mut screen, 20, 700);
+    let (page, line) = screen.marked_line().expect("a line beside the margin");
+    assert_eq!(page, 0);
+    assert!((line.y..line.y + line.h).contains(&700), "{line:?}");
+    // Only the left margin differs, at the height of the line.
+    let differs: Vec<usize> = (0..clean.len())
+        .filter(|&i| clean[i] != marked[i])
+        .collect();
+    assert!(!differs.is_empty());
+    for i in differs {
+        assert!(i % 1072 < 80, "column {}", i % 1072);
+        assert!((line.y..line.y + line.h).contains(&((i / 1072) as i32)));
+    }
+    screen.save_now();
+    drop(screen);
+
+    let mut screen = open(&path, sources, &desk.shared.settings, metrics);
+    assert_eq!(screen.marked_line(), Some((page, line)), "kept");
+    assert_eq!(hold(desk, &mut screen, 20, 700), clean, "taken away");
+    hold(desk, &mut screen, 1060, 400);
+    let (_, other) = screen.marked_line().unwrap();
+    assert!(other.y < line.y, "the right margin has the same lines");
+    desk.tap(&mut screen, 900);
+    assert_eq!(screen.marked_line(), None, "read and turned");
+}
+
+/// The last page of the text is the end of the book when notes follow it.
+fn notes_do_not_count(desk: &mut Desk, sources: &Sources, metrics: &ScreenMetrics, root: &Path) {
+    let path = root.join("notes.epub");
+    let made = book_of("The tide table hung by the door. ", "en", ["One", "Notes"]);
+    fs::write(&path, made).unwrap();
+    let mut shares = Vec::new();
+    for leave_out in [true, false] {
+        desk.shared.settings.leave_out_notes = leave_out;
+        let mut screen = open(&path, sources, &desk.shared.settings, metrics);
+        screen.go_to(screen.pages() / 2 - 2);
+        desk.draw(&mut screen);
+        desk.tap(&mut screen, 900);
+        screen.save_now();
+        drop(screen);
+        let own = reading_data::RecordFolders::own(&root.join("data"));
+        let record = own.open(path.to_str().unwrap()).unwrap();
+        let whole = record.saved_place().fraction.unwrap();
+        assert!((0.4..0.6).contains(&whole), "KOReader's share: {whole}");
+        shares.push(record.share_without_notes());
+    }
+    desk.shared.settings.leave_out_notes = true;
+    assert!(shares[0].unwrap() > 0.85, "{shares:?}");
+    assert_eq!(shares[1], None);
 }
 
 /// Taps one place after the other, and keeps what the screen then showed.
@@ -573,7 +649,7 @@ fn reading() {
     assert_eq!(desk.draw(&mut screen), before);
     drop(screen);
 
-    toolbar(&mut desk, &sources, &metrics, &root);
+    around_the_page(&mut desk, &sources, &metrics, &root);
     sleeps_over_the_page(&sources, &metrics, &english, &root);
     aa_opens(&sources, &metrics, &english);
     reading_time(&sources, &metrics, &english, &root);
