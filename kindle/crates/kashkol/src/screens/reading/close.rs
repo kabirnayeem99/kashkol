@@ -7,7 +7,7 @@ use crate::layout::ScreenMetrics;
 
 /// The design's measures: the box of the cross from both edges, how far its
 /// lines end inside it, their width, and the corner a finger may tap.
-const AT: i32 = 35;
+const AT: i32 = 8;
 const SIDE: i32 = 32;
 const INSET: i32 = 3;
 const STROKE: i32 = 4;

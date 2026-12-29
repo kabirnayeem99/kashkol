@@ -128,11 +128,19 @@ impl Default for TouchSensor {
 }
 const SLOTS: usize = 10;
 
+/// The kernel sends a place only when it changes, also from one finger to the
+/// next, so it is kept after the finger is up. `None` until it is first sent.
 #[derive(Clone, Copy, Default)]
 struct Slot {
-    x: i32,
-    y: i32,
+    x: Option<i32>,
+    y: Option<i32>,
     down: bool,
+}
+
+impl Slot {
+    fn place(&self) -> Option<(i32, i32)> {
+        self.x.zip(self.y)
+    }
 }
 
 struct Track {
@@ -167,6 +175,8 @@ pub struct Recogniser {
     lifted: bool,
     /// A press was reported and must be ended.
     cancelled: bool,
+    /// Events were lost: the rest up to the next report belongs to them.
+    lost: bool,
 }
 
 impl Recogniser {
@@ -177,8 +187,18 @@ impl Recogniser {
         }
     }
 
+    /// Forgets a half-seen touch. The places stay: the kernel does not send
+    /// them again for a finger that comes down where the last one was.
     pub fn reset(&mut self) {
-        *self = Recogniser::new(self.sensor);
+        let slots = self.slots.map(|slot| Slot {
+            down: false,
+            ..slot
+        });
+        *self = Recogniser {
+            slots,
+            current: self.current,
+            ..Recogniser::new(self.sensor)
+        };
     }
 
     pub fn record(&mut self, record: &[u8; RECORD]) -> Option<Gesture> {
@@ -196,11 +216,19 @@ impl Recogniser {
     }
 
     pub fn event(&mut self, kind: u16, code: u16, value: i32) -> Option<Gesture> {
+        if self.lost {
+            self.lost = (kind, code) != (EV_SYN, SYN_REPORT);
+            return None;
+        }
         match (kind, code) {
             (EV_ABS, SLOT) => self.current = usize::try_from(value).unwrap_or(0),
             (EV_ABS, _) if self.current >= SLOTS => {}
-            (EV_ABS, POSITION_X) => self.slots[self.current].x = self.sensor.x.apply(value),
-            (EV_ABS, POSITION_Y) => self.slots[self.current].y = self.sensor.y.apply(value),
+            (EV_ABS, POSITION_X) => {
+                self.slots[self.current].x = Some(self.sensor.x.apply(value));
+            }
+            (EV_ABS, POSITION_Y) => {
+                self.slots[self.current].y = Some(self.sensor.y.apply(value));
+            }
             (EV_ABS, TRACKING_ID) => {
                 let down = value >= 0;
                 self.slots[self.current].down = down;
@@ -229,7 +257,10 @@ impl Recogniser {
                 }
             }
             (EV_SYN, SYN_REPORT) => return self.report(),
-            (EV_SYN, SYN_DROPPED) => self.reset(),
+            (EV_SYN, SYN_DROPPED) => {
+                *self = Recogniser::new(self.sensor);
+                self.lost = true;
+            }
             _ => {}
         }
         None
@@ -240,8 +271,8 @@ impl Recogniser {
         let length = SWIPE_LENGTH * self.sensor.dpi / FINE;
         pair.iter().all(|finger| {
             let slot = self.slots[finger.slot];
-            finger.start.is_some_and(|(x, y)| {
-                let (dx, dy) = (slot.x - x, slot.y - y);
+            finger.start.zip(slot.place()).is_some_and(|(from, to)| {
+                let (dx, dy) = (to.0 - from.0, to.1 - from.1);
                 dy >= length && dy > dx.abs()
             })
         })
@@ -250,7 +281,7 @@ impl Recogniser {
     fn report(&mut self) -> Option<Gesture> {
         for finger in self.pair.iter_mut().flatten() {
             let slot = self.slots[finger.slot];
-            finger.start.get_or_insert((slot.x, slot.y));
+            finger.start = finger.start.or(slot.place());
         }
         let all_up = self.spoiled && self.slots.iter().all(|s| !s.down);
         if all_up {
@@ -263,22 +294,25 @@ impl Recogniser {
             return self.both_down(pair).then_some(Gesture::TwoDown);
         }
         let track = self.track.as_mut()?;
-        let slot = self.slots[track.slot];
+        let Some(at) = self.slots[track.slot].place() else {
+            // Nobody knows where it is, so it does nothing.
+            if std::mem::take(&mut self.lifted) {
+                self.track = None;
+            }
+            return None;
+        };
         let first = track.start.is_none();
         // Positions of a new contact arrive before the first report.
-        let (x0, y0) = *track.start.get_or_insert((slot.x, slot.y));
-        let (dx, dy) = (slot.x - x0, slot.y - y0);
+        let (x0, y0) = *track.start.get_or_insert(at);
+        let (dx, dy) = (at.0 - x0, at.1 - y0);
         let radius = TAP_RADIUS * self.sensor.dpi / FINE;
         track.moved |= dx.abs() > radius || dy.abs() > radius;
-        let changed = std::mem::replace(&mut track.at, (slot.x, slot.y)) != (slot.x, slot.y);
+        let changed = std::mem::replace(&mut track.at, at) != at;
         if !std::mem::take(&mut self.lifted) {
             return if first {
                 Some(Gesture::Press { x: x0, y: y0 })
             } else if track.moved && changed {
-                Some(Gesture::Move {
-                    x: slot.x,
-                    y: slot.y,
-                })
+                Some(Gesture::Move { x: at.0, y: at.1 })
             } else {
                 None
             };
@@ -439,6 +473,43 @@ mod tests {
         assert_eq!(feed(&mut r, &UP), [Gesture::Tap { x: 2, y: 2 }]);
         // A nonsense slot number is ignored, not a panic.
         feed(&mut r, &[(3, SLOT, 99), (3, POSITION_X, 5), (3, SLOT, -1)]);
+    }
+
+    #[test]
+    fn a_finger_at_the_same_place_after_a_long_pause_is_still_there() {
+        let mut r = Recogniser::default();
+        feed(&mut r, &down(900, 700));
+        assert_eq!(feed(&mut r, &UP), [Gesture::Tap { x: 900, y: 700 }]);
+        r.reset();
+        // Neither place has changed, so the kernel sends none.
+        let same = [(3, TRACKING_ID, 8), (0, 0, 0)];
+        feed(&mut r, &same);
+        assert_eq!(feed(&mut r, &UP), [Gesture::Tap { x: 900, y: 700 }]);
+        // Nor does it say again which finger it speaks of.
+        feed(&mut r, &put(1, 800, 600));
+        feed(&mut r, &[(0, 0, 0)]);
+        feed(&mut r, &UP);
+        r.reset();
+        feed(&mut r, &same);
+        assert_eq!(feed(&mut r, &UP), [Gesture::Tap { x: 800, y: 600 }]);
+    }
+
+    #[test]
+    fn a_finger_at_an_unknown_place_does_nothing() {
+        // The first touch: its x is that of a touch before the program began.
+        let half = [(3, TRACKING_ID, 8), (3, POSITION_Y, 50), (0, 0, 0)];
+        let mut r = Recogniser::default();
+        assert_eq!(all(&mut r, &half), []);
+        assert_eq!(all(&mut r, &UP), []);
+        feed(&mut r, &down(900, 700));
+        assert_eq!(feed(&mut r, &UP), [Gesture::Tap { x: 900, y: 700 }]);
+        // Events were lost: what follows up to the report belongs to them.
+        let lost = [(0, SYN_DROPPED, 0), (3, POSITION_X, 3), (0, 0, 0)];
+        assert_eq!(all(&mut r, &lost), []);
+        assert_eq!(all(&mut r, &half), []);
+        assert_eq!(all(&mut r, &UP), []);
+        feed(&mut r, &down(900, 700));
+        assert_eq!(feed(&mut r, &UP), [Gesture::Tap { x: 900, y: 700 }]);
     }
 
     /// Sets a finger's slot down, at a place.

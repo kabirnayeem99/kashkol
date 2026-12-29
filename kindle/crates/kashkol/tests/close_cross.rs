@@ -118,7 +118,7 @@ fn read(root: &std::path::Path, button: bool, taps: &[(i32, i32)]) -> Vec<Vec<u8
 
 /// The darkest grey where the cross crosses.
 fn cross(picture: &[u8]) -> u8 {
-    picture[51 * 1072 + 51]
+    picture[24 * 1072 + 24]
 }
 
 #[test]
@@ -146,6 +146,7 @@ fn the_corner_closes_the_book() {
 
     // Opened, turned a page, closed: the library again, and the place kept.
     let seen = read(&root, true, &[NEXT, CORNER]);
+    let with_cross = seen.get(1).cloned().unwrap_or_default();
     let [library, first, second, after] = &seen[..] else {
         panic!("{} pictures", seen.len());
     };
@@ -161,6 +162,15 @@ fn the_corner_closes_the_book() {
         panic!("{} pictures", seen.len());
     };
     assert_eq!(cross(page), WHITE);
+    // The cross stands clear of the words: it is only where the page is white.
+    let top = 0..500 * 1072;
+    let covered = page[top.clone()].iter().zip(&with_cross[top]);
+    assert!(covered.clone().any(|(page, cross)| page != cross));
+    assert!(
+        covered
+            .filter(|(page, cross)| page != cross)
+            .all(|(page, _)| *page == WHITE)
+    );
     assert_ne!(toolbar, page);
     assert_ne!(toolbar, library);
     // The page is still there between the bars.

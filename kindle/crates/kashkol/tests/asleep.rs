@@ -83,7 +83,7 @@ struct Reader {
 
 /// The darkest grey where the close button's cross crosses.
 fn cross(picture: &[u8]) -> u8 {
-    picture[51 * 1072 + 51]
+    picture[24 * 1072 + 24]
 }
 
 impl Device for Reader {
