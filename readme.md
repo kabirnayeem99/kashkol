@@ -6,9 +6,9 @@
 
 **An e-book reader for your Kindle, to carry every book worth keeping.**
 
-For jailbroken Kindles, like KOReader and Verso. Written in Rust, in the Kindle's own style, with a Mac app to match.<br>Free software. No account, no ads.
+For jailbroken Kindles. Written in Rust. Free, with no account and no ads.
 
-<img src="docs/hero-mac-kindle.png" width="830" alt="Kashkol on a Mac and on a Kindle: the same library of books">
+<img src="docs/kashkol-mac-kindle.webp" width="830" alt="Kashkol on a Mac and on a Kindle: the same library of books">
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/charts/everyday-dark.svg">
@@ -39,13 +39,15 @@ Medians from Kashkol's own log on one Paperwhite 4, in two days of normal use.
 
 <div align="center">
 
-<img src="docs/kindle-run.webp" width="380" alt="Kashkol on a Kindle: the library scrolls, a book opens, three pages turn and the toolbar appears">
+<img src="docs/kindle-tour.webp" width="380" alt="Kashkol on a Kindle: scroll the library, open a book, turn pages, open quick settings, change the light, turn night mode on and off, highlight a sentence, make the text larger, see the reading statistics">
 
 </div>
 
+Recorded in the simulator, with sample books. It does not show the speed of a Kindle.
+
 ## The name
 
-A *kashkol* is the bowl that wandering dervishes carried. Later, writers used the name for notebooks in which they collected poems and stories.
+A *kashkol* is a dervish's bowl, and also a notebook of collected writing.
 
 ## On the Kindle
 
@@ -92,7 +94,7 @@ It does not run on the Colorsoft and Scribe Colorsoft yet, nor on the Touch, Pap
 
 <div align="center">
 
-<img src="docs/mac-run.webp" width="720" alt="Kashkol on a Mac: the library, an English book and an Urdu book">
+<img src="docs/mac-tour.webp" width="720" alt="Kashkol on a Mac: scroll the library, filter, search, open a book, turn pages, make the text larger, change to sepia">
 
 </div>
 

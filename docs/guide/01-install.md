@@ -27,6 +27,11 @@ Kashkol does not warn about a Paperwhite 4 with other firmware. Page 11 lists th
 2. Tap **Exit Kashkol**.
 3. A box with the words **Close Kashkol?** opens. Tap **Exit to Kindle** to leave. Tap **Cancel** to stay. A tap outside the box also closes it, and you stay in Kashkol.
 
+<p>
+<a href="../screens/guide/library-menu.png"><img src="../screens/guide/library-menu.png" width="230" alt="The menu of the library with Exit Kashkol"></a>
+<a href="../../kindle/crates/ui/tests/golden/exit.png"><img src="../../kindle/crates/ui/tests/golden/exit.png" width="230" alt="The question before Kashkol closes"></a>
+</p>
+
 ## Update and remove
 
 To update, follow [Install Kashkol on a Kindle](../install.md). Do not copy folders by hand. The folder `kashkol` on the Kindle holds your reading data.

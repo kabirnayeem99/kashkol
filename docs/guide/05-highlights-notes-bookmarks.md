@@ -14,6 +14,11 @@ Kashkol keeps highlights, notes and bookmarks in its own folder, not in the book
 
 To work on a highlight that is already on the page, tap it. Its words are selected and the bar opens. The bar has two rows: **Remove** and **Add note** (or **Edit note**) on the top row, then **Dictionary**, **Search** and **Copy** below.
 
+<p>
+<a href="../screens/guide/marking.png"><img src="../screens/guide/marking.png" width="230" alt="Marked words and the bar"></a>
+<a href="../screens/guide/highlighted.png"><img src="../screens/guide/highlighted.png" width="230" alt="The highlight on the page"></a>
+</p>
+
 ### The highlight style
 
 The style is set in **Reading defaults**, in the row **Highlight style**. Each tap on the row changes it to the next one. The styles are:
@@ -39,6 +44,10 @@ Open the highlights list in one of two ways:
 - Open **Contents** in a book and tap the **Highlights** tab.
 
 The list has two choices: **This book** and **All books**. Each highlight shows its words and, if it has one, its note. If there are none, the list says "No highlights in this book yet." or "No highlights yet."
+
+<p>
+<a href="../../kindle/crates/kashkol/tests/golden/highlights.png"><img src="../../kindle/crates/kashkol/tests/golden/highlights.png" width="230" alt="The list of highlights"></a>
+</p>
 
 ## Bookmarks
 

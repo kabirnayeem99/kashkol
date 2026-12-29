@@ -22,6 +22,11 @@ For one book, the figures show **Time read**, **Time left** and **Finish**.
 
 The **Overview** shows **Today's goal** when a goal is set.
 
+<p>
+<a href="../screens/guide/statistics.png"><img src="../screens/guide/statistics.png" width="230" alt="The Overview tab"></a>
+<a href="../screens/guide/calendar.png"><img src="../screens/guide/calendar.png" width="230" alt="The Calendar tab"></a>
+</p>
+
 ## The daily goal
 
 A daily goal is a number of minutes or pages to read each day. It is **Off** at first.
@@ -36,5 +41,9 @@ To set it, open **Settings**, then **Reading defaults**, then **Daily goal**. Th
 At the bottom, the page says: "Reading statistics show how much of it is done today."
 
 The amount is 20 at first.
+
+<p>
+<a href="../../kindle/crates/ui/tests/golden/daily-goal.png"><img src="../../kindle/crates/ui/tests/golden/daily-goal.png" width="230" alt="The page Daily goal"></a>
+</p>
 
 Next: [8. Wi-Fi, SSH, USB and the Mac app](08-wifi-ssh-usb-and-mac.md)

@@ -10,6 +10,10 @@ The **Library** is the first screen you see. It shows the books in your books fo
 - The **Continue** strip shows a book that you started. Tap it to open that book.
 - With no books yet, the library shows **No books yet**, with the buttons **Get books** and **Connect to computer**. **Get books** opens the calibre page (see [page 9](09-koreader-and-calibre.md)). **Connect to computer** opens the USB page (see [page 8](08-wifi-ssh-usb-and-mac.md)).
 
+<p>
+<a href="../screens/guide/library.png"><img src="../screens/guide/library.png" width="230" alt="The library with the Continue strip and the covers"></a>
+</p>
+
 ## Open a book
 
 1. Tap a book's cover or its row in the list. The book opens.
@@ -29,6 +33,10 @@ On this screen you can:
 - Tap **Mark as finished** or **Mark as not finished**.
 - Tap **Delete from this Kindle**. A question with the book's title opens. Tap **Delete** to delete the file, or **Cancel** to keep it. You cannot undo this.
 
+<p>
+<a href="../screens/guide/book-details.png"><img src="../screens/guide/book-details.png" width="230" alt="Book details"></a>
+</p>
+
 ## Folders, groups and collections
 
 - Tap a folder to open it. The library shows the books in that folder.
@@ -43,6 +51,11 @@ On this screen you can:
   - **Subject**, the same as the chips.
   - **Show**: **All**, **Unread**, **Reading** and **Finished**.
   - **Language**: **All**, **English**, **বাংলা** and **اردو**.
+
+<p>
+<a href="../screens/guide/sort.png"><img src="../screens/guide/sort.png" width="230" alt="The box with the six sort choices"></a>
+<a href="../../kindle/crates/kashkol/tests/golden/sort-sheet.png"><img src="../../kindle/crates/kashkol/tests/golden/sort-sheet.png" width="230" alt="Sort and filter"></a>
+</p>
 
 ## The three dots
 

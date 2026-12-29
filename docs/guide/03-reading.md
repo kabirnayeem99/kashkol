@@ -30,16 +30,24 @@ The **Gestures** page of the settings has a switch for each of these gestures.
 
 Swipe down from the top of a page to open the quick panel. It has buttons for the light, **Night**, **SSH**, **USB**, **Sleep** and **Settings**. Some buttons show only when you can use them.
 
+<p>
+<a href="../screens/guide/quick-panel.png"><img src="../screens/guide/quick-panel.png" width="230" alt="The quick panel over a page"></a>
+</p>
+
 ## The reading toolbar
 
 Tap the middle of a page, or near its top, to show the toolbar. The top of the page always opens it.
 
 - At the top left, the arrow **Back** goes back to the library.
-- At the bottom, from the left, are **Aa**, the contents icon, the search icon, the bookmark icon and the three dots.
+- At the top right, from the left, are **Aa**, the contents icon, the search icon, the bookmark icon and the three dots.
 - **Aa** changes the look of the page (see [page 4](04-fonts-and-page.md)).
 - The three dots open only **Reading statistics** (see [page 7](07-statistics-and-goal.md)).
 - The bookmark icon keeps a bookmark on the page (see [page 5](05-highlights-notes-bookmarks.md)). It is not shown if Kashkol cannot keep a record of the book.
 - The search icon opens **Search in book**, which finds words in the open book. It is not shown for a PDF.
+
+<p>
+<a href="../screens/guide/toolbar.png"><img src="../screens/guide/toolbar.png" width="230" alt="The reading toolbar"></a>
+</p>
 
 ## Contents
 
@@ -48,6 +56,10 @@ Tap the bottom-right corner, or the contents icon in the toolbar. **Contents** h
 - **Contents**: the chapters of the book. If the book has none, it says "This book has no table of contents."
 - **Bookmarks**: your bookmarks in this book. If there are none, it says "No bookmarks in this book yet." Tap a bookmark to go to it. Hold a bookmark to delete it. Kashkol asks first.
 - **Highlights**: your highlights. See [page 5](05-highlights-notes-bookmarks.md).
+
+<p>
+<a href="../screens/guide/contents.png"><img src="../screens/guide/contents.png" width="230" alt="The contents of a book"></a>
+</p>
 
 ## Footnotes and links
 

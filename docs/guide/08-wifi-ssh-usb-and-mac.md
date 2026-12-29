@@ -19,6 +19,10 @@ To forget a network that you added in Kashkol, hold it. The page says: "Tap the 
 
 If Kashkol turns Wi-Fi off because no known network is near, the page says "Turned off: no known network nearby."
 
+<p>
+<a href="../../kindle/crates/ui/tests/golden/wifi.png"><img src="../../kindle/crates/ui/tests/golden/wifi.png" width="230" alt="The Wi-Fi page"></a>
+</p>
+
 ## SSH
 
 SSH lets a computer on the same Wi-Fi log in to the Kindle with a key. It is off until you turn it on. Passwords are never accepted.
@@ -36,6 +40,10 @@ Open **Settings**, then **SSH**.
 
 The command logs in as `root`. Keep your keys to yourself.
 
+<p>
+<a href="../../kindle/crates/ui/tests/golden/ssh.png"><img src="../../kindle/crates/ui/tests/golden/ssh.png" width="230" alt="The SSH page"></a>
+</p>
+
 ## USB
 
 The USB drive does not work while Kashkol is open. Close Kashkol first.
@@ -44,6 +52,10 @@ The USB drive does not work while Kashkol is open. Close Kashkol first.
 2. Tap **Close book and allow USB**.
 
 Kashkol closes the book, saves your place and exits. Then the Kindle's own interface comes back and USB works. The quick panel can also show a **USB** button.
+
+<p>
+<a href="../../kindle/crates/ui/tests/golden/usb.png"><img src="../../kindle/crates/ui/tests/golden/usb.png" width="230" alt="The page Connect to computer"></a>
+</p>
 
 ## The Mac app
 

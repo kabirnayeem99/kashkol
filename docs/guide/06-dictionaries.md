@@ -24,6 +24,10 @@ The text at the top says: "The first one that is on is shown first. A Bengali or
 
 The dictionaries are in the folder `data/dict` in KOReader's folder. Kashkol does not change them. It looks for them when you first open the **Dictionaries** page after a start.
 
+<p>
+<a href="../../kindle/crates/ui/tests/golden/dictionaries.png"><img src="../../kindle/crates/ui/tests/golden/dictionaries.png" width="230" alt="The page Dictionaries"></a>
+</p>
+
 ## Other switches on this page
 
 - **Try the base form of a word**, with the note "If the tapped word is not found". If Kashkol does not find a word, it looks for the base form, such as "walk" for "walked". It is on at first.

@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Draws hero-mac-kindle.png (1660 x 992) from hero.svg with Google Chrome, headless.
+"""Draws kashkol-mac-kindle.webp (1660 x 992) from hero.svg with Google Chrome, headless.
 
     python3 docs/hero.py
 
-CHROME names another Chrome or Chromium. Needs Pillow, which makes the file
-small: 256 colours, among them true greys for the e-reader and the strengths
-of the shadow.
+CHROME names another Chrome or Chromium. Needs Pillow, which makes the file small.
 """
 
 from __future__ import annotations
@@ -16,12 +14,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from PIL import Image
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 PROG: Final = "hero.py"
 HERE: Final = Path(__file__).resolve().parent
@@ -51,49 +46,25 @@ def draw(target: Path) -> None:
         )
 
 
-def mapped(source: Image.Image, palette: Sequence[int]) -> Image.Image:
-    """The picture in the colours of the palette, dithered."""
-    model = Image.new("P", (1, 1))
-    model.putpalette(palette)
-    return source.quantize(palette=model, dither=Image.Dither.FLOYDSTEINBERG)
-
-
-def smaller(path: Path) -> None:
-    """A palette of 184 picture colours, 24 greys and 48 strengths of shadow."""
-    image = Image.open(path).convert("RGBA")
-    colour = image.convert("RGB")
-    greys = [v for i in range(24) for v in [round(i * 255 / 23)] * 3]
-    reduced = colour.quantize(184, method=Image.Quantize.MEDIANCUT).getpalette()
-    picked = (reduced or [])[: 184 * 3]
-    strengths = [i * 3 for i in range(40)] + [130 + i * 15 for i in range(8)]
-
-    out = mapped(colour, picked + greys)
-    # The e-reader's screen gets greys only (its place in hero.svg, doubled).
-    box = (1170, 266, 1582, 824)
-    screen = mapped(colour.crop(box), greys * 10)
-    out.paste(Image.frombytes("P", screen.size, bytes(184 + i % 24 for i in screen.tobytes())), box)
-    pixels = bytearray(out.tobytes())
-    for at, alpha in enumerate(image.getchannel("A").tobytes()):
-        if alpha < 250:
-            gaps = [abs(strength - alpha) for strength in strengths]
-            pixels[at] = 208 + gaps.index(min(gaps))
-    out = Image.frombytes("P", image.size, bytes(pixels))
-    out.putpalette(picked + greys + [0] * 144)
-    out.save(path, optimize=True, transparency=bytes([255] * 208 + strengths))
+def smaller(source: Path, target: Path) -> None:
+    """The picture as WebP, with its see-through edges."""
+    with Image.open(source) as image:
+        image.save(target, quality=90, method=6)
 
 
 def main(argv: list[str] | None = None) -> int:
     """Runs the command line and returns the exit status."""
     parser = argparse.ArgumentParser(
         prog=PROG,
-        description="Draws docs/hero-mac-kindle.png from docs/hero.svg.",
+        description="Draws docs/kashkol-mac-kindle.webp from docs/hero.svg.",
         epilog="example: python3 docs/hero.py",
     )
     try:
         parser.parse_args(argv)
-        target = HERE / "hero-mac-kindle.png"
-        draw(target)
-        smaller(target)
+        with tempfile.TemporaryDirectory() as folder:
+            drawn = Path(folder) / "hero.png"
+            draw(drawn)
+            smaller(drawn, HERE / "kashkol-mac-kindle.webp")
     except KeyboardInterrupt:
         return 130
     except (OSError, subprocess.SubprocessError) as error:

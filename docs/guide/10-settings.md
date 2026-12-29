@@ -6,6 +6,10 @@ Open the settings from the quick panel: swipe down from the top of a page, then 
 
 The first page has a row for each part: **Wi-Fi**, **SSH**, **Library**, **Display**, **Reading defaults**, **Dictionaries**, **Gestures**, **Keyboard**, **Sleep and battery** and **About**. Each row shows its current value on the right, for example **On** or **Off** for Wi-Fi and SSH.
 
+<p>
+<a href="../../kindle/crates/ui/tests/golden/settings.png"><img src="../../kindle/crates/ui/tests/golden/settings.png" width="230" alt="The first page of the settings"></a>
+</p>
+
 ## Wi-Fi
 
 - **Wi-Fi**: turns Wi-Fi on or off.
@@ -44,6 +48,10 @@ More on [page 2](02-library.md).
 - **Also refresh at a new chapter**: turns the refresh at a new chapter on or off. On at first.
 - **Swipe on left edge changes light**: a swipe along the left edge changes the light. On at first.
 - **24-hour clock**: shows the time as 14:05 instead of 2:05 PM. Off at first.
+
+<p>
+<a href="../../kindle/crates/ui/tests/golden/display.png"><img src="../../kindle/crates/ui/tests/golden/display.png" width="230" alt="The Display page"></a>
+</p>
 
 More on [page 4](04-fonts-and-page.md).
 
@@ -93,6 +101,10 @@ Each row is a gesture and its switch. The first row is always on, and the other 
 - **Two fingers swipe down**: hides the status line. On at first.
 - **Short slanted swipe**: a full refresh. On at first.
 
+<p>
+<a href="../../kindle/crates/kashkol/tests/golden/gestures.png"><img src="../../kindle/crates/kashkol/tests/golden/gestures.png" width="230" alt="The Gestures page"></a>
+</p>
+
 ## Keyboard
 
 The keyboard's language key goes through the languages that are on.
@@ -125,6 +137,10 @@ Under the list:
 - **A different picture each time**: uses a different picture or pattern at each sleep. Off at first.
 - **Show statistics on the picture**: shows the reading statistics on a picture. Off at first.
 - **Show whole picture**: shows the whole picture on the screen. Off at first.
+
+<p>
+<a href="../../kindle/crates/ui/tests/golden/sleep-picture.png"><img src="../../kindle/crates/ui/tests/golden/sleep-picture.png" width="230" alt="The page Sleep screen"></a>
+</p>
 
 ## About
 
