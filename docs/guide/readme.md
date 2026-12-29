@@ -1,8 +1,8 @@
 # Kashkol user guide
 
-Kashkol is a reader for books. It runs on a jailbroken Kindle and as an app on a Mac. This guide tells you what each part does and how to use it. It is written for people who read books, not for programmers.
+Kashkol is an e-book reader for jailbroken Kindles. There is also a Mac app. This guide tells you what each part does and how to use it.
 
-Kashkol was tried on a real Kindle only on the Paperwhite 4. The other Kindles are listed on [page 11](11-models-formats-limits.md).
+We tested Kashkol only on a Paperwhite 4. [Page 11](11-models-formats-limits.md) lists the other Kindles.
 
 ## Contents
 

@@ -12,8 +12,6 @@ Kashkol can look up a word in the book you are reading. The meaning comes from t
 
 The **Wikipedia** tab is only there when the **Wikipedia** switch is on. The switch's note says "Searched only when you tap".
 
-<!-- picture: the word card with its Dictionary and Wikipedia tabs -->
-
 ## Which dictionaries are used
 
 Open **Settings**, then **Dictionaries**. The page shows:
@@ -24,13 +22,11 @@ Open **Settings**, then **Dictionaries**. The page shows:
 
 The text at the top says: "The first one that is on is shown first. A Bengali or Urdu book puts its own dictionary on top."
 
-Kashkol reads the dictionaries from the folder `data/dict` in KOReader's folder, and only reads them. It looks for them the first time the **Dictionaries** page is opened after Kashkol starts.
+The dictionaries are in the folder `data/dict` in KOReader's folder. Kashkol does not change them. It looks for them when you first open the **Dictionaries** page after a start.
 
 ## Other switches on this page
 
-- **Try the base form of a word**, with the note "If the tapped word is not found". When it is on, the base form of a word is tried if the word itself is not found. It is on at first.
+- **Try the base form of a word**, with the note "If the tapped word is not found". If Kashkol does not find a word, it looks for the base form, such as "walk" for "walked". It is on at first.
 - **Wikipedia**, with the note "Searched only when you tap". It is on at first.
 
-## Next
-
-[7. Statistics and the daily goal](07-statistics-and-goal.md)
+Next: [7. Statistics and the daily goal](07-statistics-and-goal.md)

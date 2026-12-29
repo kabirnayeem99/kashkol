@@ -2,7 +2,7 @@
 
 [Contents](readme.md) · Previous: [7. Statistics and the daily goal](07-statistics-and-goal.md) · Next: [9. KOReader and Calibre](09-koreader-and-calibre.md)
 
-This page covers the connections of the Kindle: Wi-Fi, SSH and USB. At the end it describes the Mac app, which is the other half of Kashkol.
+This page is about Wi-Fi, SSH, USB and the Mac app.
 
 ## Wi-Fi
 
@@ -34,27 +34,25 @@ Open **Settings**, then **SSH**.
 5. **Turn off when the app closes** is on at first. When it is on, the server stops when you leave Kashkol. The server also stops while the Kindle sleeps.
 6. When the server is on, the page shows **Connect to** and the command to type on the computer, for example `ssh -p 2222 root@` and the Kindle's address. The Wi-Fi must be on for the address to show.
 
-<!-- picture: the SSH page with the server on and the Connect to line -->
-
 The command logs in as `root`. Keep your keys to yourself.
 
 ## USB
 
-USB is paused while Kashkol is open. To use a computer cable, Kashkol needs to leave first.
+The USB drive does not work while Kashkol is open. Close Kashkol first.
 
 1. Open **Connect to computer**. Its text says: "Kashkol will first close your book and save your place. Then you can use the USB cable."
 2. Tap **Close book and allow USB**.
 
-Kashkol closes the book, saves your place and exits. The Kindle then gives its interface back, and USB works as usual. The quick panel can also show a **USB** button.
+Kashkol closes the book, saves your place and exits. Then the Kindle's own interface comes back and USB works. The quick panel can also show a **USB** button.
 
 ## The Mac app
 
-The Mac app keeps your books as plain files in one folder that you choose. It is for the library, for searching, for sending books to an e-reader or to KOReader, and for reading on the Mac.
+The Mac app keeps your books as plain files in one folder that you choose. With it you organise and search your library, send books to an e-reader and read on the Mac.
 
 ### Start the library
 
 - **Add Books** adds files. You can also drop them on the window. Shortcut: Command-O.
-- **Import from calibre…** copies a calibre library in. The calibre library is copied and never changed.
+- **Import from calibre…** copies a calibre library in. It does not change the calibre library.
 - **Update Library** looks for new and changed books. Shortcut: Command-R.
 - The sidebar lists **All Books**, **Reading**, **Unread**, **Finished**, **On Hold** and **Duplicates**. It also lists **Authors**, **Series** and **Tags**, and an **AI Suggestions** item for changes that an AI agent proposes. You decide about each one.
 
@@ -79,6 +77,4 @@ The reader opens PDF, EPUB, FB2 and MOBI books. It has an **Appearance** button 
 - **Books folder**: **Choose…** picks the folder of your books.
 - **Read your library from a browser or phone** turns on a web library. It asks for a **Port**, a **User name** and a **Password**. The port and the user name are suggested as 8080 and kashkol. The web library is for your home network only. The connection is not encrypted. Use a password you do not use anywhere else.
 
-## Next
-
-[9. KOReader and Calibre](09-koreader-and-calibre.md)
+Next: [9. KOReader and Calibre](09-koreader-and-calibre.md)

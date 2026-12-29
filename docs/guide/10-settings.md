@@ -4,7 +4,7 @@
 
 Open the settings from the quick panel: swipe down from the top of a page, then tap **Settings**. The first page is also called **Settings**. Each page below lists its rows in the order they appear. A switch that is **On** or **Off** is shown with its name.
 
-The first page has these rows: **Wi-Fi**, **SSH**, **Library**, **Display**, **Reading defaults**, **Dictionaries**, **Gestures**, **Keyboard**, **Sleep and battery** and **About**. Each row shows its current value on the right, for example **On** or **Off** for Wi-Fi and SSH.
+The first page has a row for each part: **Wi-Fi**, **SSH**, **Library**, **Display**, **Reading defaults**, **Dictionaries**, **Gestures**, **Keyboard**, **Sleep and battery** and **About**. Each row shows its current value on the right, for example **On** or **Off** for Wi-Fi and SSH.
 
 ## Wi-Fi
 
@@ -71,7 +71,7 @@ The status line is the line under the page. Each row is one part of it. All are 
 - **Left in book**: the time or pages left in the book.
 - **Progress bar**: a bar for the book.
 - **Battery when 40% or less**: the battery, when it is low. The label says 40%. The limit is the one set in **Show battery when at or below**, on the **Sleep and battery** page.
-- **Leave out notes at the end**: notes at the end of a chapter or of the book are not counted as read or as left to read. On at first.
+- **Leave out notes at the end**: the statistics do not count the notes at the end of a chapter or a book. On at first.
 
 ## Dictionaries
 
@@ -136,6 +136,4 @@ Under the list:
 - **Test page**: opens a page to test the screen.
 - **Credits and licences**: the people and the licences of the parts Kashkol uses.
 
-## Next
-
-[11. Kindle models, book formats and known limits](11-models-formats-limits.md)
+Next: [11. Kindle models, book formats and known limits](11-models-formats-limits.md)

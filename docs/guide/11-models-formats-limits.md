@@ -6,16 +6,20 @@
 
 | Kindle | Status |
 |---|---|
-| Paperwhite 4 with firmware 5.18.1 | Tried on a real Kindle. |
-| Paperwhite 4 with other firmware | Not tried. Kashkol shows no warning. |
-| Other black-and-white Kindles | Not tried. Kashkol asks before it starts (see [page 1](01-install.md)). |
+| Paperwhite 4 with firmware 5.18.1 | Tested on a real Kindle. |
+| Paperwhite 4 with other firmware | Not tested. Kashkol shows no warning. |
+| Other black-and-white Kindles | Not tested. Kashkol asks before it starts (see [page 1](01-install.md)). |
 | Colour Kindles | The installer refuses. Kashkol does not start and changes nothing. |
-
-<!-- picture: the untested screen with its Continue button -->
 
 ## Book formats
 
-Kashkol on the Kindle tries to open these books, by their file ending: **EPUB**, **FB2** (and FB2 zipped), **FB3**, **MOBI**, **TXT**, **HTML** and **HTM**, **RTF**, **DOCX**, **ODT** and **PDF**. Any other file is not opened. It says: "Kashkol cannot open this kind of book yet. Open it in KOReader."
+On the Kindle, Kashkol opens these files:
+
+- **EPUB**, **FB2** (also zipped), **FB3** and **MOBI**
+- **PDF**
+- **TXT**, **HTML**, **HTM**, **RTF**, **DOCX** and **ODT**
+
+For any other file it says: "Kashkol cannot open this kind of book yet. Open it in KOReader."
 
 A PDF opens as its own pages. The **Aa** sheet of a PDF is called **Page view**. It chooses **Whole page** or **Page width**, and has the switch **Cut white margins**.
 
@@ -26,8 +30,6 @@ On the Mac, the reader opens **PDF**, **EPUB**, **FB2** and **MOBI** books.
 - The books folder on the Kindle cannot be changed in Kashkol.
 - Your own fonts are not supported yet. Kashkol has two fonts: **Mutala** and **Mutala Nastaliq**.
 - **Warmth** is only on a Kindle with a warm light.
-- Books that are copy-protected cannot be opened.
+- Kashkol cannot open copy-protected books.
 
-## Next
-
-[12. When something goes wrong](12-when-something-goes-wrong.md)
+Next: [12. When something goes wrong](12-when-something-goes-wrong.md)

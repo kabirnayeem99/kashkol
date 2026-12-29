@@ -11,8 +11,6 @@ Kashkol counts the time and the pages you read. The figures are on the **Reading
 
 If you have not read yet, the screen says "No reading yet" and "Read a few pages and your figures will show here."
 
-<!-- picture: the Reading statistics screen with the Overview tab -->
-
 ## The four tabs
 
 - **Overview**: the pages and the time for today, the **day streak** (the days in a row you read), and **This week**, with **Pages** and **Minutes**.
@@ -39,6 +37,4 @@ At the bottom, the page says: "Reading statistics show how much of it is done to
 
 The amount is 20 at first.
 
-## Next
-
-[8. Wi-Fi, SSH, USB and the Mac app](08-wifi-ssh-usb-and-mac.md)
+Next: [8. Wi-Fi, SSH, USB and the Mac app](08-wifi-ssh-usb-and-mac.md)

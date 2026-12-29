@@ -7,12 +7,12 @@ Tap a book in the library to open it. The book shows one page at a time.
 ## Turn pages
 
 - Tap the left third of the page to go back. Tap the rest of the page to go on.
-- Swipe sideways to turn pages only if **Swipe to turn pages** is on. It is off at first. Its switch is on the **Gestures** page of the settings.
+- To turn pages with a swipe, switch on **Swipe to turn pages** on the **Gestures** page of the settings. It is off at first.
 - In a PDF with **Right to left** on, the sides are the other way round.
 
 ## Gestures
 
-These are the gestures that work on a page, when their switch is on. The names are the ones shown on the **Gestures** page.
+The **Gestures** page of the settings has a switch for each of these gestures.
 
 | Gesture | What it does | On at first |
 |---|---|---|
@@ -28,26 +28,25 @@ These are the gestures that work on a page, when their switch is on. The names a
 
 ## The quick panel
 
-Swipe down from the top of a page to open the quick panel. It has buttons for the light, for **Night**, for **SSH**, for **USB**, for **Sleep** and for **Settings**. The buttons are the ones the panel shows at the time.
+Swipe down from the top of a page to open the quick panel. It has buttons for the light, **Night**, **SSH**, **USB**, **Sleep** and **Settings**. Some buttons show only when you can use them.
 
 ## The reading toolbar
 
 Tap the middle of a page, or near its top, to show the toolbar. The top of the page always opens it.
 
 - At the top left, the arrow **Back** goes back to the library.
-- At the bottom, from the left: **Aa** (the look of the page, see [page 4](04-fonts-and-page.md)), the contents icon, the search icon, the bookmark icon and the three dots.
+- At the bottom, from the left, are **Aa**, the contents icon, the search icon, the bookmark icon and the three dots.
+- **Aa** changes the look of the page (see [page 4](04-fonts-and-page.md)).
 - The three dots open only **Reading statistics** (see [page 7](07-statistics-and-goal.md)).
 - The bookmark icon keeps a bookmark on the page (see [page 5](05-highlights-notes-bookmarks.md)). It is not shown if Kashkol cannot keep a record of the book.
 - The search icon opens **Search in book**, which finds words in the open book. It is not shown for a PDF.
-
-<!-- picture: the reading toolbar with its buttons marked -->
 
 ## Contents
 
 Tap the bottom-right corner, or the contents icon in the toolbar. **Contents** has three tabs:
 
 - **Contents**: the chapters of the book. If the book has none, it says "This book has no table of contents."
-- **Bookmarks**: your bookmarks in this book. If there are none, it says "No bookmarks in this book yet." Tap a bookmark to go to it. Hold a bookmark to delete it: the question "Delete this bookmark?" asks first, with **Cancel** and **Delete**.
+- **Bookmarks**: your bookmarks in this book. If there are none, it says "No bookmarks in this book yet." Tap a bookmark to go to it. Hold a bookmark to delete it. Kashkol asks first.
 - **Highlights**: your highlights. See [page 5](05-highlights-notes-bookmarks.md).
 
 ## Footnotes and links
@@ -60,14 +59,12 @@ Tap a link in the text to follow it.
 
 ## The reading mark
 
-The reading mark is a small dot in the margin, beside the line where you stopped. To set it, hold the margin beside a line. Hold the same line again to remove it. The mark moves with its words when the page is laid out again. It goes when you have read past it.
+The reading mark is a small dot in the margin, beside the line where you stopped. To set it, hold the margin beside a line. Hold the same line again to delete it. The mark stays with its words when the layout changes. Kashkol deletes the mark when you read past it.
 
 ## Going back
 
 - Tap **Back** in the toolbar. You go back to the library, or to the screen before the book.
-- Or tap the cross in the top-left corner of the page. It is shown while **Show close button** is on. It is on at first.
-- Your place is saved as you read. Kashkol saves it again every 30 seconds while you turn pages.
+- Or tap the cross in the corner at the top of the page. The switch **Show close button** shows or hides it. It is on at first.
+- Kashkol saves your place as you read, and again every 30 seconds while you turn pages.
 
-## Next
-
-[4. Fonts and page](04-fonts-and-page.md)
+Next: [4. Fonts and page](04-fonts-and-page.md)

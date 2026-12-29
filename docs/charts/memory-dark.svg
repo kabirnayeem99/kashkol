@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="208" viewBox="0 0 720 208" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Memory on a Paperwhite 4, in megabytes</title>
+<desc>Memory: Free on the Kindle 207 MB, Most ever used 32 MB, Reading a book 20 MB, Library with covers 18 MB.</desc>
+<g transform="translate(4 7) scale(0.1016)" fill="none" stroke="#9c9c9c" stroke-width="20" stroke-linejoin="round"><path d="M64 64H192V192H64Z" fill="#444444"/><path d="M104 104H152V152H104ZM96 64V32M160 64V32M96 192V224M160 192V224M64 96H32M64 160H32M192 96H224M192 160H224"/></g>
+<text x="38" y="27" font-size="18" font-weight="600" fill="#efefef">Memory<tspan dx="10" font-weight="400">never more than 32 MB so far</tspan></text>
+<path d="M173.5 41v126" stroke="#444444"/>
+<g transform="translate(6 45) scale(0.0859)" fill="none" stroke="#9c9c9c" stroke-width="20" stroke-linejoin="round"><path d="M64 64H192V192H64Z" fill="#444444"/><path d="M104 104H152V152H104ZM96 64V32M160 64V32M96 192V224M160 192V224M64 96H32M64 160H32M192 96H224M192 160H224"/></g>
+<text x="38" y="61" font-size="14" fill="#efefef">Free on the Kindle</text>
+<path d="M174 46h392a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-392z" fill="#6a6a6a"/>
+<text x="580" y="61" font-size="14" fill="#efefef">207 MB<tspan dx="8" font-size="12" font-weight="400" fill="#9c9c9c"></tspan></text>
+<g transform="translate(6 77) scale(0.0859)" fill="none" stroke="#9c9c9c" stroke-width="20" stroke-linejoin="round"><path d="M128 216V48M64 112L128 48L192 112"/></g>
+<text x="38" y="93" font-size="14" fill="#efefef" font-weight="600">Most ever used</text>
+<path d="M174 78h57a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-57z" fill="#3fb950"/>
+<text x="245" y="93" font-size="14" fill="#efefef" font-weight="600">32 MB<tspan dx="8" font-size="12" font-weight="400" fill="#9c9c9c"></tspan></text>
+<g transform="translate(6 109) scale(0.0859)" fill="none" stroke="#9c9c9c" stroke-width="20" stroke-linejoin="round"><path d="M128 72Q96 48 32 56V196Q96 188 128 212Q160 188 224 196V56Q160 48 128 72Z" fill="#444444" stroke="#9c9c9c" stroke-width="22" stroke-linejoin="round"/><path d="M128 72V212" fill="none" stroke="#9c9c9c" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="38" y="125" font-size="14" fill="#efefef" font-weight="600">Reading a book</text>
+<path d="M174 110h34a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-34z" fill="#3fb950"/>
+<text x="222" y="125" font-size="14" fill="#efefef" font-weight="600">20 MB<tspan dx="8" font-size="12" font-weight="400" fill="#9c9c9c"></tspan></text>
+<g transform="translate(6 141) scale(0.0859)" fill="none" stroke="#9c9c9c" stroke-width="20" stroke-linejoin="round"><rect x="34" y="40" width="48" height="176" rx="16" fill="#444444" stroke="#9c9c9c" stroke-width="22"/><rect x="82" y="40" width="48" height="176" rx="16" fill="#444444" stroke="#9c9c9c" stroke-width="22"/><rect x="164" y="48" width="44" height="168" rx="16" fill="#444444" stroke="#9c9c9c" stroke-width="22" transform="rotate(-13 186 132)"/><path d="M40 82H124" fill="none" stroke="#9c9c9c" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="38" y="157" font-size="14" fill="#efefef" font-weight="600">Library with covers</text>
+<path d="M174 142h30a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-30z" fill="#3fb950"/>
+<text x="218" y="157" font-size="14" fill="#efefef" font-weight="600">18 MB<tspan dx="8" font-size="12" font-weight="400" fill="#9c9c9c"></tspan></text>
+<text x="38" y="196" font-size="12" fill="#9c9c9c">Free: before Kashkol starts. The rest: what Kashkol uses, with 231 books.</text></svg>

@@ -19,7 +19,7 @@ authors. Neither licence declares a Reserved Font Name.
 
 `tirobangla/` is `ofl/tirobangla` of the Google Fonts repository (version 1.52).
 Needs Python 3.11 or later, fontTools 4.68, freetype-py 2.5.1 and skia-pathops 0.9.2, and no
-uharfbuzz; the script stops otherwise. It needs no network. The same input gives the same bytes.
+uharfbuzz. If something is missing, the script stops. It needs no network. The same input gives the same bytes.
 
 ## What is in it
 
@@ -62,7 +62,7 @@ Tiro's. Three glyphs are added.
 
 - **Three conjuncts** Tiro has no glyph for: ণ্ন (as in বিষণ্ন), ন্ক and ল্ভ. They
   are cut and joined from Tiro's own conjuncts when the font is built, in every
-  style, by the fixed numbers in `build-fonts`; nothing is taken from another
+  style, by the fixed numbers in `build-fonts`. Nothing comes from another
   font. ণ্ন is the ণ of ণ্ণ over the ন of ন্ন. ন্ক is the ন of ন্ন over the ক of ল্ক,
   narrower. ল্ভ is the ল of ল্ব, a little smaller, within the ভ of ম্ভ.
 
@@ -89,7 +89,7 @@ declares no Reserved Font Name.
 
 The source is `ofl/gulzar` of the Google Fonts repository (version 1.000). Needs
 Python 3.11 or later, fontTools 4.68, freetype-py 2.5.1 and uharfbuzz 0.57.0;
-the script stops otherwise. It needs no network and no text of yours. The same
+if something is missing, the script stops. It needs no network. The same
 input gives the same bytes.
 
 ## What is changed in Gulzar
@@ -102,14 +102,13 @@ No letter is redrawn.
   built (FreeType, 36 units across and 18 up, about their old place). Advances
   and anchors stay.
 - **Between words.** The space is 300 wide instead of 240. Gulzar's kerning
-  does not see the space or the comma, and pulls the next word under the last
-  letter as it would pull a letter of the same word. Between words no pull is
-  now more than 80 units: the rules that pull see the space, and there use a
-  limited copy. Inside words nothing moves.
-- **Speed and size.** A text engine tries rules one by one, so long rule lists
-  are sorted into trees, thousands of reverse substitution rules are joined into
-  a few hundred, and lists of kerning pairs are turned into class tables. The
-  same glyphs come out at the same places. Hinting and glyph names are removed.
+  does not see the space or the comma. It pulls the next word under the last
+  letter. Here the rules see the space, and the pull between words is at most
+  80 units. Inside words nothing moves.
+- **Speed and size.** A text engine tries rules one by one. The build sorts long
+  rule lists into trees and joins thousands of reverse substitution rules into a
+  few hundred. It turns lists of kerning pairs into class tables. The same glyphs
+  come out at the same places. The build removes hinting and glyph names.
 - **Characters.** Only the Arabic script and the two spaces are kept: Latin
   letters, digits and punctuation come from another font. The zero-width space,
   non-joiner, joiner and direction marks (U+200B-U+200F) have an empty glyph, so

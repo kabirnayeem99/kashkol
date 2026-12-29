@@ -8,13 +8,13 @@ The words the code and the screens use are listed in [the word list](glossary.md
 
     ./check.sh
 
-It runs the format, lint, type, size, word, licence, advisory and unused-dependency checks, but no tests. It names a missing tool and how to install it. Run `./check.sh --help` to pick single checks.
+It checks the format, lint, types, sizes, words, licences, advisories and unused dependencies. It does not run the tests. If a tool is missing, it tells you how to install it. Run `./check.sh --help` to pick single checks.
 
     ./check.sh --format
 
 formats all Rust (`cargo fmt`), shell scripts (`shfmt`) and Python (`ruff format`).
 
-It takes the shell scripts and Python files from git's list, by ending or first line: a new file is checked without being named anywhere. Vendored code is left alone.
+It finds shell scripts and Python files in git's list, so you do not register a new file. It ignores vendored code.
 
 `shellcheck` and `shfmt` check the shell scripts (`brew install shellcheck shfmt`), with the settings in `.shellcheckrc` and `.editorconfig`. The scripts that run on the Kindle are also read by `dash -n`, or `busybox ash -n`.
 
@@ -22,24 +22,38 @@ Clippy checks every workspace and refuses every warning. The limits on the size 
 
 The `files`, `numbers`, `words` and `clippy` checks use a small Rust program in `quality/`, a workspace of its own, which `check.sh` builds first. `quality/` also holds the lists of the functions and files that are over the limits today. When you make one smaller, `./check.sh --shrink files clippy` records it. The lists only shrink: split new code instead of adding to them.
 
-`quality/numbers.txt` counts the unnamed numbers in each Rust file of `kindle/`, `macos/` and `shared/` and each Swift file of the Mac app, and of each TypeScript file. Name a new number as a constant, or use the shared size and spacing constants. When a file has fewer, `./check.sh --shrink numbers` records it. To write the list for the first time, or anew after branches are joined, delete it and count again; the command does not overwrite a list:
+`quality/numbers.txt` counts the unnamed numbers in each Rust file of `kindle/`, `macos/` and `shared/` and each Swift file of the Mac app, and of each TypeScript file. Name a new number as a constant, or use the shared size and spacing constants. When a file has fewer, `./check.sh --shrink numbers` records it. To write a new list, delete the old one and count again:
 
     rm quality/numbers.txt
     cargo run --release --quiet --manifest-path quality/Cargo.toml -- numbers --new
 
-A number is named where it stands in a `const` or `static` (Rust), or in a `static let` or a `let` at the top of a file or a type (Swift), or in a `const` at the top of a file or a `static readonly`, up to where a function starts (TypeScript). Also not counted: 0, 1 and 2; an index (`a[3]`, `a.3`); enum values; attributes; strings and comments; `#[cfg(test)]` and `#[test]` items; `tests/`, `examples/`, `*tests.rs` and `build.rs`; files that say "do not edit" in their first three lines; `extern` blocks and `#[repr(C)]` items. There is no way to except a single line.
+A number has a name if it is in one of these places:
+
+- Rust: a `const` or `static`
+- Swift: a `static let`, or a `let` at the top of a file or a type
+- TypeScript: a `static readonly`, or a `const` at the top of a file, up to where a function starts
+
+The check does not count:
+
+- 0, 1 and 2
+- an index (`a[3]`, `a.3`), enum values, attributes, strings and comments
+- `#[cfg(test)]` and `#[test]` items, `extern` blocks and `#[repr(C)]` items
+- `tests/`, `examples/`, `*tests.rs` and `build.rs`
+- files that say "do not edit" in their first three lines
+
+You cannot exempt a single line.
 
     (cd quality && cargo test)
 
 tests that program.
 
-The `words` check refuses the words that [the word list](glossary.md) has replaced, in the names of Rust, Swift, TypeScript, Python and shell code and its files. It reads them from the list's table "Replaced words": add a row there to replace one more. Where a word is still right, such as `device` in calibre's protocol, `quality/words.txt` names the word, the file or folder, the name and the reason. `./check.sh --shrink words` removes the lines that nothing needs any more. Do not add a line for a name you can choose.
+The `words` check refuses the words that [the word list](glossary.md) has replaced, in the names of Rust, Swift, TypeScript, Python and shell code and its files. It reads them from the list's table "Replaced words": add a row there to replace one more. Where a word is still right, such as `device` in calibre's protocol, `quality/words.txt` names the word, the file or folder, the name and the reason. `./check.sh --shrink words` deletes the lines that are no longer necessary. Do not add a line for a name you can choose.
 
-The browser scripts of the web library are written in TypeScript, in `macos/crates/web/scripts`. There is no JavaScript in the repository, and the `typescript` check refuses any. Browsers need it, so `macos/crates/web/build.rs` makes it from the TypeScript at every build, with the Rust library oxc: building the app needs neither `tsc` nor Node. The `typescript` check needs both (`brew install typescript node`, Node 22.18 or later). It checks the types with the strict settings in `scripts/tsconfig.json` and, with `quality/typescript_rules.ts`, that there is no `any`, cast, non-null `!` or `@ts-` comment. That file is held to the same rules.
+The browser scripts of the web library are written in TypeScript, in `macos/crates/web/scripts`. There is no JavaScript in the repository, and the `typescript` check refuses any. `macos/crates/web/build.rs` makes the JavaScript for the browser at every build, with the Rust library oxc. You do not need `tsc` or Node to build the app. The `typescript` check needs both (`brew install typescript node`, Node 22.18 or later). It checks the types with the strict settings in `scripts/tsconfig.json` and, with `quality/typescript_rules.ts`, that there is no `any`, cast, non-null `!` or `@ts-` comment. That file is held to the same rules.
 
 The Python here is helper tools for a computer. `ruff`, `mypy --strict` and `pyright` in strict mode check it as Python 3.9, with the settings in `pyproject.toml` (`brew install ruff mypy pyright`). Pillow, fontTools, freetype-py and skia-pathops need not be installed for this: `typings/` describes what the tools use of them. If a tool uses more, add it there.
 
-To run this and all tests before each push, turn the hook on once in each clone (git 2.54 or later). A push then takes some minutes, and does not happen if anything fails:
+To run this and all tests before each push, turn the hook on once in each clone (git 2.54 or later). A push then takes some minutes. If a check fails, git does not push:
 
     git config hook.kashkol.event pre-push
     git config hook.kashkol.command ./pre-push.sh
@@ -74,12 +88,20 @@ To test:
     (cd kindle && cargo test --workspace)
     python3 -m unittest discover -s kindle/tests
 
-To release, `kindle/release.sh VERSION PACKAGE OUT` makes the files of a release from a package: the zip for `install.py`, a zip to unpack onto the Kindle, a `.kpkg` for KPM, the list `kpm.json` that `kpm add-repo` reads (not for a pre-release), and `SHA256SUMS`. The same package gives the same files. The scripts that KPM runs are in `kindle/kpm`. It prints the `gh release create` command and does not run it.
+To release, `kindle/release.sh VERSION PACKAGE OUT` makes these files from a package:
+
+- the zip for `install.py`
+- a zip to unpack onto the Kindle
+- a `.kpkg` for KPM
+- `kpm.json`, the list that `kpm add-repo` reads (not for a pre-release)
+- `SHA256SUMS`
+
+The same package gives the same files. The scripts that KPM runs are in `kindle/kpm`. It prints the `gh release create` command and does not run it.
 
 More on the Kindle tests:
 
 - Some tests compare whole screens with `kindle/crates/kashkol/tests/golden`. After a change that is meant, `KASHKOL_BLESS=1` rewrites those pictures.
-- `KOREADER_DIR=/path/to/koreader` with `luajit` also compares the book listing, dictionary cleaning and reading statistics with KOReader's; `KOREADER_SOURCE`, likewise, the reading data.
+- `KOREADER_DIR=/path/to/koreader` with `luajit` also compares the book listing, dictionary cleaning and reading statistics with KOReader's. `KOREADER_SOURCE` does the same for the reading data.
 - SQLite and the TLS library are C. To build the whole workspace for the Kindle, run in `kindle/`: `cargo zigbuild --release --workspace --target armv7-unknown-linux-musleabihf`
 - To draw the screens into PNG files, run in `kindle/`: `cargo run -p kashkol -- --books DIR --fonts fonts --pictures OUT --script "tap 994 55"`
 
@@ -91,3 +113,4 @@ Renew the pictures after every change that can be seen on a screen, in the same 
 - `docs/screens/*.png` are drawn with `--pictures`, as above.
 - `docs/screens/mac/*.webp` come from the Swift tests: run them with `TEST_RUNNER_PICTURES=DIR` and turn the PNG files of the same names into WebP.
 - After a change to the library or the Kindle's home screen, run `docs/hero.py` for the picture at the top of the readme.
+- The bar charts of the readme come from `docs/charts.py`. Its figures are medians from a Kindle's log: change them there and run it.

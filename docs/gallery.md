@@ -2,7 +2,7 @@
 
 [Documentation](readme.md) · [Kindle app](#kindle-app) · [Mac app](#mac-app)
 
-Click a picture to see it in full size. The books and names in the test pictures are made up; the libraries on the Kindle and the Mac are samples.
+Click a picture to see it in full size. The books and names in the test pictures are not real. The libraries on the Kindle and the Mac are samples.
 
 ## Kindle app
 

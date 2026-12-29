@@ -4,71 +4,111 @@
 
 # Kashkol (کشکول)
 
-**Your books. Fast, calm and yours.**
+**An e-book reader for your Kindle, to carry every book worth keeping.**
 
-A reader for Mac and jailbroken Kindles. No account needed, no ads.
+For jailbroken Kindles, like KOReader and Verso. Written in Rust, in the Kindle's own style, with a Mac app to match.<br>Free software. No account, no ads.
 
 <img src="docs/hero-mac-kindle.png" width="830" alt="Kashkol on a Mac and on a Kindle: the same library of books">
 
-</div>
-
-## Mac app
-
-- EPUB, FB2, MOBI and PDF
-- Search inside all books
-- Sync with KOReader
-- Calibre library import
-
-## Kindle app
-
-### It feels like your Kindle
-
-Kashkol keeps close to the look and the gestures of the Kindle you already know, so you find your way at once.
-
-- The same calm look: simple bars, lists, sheets and line icons
-- Tap or swipe to turn a page, hold a word to look it up
-- Swipe down for light, Wi-Fi and other quick settings
-- Your books, KOReader and the Kindle's own reader stay as they are
-
-### Large books, short waits
-
-Your chapter shows first, the rest gets ready while you read.
-
 <picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/charts/speed-dark.svg">
-<img src="docs/charts/speed-light.svg" width="720" alt="Bar chart of the waiting time on a Paperwhite 4. Start to library: KOReader 4 to 6 seconds, Kashkol 1.2 seconds. Open a book: KOReader 2 seconds, Kashkol 0.7 seconds.">
+<source media="(prefers-color-scheme: dark)" srcset="docs/charts/everyday-dark.svg">
+<img src="docs/charts/everyday-light.svg" width="720" alt="Bar chart of typical waiting times in Kashkol on a Paperwhite 4. Quick settings 0.22 seconds, turn a page 0.25, scroll the library 0.49, wake to your page 0.50, open a book 0.69.">
 </picture>
 
-A page turn takes about a quarter of a second.
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/charts/memory-dark.svg">
+<img src="docs/charts/memory-light.svg" width="720" alt="Bar chart of memory on a Paperwhite 4. Free on the Kindle 207 MB. Kashkol: most ever used 32 MB, reading a book 20 MB, library with covers 18 MB.">
+</picture>
 
-<sub>Typical times (medians) from both apps' logs on one Kindle. Kashkol: 3 starts, 6 openings, 127 page turns. KOReader, with plugins: 356 openings, measured in whole seconds only; its bar for the start is the middle of 4 to 6 seconds. The books differ. Pausing the Kindle interface is not counted. The very first start takes longer.</sub>
+</div>
 
-### What it does
+<details>
+<summary>How this was measured</summary>
 
-- Beautiful English, Bangla and Urdu
-- Covers, search and collections
-- Highlights, footnotes, dictionary and Wikipedia
-- Reading statistics and sleep screens
-- Books from calibre over Wi-Fi
+Medians from Kashkol's own log on one Paperwhite 4, in two days of normal use.
 
-**[See all screens in the gallery](docs/gallery.md)** · **[Read the documentation](docs/readme.md)**: user guide, installation, building and more.
+- **Times** run from the touch, or from waking, until the picture goes to the screen. The e-ink refresh comes on top, as in every reader.
+- **Few samples:** quick settings and opening a book were measured only 6 times each. Books opened in 0.6 to 1.8 seconds.
+- **Starting** takes about 7 seconds from the tap to the library, because the Kindle's own interface is put aside first. The very first start took 16 seconds.
+- **Memory** is what the app holds. "Free" is what the Kindle reports before Kashkol starts.
+- **No comparison with other readers yet.** That needs the same books on the same Kindle.
+
+</details>
+
+## See it run
+
+<div align="center">
+
+<img src="docs/kindle-run.webp" width="380" alt="Kashkol on a Kindle: the library scrolls, a book opens, three pages turn and the toolbar appears">
+
+</div>
+
+## The name
+
+A *kashkol* is the bowl that wandering dervishes carried. Later, writers used the name for notebooks in which they collected poems and stories.
+
+## On the Kindle
+
+- **Kindle look.** Bars, lists, sheets and gestures follow the Kindle's own.
+- **Large books.** Kashkol shows your chapter first. It prepares the rest while you read.
+- **Languages.** English, Bangla and Urdu each have their own typeface. Bangla and Urdu letters join correctly.
+- **Reading tools.** Highlights, notes, footnotes, dictionaries and Wikipedia.
+- **Library.** Covers, collections, search, reading statistics and sleep screens.
+- **calibre.** It sends books to the Kindle over Wi-Fi.
+- **Your files.** Kashkol does not change the contents of your books or KOReader's data.
+
+**[Gallery](docs/gallery.md)** · **[Documentation](docs/readme.md)**
 
 ## Install on a Kindle
 
-Your Kindle must be jailbroken, with KUAL and KOReader. A first beta is on the [releases page](https://github.com/kabirnayeem99/kashkol/releases): see the [install guide](docs/install.md), or [build it](docs/build.md).
+**This is an early beta, tried on one Kindle only: a Paperwhite 4 with firmware 5.18.1.** Use it at your own risk.
+
+You need:
+
+- a jailbroken Kindle. Kashkol does not do this for you. See the [Kindle Modding Wiki](https://kindlemodding.org/)
+- KUAL and KOReader on it
+- the device passcode turned off
+
+**[Download the beta](https://github.com/kabirnayeem99/kashkol/releases)** and follow the **[install guide](docs/install.md)**, or [build it yourself](docs/build.md).
+
+### Which Kindles work
 
 | Kindle | Status |
 |---|---|
-| Paperwhite 4 | Main device, tested |
-| Paperwhite 5 and 6, Basic (10th generation and later), Oasis 2 and 3, Scribe | Experimental: should start, not tried yet |
-| Paperwhite 2 and 3, Voyage, Oasis 1, Basic (7th and 8th generation) | Experimental: may not start, not tried yet |
-| Colorsoft, Scribe Colorsoft | Not supported yet |
-| Touch, Paperwhite 1, Kindle 4 and older | Not supported |
+| **Paperwhite 4** | **Tested and verified** |
+| **Paperwhite 5 and 6** | Experimental |
+| **Basic**, 10th generation and later | Experimental |
+| **Oasis 2 and 3** | Experimental |
+| **Scribe** | Experimental |
+| **Paperwhite 2 and 3**, **Voyage**, **Oasis 1**, **Basic** 7th and 8th generation | Experimental, may not start |
 
-Kashkol is not connected with Amazon. Kindle is a trademark of Amazon.
+Experimental means that we did not test it on that Kindle. Kashkol tells you this at the start. Then you continue or exit. Page buttons, rotation and warm light do not work yet.
+
+It does not run on the Colorsoft and Scribe Colorsoft yet, nor on the Touch, Paperwhite 1, Kindle 4 and older.
+
+**Have an experimental one?** You can help: [open an issue](https://github.com/kabirnayeem99/kashkol/issues) with the model, the firmware and what worked. Please leave out the serial number.
+
+## On the Mac
+
+<div align="center">
+
+<img src="docs/mac-run.webp" width="720" alt="Kashkol on a Mac: the library, an English book and an Urdu book">
+
+</div>
+
+The Mac app reads EPUB, FB2, MOBI and PDF. It searches inside all your books at once, syncs with KOReader and imports from calibre. There is no download yet. [Build it](docs/build.md#macos-app) with Xcode and Rust.
+
+## What comes next
+
+- Support for more Kindles
+- A finer Mac app
+- Native apps for Linux and Windows
+- Android, later
+
+To ask for a feature, [open an issue](https://github.com/kabirnayeem99/kashkol/issues).
 
 ## Thanks
 
-Kashkol owes the most to KOReader and its contributors. Some of its code and ideas come from [Verso](https://github.com/ShaderCompilation/Verso), another reader for the Kindle. All the others are in the [acknowledgements](docs/acknowledgements.md).
+To [KOReader](https://github.com/koreader/koreader), [Verso](https://github.com/ShaderCompilation/Verso) and [everyone else](docs/acknowledgements.md).
 
-[AGPL v3](LICENSE).
+[AGPL v3](LICENSE). Kashkol is not connected with Amazon. Kindle is a trademark of Amazon.

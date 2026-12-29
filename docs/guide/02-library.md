@@ -6,11 +6,9 @@ The **Library** is the first screen you see. It shows the books in your books fo
 
 ## What you see at the top
 
-- **Search** is at the top of the library. A book is listed when all the words you type are found in it.
-- The **Continue** strip shows a book to go on with. Tap it to open that book.
-- With no books yet, the library shows **No books yet**, with the buttons **Get books** and **Connect to computer**. **Get books** opens the calibre page, which is described on [page 9](09-koreader-and-calibre.md). **Connect to computer** opens the USB page, which is described on [page 8](08-wifi-ssh-usb-and-mac.md).
-
-<!-- picture: the library in grid view, with the search line and the Continue strip -->
+- **Search** is at the top of the library. The library shows the books that match all the words you type.
+- The **Continue** strip shows a book that you started. Tap it to open that book.
+- With no books yet, the library shows **No books yet**, with the buttons **Get books** and **Connect to computer**. **Get books** opens the calibre page (see [page 9](09-koreader-and-calibre.md)). **Connect to computer** opens the USB page (see [page 8](08-wifi-ssh-usb-and-mac.md)).
 
 ## Open a book
 
@@ -19,13 +17,17 @@ The **Library** is the first screen you see. It shows the books in your books fo
 
 ## Book details
 
-The screen **Book details** shows the title, the author, the series, the language, the subjects, the file, the date it was added, your highlights and the collections it is in. A series shows as, for example, "Book 2 of" the series name.
+The screen **Book details** shows:
+
+- the title, the author, the series, the language and the subjects
+- the file and the date you added it
+- your highlights and the collections that hold the book
 
 On this screen you can:
 
 - Tap **Read**, or **Continue** if you have started the book, to open it.
 - Tap **Mark as finished** or **Mark as not finished**.
-- Tap **Delete from this Kindle**. A question with the book's title opens, with **Cancel** and **Delete**. Deleting removes the file. The screen says that this cannot be undone.
+- Tap **Delete from this Kindle**. A question with the book's title opens. Tap **Delete** to delete the file, or **Cancel** to keep it. You cannot undo this.
 
 ## Folders, groups and collections
 
@@ -46,15 +48,12 @@ On this screen you can:
 
 Tap the three dots at the top right of the library to open the menu. It has **Highlights**, **Statistics**, **Get books** and **Exit Kashkol**. **Highlights** and **Statistics** are on [page 5](05-highlights-notes-bookmarks.md) and [page 7](07-statistics-and-goal.md). **Exit Kashkol** is on [page 1](01-install.md).
 
-The menu entry **Get books** is not described in this guide yet.
+**Get books** opens the calibre page (see [page 9](09-koreader-and-calibre.md)).
 
 ## Books folder and scanning
 
 - **Books folder** in the library settings shows the folder of your books. You cannot choose another folder yet.
 - **Update library** looks at the books folder for new and changed books. While it works, the row shows "Reading books: done of total".
-- **Rebuild library** starts again from the books folder. It asks first.
+- **Rebuild library** makes the whole list again from the books folder. It asks first.
 
-
-## Next
-
-[3. Reading](03-reading.md)
+Next: [3. Reading](03-reading.md)

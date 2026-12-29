@@ -2,7 +2,7 @@
 
 [Contents](readme.md) · Previous: [11. Kindle models, book formats and known limits](11-models-formats-limits.md)
 
-This page lists the messages that Kashkol shows and what to do about each one. Find the words you see in the first column. The messages are the words on the screen, as they are written in the program.
+This page lists the messages of Kashkol and what to do. Find your message in the first column.
 
 ## A book does not open
 

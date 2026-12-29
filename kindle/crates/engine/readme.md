@@ -11,8 +11,8 @@ a program has instructions that processor lacks.
 ## Compiler settings
 
 The C and C++ libraries are built with `-O2` and without link time
-optimisation. Measured in December 2026 as instructions run under qemu, which
-are not Kindle times; pages were byte-identical in every variant.
+optimisation. We counted the instructions under qemu in December
+2026. These are not times on a Kindle. Every variant drew identical pages.
 
 | Variant | Effect | Program size |
 | --- | --- | --- |

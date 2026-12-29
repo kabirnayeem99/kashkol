@@ -4,7 +4,7 @@
 
 # Kashkol documentation
 
-**[Install](install.md)** · **[User guide](guide/readme.md)** · **[Gallery](gallery.md)** · **[Problems](guide/12-when-something-goes-wrong.md)** · **[Build](build.md)** · **[Back to the project](../readme.md)**
+[Back to the project](../readme.md)
 
 </div>
 
@@ -12,10 +12,10 @@
 
 | | |
 |---|---|
-| 📥 **[Install Kashkol](install.md)** | Put it on your Kindle, update it or remove it |
-| 📖 **[User guide](guide/readme.md)** | What each part does, page by page |
-| 🖼️ **[Gallery](gallery.md)** | Pictures of the screens of both apps |
-| 🛟 **[When something goes wrong](guide/12-when-something-goes-wrong.md)** | What you see, and what to do |
+| **[Install Kashkol](install.md)** | Put it on your Kindle, update it or remove it |
+| **[User guide](guide/readme.md)** | What each part does, page by page |
+| **[Gallery](gallery.md)** | Pictures of the screens of both apps |
+| **[When something goes wrong](guide/12-when-something-goes-wrong.md)** | What you see, and what to do |
 
 ## User guide
 
@@ -38,15 +38,15 @@
 
 | | |
 |---|---|
-| 🛠️ [Build, test and release](build.md) | Build both apps and run the checks |
-| 🔤 [Word list](glossary.md) | The words used in the code and on the screens |
-| 🅰️ [Fonts](../kindle/fonts/readme.md) | The reading fonts and how they are made |
-| 📦 [Third-party code](../vendor/readme.md) | What is in `vendor/`, with versions and licences |
-| 🤖 [Skills for AI agents](../skills) | Install on a Kindle, connect Hardcover |
+| [Build, test and release](build.md) | Build both apps and run the checks |
+| [Word list](glossary.md) | The words used in the code and on the screens |
+| [Fonts](../kindle/fonts/readme.md) | The reading fonts and how they are made |
+| [Third-party code](../vendor/readme.md) | What is in `vendor/`, with versions and licences |
+| [Skills for AI agents](../skills) | Install on a Kindle, connect Hardcover |
 
 ## About
 
 | | |
 |---|---|
-| 💛 [Acknowledgements](acknowledgements.md) | The people and projects Kashkol owes thanks to |
-| ⚖️ [Licence](../LICENSE) | AGPL v3 |
+| [Acknowledgements](acknowledgements.md) | The people and projects that Kashkol uses or learned from |
+| [Licence](../LICENSE) | AGPL v3 |

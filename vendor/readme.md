@@ -1,6 +1,6 @@
 # Third-party code
 
-Only the files Kashkol needs, compiled by `macos/crates/crengine/build.rs`.
+This folder holds only the files that Kashkol needs. They are compiled by `macos/crates/crengine/build.rs`.
 
 | Folder | Version | From | License |
 |---|---|---|---|

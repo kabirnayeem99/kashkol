@@ -26,7 +26,7 @@ A Paperwhite 4 with other firmware is also not tested, but Kashkol shows no warn
 | KUAL | [KUAL](https://kindlemodding.org/) | `Kashkol` in KUAL's menu |
 | KPM | The Kindle package manager | Install, update, start and remove by a command |
 
-The script, the zips and the KPM package all put in the entries for the library and for KUAL together. So choose how to install, and then start Kashkol from wherever you like.
+Each way to install adds the entries for the library and for KUAL.
 
 ## With the script
 
@@ -43,7 +43,7 @@ The script is two files, `kindle/install.py` and `kindle/kashkol_package.py`. If
 - A download is checked against its checksum. The script sends nothing about you or the Kindle. Add `--pre` for a pre-release.
 - `check` reads the model code from the USB serial number. It does not keep or print the number.
 - With `--yes`, it copies Kashkol's files and reading data to `~/kashkol-backups`. Then it copies each file, reads it back and compares it.
-- macOS can list but not open names on a Kindle that hold the Bengali letters য়, ড় or ঢ় as one character each (U+09DF, U+09DC, U+09DD). The script names what it cannot read and marks the backup incomplete; it goes on only if that is reading data which the command does not replace or delete.
+- macOS cannot open some file names on a Kindle: those with the Bengali letters য়, ড় or ঢ় as one character (U+09DF, U+09DC, U+09DD). The script lists the names it cannot read and marks the backup incomplete. It continues only if the command does not replace or delete that data.
 - Add `--untested-model` for a Kindle that is not the main device.
 - It writes only `kashkol/`, `extensions/kashkol/`, `documents/kashkol.sh` and `documents/kashkol-no-framework.sh`.
 - It does not eject the Kindle and starts nothing.
@@ -76,7 +76,7 @@ On Windows, right-click the zip, choose "Extract All" and then the Kindle's driv
 
 ## With KPM
 
-**Not tried on a real Kindle yet, and this way does not get betas, so it finds nothing yet.** [KPM](https://github.com/KindleModding/KPM) is the package manager of the Kindle Modding community. The package needs firmware 5.16.3 or later. You still need KOReader.
+**This way does not work yet.** It does not get betas, and there is only a beta so far. We did not test it on a real Kindle. [KPM](https://github.com/KindleModding/KPM) is the package manager of the Kindle Modding community. The package needs firmware 5.16.3 or later. You still need KOReader.
 
 In a terminal on the Kindle (kTerm or SSH), once:
 
@@ -130,7 +130,7 @@ Or get the source and add this server to your MCP client:
 
 The mode without the framework gives Kashkol more memory. It takes longer to start and to exit. The library entries need the jailbreak's scriptlet support.
 
-In a book, tap the right of a page for the next one, the left to go back, and the top for the way out. Hold a book in the list for its details. A PDF opens as its own pages: the Aa button chooses the whole page or its width, and whether white margins are cut.
+In a book, tap the right of a page for the next page. Tap the left to go back. Tap the top for the toolbar. The [user guide](guide/readme.md) has the rest.
 
 ## If the screen hangs
 
@@ -140,7 +140,7 @@ Wait 3 minutes. Kashkol's guard then stops the program. If nothing happens, hold
 
 To update, install again with the script, or run `kpm upgrade` if you installed with KPM. Or unpack a newer zip onto the Kindle. Do not update by copying folders: the `kashkol` folder holds your reading data.
 
-To remove Kashkol, run `python3 kindle/install.py remove --yes`, or `kpm uninstall kashkol` if you installed with KPM. Both keep your reading data and SSH keys; the script's `--data` deletes them too. By hand, delete `kashkol`, `extensions/kashkol` and the two files in `documents`. This also deletes your reading data, so copy `kashkol/data` first if you want to keep it.
+To remove Kashkol, run `python3 kindle/install.py remove --yes`, or `kpm uninstall kashkol` if you installed with KPM. Both keep your reading data and SSH keys. With `--data`, the script deletes them too. By hand, delete `kashkol`, `extensions/kashkol` and the two files in `documents`. This also deletes your reading data, so copy `kashkol/data` first if you want to keep it.
 
 ## SSH
 
