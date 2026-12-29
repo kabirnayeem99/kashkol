@@ -51,6 +51,10 @@ targets:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: org.kashkol.Kashkol.debug
     postBuildScripts:
+      - name: Add the licences
+        basedOnDependencyAnalysis: false
+        script: |
+          "$SRCROOT/copy-licences.sh" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licences"
       - name: Add the MCP server
         basedOnDependencyAnalysis: false
         script: |

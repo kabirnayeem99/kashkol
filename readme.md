@@ -115,7 +115,11 @@ It does not run on the Touch, the first Paperwhite, the Kindle 4, the Kindle Key
 
 </div>
 
-The Mac app reads EPUB, FB2, MOBI and PDF. It searches inside all your books at once, syncs with KOReader and imports from calibre. There is no download yet. [Build it](docs/build.md#macos-app) with Xcode and Rust.
+The Mac app reads EPUB, FB2, MOBI and PDF. It searches inside all your books at once, syncs with KOReader and imports from calibre.
+
+**[Download the .dmg](https://github.com/kabirnayeem99/kashkol/releases)** for a Mac with Apple silicon and macOS 15 or later. Open it and drag Kashkol to Applications.
+
+macOS blocks the first start, because Apple has not checked (notarised) the app. To allow it, open Kashkol once and close the message. Then open System Settings, then Privacy & Security, and click **Open Anyway**. You do this once for each version. The [install guide](docs/install.md#mac) has more, or [build it yourself](docs/build.md#macos-app).
 
 ## What comes next
 

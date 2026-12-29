@@ -118,8 +118,11 @@ Click a picture to see it in full size. The books and names in the test pictures
 </tr>
 <tr>
 <td align="center" valign="top"><a href="screens/mac/report.webp"><img src="screens/mac/report.webp" width="265" alt="What was cleaned"></a><br><sub>What was cleaned</sub></td>
-<td align="center" valign="top"><a href="screens/mac/welcome.webp"><img src="screens/mac/welcome.webp" width="265" alt="First start"></a><br><sub>First start</sub></td>
-<td align="center" valign="top"><a href="screens/mac/about.webp"><img src="screens/mac/about.webp" width="265" alt="About"></a><br><sub>About</sub></td>
+<td align="center" valign="top"><a href="screens/mac/welcome-window.webp"><img src="screens/mac/welcome-window.webp" width="265" alt="First start"></a><br><sub>First start</sub></td>
+<td align="center" valign="top"><a href="screens/mac/about-window.webp"><img src="screens/mac/about-window.webp" width="265" alt="About"></a><br><sub>About</sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="screens/mac/empty-library.webp"><img src="screens/mac/empty-library.webp" width="265" alt="No books yet"></a><br><sub>No books yet</sub></td>
 </tr>
 </table>
 

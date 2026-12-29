@@ -215,7 +215,6 @@ final class ShelfTests: XCTestCase {
                 }
             }
             try await picture("name", row, width: 1420, height: 240, dark: dark)
-            try await picture("about", AboutView(), width: 340, height: 340, dark: dark, wait: 1900)
         }
         let steps = VStack(spacing: 4) {
             ForEach(0..<3, id: \.self) { line in

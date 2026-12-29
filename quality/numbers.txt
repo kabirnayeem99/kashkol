@@ -52,7 +52,7 @@
 184 macos/app/Sources/Views/Wear.swift
 6 macos/app/Sources/Views/WebSettingsView.swift
 9 macos/app/Sources/Views/WordsRise.swift
-33 macos/app/Sources/Views/WrittenName.swift
+25 macos/app/Sources/Views/WrittenName.swift
 2 macos/crates/core/src/backup.rs
 1 macos/crates/core/src/bin/kashkol-write-details.rs
 5 macos/crates/core/src/ereader.rs

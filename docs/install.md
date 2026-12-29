@@ -1,5 +1,7 @@
 # Install Kashkol on a Kindle
 
+For the Mac app, see [Mac](#mac).
+
 **Your Kindle must be jailbroken.** Kashkol does not jailbreak a Kindle and gives no instructions for it. See the [Kindle Modding Wiki](https://kindlemodding.org/). You also need KUAL and KOReader, and the device passcode off. Use Kashkol at your own risk. KOReader stays as it is.
 
 The first download is a beta, on the [releases page](https://github.com/kabirnayeem99/kashkol/releases). You can also [build the package](build.md) yourself.
@@ -193,3 +195,29 @@ SSH also goes off when the Kindle sleeps, when Wi-Fi goes off, and when you allo
 ## Your data
 
 Books stay in `/mnt/us/books` and Kashkol does not change their contents. The first start copies your places, highlights and statistics from KOReader. After that, Kashkol keeps its own data in `kashkol/data` on the Kindle and does not change KOReader's files.
+
+## Mac
+
+You need a Mac with Apple silicon (M1 or later) and macOS 15 or later. Kashkol does not run on a Mac with an Intel processor.
+
+1. Get `Kashkol-VERSION-mac-apple-silicon.dmg` from the [releases page](https://github.com/kabirnayeem99/kashkol/releases).
+2. Open it. Drag Kashkol to Applications, the folder in the bowl.
+3. Eject the disk image.
+4. Open Kashkol in Applications. macOS blocks it the first time. Close the message, but do not move the app to the Trash.
+5. Open System Settings, then Privacy & Security. Scroll down to Security. Beside the message about Kashkol, click **Open Anyway**. Then confirm.
+
+You do steps 4 and 5 once for each version.
+
+### Why macOS blocks it
+
+Apple checks an app (Apple calls this notarisation) only if its developer has a Developer ID. Kashkol has none, so Apple has not checked it, and macOS cannot say who made the app. If you do not want to allow it, [build it from the source](build.md#macos-app).
+
+You can compare the file with `SHA256SUMS` on the same releases page. In the folder with both files:
+
+    shasum -a 256 --check --ignore-missing SHA256SUMS
+
+This shows that the download is complete and is the file on that page. It does not show who made it.
+
+### Update or remove it on a Mac
+
+To update, close Kashkol, then drag the new version to Applications and choose Replace. To remove it, move Kashkol from Applications to the Trash. Your books stay in the folder that you chose as the library.

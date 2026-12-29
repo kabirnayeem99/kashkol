@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -56,6 +57,11 @@ KPM_NEEDS: Final[Mapping[str, list[str]]] = {
 KPM_SCRIPTS: Final = ("install.sh", "launch.sh", "uninstall.sh")
 # The list `kpm add-repo` reads. KPM cannot tell processors apart, so there is one each.
 KPM_REPOSITORY: Final = "kpm-{processor}.json"
+
+# The last bytes of a disk image are its trailer, which starts with these.
+IMAGE_TRAILER: Final = b"koly"
+IMAGE_TRAILER_SIZE: Final = 512
+MAC_GUIDE: Final = "docs/install.md#mac"
 
 # In the zip that is unpacked onto the Kindle. {version} is filled in.
 UNPACK_NOTE: Final = """Kashkol for Kindle {version}
@@ -140,6 +146,7 @@ class Options(argparse.Namespace):
     version: str = ""
     packages: list[str]
     out: str = "."
+    mac: str | None = None
 
 
 def model_lines(group: models.Group) -> str:
@@ -293,6 +300,15 @@ def kpm_repository(version: str, group: models.Group, package: str) -> bytes:
     )
 
 
+def check_mac_image(image: Path, version: str) -> None:
+    """Refuses a file that is not the disk image of macos/dmg/build.sh for this version."""
+    name = f"Kashkol-{version}-mac-apple-silicon.dmg"
+    if image.name != name:
+        raise Problem(f"{image} must be named {name}")
+    if image.read_bytes()[-IMAGE_TRAILER_SIZE:][: len(IMAGE_TRAILER)] != IMAGE_TRAILER:
+        raise Problem(f"{image} is not a disk image")
+
+
 def git(*arguments: str) -> str:
     """What git says about the repository, empty if it cannot."""
     done = subprocess.run(
@@ -301,16 +317,22 @@ def git(*arguments: str) -> str:
     return done.stdout.strip()
 
 
-def publish_command(version: str, made: Sequence[Path]) -> str:
+def publish_command(version: str, made: Sequence[Path], *, mac: bool) -> str:
     """The command that would publish the release."""
+    title = f"Kashkol {version}" if mac else f"Kashkol for Kindle {version}"
+    notes = (
+        "Take the zip with your Kindle model in its name. INSTALL.txt in it says how. "
+        "Only the Paperwhite 4 is tested."
+    )
+    if mac:
+        guide = f"https://github.com/{contents.REPOSITORY}/blob/v{version}/{MAC_GUIDE}"
+        notes += f" For a Mac, take the .dmg. macOS blocks the first start: {guide}"
     pre = " --prerelease" if "-" in version else ""
     attached = " ".join(f"'{path}'" for path in made)
     return (
         f"gh release create v{version} {attached} "
         f"--repo {contents.REPOSITORY} --target {git('rev-parse', 'HEAD') or 'COMMIT'} "
-        f"--title 'Kashkol for Kindle {version}' "
-        "--notes 'Take the zip with your Kindle model in its name. INSTALL.txt in it says how. "
-        f"Only the Paperwhite 4 is tested.'{pre}"
+        f"--title '{title}' --notes '{notes}'{pre}"
     )
 
 
@@ -345,10 +367,12 @@ def make_group(
     return made
 
 
-def make_release(version: str, packages: Sequence[str], out: str) -> str:
+def make_release(version: str, packages: Sequence[str], out: str, mac: str | None = None) -> str:
     """Writes the release into `out`, and says what was made."""
     # Refuses a wrong version or package before anything is written.
     kpm_version(version)
+    if mac:
+        check_mac_image(Path(mac), version)
     builds: dict[models.Group, dict[str, bytes]] = {}
     for package in packages:
         files = read_files(package)
@@ -362,6 +386,11 @@ def make_release(version: str, packages: Sequence[str], out: str) -> str:
     for group in models.GROUPS:
         if group in builds:
             made += make_group(version, group, builds[group], folder)
+    if mac:
+        image = folder / Path(mac).name
+        if not (image.exists() and image.samefile(mac)):
+            shutil.copyfile(mac, image)
+        made.append(image)
     checksums = folder / "SHA256SUMS"
     checksums.write_text(
         "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in made)
@@ -373,7 +402,7 @@ def make_release(version: str, packages: Sequence[str], out: str) -> str:
     return (
         f"Made from {len(builds)} packages:{listed}{warning}\n"
         "\nCheck that the packages were built from this commit and that it is pushed. "
-        f"Then run:\n\n{publish_command(version, made)}"
+        f"Then run:\n\n{publish_command(version, made, mac=bool(mac))}"
     )
 
 
@@ -391,6 +420,11 @@ def command_line() -> argparse.ArgumentParser:
         ),
         epilog=f"example: kindle/{PROG} 0.1.0 dist-a9 dist-a7 dist-a53 --out release",
     )
+    parser.add_argument(
+        "--mac",
+        metavar="FILE",
+        help="also take this disk image of the Mac app, made by macos/dmg/build.sh",
+    )
     parser.add_argument("version", metavar="VERSION", help="for example 0.1.0 or 0.1.0-beta.1")
     parser.add_argument("packages", metavar="PACKAGE", nargs="+", help="folders made by package.sh")
     parser.add_argument(
@@ -403,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
     """Runs the command line and returns the exit status."""
     options = command_line().parse_args(argv, Options())
     try:
-        done = make_release(options.version, options.packages, options.out or ".")
+        done = make_release(options.version, options.packages, options.out or ".", options.mac)
     except KeyboardInterrupt:
         return 130
     except (Problem, OSError) as error:

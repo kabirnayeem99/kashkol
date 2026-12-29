@@ -6,6 +6,7 @@ python3 -m unittest discover -s kindle/tests
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import os
 import shlex
@@ -186,6 +187,38 @@ class CommandLine(test_install.Case):
             argv = ["0.1.0", str(self.package), "--out", out_folder]
             self.assertEqual(command(*argv, main=main), (130, "", ""))
         self.assertEqual(tree(self.base / "out"), {})
+
+    def test_release_with_the_mac_app(self) -> None:
+        main = make_release.main
+        out_folder = self.base / "out"
+        image = self.base / "Kashkol-0.1.0-mac-apple-silicon.dmg"
+        argv = ["--mac", str(image), "0.1.0", str(self.package), "--out", str(out_folder)]
+        self.built_for("cortex-a9")
+        trailer = make_release.IMAGE_TRAILER.ljust(make_release.IMAGE_TRAILER_SIZE, b"\0")
+
+        self.assertEqual(command(*argv, main=main)[0], 1, "there is no such file")
+        image.write_bytes(b"not an image")
+        status, _, err = command(*argv, main=main)
+        self.assertEqual(status, 1)
+        self.assertIn("is not a disk image", err)
+        image.write_bytes(b"app" + trailer)
+        status, _, err = command(*argv[:2], "0.2.0", *argv[3:], main=main)
+        self.assertEqual(status, 1)
+        self.assertIn("must be named Kashkol-0.2.0-mac-apple-silicon.dmg", err)
+        self.assertFalse(out_folder.exists(), "nothing is written for a wrong image")
+
+        status, out, _ = command(*argv, main=main)
+        self.assertEqual(status, 0)
+        self.assertEqual((out_folder / image.name).read_bytes(), b"app" + trailer)
+        checksum = hashlib.sha256(b"app" + trailer).hexdigest()
+        self.assertIn(f"{checksum}  {image.name}\n", (out_folder / "SHA256SUMS").read_text())
+        self.assertIn(f"'{out_folder / image.name}'", out)
+        self.assertIn("docs/install.md#mac", out)
+
+        # An image that already lies in the folder stays as it is
+        argv[1] = str(out_folder / image.name)
+        self.assertEqual(command(*argv, main=main)[0], 0)
+        self.assertEqual((out_folder / image.name).read_bytes(), b"app" + trailer)
 
     def test_closed_pipe(self) -> None:
         read, write = os.pipe()
