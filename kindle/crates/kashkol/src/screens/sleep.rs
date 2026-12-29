@@ -10,7 +10,7 @@ use kashkol_services::stats::Totals;
 use reading_data::SleepScreen;
 use ui::canvas::{BLACK, DARK, WHITE as PAPER};
 use ui::draw::Retained;
-use ui::widgets::ScreenSize;
+use ui::widgets::{ScreenSize, corner};
 
 use crate::canvas::{Canvas, WHITE};
 use crate::decorations;
@@ -259,7 +259,8 @@ fn week(overview: &Overview) -> Totals {
 }
 
 /// A white box with a black edge and round corners.
-fn boxed(b: &mut Build<()>, (x, y, w, h): (i32, i32, i32, i32), radius: i32) {
+fn boxed(b: &mut Build<()>, (x, y, w, h): (i32, i32, i32, i32)) {
+    let radius = corner::BOX;
     b.rounded((x, y, w, h), radius, BLACK, Flat::Nothing);
     b.rounded(
         (x + 4, y + 4, w - 8, h - 8),
@@ -284,7 +285,7 @@ fn statistics(canvas: &mut Canvas, context: &mut Context) -> bool {
         canvas.clear();
     }
     let mut b: Build<()> = Build::new(screen_size(context), 0);
-    boxed(&mut b, (108, 360, 856, 624), 36);
+    boxed(&mut b, (108, 360, 856, 624));
     b.text(&info.title, (156, 408, 760, 84), 60, true, true);
     b.text(&info.authors, (156, 498, 760, 56), 40, false, true);
     ornament_line(&mut b, 536, 590);
@@ -316,7 +317,7 @@ fn card(canvas: &mut Canvas, context: &mut Context, book: Option<&Path>) {
     };
     let title = book.map(|b| context.covers.details_of(b, (1, 1)).0.title);
     let mut b: Build<()> = Build::new(screen_size(context), 0);
-    boxed(&mut b, (60, 1203, 952, 185), 24);
+    boxed(&mut b, (60, 1203, 952, 185));
     let line = format!(
         "{} today · {} this week",
         counted(found.today.pages, "page"),

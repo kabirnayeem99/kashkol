@@ -1,7 +1,7 @@
 #!/bin/sh
 # Starts Kashkol and puts the Kindle's own interface back however it ends.
-# Follows the order of KOReader's koreader.sh. It changes nothing permanent and
-# never touches the firewall.
+# Follows the order of KOReader's koreader.sh. It changes nothing permanent. Of
+# the firewall it only ever takes out the two rules for Kashkol's SSH port.
 #
 #   kashkol.sh                  pause the interface, resume it on exit
 #   kashkol.sh --no-framework   stop the interface, start it again on exit
@@ -26,6 +26,15 @@ FB="${KASHKOL_FB:-/dev/fb0}"
 # Services KOReader stops to free memory, and the same in reverse.
 JOBS="stored webreader kfxreader kfxview todo tmd rcm archive scanner otav3 otaupd"
 JOBS_REVERSED="otaupd otav3 scanner archive rcm tmd todo kfxview kfxreader webreader stored"
+# More of Amazon's services that reading does not need: usage counts, sync,
+# audio, crash dumps. Verso found them (AGPL, github.com/ShaderCompilation/
+# Verso). They go once the first screen is shown, so the start does not wait.
+# Never add juno-acs-helper, whose start switches usage logging on;
+# contentpackd, whose fonts laid out books depend on; or anything of powerd,
+# appmgrd, lipcd, dbus, Wi-Fi, Bluetooth, volumd, blanket and X.
+LATE_JOBS="fastmetrics minerva_service minervad playermgr playermgr_limit phd progressivedownloads whisperstore acedropboxd battstressd ttsorchestrator stackdumpd perfd"
+# Seconds the first screen is waited for before they are stopped anyway.
+FIRST_SCREEN_WAIT=30
 
 # Run from a copy: /mnt/us can be pulled away by USB or an update.
 if [ "$0" != "${RUN}/kashkol.sh" ]; then
@@ -152,6 +161,92 @@ end_process() {
     rm -f "$1"
 }
 
+# The numbers of the SSH server the app runs from ${RUN}/ssh, of its sessions
+# and of all that they started. One that KOReader runs is not among them.
+ssh_processes() {
+    proc="${KASHKOL_PROC:-/proc}"
+    found=""
+    for file in "${proc}"/[0-9]*/cmdline; do
+        words="$(tr '\0' ' ' 2>/dev/null <"${file}")"
+        case "${words}" in
+            *"${RUN}/ssh/dropbear "*" -P ${RUN}/ssh/dropbear.pid "*)
+                pid="${file%/cmdline}"
+                found="${found} ${pid##*/}"
+                ;;
+            *) ;;
+        esac
+    done
+    added="${found}"
+    while [ -n "${added}" ]; do
+        added=""
+        for file in "${proc}"/[0-9]*/stat; do
+            read -r stat 2>/dev/null <"${file}" || continue
+            pid="${file%/stat}"
+            pid="${pid##*/}"
+            # After the name in brackets: the state, then the parent.
+            parent="${stat##*) }"
+            parent="${parent#* }"
+            parent="${parent%% *}"
+            case " ${found} " in
+                *" ${pid} "*) ;;
+                *" ${parent} "*)
+                    found="${found} ${pid}"
+                    added=yes
+                    ;;
+                *) ;;
+            esac
+        done
+    done
+    echo "${found}"
+}
+
+# Takes out the rules the app noted when it opened the SSH port.
+close_ssh_port() {
+    [ -f "${RUN}/ssh/rule" ] || return 0
+    port="$(cat "${RUN}/ssh/rule")"
+    case "${port}" in
+        "" | *[!0-9]*) ;;
+        *)
+            # A rule may be in more than once.
+            for _ in 1 2 3 4 5 6 7 8; do
+                bounded iptables -D INPUT -i wlan0 -p tcp --dport "${port}" \
+                    -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT 2>/dev/null || break
+            done
+            for _ in 1 2 3 4 5 6 7 8; do
+                bounded iptables -D OUTPUT -o wlan0 -p tcp --sport "${port}" \
+                    -m conntrack --ctstate ESTABLISHED -j ACCEPT 2>/dev/null || break
+            done
+            ;;
+    esac
+    rm -f "${RUN}/ssh/rule"
+}
+
+# Ends Kashkol's SSH server and closes its port, unless the setting keeps it on
+# after the app.
+end_ssh() {
+    [ -d "${RUN}/ssh" ] || return 0
+    servers="$(ssh_processes)"
+    if [ -n "${servers}" ]; then
+        if grep -q '^ssh\.off_on_close *= *false' "${KASHKOL_HOME}/settings" 2>/dev/null; then
+            return 0
+        fi
+        log "ending the SSH server"
+        # One word for each process.
+        # shellcheck disable=SC2086
+        kill ${servers} 2>/dev/null
+        tries=0
+        # shellcheck disable=SC2086
+        while kill -0 ${servers} 2>/dev/null && [ "${tries}" -lt 10 ]; do
+            usleep 100000
+            tries=$((tries + 1))
+        done
+        # shellcheck disable=SC2086
+        kill -9 ${servers} 2>/dev/null
+    fi
+    close_ssh_port
+    rm -f "${RUN}/ssh/dropbear.pid"
+}
+
 start_framework() {
     (cd / && start lab126_gui) ||
         status lab126_gui 2>/dev/null | grep -q 'start/running'
@@ -224,9 +319,51 @@ light_back() {
     rm -f "${note}"
 }
 
+is_running_job() {
+    status "$1" 2>/dev/null | grep -q 'start/running'
+}
+
+# Each mark is made before the change it stands for.
+stop_job() {
+    log "stopping $1"
+    : >"${STATE}/job-$1"
+    stop "$1"
+}
+
+start_stopped_jobs() {
+    for job in "$@"; do
+        if [ -e "${STATE}/job-${job}" ]; then
+            log "starting ${job}"
+            start "${job}"
+            rm -f "${STATE}/job-${job}"
+        fi
+    done
+}
+
+# Runs beside the app. The file "busy" says "starting" until the app has shown
+# its first screen.
+stop_late_jobs() {
+    trap - EXIT INT TERM
+    waited=0
+    while [ "$(cat "${RUN}/busy" 2>/dev/null)" = "starting" ] &&
+        [ "${waited}" -lt "${FIRST_SCREEN_WAIT}" ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    for job in ${LATE_JOBS}; do
+        if is_running_job "${job}"; then
+            stop_job "${job}"
+        fi
+    done
+    log "memory with the late services stopped: $(memory)"
+}
+
 # Undo, in reverse order, whatever is marked as done. Safe to run again.
 restore() {
+    # First, so that nothing is stopped after it was started again.
+    end_process "${RUN}/stopper.pid" kashkol
     end_process "${RUN}/app.pid" kashkol
+    end_ssh
     end_process "${RUN}/power.pid" lipc-wait-event
     # Before the framework is started again: it takes the same name.
     end_process "${RUN}/kaf.pid" luajit
@@ -235,13 +372,9 @@ restore() {
         killall -CONT volumd
         rm -f "${STATE}/volumd"
     fi
-    for job in ${JOBS_REVERSED}; do
-        if [ -e "${STATE}/job-${job}" ]; then
-            log "starting ${job}"
-            start "${job}"
-            rm -f "${STATE}/job-${job}"
-        fi
-    done
+    # Lists of words, so unquoted.
+    # shellcheck disable=SC2086
+    start_stopped_jobs ${LATE_JOBS} ${JOBS_REVERSED}
     # Restoring comes first: the message only once the services are back.
     if [ -e "${STATE}/framework" ]; then
         say "Starting the Kindle interface" "This can take up to a minute" 500
@@ -280,7 +413,7 @@ restore() {
 }
 
 clean_up() {
-    rm -f "${RUN}/fb.dump" "${RUN}/app.pid" "${RUN}/power.pid" "${RUN}/busy" \
+    rm -f "${RUN}/fb.dump" "${RUN}/stopper.pid" "${RUN}/app.pid" "${RUN}/power.pid" "${RUN}/busy" \
         "${RUN}/kashkol" "${RUN}/fbink" "${RUN}/height" "${RUN}/width" \
         "${RUN}/kaf.lua" "${RUN}/kaf.ready" "${RUN}/kaf.pid" "${RUN}/blanket"
     # With the framework still to be started, the next run must find this out.
@@ -413,6 +546,8 @@ mkdir -p "${STATE}" || refuse "Cannot write to /var/tmp."
 # Left by a run that a restart of the Kindle ended: that lit it anew.
 wifi_back
 rm -f "${KASHKOL_HOME}/data/light-out"
+# Left open by a server that is gone.
+[ -n "$(ssh_processes)" ] || close_ssh_port
 
 finish() {
     code="$1"
@@ -475,10 +610,8 @@ if [ "${MODE}" = "normal" ]; then
     killall -STOP awesome
     AWESOME_FLAG="--awesome-stopped"
     for job in ${JOBS}; do
-        if status "${job}" 2>/dev/null | grep -q 'start/running'; then
-            log "stopping ${job}"
-            : >"${STATE}/job-${job}"
-            stop "${job}"
+        if is_running_job "${job}"; then
+            stop_job "${job}"
         fi
     done
 elif status lab126_gui 2>/dev/null | grep -q 'start/running'; then
@@ -534,9 +667,15 @@ echo "starting" >"${RUN}/busy"
     --log "${LOG}" \
     --fbink "${RUN}/fbink" \
     --power-pid "${RUN}/power.pid" \
+    --ssh-run "${RUN}/ssh" \
     --mode "${MODE}" ${AWESOME_FLAG} ${ADS_FLAG} &
 app=$!
 echo "${app}" >"${RUN}/app.pid"
+# Without the framework these are gone already.
+if [ "${MODE}" = "normal" ]; then
+    stop_late_jobs &
+    echo "$!" >"${RUN}/stopper.pid"
+fi
 wait "${app}"
 result=$?
 # The app has drawn over the screen.

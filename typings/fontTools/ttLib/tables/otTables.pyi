@@ -1,3 +1,5 @@
+from fontTools.ttLib.tables.otBase import ValueRecord
+
 # The OpenType layout tables. A subtable has the fields of its own lookup type
 # and format only; they are all listed on one class.
 
@@ -50,6 +52,77 @@ class Value:
 
 _Value = Value
 
+class PosLookupRecord:
+    SequenceIndex: int
+    LookupListIndex: int
+
+_PosLookupRecord = PosLookupRecord
+
+class ChainPosClassRule:
+    Backtrack: list[int]
+    BacktrackGlyphCount: int
+    Input: list[int]
+    InputGlyphCount: int
+    LookAhead: list[int]
+    LookAheadGlyphCount: int
+    PosLookupRecord: list[_PosLookupRecord]
+    PosCount: int
+
+_ChainPosClassRule = ChainPosClassRule
+
+class ChainPosClassSet:
+    ChainPosClassRule: list[_ChainPosClassRule]
+    ChainPosClassRuleCount: int
+
+_ChainPosClassSet = ChainPosClassSet
+
+class SubstLookupRecord:
+    SequenceIndex: int
+    LookupListIndex: int
+
+_SubstLookupRecord = SubstLookupRecord
+
+class ChainSubClassRule:
+    Backtrack: list[int]
+    BacktrackGlyphCount: int
+    Input: list[int]
+    InputGlyphCount: int
+    LookAhead: list[int]
+    LookAheadGlyphCount: int
+    SubstLookupRecord: list[_SubstLookupRecord]
+    SubstCount: int
+
+_ChainSubClassRule = ChainSubClassRule
+
+class ChainSubClassSet:
+    ChainSubClassRule: list[_ChainSubClassRule]
+    ChainSubClassRuleCount: int
+
+_ChainSubClassSet = ChainSubClassSet
+
+class PairValueRecord:
+    SecondGlyph: str
+    Value1: ValueRecord | None
+    Value2: ValueRecord | None
+
+_PairValueRecord = PairValueRecord
+
+class PairSet:
+    PairValueRecord: list[_PairValueRecord]
+
+_PairSet = PairSet
+
+class Class2Record:
+    Value1: ValueRecord | None
+    Value2: ValueRecord | None
+
+_Class2Record = Class2Record
+
+class Class1Record:
+    Class2Record: list[_Class2Record]
+
+_Class1Record = Class1Record
+
 class Ligature:
     LigGlyph: str
     Component: list[str]
@@ -63,7 +136,7 @@ class SubTable:
     # One for all glyphs in format 1, a list in format 2.
     Value: _Value | list[_Value]
     ValueCount: int
-    PairSet: list[object]
+    PairSet: list[_PairSet]
     PairSetCount: int
     ClassDef1: ClassDef
     ClassDef2: ClassDef
@@ -72,17 +145,50 @@ class SubTable:
     BaseArray: _BaseArray
     LigatureArray: _LigatureArray
     EntryExitRecord: list[_EntryExitRecord]
+    ChainPosClassSet: list[_ChainPosClassSet | None]
+    ChainSubClassSet: list[_ChainSubClassSet | None]
+    ValueFormat1: int
+    ValueFormat2: int
+    Class1Count: int
+    Class2Count: int
+    Class1Record: list[_Class1Record]
+
+class PairPos(SubTable): ...
+
+class ReverseChainSingleSubst(SubTable):
+    BacktrackCoverage: list[_Coverage]
+    BacktrackGlyphCount: int
+    LookAheadCoverage: list[_Coverage]
+    LookAheadGlyphCount: int
+    Substitute: list[str]
+    GlyphCount: int
+
+class ExtensionSubst(SubTable): ...
+
+class ChainContextPos(SubTable):
+    BacktrackCoverage: list[_Coverage]
+    BacktrackGlyphCount: int
+    InputCoverage: list[_Coverage]
+    InputGlyphCount: int
+    LookAheadCoverage: list[_Coverage]
+    LookAheadGlyphCount: int
+    PosLookupRecord: list[_PosLookupRecord]
+    PosCount: int
 
 _SubTable = SubTable
 
 class Lookup:
     LookupType: int
+    LookupFlag: int
     SubTable: list[_SubTable]
+    SubTableCount: int
+    MarkFilteringSet: int
 
 _Lookup = Lookup
 
 class LookupList:
     Lookup: list[_Lookup]
+    LookupCount: int
 
 _LookupList = LookupList
 

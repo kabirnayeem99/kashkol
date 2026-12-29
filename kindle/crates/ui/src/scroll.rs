@@ -8,6 +8,10 @@ use crate::canvas::Rect;
 use crate::screens::Block;
 use crate::widgets::{Act, Kind, Node, ScreenSize};
 
+/// How wide the strip at the screen's right edge is where a finger finds the
+/// triangles, in the design's measure.
+pub const REACH: i32 = 100;
+
 /// A row no higher than this share of the view is kept across a move.
 const LOW: i32 = 4;
 
@@ -82,9 +86,21 @@ pub fn lay(
         }
         y += block.height;
     }
-    let wide = screen_size.s(100);
+    let wide = screen_size.s(REACH);
     let column = Rect::new(screen_size.width - wide, body.y, wide, body.h);
     into.extend(nodes(screen_size, column, &heights, body.h, *top));
+}
+
+/// For a triangle that leads somewhere: the area a finger has for it, wider
+/// than the margin it is drawn in, and the row it moves to. Such areas go
+/// before whatever lies under them.
+pub fn reach(screen_size: ScreenSize, node: &Node) -> Option<(Rect, usize)> {
+    let Some(Act::Scroll { to }) = node.act else {
+        return None;
+    };
+    let wide = screen_size.s(REACH);
+    let left = screen_size.width - wide;
+    Some((Rect::new(left, node.area.y, wide, node.area.h), to))
 }
 
 /// The triangles and the bar in `column`, a strip at the right edge as high as

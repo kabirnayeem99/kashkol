@@ -1,7 +1,7 @@
 //! Whole screens with made-up books: golden pictures at the Paperwhite 4's size,
 //! the other screen sizes, KOReader's custom details and a thousand books.
 //!
-//! Needs the fonts, with `NotoNastaliqUrdu-Regular.ttf` among them:
+//! Needs the fonts, with `MutalaNastaliq-Regular.ttf` among them:
 //! `KASHKOL_FONTS`, else `kindle/fonts`. `KASHKOL_BLESS=1` rewrites the goldens.
 
 mod common;
@@ -242,9 +242,9 @@ fn leave(metrics: &ScreenMetrics) -> [Gesture; 3] {
 }
 
 fn urdu_font() -> bool {
-    let there = fonts_folder().join("NotoNastaliqUrdu-Regular.ttf").exists();
+    let there = fonts_folder().join("MutalaNastaliq-Regular.ttf").exists();
     if !there {
-        eprintln!("SKIPPED: no NotoNastaliqUrdu-Regular.ttf in the font folder");
+        eprintln!("SKIPPED: no MutalaNastaliq-Regular.ttf in the font folder");
     }
     there
 }

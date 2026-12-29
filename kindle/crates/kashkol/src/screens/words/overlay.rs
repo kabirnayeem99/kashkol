@@ -3,7 +3,7 @@
 
 use ui::data::{Data, Key, Value};
 use ui::ui::Retained;
-use ui::widgets::{Kind, Node};
+use ui::widgets::{Kind, Node, corner};
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::ScreenMetrics;
@@ -139,7 +139,7 @@ pub const LABEL_PX: i32 = 42;
 
 fn panel(metrics: &ScreenMetrics, area: Rect, border: i32) -> Node {
     let kind = Kind::Box {
-        radius: metrics.scale(24),
+        radius: metrics.scale(corner::BOX),
         border: metrics.scale(border).max(1),
         ink: ui::canvas::BLACK,
     };

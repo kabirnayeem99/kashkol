@@ -43,6 +43,9 @@ pub struct DictionarySet {
     shared: Budget,
     /// Try similar words and, failing that, a fuzzy search.
     fuzzy: bool,
+    /// Whether the similar forms take English endings off, besides trying
+    /// another letter case.
+    endings: bool,
 }
 
 /// An `.idx` entry of one dictionary.
@@ -155,6 +158,7 @@ impl DictionarySet {
             dictionaries,
             shared: Shared::new(MEMORY_BUDGET, host),
             fuzzy,
+            endings: true,
         }
     }
 
@@ -190,7 +194,12 @@ impl DictionarySet {
             dictionaries,
             shared,
             fuzzy,
+            endings: true,
         }
+    }
+
+    pub fn set_endings(&mut self, endings: bool) {
+        self.endings = endings;
     }
 
     pub fn len(&self) -> usize {
@@ -242,11 +251,13 @@ impl DictionarySet {
     /// The entries for `word` in dictionary `at`, with similar forms of the
     /// word tried if wanted and there is no exact one.
     pub fn find_in(&mut self, at: usize, word: &[u8]) -> Vec<Hit> {
-        let fuzzy = self.fuzzy;
+        let (fuzzy, endings) = (self.fuzzy, self.endings);
         let numbers = self.with(at, |dictionary| {
             let mut numbers = BTreeSet::new();
             if !dictionary.lookup(word, &mut numbers)? && fuzzy {
-                similar::search(word, &mut |form| dictionary.lookup(form, &mut numbers))?;
+                similar::search(word, endings, &mut |form| {
+                    dictionary.lookup(form, &mut numbers)
+                })?;
             }
             Ok(numbers)
         });

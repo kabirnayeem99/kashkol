@@ -1,2 +1,2 @@
-# Only what build-fonts uses of fontTools.
+# Only what the font builders use of fontTools.
 version: str

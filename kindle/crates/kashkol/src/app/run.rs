@@ -105,6 +105,7 @@ impl App {
         self.idle = Idle::new(self.minute, touched);
         self.looked = touched;
         self.shared.search_anew();
+        self.shared.ahead.look_again();
         let mut run = Run {
             started,
             launch_ms,
@@ -167,6 +168,7 @@ impl App {
             self.idle_due(device);
             self.wifi_due();
             self.search_look();
+            self.layout_ahead_due();
         }
         self.watch_reading(run.asleep);
         let busy = !run.asleep && self.with_screen(|s, _, _| s.has_idle_work());
@@ -327,6 +329,7 @@ impl App {
                 self.idle.keep_at(after),
                 self.shared.wifi_off_at(self.minute),
                 self.search_due(),
+                self.shared.ahead.due(),
             ];
             for due in due.into_iter().flatten() {
                 wait = wait.min(due.saturating_duration_since(Instant::now()));

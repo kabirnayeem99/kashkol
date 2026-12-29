@@ -118,6 +118,18 @@ impl Job {
         matches!(lock(&self.child).try_wait(), Ok(Some(status)) if status.signal() == Some(KILL))
     }
 
+    /// Halts it, or lets it go on. One that is halted can still be ended.
+    pub fn halt(&self, halted: bool) {
+        use rustix::process::{Pid, Signal, kill_process};
+        let mut child = lock(&self.child);
+        // Not one that has ended: its number may be another's by now.
+        if matches!(child.try_wait(), Ok(None)) {
+            let signal = if halted { Signal::STOP } else { Signal::CONT };
+            // Refused, it goes on, at its low priority.
+            let _ = kill_process(Pid::from_child(&child), signal);
+        }
+    }
+
     pub fn id(&self) -> u32 {
         lock(&self.child).id()
     }

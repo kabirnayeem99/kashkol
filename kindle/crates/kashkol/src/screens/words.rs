@@ -177,7 +177,7 @@ impl Words {
             self.dragging = true;
             self.moved = true;
             self.damage.push(self.bar(area, context));
-            return Some(ScreenRequest::Update(Refresh::Fast));
+            return Some(ScreenRequest::Update(Refresh::Partial));
         }
         if !area.contains(x, y) {
             return None;
@@ -189,7 +189,7 @@ impl Words {
         self.dragging = true;
         self.moved = false;
         self.spoil(area, context);
-        Some(ScreenRequest::Update(Refresh::Fast))
+        Some(ScreenRequest::Update(Refresh::Partial))
     }
 
     /// It moves, after a hold.
@@ -215,7 +215,7 @@ impl Words {
             self.damage.push(bar);
         }
         self.damage.extend(changed);
-        Some(ScreenRequest::Update(Refresh::Fast))
+        Some(ScreenRequest::Update(Refresh::Partial))
     }
 
     /// It is lifted, after a hold.

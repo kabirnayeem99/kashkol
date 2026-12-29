@@ -14,7 +14,7 @@ use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::screens::preparing::Prepared;
 use kashkol::screens::reading::OpenBook;
 use kashkol::screens::{
-    Context, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
+    Context, Refresh, Screen, ScreenName, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
 };
 use kashkol::text::Fonts;
 use kashkol_engine::{Link, Target};
@@ -187,6 +187,17 @@ fn links_lead_to_notes_and_back() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// Without the way back that corner is the light's again; with its gesture off
+/// it turns the page.
+fn the_corner_without_a_way_back(desk: &mut Desk, screen: &mut OpenBook, there: u32) {
+    let panel = ScreenRequest::Open(ScreenName::QuickPanel);
+    assert_eq!(desk.tap(screen, BACK), panel);
+    assert_eq!(screen.page(), there);
+    desk.shared.settings.tap_bottom_left_light = false;
+    desk.tap(screen, BACK);
+    assert_eq!(screen.page(), there - 1);
+}
+
 fn whole(desk: &mut Desk) {
     let mut screen = desk.open("whole", None);
     let first = desk.draw(&mut screen);
@@ -227,9 +238,7 @@ fn whole(desk: &mut Desk) {
     let there = screen.page();
     assert_eq!(desk.tap(&mut screen, FORGET), CARD);
     assert_eq!(screen.page(), there);
-    // Without the way back that corner turns the page again.
-    desk.tap(&mut screen, BACK);
-    assert_eq!(screen.page(), there - 1);
+    the_corner_without_a_way_back(desk, &mut screen, there);
 
     // After some pages the way back goes by itself.
     screen.go_to(0);

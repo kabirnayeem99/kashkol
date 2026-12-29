@@ -5,7 +5,7 @@ use kashkol_engine::{Document, Link, Target, section_of};
 use ui::canvas::{BLACK, PALE, WHITE};
 use ui::icons::{self, Icon};
 use ui::rich::{self, Paragraph};
-use ui::widgets::{Act as Touch, Kind, Node};
+use ui::widgets::{Act as Touch, Kind, Node, corner};
 
 use super::words::overlay::{ours, render, screen_size, theirs};
 use crate::canvas::{Canvas, Rect};
@@ -378,7 +378,7 @@ impl Links {
         let top = metrics.screen.height - s(56);
         let pill = Rect::new(s(24), top, s(300), s(48));
         let frame = Kind::Box {
-            radius: s(14),
+            radius: s(corner::BOX),
             border: s(3).max(1),
             ink: BLACK,
         };

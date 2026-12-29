@@ -18,13 +18,14 @@ use ui::icons::{self, Icon};
 use ui::keyboard::Press;
 use ui::screens::{ScreenId, State};
 use ui::ui::{Reply, Ui};
-use ui::widgets::{Act, Kind, Node, Row};
+use ui::widgets::{Act, Kind, Node, Row, corner};
 
 use crate::canvas::{Canvas, Rect};
 use crate::screens::inbook::{self, List};
 use crate::screens::nodes::{self, Build};
 use crate::screens::preparing;
 use crate::screens::settings::{battery, clock_and_date, now};
+use crate::screens::settings_data::KeyboardLanguages;
 use crate::screens::words::overlay;
 use crate::screens::{
     Context, Refresh, STATUS, Screen, ScreenName, ScreenRequest, Shared, ShownBook, draw_with_ui,
@@ -114,7 +115,7 @@ impl Found {
         }
         self.bar = bar;
         let panel = Kind::Box {
-            radius: s(18),
+            radius: s(corner::SMALL),
             border: s(4).max(1),
             ink: BLACK,
         };
@@ -245,6 +246,7 @@ pub(super) struct Entry {
     /// The words the page is about.
     pub(super) about: String,
     language: i64,
+    languages: KeyboardLanguages,
     clock: String,
     date: String,
     battery: Option<(u32, bool)>,
@@ -259,6 +261,7 @@ impl Data for Entry {
             Key::ActionName => Value::Text(&self.about),
             Key::PastSearch(i) => self.past.get(i).map_or(Value::None, |s| Value::Text(s)),
             Key::KeyboardLanguage => Value::Int(self.language),
+            Key::KeyboardLanguageOn(i) => self.languages.on(i),
             Key::Clock => Value::Text(&self.clock),
             Key::Date => Value::Text(&self.date),
             Key::WifiOn => Value::Bool(self.wifi),
@@ -284,6 +287,7 @@ impl Entry {
         let (clock, date) = clock_and_date(now(), &shared.settings);
         Entry {
             language: keyboard_of(language),
+            languages: KeyboardLanguages::of(&shared.settings),
             clock,
             date,
             battery: battery(),

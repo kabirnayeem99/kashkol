@@ -33,6 +33,16 @@ pub enum Gesture {
         y: i32,
         dx: i32,
     },
+    /// Two fingers that came down together, both travelled down and are up.
+    TwoDown,
+    /// A short swipe at a slant, from `x`, `y`. Where a slant means nothing
+    /// it is what [`Gesture::otherwise`] says.
+    Slant {
+        x: i32,
+        y: i32,
+        dx: i32,
+        dy: i32,
+    },
     /// A finger that stayed still, and was lifted.
     Hold {
         x: i32,
@@ -54,11 +64,23 @@ const POSITION_X: u16 = 0x35;
 const POSITION_Y: u16 = 0x36;
 const TRACKING_ID: u16 = 0x39;
 
+/// The density the lengths here are given for.
+const FINE: i32 = 300;
+const THOUSAND: i64 = 1000;
 // At 300 ppi: a finger that stays this close to where it came down is a tap.
 const TAP_RADIUS: i32 = 40;
 const SWIPE_LENGTH: i32 = 100;
+/// A slant travels at most this far either way: longer is a plain swipe.
+const SLANT_LONGEST: i32 = 350;
+/// And its shorter way is at least this many thousandths of its longer one:
+/// between 35 and 55 degrees. A thumb's page swipe is an arc and stays
+/// under that.
+const SLANT_LEAST: i64 = 700;
 /// Milliseconds.
 const HOLD: i64 = 600;
+/// A second finger that comes down this soon after the first belongs to it,
+/// in milliseconds; a later one is a palm or a mistake.
+const TOGETHER: i64 = 250;
 
 /// One axis of the touch sensor: the range it reports and the pixels it covers.
 #[derive(Clone, Copy, Debug)]
@@ -98,7 +120,7 @@ impl Default for TouchSensor {
         TouchSensor {
             x: same,
             y: same,
-            dpi: 300,
+            dpi: FINE,
         }
     }
 }
@@ -121,6 +143,13 @@ struct Track {
     at: (i32, i32),
 }
 
+/// One of two fingers that came down together.
+#[derive(Clone, Copy)]
+struct Finger {
+    slot: usize,
+    start: Option<(i32, i32)>,
+}
+
 #[derive(Default)]
 pub struct Recogniser {
     /// The time of the event at hand, in milliseconds.
@@ -131,6 +160,8 @@ pub struct Recogniser {
     track: Option<Track>,
     /// A second finger came down: ignore everything until all are up.
     spoiled: bool,
+    /// The two that spoiled it, while they may still be a gesture.
+    pair: Option<[Finger; 2]>,
     lifted: bool,
     /// A press was reported and must be ended.
     cancelled: bool,
@@ -184,11 +215,16 @@ impl Recogniser {
                         });
                     }
                     Some(t) if down && t.slot != self.current => {
+                        let finger = |slot, start| Finger { slot, start };
+                        self.pair = (self.now - t.since <= TOGETHER)
+                            .then(|| [finger(t.slot, t.start), finger(self.current, None)]);
                         self.spoiled = true;
                         self.cancelled = t.start.is_some();
                         self.track = None;
                     }
                     Some(t) if !down && t.slot == self.current => self.lifted = true,
+                    // A third finger, or one set down again.
+                    _ if down => self.pair = None,
                     _ => {}
                 }
             }
@@ -199,12 +235,32 @@ impl Recogniser {
         None
     }
 
+    /// Whether both fingers travelled far enough, and downwards.
+    fn both_down(&self, pair: [Finger; 2]) -> bool {
+        let length = SWIPE_LENGTH * self.sensor.dpi / FINE;
+        pair.iter().all(|finger| {
+            let slot = self.slots[finger.slot];
+            finger.start.is_some_and(|(x, y)| {
+                let (dx, dy) = (slot.x - x, slot.y - y);
+                dy >= length && dy > dx.abs()
+            })
+        })
+    }
+
     fn report(&mut self) -> Option<Gesture> {
-        if self.spoiled && self.slots.iter().all(|s| !s.down) {
+        for finger in self.pair.iter_mut().flatten() {
+            let slot = self.slots[finger.slot];
+            finger.start.get_or_insert((slot.x, slot.y));
+        }
+        let all_up = self.spoiled && self.slots.iter().all(|s| !s.down);
+        if all_up {
             self.spoiled = false;
         }
         if std::mem::take(&mut self.cancelled) {
             return Some(Gesture::Lift { x: 0, y: 0 });
+        }
+        if all_up && let Some(pair) = self.pair.take() {
+            return self.both_down(pair).then_some(Gesture::TwoDown);
         }
         let track = self.track.as_mut()?;
         let slot = self.slots[track.slot];
@@ -212,7 +268,7 @@ impl Recogniser {
         // Positions of a new contact arrive before the first report.
         let (x0, y0) = *track.start.get_or_insert((slot.x, slot.y));
         let (dx, dy) = (slot.x - x0, slot.y - y0);
-        let radius = TAP_RADIUS * self.sensor.dpi / 300;
+        let radius = TAP_RADIUS * self.sensor.dpi / FINE;
         track.moved |= dx.abs() > radius || dy.abs() > radius;
         let changed = std::mem::replace(&mut track.at, (slot.x, slot.y)) != (slot.x, slot.y);
         if !std::mem::take(&mut self.lifted) {
@@ -229,21 +285,53 @@ impl Recogniser {
         }
         let (moved, held) = (track.moved, self.now - track.since >= HOLD);
         self.track = None;
-        let length = SWIPE_LENGTH * self.sensor.dpi / 300;
+        let length = SWIPE_LENGTH * self.sensor.dpi / FINE;
         Some(if !moved && held {
             Gesture::Hold { x: x0, y: y0 }
         } else if !moved {
             Gesture::Tap { x: x0, y: y0 }
-        } else if dy.abs() >= length && dy.abs() > dx.abs() {
-            Gesture::Swipe { x: x0, y: y0, dy }
-        } else if dx.abs() >= length && dx.abs() > dy.abs() {
-            Gesture::Side { x: x0, y: y0, dx }
-        } else {
-            Gesture::Lift {
-                x: slot.x,
-                y: slot.y,
+        } else if slanted(dx, dy, self.sensor.dpi) {
+            Gesture::Slant {
+                x: x0,
+                y: y0,
+                dx,
+                dy,
             }
+        } else {
+            straight((x0, y0), (dx, dy), length)
         })
+    }
+}
+
+fn slanted(dx: i32, dy: i32, dpi: i32) -> bool {
+    let (short, long) = (dx.abs().min(dy.abs()), dx.abs().max(dy.abs()));
+    (SWIPE_LENGTH * dpi / FINE..=SLANT_LONGEST * dpi / FINE).contains(&long)
+        && i64::from(short) * THOUSAND >= i64::from(long) * SLANT_LEAST
+}
+
+/// A movement that is a swipe up or down, to the side, or neither.
+fn straight((x, y): (i32, i32), (dx, dy): (i32, i32), length: i32) -> Gesture {
+    if dy.abs() >= length && dy.abs() > dx.abs() {
+        Gesture::Swipe { x, y, dy }
+    } else if dx.abs() >= length && dx.abs() > dy.abs() {
+        Gesture::Side { x, y, dx }
+    } else {
+        Gesture::Lift {
+            x: x + dx,
+            y: y + dy,
+        }
+    }
+}
+
+impl Gesture {
+    /// A slant as the swipe it is where slants mean nothing; anything else as
+    /// it is.
+    pub fn otherwise(self) -> Gesture {
+        match self {
+            // It was long enough either way, or it would be no slant.
+            Gesture::Slant { x, y, dx, dy } => straight((x, y), (dx, dy), 0),
+            other => other,
+        }
     }
 }
 
@@ -351,6 +439,166 @@ mod tests {
         assert_eq!(feed(&mut r, &UP), [Gesture::Tap { x: 2, y: 2 }]);
         // A nonsense slot number is ignored, not a panic.
         feed(&mut r, &[(3, SLOT, 99), (3, POSITION_X, 5), (3, SLOT, -1)]);
+    }
+
+    /// Sets a finger's slot down, at a place.
+    fn put(slot: i32, x: i32, y: i32) -> [(u16, u16, i32); 4] {
+        [
+            (3, SLOT, slot),
+            (3, TRACKING_ID, 20 + slot),
+            (3, POSITION_X, x),
+            (3, POSITION_Y, y),
+        ]
+    }
+
+    fn to(slot: i32, x: i32, y: i32) -> [(u16, u16, i32); 3] {
+        [(3, SLOT, slot), (3, POSITION_X, x), (3, POSITION_Y, y)]
+    }
+
+    fn off(slot: i32) -> [(u16, u16, i32); 2] {
+        [(3, SLOT, slot), (3, TRACKING_ID, -1)]
+    }
+
+    const SYN: [(u16, u16, i32); 1] = [(0, 0, 0)];
+
+    /// Two fingers, the second `later` ms after the first, moving to the
+    /// places given, lifted in the order given.
+    fn two(later: i64, ends: [(i32, i32); 2], lifted: [i32; 2]) -> Vec<Gesture> {
+        let mut r = Recogniser::default();
+        r.at(5000);
+        let mut got = feed(&mut r, &[&put(0, 300, 400)[..], &SYN].concat());
+        r.at(5000 + later);
+        got.extend(feed(&mut r, &[&put(1, 600, 420)[..], &SYN].concat()));
+        // A little jitter on the way.
+        got.extend(feed(&mut r, &[&to(0, 303, 470)[..], &SYN].concat()));
+        got.extend(feed(&mut r, &[&to(1, 596, 480)[..], &SYN].concat()));
+        for (slot, (x, y)) in ends.into_iter().enumerate() {
+            got.extend(feed(&mut r, &[&to(slot as i32, x, y)[..], &SYN].concat()));
+        }
+        for slot in lifted {
+            got.extend(feed(&mut r, &[&off(slot)[..], &SYN].concat()));
+        }
+        // The next touch is an ordinary one.
+        got.extend(feed(&mut r, &[&put(0, 10, 10)[..], &SYN].concat()));
+        got.extend(feed(&mut r, &[&off(0)[..], &SYN].concat()));
+        assert_eq!(got.pop(), Some(Gesture::Tap { x: 10, y: 10 }));
+        got
+    }
+
+    #[test]
+    fn two_fingers_travelling_down_are_one_gesture() {
+        let cancelled = Gesture::Lift { x: 0, y: 0 };
+        let down = [(310, 700), (590, 640)];
+        for (later, order) in [(0, [0, 1]), (40, [1, 0]), (250, [0, 1])] {
+            assert_eq!(two(later, down, order), [cancelled, Gesture::TwoDown]);
+        }
+        for (later, ends, why) in [
+            (251, down, "the second came late"),
+            (40, [(310, 700), (600, 425)], "a palm that rests"),
+            (40, [(300, 401), (596, 700)], "only one travels"),
+            (40, [(300, 100), (600, 120)], "upwards"),
+            (40, [(800, 600), (1000, 620)], "sideways"),
+            (40, [(305, 490), (605, 505)], "too short"),
+        ] {
+            assert_eq!(two(later, ends, [0, 1]), [cancelled], "{why}");
+        }
+    }
+
+    #[test]
+    fn two_fingers_in_one_packet_and_a_third() {
+        let mut r = Recogniser::default();
+        let both = [&put(0, 300, 400)[..], &put(1, 600, 400), &SYN].concat();
+        let moved = [&to(0, 300, 700)[..], &to(1, 600, 700), &SYN].concat();
+        let up = [&off(0)[..], &off(1), &SYN].concat();
+        assert_eq!(all(&mut r, &both), []);
+        assert_eq!(all(&mut r, &moved), []);
+        assert_eq!(all(&mut r, &up), [Gesture::TwoDown]);
+        all(&mut r, &both);
+        all(&mut r, &[&put(2, 800, 400)[..], &SYN].concat());
+        all(&mut r, &moved);
+        assert_eq!(all(&mut r, &[&off(2)[..], &up].concat()), []);
+    }
+
+    /// What one finger is, moving by this much.
+    fn moved(dx: i32, dy: i32) -> Gesture {
+        let mut r = Recogniser::default();
+        feed(&mut r, &down(500, 700));
+        let to = [
+            (3, POSITION_X, 500 + dx),
+            (3, POSITION_Y, 700 + dy),
+            (0, 0, 0),
+        ];
+        feed(&mut r, &to);
+        feed(&mut r, &UP)[0]
+    }
+
+    #[test]
+    fn only_a_short_slant_is_a_slant() {
+        let slant = |dx, dy| Gesture::Slant {
+            x: 500,
+            y: 700,
+            dx,
+            dy,
+        };
+        // 45, just over 35 and just under 55 degrees, in all directions.
+        for (dx, dy) in [(150, 150), (-200, 145), (145, -200), (-350, -350)] {
+            assert_eq!(moved(dx, dy), slant(dx, dy));
+        }
+        for (dx, dy) in [
+            // Page turns, with a thumb's arc.
+            (-400, 60),
+            (-300, 120),
+            // 30 and 60 degrees.
+            (260, 150),
+            (150, 260),
+            // Long, so a swipe.
+            (400, 300),
+            (300, -500),
+        ] {
+            assert!(!matches!(moved(dx, dy), Gesture::Slant { .. }), "{dx} {dy}");
+        }
+        // Too short to be a swipe at all.
+        assert_eq!(moved(70, 70), Gesture::Lift { x: 570, y: 770 });
+    }
+
+    #[test]
+    fn a_thumbs_arc_is_a_page_swipe() {
+        // About 30 degrees from start to end, steeper on the way, both ways.
+        for (side, lift) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
+            let mut r = Recogniser::default();
+            feed(&mut r, &down(500, 700));
+            for (dx, dy) in [(40, 45), (110, 100), (200, 140), (290, 165)] {
+                let to = [
+                    (3, POSITION_X, 500 + side * dx),
+                    (3, POSITION_Y, 700 + lift * dy),
+                    (0, 0, 0),
+                ];
+                feed(&mut r, &to);
+            }
+            let turn = Gesture::Side {
+                x: 500,
+                y: 700,
+                dx: side * 290,
+            };
+            assert_eq!(feed(&mut r, &UP), [turn]);
+        }
+    }
+
+    #[test]
+    fn a_slant_that_means_nothing_is_the_swipe_it_was() {
+        let (x, y) = (500, 700);
+        assert_eq!(
+            moved(-200, 160).otherwise(),
+            Gesture::Side { x, y, dx: -200 }
+        );
+        assert_eq!(
+            moved(160, -200).otherwise(),
+            Gesture::Swipe { x, y, dy: -200 }
+        );
+        assert_eq!(
+            moved(150, 150).otherwise(),
+            Gesture::Lift { x: 650, y: 850 }
+        );
     }
 
     #[test]

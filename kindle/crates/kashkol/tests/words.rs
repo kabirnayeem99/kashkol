@@ -156,10 +156,10 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     // Held, dragged two lines down, lifted.
     let from = word(&screen, 400);
     let to = word(&screen, from.1 + 130);
-    assert_eq!(desk.hold(&mut screen, from), Update(Refresh::Fast));
+    assert_eq!(desk.hold(&mut screen, from), Update(Refresh::Partial));
     assert_ne!(desk.draw(&mut screen), plain, "{language}");
     let dragged = desk.with(|_, context| screen.drag(to.0, to.1, context));
-    assert_eq!(dragged, Update(Refresh::Fast), "{language}");
+    assert_eq!(dragged, Update(Refresh::Partial), "{language}");
     let lifted = desk.with(|_, context| screen.lift(to.0, to.1, context));
     assert_eq!(lifted, Update(Refresh::Partial), "{language}");
     desk.draw(&mut screen);
@@ -195,7 +195,8 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     assert_eq!(desk.draw(&mut screen), marked, "{language}");
 
     // From the list: to its page, and away.
-    desk.tap(&mut screen, (900, 700));
+    // Below the marked lines, which would take the tap themselves.
+    desk.tap(&mut screen, (900, 1100));
     assert_eq!(screen.page(), 1);
     let mut list = desk
         .with(|_, context| highlights::open(context))

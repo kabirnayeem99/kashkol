@@ -2,7 +2,7 @@
 //! fields.
 
 use super::paint::centre;
-use super::{NO_CURSOR, Painting, row_button_box};
+use super::{NO_CURSOR, Painting, corner, row_button_box};
 use crate::canvas::{BLACK, Canvas, MID, Rect, WHITE};
 use crate::icons::Icon;
 use crate::text::Fonts;
@@ -23,7 +23,7 @@ impl Painting<'_> {
         // it that falls inside its own area.
         let before = canvas.clip();
         canvas.set_clip(before.intersect(a));
-        let radius = self.s(24);
+        let radius = self.s(corner::BUTTON);
         let mut whole = a;
         if !first {
             whole.x -= 2 * radius;
@@ -56,7 +56,7 @@ impl Painting<'_> {
     ) {
         let (cx, cy) = centre(a);
         let border = self.s(4).max(1);
-        let radius = self.s(24);
+        let radius = self.s(corner::BUTTON);
         canvas.round(a, radius, if filled { BLACK } else { WHITE });
         canvas.round_frame(a, radius, border, BLACK);
         let style = self
@@ -85,7 +85,7 @@ impl Painting<'_> {
     ) {
         let (cx, cy) = centre(a);
         let border = self.s(4).max(1);
-        let radius = self.s(24);
+        let radius = self.s(corner::BUTTON);
         canvas.round(a, radius, if filled { BLACK } else { WHITE });
         canvas.round_frame(a, radius, border, BLACK);
         let style = self.screen_size.text(px).bold();
@@ -117,7 +117,7 @@ impl Painting<'_> {
     ) {
         let (cx, cy) = centre(a);
         let shape = row_button_box(self.screen_size, a, width);
-        let radius = self.s(12);
+        let radius = self.s(corner::SMALL);
         canvas.round(shape, radius, WHITE);
         canvas.round_frame(shape, radius, self.s(2).max(1), BLACK);
         let style = self.screen_size.text(32);
@@ -186,8 +186,8 @@ impl Painting<'_> {
     pub(super) fn chip(&mut self, canvas: &mut Canvas, a: Rect, label: &str) {
         let (cx, cy) = centre(a);
         let border = self.s(4).max(1);
-        let pill = Rect::new(a.x, a.y + self.s(12), a.w, a.h - self.s(24));
-        canvas.round_frame(pill, pill.h / 2, border, BLACK);
+        let shape = Rect::new(a.x, a.y + self.s(12), a.w, a.h - self.s(24));
+        canvas.round_frame(shape, self.s(corner::BUTTON), border, BLACK);
         let style = self.screen_size.text(34);
         // A long label is cut, with room left beside it.
         let width = self.width_of(label, style).min(a.w - 2 * self.s(17));
@@ -197,8 +197,8 @@ impl Painting<'_> {
     pub(super) fn chosen(&mut self, canvas: &mut Canvas, a: Rect, label: &str) {
         let (cx, cy) = centre(a);
         let border = self.s(4).max(1);
-        let pill = Rect::new(a.x, a.y + self.s(12), a.w, a.h - self.s(24));
-        canvas.round(pill, pill.h / 2, BLACK);
+        let shape = Rect::new(a.x, a.y + self.s(12), a.w, a.h - self.s(24));
+        canvas.round(shape, self.s(corner::BUTTON), BLACK);
         let style = self.screen_size.text(34).bold().ink(WHITE);
         let width = self.width_of(label, style).min(a.w - 2 * border);
         self.line(canvas, label, style, cx - width / 2, cy, width + 1);
@@ -207,7 +207,7 @@ impl Painting<'_> {
     pub(super) fn tab(&mut self, canvas: &mut Canvas, a: Rect) {
         let (cx, cy) = centre(a);
         canvas.set_hard(true);
-        let radius = self.s(24);
+        let radius = self.s(corner::BUTTON);
         let thick = self.s(2).max(1);
         canvas.fill(a, WHITE);
         // The lower corners fall outside and are cut off.
@@ -234,7 +234,7 @@ impl Painting<'_> {
         let (cx, cy) = centre(a);
         let border = self.s(4).max(1);
         canvas.set_hard(true);
-        let radius = self.s(14);
+        let radius = self.s(corner::SMALL);
         canvas.round(a, radius, if dark { BLACK } else { WHITE });
         canvas.round_frame(a, radius, self.s(2).max(1), BLACK);
         let ink = if dark { WHITE } else { BLACK };

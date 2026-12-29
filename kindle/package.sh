@@ -136,6 +136,7 @@ lay_out() {
     cp launcher/kashkol.sh "$out/kashkol/"
     cp fonts/Mutala-Regular.ttf fonts/Mutala-Bold.ttf \
         fonts/Mutala-Italic.ttf fonts/Mutala-BoldItalic.ttf \
+        fonts/MutalaNastaliq-Regular.ttf fonts/MutalaNastaliq-Bold.ttf \
         fonts/NotoNastaliqUrdu-Regular.ttf fonts/*OFL*.txt "$out/kashkol/fonts/"
     # Kashkol's own sleep pictures, beside any of the owner's.
     cp crates/kashkol/pictures/sleep/kashkol-*.png "$out/kashkol/sleep/"

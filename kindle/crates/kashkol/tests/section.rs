@@ -6,6 +6,8 @@
 #![cfg(unix)]
 
 mod common;
+#[path = "section/ahead.rs"]
+mod laid_out_ahead;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -30,6 +32,7 @@ use kashkol::screens::{
 use kashkol::statistics;
 use kashkol::text::Fonts;
 use kashkol_services::{Config, Workers};
+use laid_out_ahead::alive;
 use reading_data::{RecordFolders, SleepScreen};
 
 fn book(chapters: u32) -> Vec<u8> {
@@ -183,15 +186,6 @@ fn place(screen: &OpenBook) -> String {
     screen.document().unwrap().place(screen.page()).unwrap()
 }
 
-fn alive(process: u32) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", &process.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
-}
-
 fn script(root: &Path, name: &str, text: &str) -> PathBuf {
     let path = root.join(name);
     fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
@@ -256,6 +250,8 @@ fn a_first_opening() {
     fails_after_a_new_look(&mut desk, &real, &fails);
     counts_across_a_new_look(&mut desk, &real);
     hides_results_over_a_chapter(&mut desk, &real, &slow);
+    laid_out_ahead::is_laid_out_ahead(&mut desk, &real, &slow);
+    laid_out_ahead::makes_way_while_laid_out_ahead(&mut desk, &slow, &fails);
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -446,7 +442,7 @@ fn hides_results_over_a_chapter(desk: &mut Desk, real: &Path, slow: &Path) {
         assert_eq!(search.tap(500, 395, context), ScreenRequest::Back);
     });
     drop(search);
-    // The rows of the page, where the bar may lie, are as the book has them.
+    // The rows of the page under the close cross, where the bar may lie, are the book's.
     let bare = |desk: &mut Desk, screen: &mut OpenBook| {
         desk.draw(screen);
         let mut page = vec![255; WIDTH * 1448];
@@ -455,7 +451,7 @@ fn hides_results_over_a_chapter(desk: &mut Desk, real: &Path, slow: &Path) {
         document
             .draw_into(screen.page(), &mut page[..length])
             .unwrap();
-        desk.canvas.pixels[..1300 * WIDTH] == page[..1300 * WIDTH]
+        desk.canvas.pixels[80 * WIDTH..1300 * WIDTH] == page[80 * WIDTH..1300 * WIDTH]
     };
     assert!(!bare(desk, &mut screen), "no bar");
     resize(&mut screen, 4);

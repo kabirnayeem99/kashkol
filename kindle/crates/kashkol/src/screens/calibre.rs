@@ -4,14 +4,12 @@
 
 use std::any::Any;
 use std::io::ErrorKind;
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use kashkol_services::calibre::{
     Config, DISCOVERY_PORT, EXTENSIONS, End, Error, Result as Ended, Server,
 };
+use kashkol_services::firewall::{Firewall, IPTABLES, Rule};
 use kashkol_services::{Connection, DeleteRequest, TransferEvent};
 use ui::canvas::{Rect as Area, WHITE};
 use ui::draw::Retained;
@@ -49,60 +47,13 @@ enum State {
     Ended(&'static str),
 }
 
-/// Lets calibre's answer to the search through the Kindle's firewall, for as
-/// long as this lives. `iptables` may have to wait for another program, so it
-/// runs on a thread of its own.
-struct Firewall {
-    close: Option<Sender<()>>,
-    closed: Receiver<()>,
+/// Lets calibre's answer to the search through the Kindle's firewall.
+fn discovery() -> Rule {
+    let words = ["INPUT", "-i", "wlan0", "-p", "udp", "--dport"];
+    let port = DISCOVERY_PORT.to_string();
+    let rest = [port.as_str(), "-j", "ACCEPT"];
+    Rule(words.into_iter().chain(rest).map(str::to_owned).collect())
 }
-
-/// How long leaving waits for the rule to be taken out.
-const LEAVING: Duration = Duration::from_millis(500);
-
-impl Firewall {
-    fn open(program: &'static str) -> Firewall {
-        let (close, wait) = channel::<()>();
-        let (done, closed) = channel();
-        thread::spawn(move || {
-            // One left by an earlier run is taken out first.
-            rule(program, "-D");
-            rule(program, "-I");
-            // Until the other end is gone.
-            let _ = wait.recv();
-            rule(program, "-D");
-            let _ = done.send(());
-        });
-        Firewall {
-            close: Some(close),
-            closed,
-        }
-    }
-}
-
-impl Drop for Firewall {
-    fn drop(&mut self) {
-        self.close = None;
-        let _ = self.closed.recv_timeout(LEAVING);
-    }
-}
-
-fn rule(program: &str, change: &str) {
-    // Without the rule calibre is only not found.
-    let _ = Command::new(program)
-        .args([change, "INPUT", "-i", "wlan0", "-p", "udp", "--dport"])
-        .arg(DISCOVERY_PORT.to_string())
-        .args(["-j", "ACCEPT"])
-        .stderr(Stdio::null())
-        .status();
-}
-
-/// Only the Kindle has this firewall.
-const IPTABLES: &str = if cfg!(target_os = "linux") {
-    "iptables"
-} else {
-    "true"
-};
 
 struct Calibre {
     server: Server,
@@ -266,7 +217,7 @@ impl Calibre {
             extensions: EXTENSIONS.iter().map(|&e| e.to_owned()).collect(),
             may_delete: None,
         };
-        let firewall = Firewall::open(IPTABLES);
+        let firewall = Firewall::open(IPTABLES, vec![discovery()]);
         self.received = 0;
         self.removed = 0;
         self.refused = None;
@@ -473,21 +424,6 @@ pub fn open(_context: &mut Context) -> Option<Box<dyn Screen>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_slow_firewall_holds_up_neither_opening_nor_leaving() {
-        use std::os::unix::fs::PermissionsExt;
-        let file = std::env::temp_dir().join(format!("kashkol-slow-{}", std::process::id()));
-        std::fs::write(&file, "#!/bin/sh\nexec sleep 3\n").unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let program: &'static str = file.to_str().unwrap().to_owned().leak();
-        let start = Instant::now();
-        let firewall = Firewall::open(program);
-        assert!(start.elapsed() < LEAVING);
-        drop(firewall);
-        assert!(start.elapsed() < LEAVING * 3);
-        let _ = std::fs::remove_file(file);
-    }
 
     #[test]
     fn a_connection_waits_from_the_last_touch_or_book() {

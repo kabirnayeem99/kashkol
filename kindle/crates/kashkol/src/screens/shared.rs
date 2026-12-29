@@ -16,6 +16,7 @@ use kashkol_services::Workers;
 use reading_data::{AppSettings, Loaded, SleepScreen};
 use ui::quick::Wifi;
 
+use crate::ahead::LayoutAhead;
 use crate::app::Event;
 use crate::canvas::{Canvas, Rect};
 use crate::screens::hardware::{Report, Tools};
@@ -132,10 +133,14 @@ pub struct Fixed {
 
 #[derive(Default)]
 pub struct Shared {
+    /// The next books, laid out before they are opened.
+    pub ahead: LayoutAhead,
     pub fixed: Option<Fixed>,
     pub sources: Sources,
     pub settings: AppSettings,
     pub workers: Option<Workers>,
+    /// The SSH server; none where it cannot be run.
+    pub ssh: Option<kashkol_services::Ssh>,
     /// Whether Wi-Fi is on. Nothing uses the network while it is not.
     pub wifi: bool,
     /// The programs that ask the Kindle; none where there is no Kindle.
@@ -211,6 +216,9 @@ impl Shared {
             (true, _) => self.network_in_use(),
             (false, _) => self.wifi_ours = None,
         }
+        if !on {
+            self.ssh_stop();
+        }
         // Chosen by hand: nothing is left to put right.
         self.wifi_paused = false;
         if let Some(note) = self.wifi_note() {
@@ -274,6 +282,10 @@ impl Shared {
         let ours = self
             .wifi_ours
             .filter(|_| self.settings.wifi_off_after_use)?;
+        // A server that is on is a use of the network.
+        if self.ssh_may_run() {
+            return None;
+        }
         Some(ours + minute * WIFI_UNUSED)
     }
 
@@ -281,6 +293,7 @@ impl Shared {
     /// follows has the icons drawn again.
     pub fn switch_wifi_off(&mut self) {
         self.wifi_ours = None;
+        self.ssh_stop();
         let Some(tools) = self.tools.clone() else {
             return;
         };
@@ -304,6 +317,9 @@ impl Shared {
             self.wifi_bars = bars;
         }
         if let Some(wifi) = report.wifi {
+            if wifi == Wifi::Off {
+                self.ssh_stop();
+            }
             self.first_seen(wifi);
             self.wifi_state = Some(wifi);
             self.wifi = matches!(wifi, Wifi::Connected { .. });

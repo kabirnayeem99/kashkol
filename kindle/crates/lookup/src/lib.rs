@@ -4,6 +4,7 @@
 //! results are those of `sdcv` as KOReader runs it. Nothing is read until
 //! the first lookup, and [`Dictionaries::release`] gives it all back.
 
+mod choice;
 mod clean;
 mod markup;
 
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 use kashkol_sdcv_engine::dictionary_set::{DictionarySet, Hit};
 use kashkol_sdcv_engine::{Host, base_forms};
 
+pub use choice::{Choice, Listed, listed};
 pub use clean::clean;
 pub use markup::{Block, Kind, Script, Span, blocks};
 
@@ -80,6 +82,8 @@ pub enum How {
     /// The closest headwords, which were asked for.
     Close,
     Nothing,
+    /// There are dictionaries, and every one is switched off.
+    AllOff,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +148,7 @@ pub struct Dictionaries {
     set: Option<DictionarySet>,
     app: Arc<App>,
     used: Option<Instant>,
+    choice: Choice,
 }
 
 fn name(set: &DictionarySet, at: usize) -> String {
@@ -158,6 +163,17 @@ impl Dictionaries {
             set: None,
             app: Arc::new(App::default()),
             used: None,
+            choice: Choice::default(),
+        }
+    }
+
+    /// Which dictionaries the lookups from now on ask, and how. What is off is
+    /// never opened.
+    pub fn choose(&mut self, choice: Choice) {
+        if choice != self.choice {
+            // One now off is closed.
+            self.set = None;
+            self.choice = choice;
         }
     }
 
@@ -213,12 +229,20 @@ impl Dictionaries {
         *locked(&self.app.cancel) = cancel.clone();
         let word = clean(selected);
         let mut set = self.take_set();
-        let mut order: Vec<usize> = (0..set.len()).collect();
-        order.sort_by_key(|&at| Language::of_dictionary(&name(&set, at)) != language);
+        let names: Vec<String> = (0..set.len()).map(|at| name(&set, at)).collect();
+        let order = choice::order(&names, &self.choice, language);
+        set.set_endings(self.choice.base_forms);
         let how = if word.is_empty() {
             How::Nothing
+        } else if order.is_empty() && !names.is_empty() {
+            How::AllOff
         } else {
-            search(&mut set, &word, &order, close_words, cancel, &mut found)
+            let asked = Asked {
+                order: &order,
+                base_forms: self.choice.base_forms,
+                close_words,
+            };
+            search(&mut set, &word, &asked, cancel, &mut found)
         };
         self.set = Some(set);
         self.used = Some(Instant::now());
@@ -229,14 +253,21 @@ impl Dictionaries {
     }
 }
 
+/// What a search goes through.
+struct Asked<'a> {
+    order: &'a [usize],
+    base_forms: bool,
+    close_words: bool,
+}
+
 fn search(
     set: &mut DictionarySet,
     word: &str,
-    order: &[usize],
-    close_words: bool,
+    asked: &Asked<'_>,
     cancel: &Cancel,
     found: &mut impl FnMut(Article),
 ) -> How {
+    let order = asked.order;
     let mut any = false;
     for &at in order {
         let hits = set.find_in(at, word.as_bytes());
@@ -245,7 +276,7 @@ fn search(
     if any {
         return How::Direct;
     }
-    if base_forms::has_arabic(word.as_bytes()) {
+    if asked.base_forms && base_forms::has_arabic(word.as_bytes()) {
         for guess in base_forms::guesses(word.as_bytes()) {
             for &at in order {
                 let hits = set.find_in(at, &guess);
@@ -256,7 +287,7 @@ fn search(
             }
         }
     }
-    if close_words && !cancel.is_cancelled() {
+    if asked.close_words && !cancel.is_cancelled() {
         let hits = set.close_words_in(word.as_bytes(), order);
         if emit(set, hits, cancel, found) {
             return How::Close;

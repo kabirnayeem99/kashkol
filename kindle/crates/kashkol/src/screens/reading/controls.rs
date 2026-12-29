@@ -5,6 +5,7 @@ use reading_data::AppSettings;
 use ui::reading::Tap;
 
 use super::OpenBook;
+use crate::counted::NotePages;
 use crate::layout::ScreenMetrics;
 use crate::screens::book_search::Bar;
 use crate::screens::bookmarks::{self, PlaceFinder};
@@ -26,7 +27,7 @@ impl OpenBook {
         self.links.card_text()
     }
 
-    pub(super) fn toolbar_state(&self) -> toolbar::ToolbarState<'_> {
+    pub(super) fn toolbar_state<'a>(&'a self, notes: &'a NotePages) -> toolbar::ToolbarState<'a> {
         toolbar::ToolbarState {
             language: &self.language,
             page: self.page,
@@ -43,6 +44,7 @@ impl OpenBook {
                 .map(|(record, p)| self.toolbar && bookmarks::is_bookmarked(record, p, self.page)),
             pace: self.pace,
             fixed: self.fixed.is_some(),
+            notes,
         }
     }
 
@@ -151,15 +153,15 @@ impl OpenBook {
                 ScreenRequest::Redraw(Refresh::Partial)
             }
             Tap::Previous => {
-                let page = self.toolbar_state().previous();
+                let page = self.toolbar_state(&self.notes).previous();
                 page.map_or(ScreenRequest::Nothing, |p| self.browse(p))
             }
             Tap::Next => {
-                let page = self.toolbar_state().next();
+                let page = self.toolbar_state(&self.notes).next();
                 page.map_or(ScreenRequest::Nothing, |p| self.browse(p))
             }
             Tap::Seek(permille) => {
-                let page = self.toolbar_state().page_at(permille);
+                let page = self.toolbar_state(&self.notes).page_at(permille);
                 self.browse(page)
             }
             // The three dots, as the design has them.

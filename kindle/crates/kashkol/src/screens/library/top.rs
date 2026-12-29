@@ -2,7 +2,7 @@
 //! there is any book.
 
 use ui::icons::{self, Icon};
-use ui::widgets::{Kind, Node};
+use ui::widgets::{Kind, Node, corner};
 
 use super::areas::{folder_search, menu_area, none_buttons, search_area};
 use super::grid::group_name;
@@ -11,14 +11,15 @@ use crate::canvas::{BLACK, Canvas, Rect};
 use crate::screens::{Context, components, draw_status_bar, draw_with_ui, page_head};
 use crate::text::Placing;
 
-/// The design's search box: a pill with a glass and the word.
+/// The design's search box, with a glass and the word.
 fn draw_search(canvas: &mut Canvas, context: &mut Context) {
     let metrics = context.metrics;
     let area = search_area(&metrics);
     let (border, side) = (metrics.scale(4).max(1), metrics.scale(56));
+    let radius = metrics.scale(corner::BUTTON);
     let left = area.x + metrics.scale(40);
     draw_with_ui(canvas, context.fonts, |c, _| {
-        c.round_frame(theirs(area), area.h / 2, border, BLACK);
+        c.round_frame(theirs(area), radius, border, BLACK);
         let y = area.y + (area.h - side) / 2;
         icons::Painter::default().draw(c, Icon(&icons::SEARCH), left, y, side);
     });

@@ -41,7 +41,11 @@ pub fn excerpt_row(screen_size: ScreenSize, fonts: &mut Fonts, sample: &str, wid
     let lines = fonts.wrap(sample, style, width as f32, 1);
     let each = 1.35 * style.px;
     let line = lines.first().map_or(each, |l| line_height(l, each));
-    let place = 1.35 * screen_size.text(32).px;
+    // The place names a chapter, which may be in the same script.
+    let small = screen_size.text(32);
+    let lines = fonts.wrap(sample, small, width as f32, 1);
+    let each = 1.35 * small.px;
+    let place = lines.first().map_or(each, |l| line_height(l, each));
     (2.0 * line + place).ceil() as i32 + screen_size.s(2 * ABOVE + BETWEEN)
 }
 

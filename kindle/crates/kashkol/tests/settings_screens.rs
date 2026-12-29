@@ -337,6 +337,7 @@ fn the_statistics_show_what_was_read() {
         reading_time::close(lane, start + 3900).wait();
     }
     frame.shared.workers = Some(workers);
+    frame.shared.settings.goal = reading_data::GoalKind::Minutes;
 
     let mut screen = frame
         .with(|context, _| registry::open(ScreenName::Statistics, context))
@@ -499,9 +500,9 @@ fn every_sleep_screen_draws_something_and_is_kept() {
 /// A name, the row of the first page, and what is tapped on the page it opens.
 type Page = (&'static str, i32, &'static [(i32, i32)]);
 const PAGES: [Page; 3] = [
-    ("display", 465, &[(281, 404), (171, 684)]),
-    ("reading", 575, &[]),
-    ("gestures", 685, &[(957, 369)]),
+    ("display", 575, &[(281, 404), (171, 684)]),
+    ("reading", 685, &[]),
+    ("gestures", 905, &[(957, 369)]),
 ];
 
 #[test]

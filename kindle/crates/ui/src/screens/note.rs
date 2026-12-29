@@ -7,7 +7,7 @@ use super::{Build, State};
 use crate::canvas::{BLACK, Rect};
 use crate::data::{Action, Key, Purpose};
 use crate::text::Fonts;
-use crate::widgets::{Act, Kind, NO_CURSOR, Node};
+use crate::widgets::{Act, Kind, NO_CURSOR, Node, corner};
 
 /// The most letters a note takes.
 pub(crate) const MOST: usize = 5000;
@@ -112,7 +112,7 @@ impl Build<'_> {
             (bottom - top).max(0),
         );
         let frame = Kind::Box {
-            radius: self.scaled(24),
+            radius: self.scaled(corner::BOX),
             border: self.scaled(4).max(1),
             ink: BLACK,
         };

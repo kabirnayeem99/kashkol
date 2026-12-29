@@ -50,6 +50,8 @@ PROGRAM_FILES: Final = (
     "kashkol/icon-line.png",
     # The cover of older versions: removed by an install, kept in backups.
     "kashkol/icon.png",
+    # The note of the zip that is unpacked onto the Kindle.
+    "kashkol/INSTALL.txt",
     "extensions/kashkol/config.xml",
     "extensions/kashkol/menu.json",
     "documents/kashkol.sh",
@@ -84,13 +86,15 @@ OUR_FONTS: Final = (
         f"kashkol/fonts/{name}"
         for name in (
             "Mutala-Regular.ttf Mutala-Bold.ttf Mutala-Italic.ttf Mutala-BoldItalic.ttf "
+            "MutalaNastaliq-Regular.ttf MutalaNastaliq-Bold.ttf "
             "NotoNastaliqUrdu-Regular.ttf NotoNastaliqUrdu-OFL.txt "
-            "OFL-Literata.txt OFL-TiroBangla.txt"
+            "OFL-Literata.txt OFL-TiroBangla.txt OFL-Gulzar.txt"
         ).split()
     ),
 )
 # The user's own: reading data and settings. Backed up, never part of a package.
-DATA_TREES: Final = ("kashkol/data",)
+# The SSH folder holds the keys that may log in and the Kindle's own.
+DATA_TREES: Final = ("kashkol/data", "kashkol/ssh")
 DATA_FILES: Final = ("kashkol/settings",)
 # Order of copying: what starts Kashkol comes after what it needs.
 LAST: Final = (

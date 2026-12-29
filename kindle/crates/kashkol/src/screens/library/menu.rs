@@ -2,7 +2,7 @@
 
 use reading_data::LibraryView;
 use ui::icons;
-use ui::widgets::{Kind, Node};
+use ui::widgets::{Kind, Node, corner};
 
 use super::{rounded, theirs, words};
 use crate::canvas::{BLACK, Canvas, LIGHT, Rect, WHITE};
@@ -75,7 +75,7 @@ impl Screen for SortMenu {
         let s = |v| metrics.scale(v);
         let whole = Self::whole(&metrics, self.button);
         let panel = Kind::Box {
-            radius: s(36),
+            radius: s(corner::BOX),
             border: s(4).max(1),
             ink: BLACK,
         };
@@ -85,7 +85,7 @@ impl Screen for SortMenu {
             let chosen = context.shared.settings.library_view == view;
             if chosen {
                 let pill = Rect::new(half.x + s(16), half.y + s(16), half.w - s(32), s(80));
-                rounded(canvas, context, pill, pill.h / 2, BLACK);
+                rounded(canvas, context, pill, s(corner::BUTTON), BLACK);
             }
             let style = context.style(40).ink(if chosen { WHITE } else { BLACK });
             let style = if chosen { style.bold() } else { style };

@@ -11,6 +11,7 @@
 //!
 //! Wikipedia is asked only after a tap.
 
+mod matches;
 mod measures;
 mod source;
 mod text;
@@ -19,8 +20,9 @@ pub use source::{Meanings, Pending, Source};
 
 use measures::*;
 
-use kashkol_services::lookup::Language;
+use kashkol_services::lookup::{How, Language};
 use kashkol_services::wiki::{Article, Error, Match, Search, Summary};
+use matches::match_nodes;
 use source::Job;
 use std::sync::Arc;
 use ui::canvas::{BLACK, PALE, Rect, WHITE};
@@ -28,12 +30,13 @@ use ui::data::Action;
 use ui::icons::{self, Icon};
 use ui::rich::{self, Paragraph};
 use ui::text::Fonts;
-use ui::widgets::{Act, Kind, Node, Row, ScreenSize};
+use ui::widgets::{Act, Kind, Node, ScreenSize};
 
 /// The height of the card in the design's measure, and of its parts.
 pub const HEIGHT: i32 = 751;
 const BORDER: i32 = 4;
-const TABS: i32 = 112;
+/// The row of tabs: still 9 mm to touch at 300 ppi.
+const TABS: i32 = 108;
 const FOOT: i32 = 120;
 /// Where an article's text begins under its title.
 const ARTICLE_TOP: i32 = 292;
@@ -66,8 +69,13 @@ enum Tab {
 
 enum Dictionary {
     Looking(Job<Meanings>),
-    Found { meanings: Meanings, at: usize },
+    Found {
+        meanings: Meanings,
+        at: usize,
+    },
     Nothing,
+    /// Every dictionary is switched off.
+    AllOff,
 }
 
 /// What was last asked of Wikipedia, to ask again.
@@ -131,6 +139,8 @@ pub struct WordCard {
     tab: Tab,
     dictionary: Dictionary,
     wikipedia: Wikipedia,
+    /// Whether there is a Wikipedia tab.
+    offers_wikipedia: bool,
     text: Scrolled,
     /// As last returned by `nodes`, for taps.
     nodes: Vec<Node>,
@@ -149,11 +159,23 @@ fn words(area: Rect, text: &str, px: i32, bold: bool) -> Node {
     Node::new(area, kind)
 }
 
+/// One line of the card's text, from the left.
+fn line(area: Rect, text: &str, bold: bool) -> Node {
+    let kind = Kind::Text {
+        text: text.to_owned(),
+        px: TEXT_PX,
+        bold,
+        centred: false,
+        lines: 1,
+    };
+    Node::new(area, kind)
+}
+
 fn button(area: Rect, label: &str, filled: bool, tapped: usize) -> Node {
-    let kind = Kind::Button {
+    let kind = Kind::Strong {
         label: label.to_owned(),
         filled,
-        icon: None,
+        px: TEXT_PX,
     };
     Node::new(area, kind).act(does(tapped))
 }
@@ -188,10 +210,16 @@ impl WordCard {
             tab: Tab::Dictionary,
             dictionary: Dictionary::Looking(job),
             wikipedia: Wikipedia::NotAsked,
+            offers_wikipedia: true,
             text: Scrolled::default(),
             nodes: Vec::new(),
             screen_size,
         }
+    }
+
+    /// Leaves the Wikipedia tab and every way to it away.
+    pub fn without_wikipedia(&mut self) {
+        self.offers_wikipedia = false;
     }
 
     /// What the card covers: the bottom of the screen, or all of it while an
@@ -221,7 +249,9 @@ impl WordCard {
         if let Dictionary::Looking(job) = &mut self.dictionary
             && let Some(meanings) = job.try_take()
         {
-            self.dictionary = if meanings.entries.is_empty() {
+            self.dictionary = if meanings.how == How::AllOff {
+                Dictionary::AllOff
+            } else if meanings.entries.is_empty() {
                 Dictionary::Nothing
             } else {
                 Dictionary::Found { meanings, at: 0 }
@@ -308,7 +338,7 @@ impl WordCard {
             _ => Vec::new(),
         };
         self.text = Scrolled {
-            paragraphs,
+            paragraphs: text::on_card(paragraphs),
             ..Scrolled::default()
         };
         // Taps must not reach what is no longer there
@@ -460,17 +490,11 @@ impl WordCard {
     }
 
     fn scrolled(&mut self, fonts: &mut Fonts, body: Rect, nodes: &mut Vec<Node>) {
-        // An article is a page of text; the rest is read at a glance.
-        let window = if self.reading() {
-            rich::window
-        } else {
-            rich::window_large
-        };
         let screen_size = self.screen_size;
         let text = &mut self.text;
         let x = screen_size.s(MARGIN);
         let width = screen_size.width - screen_size.s(MARGIN + SCROLL_ROOM);
-        let (blocks, _) = window(
+        let (blocks, _) = rich::window_sized(
             screen_size,
             fonts,
             &text.paragraphs,
@@ -479,6 +503,7 @@ impl WordCard {
             &mut text.counts,
             text.top,
             body.h,
+            (TEXT_PX, TEXT_PX),
         );
         ui::scroll::lay(screen_size, body, blocks, &mut text.top, nodes);
     }
@@ -494,36 +519,22 @@ impl WordCard {
         let back = Rect::new(screen_size.s(EDGE), top, side, side);
         nodes.push(icon(back, &icons::PREVP, screen_size.s(BACK_ICON)).act(Act::Back));
         let x = back.right() + screen_size.s(TITLE_GAP);
-        let title = Kind::Text {
-            text: article.title.clone(),
-            px: TITLE_PX,
-            bold: true,
-            centred: false,
-            lines: 1,
-        };
         // The title is cut short before the cross.
         let right = screen_size.width - screen_size.s(EDGE);
         let room = right - side - screen_size.s(TITLE_GAP) - x;
-        nodes.push(Node::new(Rect::new(x, back.y, room, side), title));
+        nodes.push(line(Rect::new(x, back.y, room, side), &article.title, true));
         nodes.push(cross(screen_size, right, back.y, side));
         let source = format!(
             "Wikipedia · {} · CC BY-SA",
             language_name(&article.language)
         );
-        let line = Rect::new(
+        let under = Rect::new(
             screen_size.s(MARGIN),
             screen_size.s(SOURCE_TOP),
             screen_size.width - screen_size.s(2 * MARGIN),
             screen_size.s(SOURCE_HEIGHT),
         );
-        let kind = Kind::Text {
-            text: source,
-            px: SMALL_PX,
-            bold: false,
-            centred: false,
-            lines: 1,
-        };
-        nodes.push(Node::new(line, kind));
+        nodes.push(line(under, &source, false));
         let top = screen_size.s(ARTICLE_TOP);
         let body = Rect::new(
             0,
@@ -544,14 +555,13 @@ impl WordCard {
         ));
         let head = Rect::new(0, area.y + border, area.w, tabs);
         nodes.push(cross(screen_size, area.w, head.y, tabs));
-        for (i, (label, tab, what)) in [
+        let all = [
             ("Dictionary", Tab::Dictionary, tapped::DICTIONARY),
             ("Wikipedia", Tab::Wikipedia, tapped::WIKIPEDIA),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let wide = (area.w - tabs) / 2;
+        ];
+        let count = if self.offers_wikipedia { all.len() } else { 1 };
+        for (i, (label, tab, what)) in all.into_iter().take(count).enumerate() {
+            let wide = (area.w - tabs) / count as i32;
             let half = Rect::new(i as i32 * wide, head.y, wide, head.h);
             let chosen = self.tab == tab;
             nodes.push(words(half, label, TAB_PX, chosen));
@@ -598,7 +608,7 @@ impl WordCard {
             rest.w - screen_size.s(2 * MARGIN),
             screen_size.s(LINE_HEIGHT),
         );
-        nodes.push(words(text, line, STATE_PX, true));
+        nodes.push(words(text, line, TEXT_PX, true));
         if let Some((label, what)) = action {
             let width = screen_size.s(BUTTON_WIDTH);
             let place = Rect::new(
@@ -637,13 +647,16 @@ impl WordCard {
                 let line = format!("Looking up {}…", self.word);
                 self.state(rest, &icons::DLWAIT, &line, None, nodes);
             }
-            Dictionary::Nothing => self.state(
-                rest,
-                &icons::DICTNO,
-                "No meaning found",
-                Some(("Search Wikipedia", tapped::SEARCH)),
-                nodes,
-            ),
+            Dictionary::Nothing | Dictionary::AllOff => {
+                let line = if matches!(self.dictionary, Dictionary::Nothing) {
+                    "No meaning found"
+                } else {
+                    "All dictionaries are off"
+                };
+                let search = ("Search Wikipedia", tapped::SEARCH);
+                let search = self.offers_wikipedia.then_some(search);
+                self.state(rest, &icons::DICTNO, line, search, nodes);
+            }
             Dictionary::Found { meanings, at } => {
                 let (at, count) = (*at, meanings.entries.len());
                 let name = meanings
@@ -665,14 +678,7 @@ impl WordCard {
                     foot.w - book.right() - pages - screen_size.s(NAME_ROOM),
                     foot.h,
                 );
-                let kind = Kind::Text {
-                    text: name,
-                    px: SMALL_PX,
-                    bold: false,
-                    centred: false,
-                    lines: 1,
-                };
-                nodes.push(Node::new(label, kind));
+                nodes.push(line(label, &name, false));
                 if count > 1 {
                     let previous =
                         Rect::new(foot.w - pages - screen_size.s(EDGE), foot.y, side, foot.h);
@@ -684,7 +690,7 @@ impl WordCard {
                             .act(does(tapped::PREVIOUS)),
                     );
                     let at_of = format!("{}/{count}", at + 1);
-                    nodes.push(words(number, &at_of, SMALL_PX, false));
+                    nodes.push(words(number, &at_of, TEXT_PX, false));
                     nodes.push(
                         icon(next, &icons::NEXTP, screen_size.s(ARROW_ICON))
                             .act(does(tapped::NEXT)),
@@ -731,19 +737,14 @@ impl WordCard {
                 let high = screen_size.s(MATCH_HEIGHT);
                 let fit = (rest.h / high).max(1) as usize;
                 for (i, found) in found.matches.iter().take(fit).enumerate() {
-                    let mut row = Row::new(&found.title);
-                    row.sub.clone_from(&found.description);
-                    row.chevron = true;
-                    row.bold = true;
-                    row.one_line = true;
-                    row.rule = i + 1 < fit;
                     let place = Rect::new(
                         screen_size.s(MARGIN),
                         rest.y + i as i32 * high,
                         rest.w - screen_size.s(2 * MARGIN),
                         high,
                     );
-                    nodes.push(Node::new(place, Kind::Row(row)).act(does(tapped::MATCH + i)));
+                    match_nodes(screen_size, place, found, i + 1 < fit, nodes);
+                    nodes.push(Node::new(place, Kind::Hit).act(does(tapped::MATCH + i)));
                 }
             }
             Wikipedia::Summary(summary) => {
@@ -755,14 +756,7 @@ impl WordCard {
                     screen_size.s(LANGUAGE_WIDTH),
                     foot.h,
                 );
-                let kind = Kind::Text {
-                    text: language,
-                    px: LANGUAGE_PX,
-                    bold: false,
-                    centred: false,
-                    lines: 1,
-                };
-                nodes.push(Node::new(label, kind));
+                nodes.push(line(label, &language, false));
                 let width = screen_size.s(READ_MORE_WIDTH);
                 let place = Rect::new(
                     foot.w - width - screen_size.s(FOOT_INSET),

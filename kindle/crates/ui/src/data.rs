@@ -127,6 +127,12 @@ pub enum Key {
     SshStopOnExit,
     /// Where to connect to while the server runs, or none.
     SshAddress,
+    /// Where the allowed keys are read from.
+    SshKeysNote,
+    /// Why it cannot be turned on, or what went wrong, or none.
+    SshNote,
+    /// The switch cannot be tapped.
+    SshBlocked,
 
     // Display.
     /// Choice: every page, every 12, chapter only.
@@ -134,6 +140,7 @@ pub enum Key {
     ScreenRefresh,
     RefreshEvery,
     RefreshAtChapter,
+    Clock24Hours,
     RefreshPictures,
     EdgeSwipeLight,
 
@@ -153,6 +160,8 @@ pub enum Key {
     ShowRead,
     ShowChapterLeft,
     ShowBookLeft,
+    /// Notes at the end are left out of what is read and left.
+    LeaveOutNotes,
     ShowProgressBar,
     ShowLowBattery,
     ReadPercent,
@@ -167,6 +176,8 @@ pub enum Key {
     DictionaryNote(usize),
     DictionaryOn(usize),
     BaseForm,
+    /// Whether the word card has a Wikipedia tab.
+    Wikipedia,
     /// In the order of [`crate::screens::GESTURES`].
     Gesture(usize),
 
@@ -174,6 +185,13 @@ pub enum Key {
     /// Choice, in the order of [`crate::screens::SLEEP_SCREENS`].
     SleepScreen,
     /// Choice: 5, 10, 30 minutes, never.
+    /// `Int` 0 off, 1 minutes, 2 pages.
+    DailyGoal,
+    /// How many can be chosen for that goal, and each of them.
+    GoalChoices,
+    GoalChoice(usize),
+    /// `Int`, which one is chosen.
+    GoalAmount,
     SleepAfter,
     /// Choice: 20, 30, 40 per cent, always.
     BatteryShownBelow,
@@ -190,7 +208,6 @@ pub enum Key {
     // Time and About.
     SyncClock,
     TimeZone,
-    ClockStyle,
     Version,
     StartedWith,
     /// The app cannot start itself again: leaving does not offer it.
@@ -320,7 +337,6 @@ pub enum Action {
     AllowUsb,
     SetTimeNow,
     ChangeTimeZone,
-    ChangeClockStyle,
     OpenNetwork(usize),
     ScanNetworks,
     ForgetNetwork,

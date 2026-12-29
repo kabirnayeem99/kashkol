@@ -50,6 +50,7 @@ impl<T> Pending<T> for Ready<T> {
 #[derive(Default)]
 struct Made {
     entries: usize,
+    all_off: bool,
     search: RefCell<Vec<Option<Result<Search, Error>>>>,
     article_fails: Cell<bool>,
     asked: RefCell<Vec<String>>,
@@ -98,7 +99,11 @@ impl Source for Made {
             .borrow_mut()
             .push(format!("lookup {word} {language:?}"));
         let entries = (1..=self.entries).map(entry).collect();
-        let how = How::Direct;
+        let how = if self.all_off {
+            How::AllOff
+        } else {
+            How::Direct
+        };
         self.ready(Some(Meanings { entries, how }))
     }
 
@@ -146,7 +151,7 @@ fn shown(nodes: &[Node]) -> String {
         .filter_map(|node| match &node.kind {
             widgets::Kind::Text { text, .. } => Some(text.clone()),
             widgets::Kind::Button { label, .. } => Some(label.clone()),
-            widgets::Kind::Row(row) => Some(row.title.clone()),
+            widgets::Kind::Strong { label, .. } => Some(label.clone()),
             widgets::Kind::Rich { flat, range, .. } => Some(flat.text[range.clone()].to_owned()),
             _ => None,
         })
@@ -181,6 +186,31 @@ fn crossed(card: &mut WordCard, source: &dyn Source, fonts: &mut Fonts) {
     assert!(cross.w >= 100 && cross.h >= 100, "{cross:?}");
     let request = card.tap(source, cross.x + cross.w / 2, cross.y + cross.h / 2);
     assert_eq!(request, CardRequest::Close);
+}
+
+#[test]
+fn without_wikipedia_there_is_no_tab_and_all_off_is_said() {
+    let mut fonts = fonts();
+    for (all_off, line) in [
+        (false, "No meaning found"),
+        (true, "All dictionaries are off"),
+    ] {
+        let source = Made {
+            all_off,
+            ..Made::default()
+        };
+        let mut card = open(&source);
+        assert!(card.poll(&source));
+        let with = shown(&card.nodes(&mut fonts));
+        assert!(
+            with.contains(line) && with.contains("Search Wikipedia"),
+            "{with}"
+        );
+        card.without_wikipedia();
+        let without = shown(&card.nodes(&mut fonts));
+        assert!(without.contains(line), "{without}");
+        assert!(!without.contains("Wikipedia"), "{without}");
+    }
 }
 
 #[test]

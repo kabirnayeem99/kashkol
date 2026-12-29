@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::run::Run;
 use super::{App, Device, memory};
+use crate::ahead;
 use crate::loading::Loading;
 use crate::reading_time;
 use crate::screens::busy::Busy;
@@ -91,6 +92,8 @@ impl App {
             let screen = Box::new(Busy::failure(NOT_OPENABLE));
             return self.push(screen, device, Refresh::Partial);
         }
+        self.shared.ahead.stop();
+        self.shared.ahead.look_again();
         let index = self.covers.books.iter().position(|b| b == path);
         // Only what the library has: nothing is unpacked here.
         let info = index.map(|i| self.covers.name_only(i));
@@ -128,7 +131,7 @@ impl App {
         };
         let lines = opening.draw_lines(&mut self.canvas, &mut context);
         self.fonts.end_screen();
-        self.show_part(device, lines, Refresh::Fast)?;
+        self.show_part(device, lines, Refresh::Partial)?;
         // With nobody to tell it later, it is waited for.
         let patience = if self.shared.post.is_set() {
             opening::UNNOTICED
@@ -179,6 +182,32 @@ impl App {
                 data.clone(),
             ));
         }
+    }
+
+    /// Starts on the next books once nothing has been touched for a while.
+    pub(super) fn layout_ahead_due(&mut self) {
+        if (self.shared.ahead.due()).is_none_or(|due| Instant::now() < due) {
+            return;
+        }
+        // The open book is still being laid out itself.
+        let preparing = (self.stack.iter_mut())
+            .filter_map(|l| l.screen.book())
+            .any(|book| book.preparing().is_some());
+        if self.loading.is_some() || preparing {
+            self.shared.ahead.look_again();
+            return;
+        }
+        let library = &self.covers.library;
+        let books = ahead::likely_books(&library.catalogue.books)
+            .into_iter()
+            .map(|book| library.folder().join(book))
+            .collect();
+        self.shared.ahead.start(ahead::Round {
+            books,
+            sources: self.shared.sources.clone(),
+            settings: self.shared.settings.clone(),
+            metrics: self.metrics,
+        });
     }
 
     /// Takes the book list, once it has been read.

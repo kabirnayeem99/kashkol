@@ -121,23 +121,128 @@ fn titles_take_two_lines_and_authors_one() {
 }
 
 #[test]
-fn lining_figures_are_all_of_one_width() {
+fn digits_are_all_of_one_width() {
     let mut fonts = fonts();
-    let style = Style::new(40.0);
-    let ones = fonts.single("1111", style).width;
-    assert_eq!(ones, fonts.single("8888", style).width);
-    assert_ne!(ones, fonts.single("1111", Style::own(40.0)).width);
+    let ones = fonts.single("1111", Style::new(40.0)).width;
+    for style in [Style::new(40.0), Style::own(40.0)] {
+        for digits in ["1111", "8888"] {
+            assert_eq!(ones, fonts.single(digits, style).width, "{digits}");
+        }
+    }
 }
 
 #[test]
-fn the_ellipsis_follows_its_neighbour_or_stays_in_the_main_font() {
+fn an_ellipsis_the_urdu_font_lacks_comes_from_the_main_font() {
     let mut fonts = fonts();
     let dots = fonts.single("…", Style::new(40.0)).glyphs[0].id;
-    // Right to left, so the ellipsis is drawn first.
-    let neighbour = fonts.single("دریا…", Style::new(40.0)).glyphs[0].id;
-    let main = fonts.single("دریا…", Style::own(40.0)).glyphs[0].id;
-    assert_eq!(main, dots);
-    assert_ne!(neighbour, dots);
+    for style in [Style::new(40.0), Style::own(40.0)] {
+        // Right to left, so the ellipsis is drawn first.
+        let first = &fonts.single("دریا…", style).glyphs[0];
+        assert_eq!((first.script, first.id), (Script::Latin, dots));
+    }
+}
+
+/// The fonts of the glyphs of a line, as drawn from the left.
+fn scripts(fonts: &mut Fonts, text: &str) -> Vec<Script> {
+    let line = fonts.single(text, Style::new(40.0));
+    assert!(
+        line.glyphs.iter().all(|g| g.id != 0),
+        "{text}: no empty box"
+    );
+    let mut scripts: Vec<_> = line.glyphs.iter().map(|g| g.script).collect();
+    scripts.dedup();
+    scripts
+}
+
+#[test]
+fn urdu_takes_digits_brackets_and_english_from_the_main_font() {
+    let mut fonts = fonts();
+    let main = |fonts: &mut Fonts, text| fonts.single(text, Style::new(40.0)).glyphs.len();
+    for sign in ["(", ")", "1", "!", ".", "«", ":"] {
+        assert_eq!(main(&mut fonts, sign), 1);
+        let text = format!("دریا{sign}");
+        assert!(
+            scripts(&mut fonts, &text).contains(&Script::Latin),
+            "{text}"
+        );
+    }
+    let mixed = scripts(&mut fonts, "دریا (Book 12) کتاب، ۱۲۔");
+    assert!(
+        mixed
+            .iter()
+            .all(|s| matches!(s, Script::Arabic | Script::Latin))
+    );
+    assert!(fonts.urdu.noto.font.is_none(), "nothing needed Noto");
+}
+
+#[test]
+fn only_a_word_with_a_letter_the_urdu_font_lacks_is_drawn_with_noto() {
+    let mut fonts = fonts();
+    // The tatweel is one of them.
+    let used = scripts(&mut fonts, "دریا دـریا کتاب");
+    assert_eq!(used, [Script::Arabic, Script::Rare, Script::Arabic]);
+    assert!(fonts.urdu.noto.font.is_some());
+    fonts.release();
+    assert!(fonts.urdu.noto.font.is_none() && !fonts.urdu_loaded());
+}
+
+#[test]
+fn the_urdu_bold_is_read_only_for_bold_urdu() {
+    let mut fonts = fonts();
+    fonts.start_screen();
+    fonts.single("دریا", Style::new(40.0));
+    fonts.single("Bold", Style::new(40.0).bold());
+    fonts.wrap_flat("دریا bold", &[(13, BOLD)], Style::new(40.0), 600.0);
+    assert!(fonts.urdu.bold.font.is_some());
+    fonts.release();
+    fonts.wrap_flat("دریا bold", &[(9, 0), (13, BOLD)], Style::new(40.0), 600.0);
+    assert!(fonts.urdu_loaded() && fonts.urdu.bold.font.is_none());
+    fonts.single("دریا", Style::new(40.0).bold());
+    assert!(fonts.urdu.bold.font.is_some());
+    fonts.end_screen();
+    fonts.start_screen();
+    fonts.end_screen();
+    assert!(!fonts.urdu_loaded() && fonts.urdu.bold.font.is_none());
+}
+
+#[test]
+fn a_kaf_at_the_end_of_a_line_is_within_its_width() {
+    let mut fonts = fonts();
+    let style = Style::new(60.0);
+    let line = fonts.single("کتاب", style);
+    let mut canvas = Canvas::new(400, 200);
+    let right = 300.0;
+    fonts.draw(&mut canvas, &line, right - line.width, 130.0, style);
+    let inked = (0..400).filter(|x| (0..200).any(|y| canvas.pixels[y * 400 + x] != 255));
+    let last = inked.max().expect("ink");
+    assert!(last as f32 <= right, "{last}");
+}
+
+#[test]
+fn wrapped_urdu_keeps_within_its_width() {
+    let mut fonts = fonts();
+    let text = "دریا کنارے کے پرانے گھر میں گزرے ہوئے دنوں کی بہت لمبی کہانی ".repeat(3);
+    for width in (300..900).step_by(7) {
+        for line in fonts.wrap(&text, Style::new(40.0), width as f32, 20) {
+            assert!(line.width <= width as f32 + 1.0, "{width}: {}", line.width);
+        }
+    }
+}
+
+#[test]
+fn a_line_of_urdu_takes_no_more_room_than_before() {
+    let mut fonts = fonts();
+    for text in ["دریا", "English دریا 12", "دـریا"] {
+        let line = fonts.single(text, Style::new(40.0));
+        assert!(
+            (line.ascent - 40.0 * 1.904 * URDU_SIZE).abs() < 0.01,
+            "{text}"
+        );
+        assert!(
+            (line.height - 40.0 * 2.5 * URDU_SIZE).abs() < 0.01,
+            "{text}"
+        );
+    }
 }
 
 #[test]

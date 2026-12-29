@@ -384,8 +384,8 @@ fn one_line(html: &str) -> Box<str> {
 /// Takes the status and how far the book is from the user's own store.
 pub(crate) fn read_record(own: &RecordFolders, path: &str, book: &mut Book) {
     let Ok(kept) = own.open(path) else { return };
-    let fraction = kept.saved_place().fraction.unwrap_or(0.0).clamp(0.0, 1.0);
-    book.permille = (fraction * 1000.0) as u16;
+    let share = kept.share_without_notes().or(kept.saved_place().fraction);
+    book.permille = (share.unwrap_or(0.0).clamp(0.0, 1.0) * 1000.0) as u16;
     book.status = match kept.status() {
         Some(reading_data::ReadingStatus::Finished) => ReadingStatus::Finished,
         Some(reading_data::ReadingStatus::SetAside) => ReadingStatus::SetAside,

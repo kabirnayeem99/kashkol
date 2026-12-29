@@ -7,6 +7,9 @@ use crate::data::{Action, Key, Shows};
 use crate::icons::{self, Icon};
 use crate::widgets::{Act, Kind, Node, Row, Tail};
 
+/// The room above and below a line of explanation.
+const NOTE_ROOM: i32 = 24;
+
 impl Build<'_> {
     pub(super) fn settings(&mut self) {
         self.head("Settings", true);
@@ -60,6 +63,23 @@ impl Build<'_> {
         }
     }
 
+    pub(super) fn daily_goal(&mut self) {
+        self.head("Daily goal", true);
+        self.heading("Read each day");
+        let kinds = ["Off", "Minutes", "Pages"];
+        self.choices(&kinds, Key::DailyGoal);
+        let d = self.data;
+        let choices: Vec<&str> = (0..d.get(Key::GoalChoices).count())
+            .map(|i| d.get(Key::GoalChoice(i)).text())
+            .collect();
+        if !choices.is_empty() {
+            self.heading("How many");
+            self.choices(&choices, Key::GoalAmount);
+        }
+        let where_shown = "Reading statistics show how much of it is done today.";
+        self.note(where_shown, NOTE_ROOM, NOTE_ROOM);
+    }
+
     pub(super) fn sleep(&mut self) {
         self.head("Sleep and battery", true);
         let d = self.data;
@@ -76,12 +96,12 @@ impl Build<'_> {
         if self.has(Key::SleepAfter) {
             self.heading("Sleep after");
             let labels = ["5 min", "10 min", "15 min", "30 min"];
-            self.segments(&labels, Key::SleepAfter, Some(50), 16, 24);
+            self.choices(&labels, Key::SleepAfter);
         }
         if self.has(Key::BatteryShownBelow) {
             self.heading("Show battery when at or below");
             let labels = ["20%", "30%", "40%", "Always"];
-            self.segments(&labels, Key::BatteryShownBelow, Some(50), 16, 24);
+            self.choices(&labels, Key::BatteryShownBelow);
         }
         self.switch("Warn me at 15%", "", Key::WarnAtLow, 110);
         self.switch("Sleep when the cover closes", "", Key::SleepOnCover, 110);
@@ -124,8 +144,6 @@ impl Build<'_> {
         self.switch("Set the clock when Wi-Fi connects", "", Key::SyncClock, 110);
         let zone = Act::Do(Action::ChangeTimeZone);
         self.simple("Time zone", d.get(Key::TimeZone).text(), Some(zone));
-        let style = Act::Do(Action::ChangeClockStyle);
-        self.simple("Clock style", d.get(Key::ClockStyle).text(), Some(style));
         self.button(
             "Set the time now",
             false,

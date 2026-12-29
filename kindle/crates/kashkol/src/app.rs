@@ -22,6 +22,7 @@ use crate::idle::Idle;
 use crate::layout::ScreenMetrics;
 use crate::loading::Loading;
 use crate::log::{Log, clock};
+use crate::refresh;
 use crate::screens::library::LibraryScreen;
 use crate::screens::untested::Untested;
 use crate::screens::{Context, Refresh, Screen, Shared, Sources, TestPageFacts};
@@ -293,6 +294,10 @@ impl App {
             Some((other, how)) => (union(Some(other), area), stronger(how, refresh)),
             None => (area, refresh),
         };
+        debug_assert!(
+            refresh != Refresh::Fast || refresh::black_and_white(&self.canvas, area),
+            "grey in an area shown in black and white"
+        );
         if area == Rect::new(0, 0, self.canvas.width, self.canvas.height) {
             device.show(&self.canvas, refresh)
         } else {

@@ -41,6 +41,9 @@ PROGRAM = {
     "kashkol/bin/kashkol": b"new program",
     "kashkol/kashkol.sh": b"new launcher",
     "kashkol/fonts/Mutala-Regular.ttf": b"font",
+    "kashkol/fonts/MutalaNastaliq-Regular.ttf": b"urdu font",
+    "kashkol/fonts/MutalaNastaliq-Bold.ttf": b"urdu bold",
+    "kashkol/fonts/OFL-Gulzar.txt": b"urdu licence",
     "extensions/kashkol/menu.json": b"{}",
     "documents/kashkol.sh": b"entry",
     "documents/kashkol-no-framework.sh": b"second entry",
@@ -301,7 +304,7 @@ class Install(Case):
             real(read, write, length)
 
         with mock.patch.object(shutil, "copyfileobj", fail):
-            with self.assertRaisesRegex(Problem, "after 2 of 6"):
+            with self.assertRaisesRegex(Problem, "after 2 of 9"):
                 self.install(yes=True)
         now = tree(self.root)
         # Every file is whole, the old one or the new one.

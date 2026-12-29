@@ -27,6 +27,20 @@ pub struct SavedPlace {
     pub fraction: Option<f64>,
 }
 
+/// Two shares of a book closer than this are the same place: KOReader writes
+/// 14 digits.
+const SAME_SHARE: f64 = 1e-9;
+
+/// The line where the reader stopped, marked in the margin beside it
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadingMark {
+    /// Where the marked words start and end
+    pub start: String,
+    pub end: String,
+    /// In the right margin, not the left
+    pub right: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Saved {
     /// Nothing to write, or not yet time
@@ -317,11 +331,62 @@ impl ReadingRecord {
 
     pub fn tell_own_fonts(&mut self) {
         if !self.told_own_fonts() {
-            let mut own = self.table.table("kashkol").cloned().unwrap_or_default();
-            own.set("told_fonts", Some(true.into()));
-            self.table.set("kashkol", Some(own.into()));
-            self.changed();
+            self.change_own(|own| own.set("told_fonts", Some(true.into())));
         }
+    }
+
+    /// Changes what only Kashkol keeps about the book.
+    fn change_own(&mut self, change: impl FnOnce(&mut Table)) {
+        let mut own = self.table.table("kashkol").cloned().unwrap_or_default();
+        change(&mut own);
+        self.table.set("kashkol", Some(own.into()));
+        self.changed();
+    }
+
+    /// Where the reader marked the margin.
+    pub fn reading_mark(&self) -> Option<ReadingMark> {
+        let mark = self.table.table("kashkol")?.table("reading_mark")?;
+        Some(ReadingMark {
+            start: mark.str("start")?.into_owned(),
+            end: mark.str("end")?.into_owned(),
+            right: mark.str("side").as_deref() == Some("right"),
+        })
+    }
+
+    pub fn set_reading_mark(&mut self, mark: Option<&ReadingMark>) {
+        let table = mark.map(|mark| {
+            let mut table = Table::default();
+            table.set("start", Some(mark.start.clone().into()));
+            table.set("end", Some(mark.end.clone().into()));
+            let side = if mark.right { "right" } else { "left" };
+            table.set("side", Some(side.into()));
+            table.into()
+        });
+        self.change_own(|own| own.set("reading_mark", table));
+    }
+
+    /// How much is read when the book's notes are left out. KOReader counts
+    /// them, so its own share stays as it is, and tells whether this one
+    /// belongs to the same page.
+    pub fn share_without_notes(&self) -> Option<f64> {
+        let own = self.table.table("kashkol")?.table("without_notes")?;
+        let whole = self.saved_place().fraction?;
+        let same = (own.number("whole")? - whole).abs() < SAME_SHARE;
+        same.then(|| own.number("share"))?
+    }
+
+    pub fn set_share_without_notes(&mut self, share: Option<f64>) {
+        let whole = self.saved_place().fraction;
+        if share.is_none() && self.share_without_notes().is_none() {
+            return;
+        }
+        let table = share.zip(whole).map(|(share, whole)| {
+            let mut table = Table::default();
+            table.set("share", Some(share.into()));
+            table.set("whole", Some(whole.into()));
+            table.into()
+        });
+        self.change_own(|own| own.set("without_notes", table));
     }
 
     /// Takes this book's own choices of type, lines and margins out of the

@@ -11,11 +11,14 @@
 //! [`Calibre::connect`], both asked for by the user.
 
 mod connection;
+pub mod firewall;
 mod lane;
+pub mod ssh;
 mod states;
 
 pub use connection::{Calibre, Connection, CoverSink, DeleteRequest, TransferEvent};
 pub use lane::{Lane, State, Task, Token, Wake};
+pub use ssh::Ssh;
 pub use states::{DictionaryState, RecordStore, Recording, SubjectIndex, SubjectState, Web};
 
 pub use kashkol_calibre as calibre;

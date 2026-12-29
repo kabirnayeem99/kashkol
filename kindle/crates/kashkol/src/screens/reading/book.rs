@@ -146,7 +146,8 @@ impl ShownBook for OpenBook {
             return false;
         };
         let page = at.and_then(|p| document.page_of_place(&p));
-        self.chapters = chapters_of(document);
+        (self.chapters, self.notes) = chapters_of(document);
+        self.mark.forget_layout();
         self.style = style;
         self.pages = pages;
         self.page = page.unwrap_or(self.page).min(pages.saturating_sub(1));

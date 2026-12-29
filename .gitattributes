@@ -3,6 +3,7 @@
 *.sh linguist-detectable=false
 *.py linguist-detectable=false
 kindle/fonts/build-fonts linguist-detectable=false
+kindle/fonts/build-urdu linguist-detectable=false
 *.pyi linguist-detectable=false
 # Made from the TypeScript in macos/crates/web/scripts
 macos/crates/web/src/assets/*.js linguist-generated

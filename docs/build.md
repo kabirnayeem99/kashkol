@@ -64,7 +64,7 @@ To test:
     (cd kindle && cargo test --workspace)
     python3 -m unittest discover -s kindle/tests
 
-To release, `kindle/release.sh VERSION PACKAGE OUT` makes the release zip and `SHA256SUMS` from a package. The same package gives the same zip. It prints the `gh release create` command and does not run it.
+To release, `kindle/release.sh VERSION PACKAGE OUT` makes the files of a release from a package: the zip for `install.py`, a zip to unpack onto the Kindle, a `.kpkg` for KPM, the list `kpm.json` that `kpm add-repo` reads (not for a pre-release), and `SHA256SUMS`. The same package gives the same files. The scripts that KPM runs are in `kindle/kpm`. It prints the `gh release create` command and does not run it.
 
 More on the Kindle tests:
 

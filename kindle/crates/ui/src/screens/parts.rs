@@ -38,6 +38,11 @@ pub(super) fn wifi_icon(data: &dyn Data) -> Icon {
     )
 }
 
+/// Where the choices of a settings page start, and the room around them.
+const CHOICES_LEFT: i32 = 50;
+const CHOICES_ABOVE: i32 = 16;
+const CHOICES_BELOW: i32 = 24;
+
 impl Build<'_> {
     pub(super) fn scaled(&self, v: i32) -> i32 {
         self.screen_size.s(v)
@@ -247,6 +252,17 @@ impl Build<'_> {
     }
 
     /// A segmented choice. It takes a second row of the page if too wide.
+    /// A row of choices under its heading on a settings page.
+    pub(super) fn choices(&mut self, labels: &[&str], key: Key) {
+        self.segments(
+            labels,
+            key,
+            Some(CHOICES_LEFT),
+            CHOICES_ABOVE,
+            CHOICES_BELOW,
+        );
+    }
+
     pub(super) fn segments(
         &mut self,
         labels: &[&str],

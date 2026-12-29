@@ -10,7 +10,20 @@
 //! That is "Clean", the default. "Faster" in the settings leaves those turns
 //! as partial updates; the full refresh every few pages stays in both.
 
+use crate::canvas::{BLACK, Canvas, Rect, WHITE};
 use crate::screens::Refresh;
+
+/// Whether there is no grey in `area`, so that DU can show it as it is.
+pub(crate) fn black_and_white(canvas: &Canvas, area: Rect) -> bool {
+    let width = canvas.width.max(0) as usize;
+    let (left, right) = (area.x.max(0), (area.x + area.w).min(canvas.width));
+    (area.y.max(0)..(area.y + area.h).min(canvas.height)).all(|y| {
+        let row = y as usize * width;
+        canvas.pixels[row + left as usize..row + right.max(left) as usize]
+            .iter()
+            .all(|&grey| grey == BLACK || grey == WHITE)
+    })
+}
 
 /// The waveform's name as `fbink -W` takes it, and whether the update is full.
 pub fn mode(refresh: Refresh, reagl: bool, night: bool, faster: bool) -> (&'static str, bool) {

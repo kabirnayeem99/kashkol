@@ -16,7 +16,7 @@ use crate::keyboard::{self, KeyboardLanguage as Script, Press, Shift};
 use crate::screens::{PageNodes, ScreenId, State, build, language_on, starting_language};
 use crate::scroll;
 use crate::text::Fonts;
-use crate::widgets::{Act, Kind, Node, ScreenSize};
+use crate::widgets::{Act, Kind, Node, ScreenSize, corner};
 
 /// What a tap led to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,7 +191,7 @@ impl Ui {
         };
         let area = Rect::new((size.width - wide) / 2, y, wide, tall);
         let frame = Kind::Box {
-            radius: size.s(36),
+            radius: size.s(corner::BOX),
             border: size.s(4).max(1),
             ink: 0,
         };

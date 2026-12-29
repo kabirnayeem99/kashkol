@@ -349,7 +349,7 @@ impl Screen for Opening {
                 return ScreenRequest::Nothing;
             }
             self.shown = now;
-            return ScreenRequest::Update(Refresh::Fast);
+            return ScreenRequest::Update(Refresh::Partial);
         }
         if !event.is::<Done>() {
             return ScreenRequest::Nothing;

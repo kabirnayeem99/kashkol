@@ -5,10 +5,11 @@ use std::time::{Duration, Instant};
 
 use kashkol_services::stats::Seen;
 use kashkol_services::{Lane, Recording, Task};
-use reading_data::Place as Saved;
+use reading_data::{AppSettings, Place as Saved};
 
 use super::{OpenBook, reading_line_height};
 use crate::canvas::{Canvas, Rect};
+use crate::counted::NotePages;
 use crate::reading_time;
 use crate::screens::Context;
 use crate::screens::settings::now;
@@ -137,6 +138,16 @@ impl OpenBook {
         self.unsaved = true;
     }
 
+    /// Keeps the share of the book read without its notes, for the library.
+    pub(super) fn note_share(&mut self, settings: &AppSettings) {
+        let share = (self.section_only.is_none() && settings.leave_out_notes)
+            .then(|| self.notes.share(self.page, self.pages))
+            .filter(|_| self.notes != NotePages::default());
+        if let Some(record) = &mut self.record {
+            record.set_share_without_notes(share);
+        }
+    }
+
     /// Asks how long the rest will take, after the page shown has been told
     /// to the statistics.
     pub(super) fn ask_time_left(&mut self, context: &Context) {
@@ -145,7 +156,9 @@ impl OpenBook {
         };
         let next = self.chapters.iter().map(|c| c.0).find(|&p| p > self.page);
         let after = |end: u32| end.saturating_sub(self.page + 1);
-        let (chapter, book) = (after(next.unwrap_or(self.pages)), after(self.pages));
+        let notes = self.notes_left_out(&context.shared.settings);
+        let book = notes.left(self.page, self.pages);
+        let chapter = after(next.unwrap_or(self.pages));
         let task = reading_time::time_left(&services.statistics, chapter, book);
         self.asked = Some((task, Instant::now(), book));
     }

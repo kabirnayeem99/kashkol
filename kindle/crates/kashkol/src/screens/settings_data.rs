@@ -5,26 +5,23 @@
 use std::path::Path;
 use std::process::Command;
 
+use kashkol_services::lookup::{Choice, Language as Script, Listed, listed};
 use reading_data::{AppSettings, HighlightStyle, LibraryView, SleepScreen, TextAlignment};
 use ui::data::{Action, Key, Shows, Value};
+use ui::keyboard::KeyboardLanguage;
 use ui::screens::{SLEEP_SCREENS, ScreenId};
 
 use crate::appearance::{FONTS, Language, face, set_face};
+use crate::goal;
 
 /// What does not work yet and so is not shown. A row appears when its line
 /// here goes; a test then asks who reads its setting.
 const NOT_YET: &[Shows] = &[
     // Pages whose work is not in the app.
-    Shows::Group(ScreenId::Ssh),
-    Shows::Group(ScreenId::Usb),
     // The books folder is shown but not chosen, and unread books are not
     // listed yet.
     Shows::Action(Action::ChooseFolder),
     Shows::Group(ScreenId::Unreadable),
-    Shows::Group(ScreenId::Dictionaries),
-    Shows::Group(ScreenId::Keyboard),
-    Shows::Setting(Key::EdgeSwipeLight),
-    Shows::Setting(Key::CloseButton),
     // Never: the Kindle always sleeps with its cover and sets its own clock,
     // "Use fonts from books" does what "my look" did, and no page needs its
     // own rule for pictures.
@@ -32,20 +29,86 @@ const NOT_YET: &[Shows] = &[
     Shows::Group(ScreenId::TimeSync),
     Shows::Setting(Key::OwnAppearance),
     Shows::Setting(Key::RefreshPictures),
-    // Gestures; the first has no switch and 1, swiping, works.
-    Shows::Gesture(2),
-    Shows::Gesture(3),
+    // The corner that closes the book.
     Shows::Gesture(4),
-    Shows::Gesture(5),
-    Shows::Gesture(6),
-    Shows::Gesture(7),
-    Shows::Gesture(8),
-    Shows::Gesture(9),
 ];
 
 /// Whether a part of the settings is to be seen.
 pub fn shows(what: Shows) -> bool {
     !NOT_YET.contains(&what)
+}
+
+/// The languages the keyboard's language key goes through, by their number in
+/// [`Key::KeyboardLanguageOn`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeyboardLanguages([bool; KeyboardLanguage::ALL.len()]);
+
+impl Default for KeyboardLanguages {
+    fn default() -> Self {
+        Self([true; KeyboardLanguage::ALL.len()])
+    }
+}
+
+impl KeyboardLanguages {
+    /// All of them, if a file written by hand leaves none.
+    pub(crate) fn of(settings: &AppSettings) -> Self {
+        let on = [
+            settings.keyboard_english,
+            settings.keyboard_bangla,
+            settings.keyboard_urdu,
+        ];
+        if on.contains(&true) {
+            Self(on)
+        } else {
+            Self::default()
+        }
+    }
+
+    pub(crate) fn on(self, language: usize) -> Value<'static> {
+        Value::Bool(self.0.get(language) != Some(&false))
+    }
+
+    /// The last one cannot be turned off.
+    fn set(self, settings: &mut AppSettings, language: usize, on: bool) {
+        let mut chosen = self.0;
+        if let Some(one) = chosen.get_mut(language) {
+            *one = on;
+        }
+        if chosen.contains(&true) {
+            [
+                settings.keyboard_english,
+                settings.keyboard_bangla,
+                settings.keyboard_urdu,
+            ] = chosen;
+        }
+    }
+}
+
+/// Which dictionaries a lookup asks, as the settings have it.
+pub(crate) fn dictionary_choice(settings: &AppSettings) -> Choice {
+    Choice {
+        english: settings.dictionary_english,
+        urdu: settings.dictionary_urdu,
+        bangla: settings.dictionary_bangla,
+        off: settings.dictionaries_off.clone(),
+        base_forms: settings.dictionary_base_forms,
+    }
+}
+
+fn keep_choice(settings: &mut AppSettings, choice: Choice) {
+    settings.dictionary_english = choice.english;
+    settings.dictionary_urdu = choice.urdu;
+    settings.dictionary_bangla = choice.bangla;
+    settings.dictionaries_off = choice.off;
+}
+
+fn dictionary_note(language: Script) -> &'static str {
+    match language {
+        Script::English => "English words",
+        Script::Urdu => "Urdu words",
+        Script::Bangla => "Bengali words",
+        Script::Other => "Other words",
+    }
 }
 
 /// The most either light can be set to.
@@ -123,8 +186,7 @@ fn sleep_screen(name: &str) -> Option<SleepScreen> {
 
 fn look_words(settings: &AppSettings, language: Language) -> String {
     let face = face(settings, language);
-    let font = face.font.trim_end_matches(" Urdu");
-    format!("{font} {} · {}%", face.size, face.scale)
+    format!("{} {} · {}%", face.font, face.size, face.scale)
 }
 
 /// The gesture's switch, in the order of `ui::screens::GESTURES`; the first
@@ -149,6 +211,7 @@ fn switch(settings: &mut AppSettings, key: Key) -> Option<&mut bool> {
     Some(match key {
         Key::NightMode => &mut settings.night_mode,
         Key::RefreshAtChapter => &mut settings.refresh_at_chapter,
+        Key::Clock24Hours => &mut settings.clock_24_hours,
         Key::RefreshPictures => &mut settings.refresh_picture_pages,
         Key::EdgeSwipeLight => &mut settings.swipe_left_edge_light,
         Key::OwnAppearance => &mut settings.ignore_publisher_style,
@@ -158,9 +221,13 @@ fn switch(settings: &mut AppSettings, key: Key) -> Option<&mut bool> {
         Key::ShowRead => &mut settings.status_read_percent,
         Key::ShowChapterLeft => &mut settings.status_chapter_left,
         Key::ShowBookLeft => &mut settings.status_book_left,
+        Key::LeaveOutNotes => &mut settings.leave_out_notes,
         Key::ShowProgressBar => &mut settings.status_progress_bar,
         Key::ShowLowBattery => &mut settings.status_low_battery,
         Key::WarnAtLow => &mut settings.low_battery_warning,
+        Key::BaseForm => &mut settings.dictionary_base_forms,
+        Key::Wikipedia => &mut settings.wikipedia,
+        Key::SshStopOnExit => &mut settings.ssh_off_on_close,
         Key::SyncClock => &mut settings.set_clock_on_wifi,
         Key::SleepOnCover => &mut settings.sleep_on_cover,
         Key::StatsOnPicture => &mut settings.statistics_on_picture,
@@ -181,6 +248,10 @@ pub struct SettingsData {
     looks: [String; 3],
     /// And of the three font rows.
     fonts: [String; 3],
+    /// The names of the dictionaries found, once they are known, and the
+    /// rows made of them.
+    names: Option<Vec<String>>,
+    dictionaries: Vec<Listed>,
 }
 
 const LANGUAGES: [Language; 3] = [Language::English, Language::Bangla, Language::Urdu];
@@ -194,7 +265,7 @@ fn font_words(settings: &AppSettings) -> [String; 3] {
     LANGUAGES.map(|l| {
         let font = face(settings, l).font;
         // The row's name already says Urdu, and there is little room.
-        let name = font.trim_end_matches(" Urdu");
+        let name = font.as_str();
         if font == face(&usual, l).font {
             format!("Default · {name}")
         } else {
@@ -221,6 +292,23 @@ impl SettingsData {
             facts,
             looks,
             fonts,
+            names: None,
+            dictionaries: Vec::new(),
+        }
+    }
+
+    pub(crate) fn knows_dictionaries(&self) -> bool {
+        self.names.is_some()
+    }
+
+    pub(crate) fn found_dictionaries(&mut self, names: Vec<String>) {
+        self.names = Some(names);
+        self.list_dictionaries();
+    }
+
+    fn list_dictionaries(&mut self) {
+        if let Some(names) = &self.names {
+            self.dictionaries = listed(names, &dictionary_choice(&self.settings));
         }
     }
 
@@ -229,6 +317,7 @@ impl SettingsData {
         self.settings.clone_from(settings);
         self.looks = looks(settings);
         self.fonts = font_words(settings);
+        self.list_dictionaries();
     }
 
     /// What a row shows, if it is one of the settings' or About's.
@@ -250,6 +339,17 @@ impl SettingsData {
                 let font = face(s, language_of(l)).font;
                 choice(FONTS.iter().position(|&name| name == font))
             }
+            Key::KeyboardLanguageOn(i) => KeyboardLanguages::of(s).on(i),
+            Key::DictionaryCount if self.names.is_none() => Value::None,
+            Key::DictionaryCount => Value::Int(self.dictionaries.len() as i64),
+            Key::DictionaryName(i) => Value::Text(self.dictionaries.get(i).map_or("", |l| &l.name)),
+            Key::DictionaryNote(i) => Value::Text(
+                self.dictionaries
+                    .get(i)
+                    .map_or("", |l| dictionary_note(l.language)),
+            ),
+            Key::DictionaryOn(i) => Value::Bool(self.dictionaries.get(i).is_some_and(|l| l.on)),
+            Key::SshPort => int(s.ssh_port),
             Key::Boldness => int(s.boldness.clamp(1, 5) - 1),
             Key::LibraryView => int((s.library_view == LibraryView::List).into()),
             Key::Alignment => int((s.alignment == TextAlignment::Left).into()),
@@ -273,6 +373,15 @@ impl SettingsData {
                     .iter()
                     .position(|n| sleep_screen(n) == Some(s.sleep_screen)),
             ),
+            Key::DailyGoal => choice(goal::kind(s)),
+            Key::GoalChoices => {
+                Value::Int(goal::choices(s).map_or(0, |(list, _)| list.len()) as i64)
+            }
+            Key::GoalChoice(i) => {
+                let written = goal::choices(s).and_then(|(list, _)| list.get(i));
+                Value::Text(written.map_or("", |c| c.1))
+            }
+            Key::GoalAmount => choice(goal::choices(s).and_then(|(_, chosen)| chosen)),
             Key::SleepAfter => choice(SLEEP_AFTER.iter().position(|&m| m == s.sleep_after_minutes)),
             Key::BatteryShownBelow => {
                 choice(BATTERY_AT.iter().position(|&p| p >= s.battery_shown_at))
@@ -289,6 +398,25 @@ impl SettingsData {
         })
     }
 
+    /// A switch of a list: a dictionary's or a keyboard language's.
+    fn switch_listed(&mut self, key: Key, on: bool) {
+        match key {
+            Key::DictionaryOn(row) => {
+                if let (Some(names), Some(row)) = (&self.names, self.dictionaries.get(row)) {
+                    let mut choice = dictionary_choice(&self.settings);
+                    choice.switch(names, &row.name, on);
+                    keep_choice(&mut self.settings, choice);
+                    self.list_dictionaries();
+                }
+            }
+            Key::KeyboardLanguageOn(language) => {
+                let languages = KeyboardLanguages::of(&self.settings);
+                languages.set(&mut self.settings, language, on);
+            }
+            _ => {}
+        }
+    }
+
     /// Takes a change a screen made. False if the key is not a setting.
     pub fn set(&mut self, key: Key, value: Value<'_>) -> bool {
         let n = value.int().max(0) as usize;
@@ -301,11 +429,17 @@ impl SettingsData {
                     | Key::ScreenRefresh
                     | Key::RefreshEvery
                     | Key::SleepScreen
+                    | Key::DailyGoal
+                    | Key::GoalAmount
                     | Key::SleepAfter
                     | Key::BatteryShownBelow
                     | Key::PictureMode
             );
         match key {
+            Key::DictionaryOn(_) | Key::KeyboardLanguageOn(_) => {
+                self.switch_listed(key, value.on());
+                return true;
+            }
             Key::Boldness => {
                 self.settings.boldness = (n.min(4) + 1) as u32;
                 return true;
@@ -334,18 +468,7 @@ impl SettingsData {
                 return true;
             }
             Key::FontChosen(l) => {
-                let language = language_of(l);
-                if let Some(&font) = FONTS.get(n) {
-                    let font = font.to_owned();
-                    let face = face(&self.settings, language);
-                    set_face(
-                        &mut self.settings,
-                        language,
-                        crate::appearance::Face { font, ..face },
-                    );
-                    self.fonts = font_words(&self.settings);
-                    self.looks = looks(&self.settings);
-                }
+                self.choose_font(language_of(l), n);
                 return true;
             }
             _ => {}
@@ -375,6 +498,8 @@ impl SettingsData {
                         s.sleep_screen = screen;
                     }
                 }
+                Key::DailyGoal => goal::choose_kind(s, n),
+                Key::GoalAmount => goal::choose(s, n),
                 Key::SleepAfter => {
                     s.sleep_after_minutes = SLEEP_AFTER.get(n).copied().unwrap_or(5);
                 }
@@ -386,6 +511,20 @@ impl SettingsData {
             }
         }
         true
+    }
+
+    fn choose_font(&mut self, language: Language, at: usize) {
+        if let Some(&font) = FONTS.get(at) {
+            let font = font.to_owned();
+            let face = face(&self.settings, language);
+            set_face(
+                &mut self.settings,
+                language,
+                crate::appearance::Face { font, ..face },
+            );
+            self.fonts = font_words(&self.settings);
+            self.looks = looks(&self.settings);
+        }
     }
 
     /// The "Highlight style" row goes round the styles.
@@ -408,6 +547,7 @@ mod tests {
         let switches = [
             Key::NightMode,
             Key::RefreshAtChapter,
+            Key::Clock24Hours,
             Key::RefreshPictures,
             Key::EdgeSwipeLight,
             Key::OwnAppearance,
@@ -417,6 +557,7 @@ mod tests {
             Key::ShowRead,
             Key::ShowChapterLeft,
             Key::ShowBookLeft,
+            Key::LeaveOutNotes,
             Key::ShowProgressBar,
             Key::ShowLowBattery,
             Key::WarnAtLow,
@@ -435,6 +576,8 @@ mod tests {
             (Key::ScreenRefresh, 2),
             (Key::RefreshEvery, 3),
             (Key::SleepScreen, SLEEP_SCREENS.len() as i64),
+            (Key::DailyGoal, 3),
+            (Key::GoalAmount, 6),
             (Key::SleepAfter, 4),
             (Key::BatteryShownBelow, 4),
             (Key::Light, 25),
@@ -462,7 +605,7 @@ mod tests {
         );
         assert_eq!(
             data.get(Key::UrduAppearance),
-            Some(Value::Text("Noto Nastaliq 28 · 140%"))
+            Some(Value::Text("Mutala Nastaliq 28 · 110%"))
         );
     }
 
@@ -475,13 +618,13 @@ mod tests {
         assert!(!data.settings.book_fonts);
         assert_eq!(
             data.get(Key::Font(Urdu)),
-            Some(Value::Text("Default · Noto Nastaliq"))
+            Some(Value::Text("Default · Mutala Nastaliq"))
         );
         assert!(data.set(Key::FontChosen(Bangla), Value::Int(1)));
         assert_eq!(data.get(Key::FontChosen(Bangla)), Some(Value::Int(1)));
         assert_eq!(
             data.get(Key::Font(Bangla)),
-            Some(Value::Text("Noto Nastaliq"))
+            Some(Value::Text("Mutala Nastaliq"))
         );
         for (key, steps) in [(Key::Boldness, 5), (Key::Alignment, 2)] {
             for i in 0..steps {
@@ -493,6 +636,25 @@ mod tests {
         data.settings.ignore_publisher_style = true;
         data.settings.book_fonts = true;
         assert_eq!(data.get(Key::BookFonts), Some(Value::Bool(false)));
+    }
+
+    #[test]
+    fn a_keyboard_language_is_turned_off_but_never_the_last() {
+        let mut data = data();
+        for language in 0..3 {
+            assert!(data.set(Key::KeyboardLanguageOn(language), Value::Bool(false)));
+        }
+        let left: Vec<bool> = (0..3)
+            .map(|i| data.get(Key::KeyboardLanguageOn(i)).unwrap().on())
+            .collect();
+        assert_eq!(left, [false, false, true]);
+        assert!(!data.settings.keyboard_english && data.settings.keyboard_urdu);
+        data.settings.keyboard_urdu = false;
+        // Written by hand: none left means all.
+        assert_eq!(
+            data.get(Key::KeyboardLanguageOn(0)),
+            Some(Value::Bool(true))
+        );
     }
 
     #[test]

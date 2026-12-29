@@ -259,6 +259,12 @@ pub const RUST: &[Entry] = &[
         "rust-rustybuzz-0.20.1.txt",
     ),
     entry(
+        "self_cell",
+        "Safe-to-use proc-macro-free self-referential structs in stable Rust",
+        "Apache-2.0 OR GPL-2.0-only",
+        "rust-self_cell-1.3.0.txt",
+    ),
+    entry(
         "serde",
         "A generic serialization/deserialization framework",
         "MIT OR Apache-2.0",

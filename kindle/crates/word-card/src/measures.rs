@@ -12,12 +12,13 @@ pub(crate) const FOOT_INSET: i32 = 36;
 pub(crate) const CROSS_ICON: i32 = 56;
 /// An arrow to the dictionary before or after.
 pub(crate) const ARROW_ICON: i32 = 48;
-/// Sizes of type.
-pub(crate) const SMALL_PX: i32 = 32;
-pub(crate) const LANGUAGE_PX: i32 = 36;
-pub(crate) const TAB_PX: i32 = 40;
-pub(crate) const TITLE_PX: i32 = 48;
-pub(crate) const STATE_PX: i32 = 48;
+/// The size of all the card's text, the same whatever the book's is: that of
+/// a book at its default size, with English x-height 20 pixels at 300 ppi and
+/// Bangla letters 26. Its Urdu is as large as a book's too; see
+/// [`ui::rich::LARGE_URDU`].
+pub(crate) const TEXT_PX: i32 = 40;
+/// The names of the tabs, smaller than the text under them.
+pub(crate) const TAB_PX: i32 = 34;
 /// Room at the right for the scroll bar.
 pub(crate) const SCROLL_ROOM: i32 = 100;
 pub(crate) const BACK_SIDE: i32 = 106;
