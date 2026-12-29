@@ -14,6 +14,8 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// Folders deeper than this are not looked in
+const MOST_DEPTH: u32 = 32;
 const DONE: &str = "done";
 const VERSION: &str = "version 1\n";
 /// KOReader's book endings, to count what there is to look at
@@ -102,7 +104,7 @@ fn find_books(folder: &Path, found: &mut Vec<PathBuf>, depth: u32) -> io::Result
         let kind = entry.file_type()?;
         let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
         if kind.is_dir() {
-            if extension != "sdr" && depth < 32 {
+            if extension != "sdr" && depth < MOST_DEPTH {
                 // A folder that cannot be read does not stop the rest
                 let _ = find_books(&path, found, depth + 1);
             }

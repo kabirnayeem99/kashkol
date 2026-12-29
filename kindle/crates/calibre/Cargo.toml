@@ -10,6 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+calibre-protocol = { path = "../../../shared/crates/calibre-protocol" }
 rustix = { version = "1", features = ["fs"] }
 serde = "1"
 serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
@@ -17,4 +18,6 @@ sha1 = "0.10"
 thiserror = "2"
 
 [dev-dependencies]
+# The Mac's side of the connection, to test the two together
+kashkol-koreader = { path = "../../../macos/crates/koreader" }
 tempfile = "3"

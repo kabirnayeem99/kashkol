@@ -5,10 +5,23 @@
 use std::fs;
 use std::path::Path;
 
-use crate::canvas::{Canvas, Rect, WHITE};
+use crate::canvas::{Canvas, MIDDLE_GREY, Rect, WHITE};
 use crate::cover_cache;
 use crate::picture::{self, Grey};
 use crate::text::{Fonts, Placing, Style};
+
+// A drawn cover's words: how many sizes go across it, the height of a line
+// and where its letters stand, both in sizes
+const TITLE_ACROSS: f32 = 9.0;
+const AUTHOR_ACROSS: f32 = 13.0;
+const LINE_HEIGHT: f32 = 1.35;
+const BASELINE: f32 = 0.35;
+const MOST_TITLE_LINES: i32 = 4;
+/// How much larger a small cover is drawn before it is made small
+const DRAWN_LARGER: usize = 4;
+// The chapter star: it needs a sixth of the page empty and is a third as wide
+const STAR_ROOM_PART: usize = 6;
+const STAR_WIDTH_PART: usize = 3;
 
 /// The picture kept in `folder` under `name`, or drawn now and kept there. A
 /// folder that cannot be written only means drawing it again.
@@ -70,9 +83,9 @@ pub fn cover(
         return canvas.pixels;
     }
     let grey = variation.text_grey();
-    let large = Style::own(width as f32 / 9.0).bold().ink(grey);
-    let small = Style::own(width as f32 / 13.0).ink(grey);
-    let step = |style: Style| (1.35 * style.px) as i32;
+    let large = Style::own(width as f32 / TITLE_ACROSS).bold().ink(grey);
+    let small = Style::own(width as f32 / AUTHOR_ACROSS).ink(grey);
+    let step = |style: Style| (LINE_HEIGHT * style.px) as i32;
     let writers = if author.is_empty() {
         Vec::new()
     } else {
@@ -85,19 +98,19 @@ pub fn cover(
     } else {
         gap + writers.len() as i32 * step(small)
     };
-    let room = ((area.h - author_height) / step(large)).clamp(1, 4);
+    let room = ((area.h - author_height) / step(large)).clamp(1, MOST_TITLE_LINES);
     let lines = fonts.wrap(title, large, area.w as f32, room as usize);
     let tall = lines.len() as i32 * step(large) + author_height;
     let mut y = area.y + (area.h - tall).max(0) / 2;
     let middle = area.x as f32 + area.w as f32 / 2.0;
     for line in &lines {
-        let base = y as f32 + step(large) as f32 / 2.0 + 0.35 * large.px;
+        let base = y as f32 + step(large) as f32 / 2.0 + BASELINE * large.px;
         fonts.paint(&mut canvas, line, middle - line.width / 2.0, base, large);
         y += step(large);
     }
     y += gap;
     for line in &writers {
-        let base = y as f32 + step(small) as f32 / 2.0 + 0.35 * small.px;
+        let base = y as f32 + step(small) as f32 / 2.0 + BASELINE * small.px;
         fonts.paint(&mut canvas, line, middle - line.width / 2.0, base, small);
         y += step(small);
     }
@@ -115,8 +128,8 @@ pub fn title_cover_art(
     let name = format!("art-{hash:016x}-{width}x{height}.grey");
     kept(folder, &name, width * height, || {
         // Drawn large and made small: drawn small, little but the frame is left.
-        let (w, h) = (width * 4, height * 4);
-        let mut pixels = vec![255; w * h];
+        let (w, h) = (width * DRAWN_LARGER, height * DRAWN_LARGER);
+        let mut pixels = vec![WHITE; w * h];
         ornament::draw_cover(&mut pixels, w, h, ornament::cover_variation(title));
         let large = Grey {
             width: w,
@@ -168,15 +181,15 @@ pub fn chapter_star(page: &mut [u8], width: usize, height: usize) -> bool {
         .rposition(|row| row.iter().any(|&p| p != paper))
         .map_or(0, |row| row + 1);
     let free = height - used;
-    if used == 0 || free < height / 6 {
+    if used == 0 || free < height / STAR_ROOM_PART {
         return false;
     }
-    let wide = width / 3;
+    let wide = width / STAR_WIDTH_PART;
     let high = ornament::chapter_end_height(wide).min(free);
     let mut star = vec![WHITE; wide * high];
     ornament::draw_chapter_end(&mut star, wide, high);
     let (left, top) = ((width - wide) / 2, used + (free - high) / 2);
-    let night = paper < 128;
+    let night = paper < MIDDLE_GREY;
     for (y, row) in star.chunks_exact(wide).enumerate() {
         let from = (top + y) * width + left;
         for (pixel, &ink) in page[from..from + wide].iter_mut().zip(row) {

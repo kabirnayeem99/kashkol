@@ -29,7 +29,8 @@ CHROME: Final = os.environ.get(
 # Drawn for this crate: the design has no keyboard signs.
 OWN: Final = frozenset(
     "warmth0 warmth1 warmth2 shift shift-locked backspace globe folder up "
-    "star star-full star-half".split()
+    "star star-full star-half trash restart exit check note plug plug-off chart calendar "
+    "hourglass read width download flame".split()
 )
 HOOK: Final = """<script>
 (function(){

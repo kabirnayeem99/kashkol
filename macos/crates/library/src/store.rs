@@ -448,15 +448,6 @@ fn custom_values(conn: &Connection, book_id: i64) -> Result<BTreeMap<String, Cus
         .collect()
 }
 
-fn status_name(status: ReadingStatus) -> &'static str {
-    match status {
-        ReadingStatus::Unread => "unread",
-        ReadingStatus::Reading => "reading",
-        ReadingStatus::Finished => "finished",
-        ReadingStatus::SetAside => "on_hold",
-    }
-}
-
 pub(crate) fn read_reading(conn: &Connection, book_id: i64) -> Result<ReadingSummary> {
     let found = conn
         .prepare_cached(
@@ -478,15 +469,8 @@ pub(crate) fn read_reading(conn: &Connection, book_id: i64) -> Result<ReadingSum
     let Some((name, mut state)) = found else {
         return Ok(ReadingSummary::default());
     };
-    state.status = [
-        ReadingStatus::Unread,
-        ReadingStatus::Reading,
-        ReadingStatus::Finished,
-        ReadingStatus::SetAside,
-    ]
-    .into_iter()
-    .find(|s| status_name(*s) == name)
-    .ok_or_else(|| Error::DamagedData(format!("reading status {name}")))?;
+    state.status = ReadingStatus::from_name(&name)
+        .ok_or_else(|| Error::DamagedData(format!("reading status {name}")))?;
     Ok(state)
 }
 
@@ -518,7 +502,7 @@ pub(crate) fn write_reading(
         params![
             book_id,
             summary.progress,
-            status_name(summary.status),
+            summary.status.name(),
             summary.koreader_stars,
             summary.review,
             summary.last_read

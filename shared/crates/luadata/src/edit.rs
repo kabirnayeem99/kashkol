@@ -1,11 +1,21 @@
-//! The tables KOReader saves with `dump.lua`, kept byte for byte so that
-//! fields Kashkol does not know survive a rewrite. Nothing is ever run: only
-//! literal values are accepted, and size and nesting are bounded.
+//! The whole table, kept byte for byte so that fields unknown to us survive a
+//! rewrite, and written as `dump` writes it.
 
+use crate::Limits;
+use crate::parse::{Build, Parser};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io::Write;
+
+/// A byte written as a number has at most this many digits
+const MOST_ESCAPE_DIGITS: usize = 3;
+/// The spaces of one level, as KOReader's dump writes them
+const INDENT: usize = 4;
+/// The digits of Lua's `%.14g`
+const DIGITS: i32 = 14;
+/// `%g` writes smaller numbers with an exponent
+const SMALLEST_PLAIN_EXPONENT: i32 = -4;
 
 pub const MAX_BYTES: usize = 8 << 20;
 const MAX_DEPTH: u32 = 32;
@@ -155,183 +165,69 @@ pub fn parse(source: &[u8]) -> Option<Table> {
     if source.len() > MAX_BYTES {
         return None;
     }
+    let limits = Limits {
+        max_bytes: MAX_BYTES,
+        max_depth: MAX_DEPTH,
+        max_values: MAX_VALUES,
+    };
     let mut p = Parser {
         source,
         at: 0,
-        values: 0,
+        limits,
+        // The table itself counts
+        values: 1,
     };
-    p.blank()?;
+    p.skip_blank().ok()?;
     if p.word() != b"return" {
         return None;
     }
-    p.blank()?;
-    let table = match p.value(0)? {
-        Some(Value::Table(t)) => t,
-        _ => return None,
-    };
-    p.blank()?;
+    p.skip_blank().ok()?;
+    p.expect(b'{').ok()?;
+    let table = p.table::<Edit>(1, true, &mut |_, _| true).ok()?;
+    p.skip_blank().ok()?;
     (p.at == source.len()).then_some(table)
 }
 
-struct Parser<'a> {
-    source: &'a [u8],
-    at: usize,
-    values: u32,
-}
+/// Builds the whole table
+struct Edit;
 
-impl<'a> Parser<'a> {
-    fn peek(&self) -> Option<u8> {
-        self.source.get(self.at).copied()
+impl Build for Edit {
+    type Key = Key;
+    type Value = Value;
+    type Table = Table;
+    const WHOLE_TOKEN_NUMBERS: bool = true;
+
+    fn boolean(value: bool) -> Value {
+        Value::Bool(value)
     }
 
-    fn eat(&mut self, byte: u8) -> bool {
-        let found = self.peek() == Some(byte);
-        self.at += usize::from(found);
-        found
+    fn number(value: f64) -> Value {
+        Value::Number(value)
     }
 
-    fn blank(&mut self) -> Option<()> {
-        loop {
-            let rest = &self.source[self.at..];
-            if self.peek().is_some_and(|c| c.is_ascii_whitespace()) {
-                self.at += 1;
-            } else if rest.starts_with(b"--[[") {
-                self.at += rest.windows(2).position(|w| w == b"]]")? + 2;
-            } else if rest.starts_with(b"--") {
-                self.at += rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
-            } else {
-                return Some(());
-            }
+    fn string(value: Vec<u8>) -> Value {
+        Value::String(value)
+    }
+
+    fn table(value: Table) -> Value {
+        Value::Table(value)
+    }
+
+    fn key(value: Value) -> Option<Key> {
+        match value {
+            Value::Bool(b) => Some(Key::Bool(b)),
+            // -0 and 0 are one key in Lua
+            Value::Number(n) => Some(Key::Number(n + 0.0)),
+            Value::String(s) => Some(Key::String(s)),
+            Value::Table(_) => None,
         }
     }
 
-    fn word(&mut self) -> &'a [u8] {
-        let rest = &self.source[self.at..];
-        let len = rest
-            .iter()
-            .position(|c| !(c.is_ascii_alphanumeric() || *c == b'_'))
-            .unwrap_or(rest.len());
-        self.at += len;
-        &rest[..len]
-    }
-
-    /// `Some(None)` is `nil`
-    fn value(&mut self, depth: u32) -> Option<Option<Value>> {
-        self.values += 1;
-        if self.values > MAX_VALUES {
-            return None;
-        }
-        match self.peek()? {
-            b'{' => self.table(depth + 1).map(|t| Some(Value::Table(t))),
-            b'"' => self.string().map(|s| Some(Value::String(s))),
-            b'-' | b'0'..=b'9' => {
-                let start = self.at;
-                self.at += 1;
-                while self
-                    .peek()
-                    .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'+' | b'-'))
-                {
-                    // A comment may follow a number directly
-                    if self.source[self.at..].starts_with(b"--") {
-                        break;
-                    }
-                    self.at += 1;
-                }
-                let text = std::str::from_utf8(&self.source[start..self.at]).ok()?;
-                let n: f64 = text.parse().ok()?;
-                n.is_finite().then_some(Some(Value::Number(n)))
-            }
-            _ => match self.word() {
-                b"true" => Some(Some(Value::Bool(true))),
-                b"false" => Some(Some(Value::Bool(false))),
-                // `dump` writes these names, which Lua reads as unset globals
-                b"nil" | b"inf" | b"nan" => Some(None),
-                _ => None,
-            },
-        }
-    }
-
-    fn table(&mut self, depth: u32) -> Option<Table> {
-        if depth > MAX_DEPTH {
-            return None;
-        }
-        self.at += 1;
-        let mut table = Table::default();
-        loop {
-            self.blank()?;
-            if self.eat(b'}') {
-                return Some(table);
-            }
-            if !self.eat(b'[') {
-                return None;
-            }
-            self.blank()?;
-            let key = match self.value(depth)?? {
-                Value::Bool(b) => Key::Bool(b),
-                // -0 and 0 are one key in Lua
-                Value::Number(n) => Key::Number(n + 0.0),
-                Value::String(s) => Key::String(s),
-                Value::Table(_) => return None,
-            };
-            self.blank()?;
-            if !self.eat(b']') {
-                return None;
-            }
-            self.blank()?;
-            if !self.eat(b'=') {
-                return None;
-            }
-            self.blank()?;
-            match self.value(depth)? {
-                Some(value) => table.0.insert(key, value),
-                None => table.0.remove(&key),
-            };
-            self.blank()?;
-            if !self.eat(b',') && self.peek() != Some(b'}') {
-                return None;
-            }
-        }
-    }
-
-    fn string(&mut self) -> Option<Vec<u8>> {
-        self.at += 1;
-        let mut text = Vec::new();
-        loop {
-            let mut byte = self.peek()?;
-            self.at += 1;
-            match byte {
-                b'"' => return Some(text),
-                b'\n' | b'\r' | 0 => return None,
-                b'\\' => {
-                    let escape = self.peek()?;
-                    self.at += 1;
-                    byte = match escape {
-                        b'\\' | b'"' | b'\'' | b'\n' => escape,
-                        b'a' => 7,
-                        b'b' => 8,
-                        b'f' => 12,
-                        b'n' => b'\n',
-                        b'r' => b'\r',
-                        b't' => b'\t',
-                        b'v' => 11,
-                        b'0'..=b'9' => {
-                            let mut code = u32::from(escape - b'0');
-                            for _ in 0..2 {
-                                let Some(d @ b'0'..=b'9') = self.peek() else {
-                                    break;
-                                };
-                                code = code * 10 + u32::from(d - b'0');
-                                self.at += 1;
-                            }
-                            u8::try_from(code).ok()?
-                        }
-                        _ => return None,
-                    };
-                }
-                _ => {}
-            }
-            text.push(byte);
-        }
+    fn insert(table: &mut Table, key: Key, value: Option<Value>) {
+        match value {
+            Some(value) => table.0.insert(key, value),
+            None => table.0.remove(&key),
+        };
     }
 }
 
@@ -351,7 +247,7 @@ pub fn file(path: &str, table: &Table) -> Vec<u8> {
 }
 
 fn indent(out: &mut Vec<u8>, level: usize) {
-    out.resize(out.len() + 4 * level, b' ');
+    out.resize(out.len() + INDENT * level, b' ');
 }
 
 fn write_table(out: &mut Vec<u8>, table: &Table, level: usize) {
@@ -387,10 +283,10 @@ fn write_string(out: &mut Vec<u8>, s: &[u8]) {
     for (i, &c) in s.iter().enumerate() {
         match c {
             b'"' | b'\\' | b'\n' => out.extend_from_slice(&[b'\\', c]),
-            0..=31 | 127 => {
+            c if c.is_ascii_control() => {
                 // Three digits if a digit follows
                 let width = if s.get(i + 1).is_some_and(u8::is_ascii_digit) {
-                    3
+                    MOST_ESCAPE_DIGITS
                 } else {
                     1
                 };
@@ -429,8 +325,8 @@ fn g14(n: f64) -> String {
             s.to_owned()
         }
     };
-    if (-4..14).contains(&exponent) {
-        let decimals = usize::try_from(13 - exponent).unwrap_or(0);
+    if (SMALLEST_PLAIN_EXPONENT..DIGITS).contains(&exponent) {
+        let decimals = usize::try_from(DIGITS - 1 - exponent).unwrap_or(0);
         trim(&format!("{n:.decimals$}"))
     } else {
         let sign = if exponent < 0 { '-' } else { '+' };

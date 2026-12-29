@@ -1,3 +1,4 @@
+use crate::values::{HalfStars, KoreaderStars, Progress};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -11,9 +12,8 @@ pub struct Book {
     pub tags: Vec<String>,
     pub series: Option<String>,
     pub series_index: Option<f64>,
-    /// In half stars, 1 to 10, as in calibre
     #[serde(rename = "rating")]
-    pub rating_half_stars: Option<u8>,
+    pub rating_half_stars: Option<HalfStars>,
     pub publisher: Option<String>,
     /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`
     pub pubdate: Option<String>,
@@ -54,9 +54,8 @@ pub struct DetailsChange {
     pub tags: Option<Vec<String>>,
     pub series: Option<String>,
     pub series_index: Option<f64>,
-    /// In half stars, 1 to 10
     #[serde(rename = "rating")]
-    pub rating_half_stars: Option<u8>,
+    pub rating_half_stars: Option<HalfStars>,
     pub publisher: Option<String>,
     pub pubdate: Option<String>,
     pub languages: Option<Vec<String>>,
@@ -100,16 +99,33 @@ pub enum ReadingStatus {
     SetAside,
 }
 
+impl ReadingStatus {
+    const ALL: [ReadingStatus; 4] = [Self::Unread, Self::Reading, Self::Finished, Self::SetAside];
+
+    /// As the database and JSON name it
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Unread => "unread",
+            Self::Reading => "reading",
+            Self::Finished => "finished",
+            Self::SetAside => "on_hold",
+        }
+    }
+
+    /// `None` for a name that is none of [`ReadingStatus::name`]'s
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|status| status.name() == name)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReadingSummary {
-    /// 0 to 100
     #[serde(rename = "percent")]
-    pub progress: Option<f64>,
+    pub progress: Option<Progress>,
     pub status: ReadingStatus,
-    /// The person's own rating in KOReader, 1 to 5 stars
     #[serde(rename = "rating")]
-    pub koreader_stars: Option<u8>,
+    pub koreader_stars: Option<KoreaderStars>,
     pub review: Option<String>,
     /// `YYYY-MM-DD`, optionally with a time
     pub last_read: Option<String>,
@@ -135,9 +151,8 @@ pub struct Place {
     pub xpointer: Option<String>,
     /// From 1, for PDFs
     pub page: Option<u32>,
-    /// 0 to 100
     #[serde(rename = "percent")]
-    pub progress: f64,
+    pub progress: Progress,
     /// The version of CREngine's DOM the xpointer was made with
     pub dom_version: Option<u32>,
     /// Unix seconds. For an e-reader the time of the first reading that found it here.
@@ -326,7 +341,7 @@ pub(crate) struct BookDetails {
     pub tags: Vec<String>,
     pub series: Option<String>,
     pub series_index: Option<f64>,
-    pub rating_half_stars: Option<u8>,
+    pub rating_half_stars: Option<HalfStars>,
     pub publisher: Option<String>,
     pub pubdate: Option<String>,
     pub languages: Vec<String>,
@@ -378,7 +393,7 @@ impl BookDetails {
         if self.series.is_none() {
             self.series_index = None;
         }
-        self.rating_half_stars = self.rating_half_stars.filter(|r| *r > 0);
+        self.rating_half_stars = self.rating_half_stars.filter(|r| *r > HalfStars::NONE);
         self.identifiers = std::mem::take(&mut self.identifiers)
             .into_iter()
             .map(|(k, v)| (one_line(&k).to_lowercase(), v.trim().to_owned()))
@@ -414,4 +429,21 @@ pub(crate) fn date_prefix(text: &str) -> Option<String> {
         _ => false,
     };
     valid.then(|| day.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ReadingStatus;
+
+    #[test]
+    fn status_names_there_and_back() {
+        for status in ReadingStatus::ALL {
+            assert_eq!(ReadingStatus::from_name(status.name()), Some(status));
+            let json = serde_json::to_string(&status).unwrap();
+            assert_eq!(json, format!("\"{}\"", status.name()));
+        }
+        assert_eq!(ReadingStatus::default().name(), "unread");
+        assert_eq!(ReadingStatus::from_name("on hold"), None);
+        assert_eq!(ReadingStatus::from_name(""), None);
+    }
 }

@@ -8,11 +8,9 @@ use ui::quick::Wifi;
 
 use super::{App, Device};
 use crate::canvas::Rect;
+use crate::hardware::{Report, ask_space};
 use crate::log::clock;
 use crate::screens::Refresh;
-use crate::screens::hardware::Report;
-use crate::screens::settings::StorageFree;
-use crate::screens::settings_data::storage_free;
 
 /// Minutes Wi-Fi may search for a network before it is switched off.
 const SEARCHES: u32 = 2;
@@ -150,12 +148,6 @@ impl App {
         let data = self.shared.sources.data.clone();
         tools.check_wifi(&post, changes);
         self.shared.ask_light();
-        // Without a thread the screens ask when they open.
-        let _ = std::thread::Builder::new().spawn(move || {
-            let place = data.as_deref().unwrap_or(std::path::Path::new("."));
-            if let Some(free) = storage_free(place) {
-                post.send(StorageFree(free));
-            }
-        });
+        ask_space(data, post);
     }
 }

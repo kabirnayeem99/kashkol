@@ -18,6 +18,11 @@ use crate::canvas::{Canvas, Rect};
 use crate::cover_cache::CoverCache;
 use crate::screens::{Context, Screen, ScreenRequest, draw_with_ui, exit_area, logo, top_bar};
 
+/// Where the bar stands while books are read, of 1000, and how much more of
+/// it taking over from KOReader fills
+const READING_FAR: u16 = 500;
+const TAKING_OVER_PART: usize = 300;
+
 /// Work shorter than this is not announced.
 pub const UNNOTICED: Duration = Duration::from_millis(500);
 /// The least time between two changes of the text.
@@ -155,7 +160,7 @@ impl Loading {
             screen: Waiting {
                 message: READING.into(),
                 detail: String::new(),
-                done: 500,
+                done: READING_FAR,
             },
             due: Instant::now() + UNNOTICED,
             shown: false,
@@ -180,9 +185,9 @@ impl Loading {
         self.due = Instant::now() + BETWEEN;
         let total = self.takeover.total.load(Ordering::Relaxed);
         let done = self.takeover.done.load(Ordering::Relaxed);
-        let taken = (300 * done.min(total)).checked_div(total);
+        let taken = (TAKING_OVER_PART * done.min(total)).checked_div(total);
         let (message, detail, far) = if let Some(taken) = taken {
-            let far = 500 + taken;
+            let far = usize::from(READING_FAR) + taken;
             (TAKING_OVER, format!("{done} of {total}"), far as u16)
         } else {
             let found = match self.found.load(Ordering::Relaxed) {
@@ -190,7 +195,7 @@ impl Loading {
                 1 => "1 book found".into(),
                 found => format!("{found} books found"),
             };
-            (READING, found, 500)
+            (READING, found, READING_FAR)
         };
         self.screen.done = self.screen.done.max(far);
         // Another message needs the whole screen drawn.

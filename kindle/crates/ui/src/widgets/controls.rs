@@ -1,23 +1,22 @@
 //! Drawing what is tapped or typed into: buttons, segments, chips, keys and
 //! fields.
 
-use super::paint::centre;
+use super::paint::{Label, centre};
 use super::{NO_CURSOR, Painting, corner, row_button_box};
 use crate::canvas::{BLACK, Canvas, MID, Rect, WHITE};
 use crate::icons::Icon;
-use crate::text::Fonts;
+use crate::size;
+use crate::text::{Fonts, Style};
 
 impl Painting<'_> {
     pub(super) fn segment(
         &mut self,
         canvas: &mut Canvas,
         a: Rect,
-        label: &str,
+        (label, icon): (&str, Option<Icon>),
         selected: bool,
-        first: bool,
-        last: bool,
+        (first, last): (bool, bool),
     ) {
-        let (cx, cy) = centre(a);
         let border = self.s(4).max(1);
         // One rounded box shared by the segments: each draws the part of
         // it that falls inside its own area.
@@ -41,8 +40,13 @@ impl Painting<'_> {
             .screen_size
             .text(38)
             .ink(if selected { WHITE } else { BLACK });
-        let width = self.width_of(label, style).min(a.w - 2 * border);
-        self.line(canvas, label, style, cx - width / 2, cy, width + 1);
+        let look = Label {
+            icon,
+            px: size::text::BODY,
+            centred: true,
+            pad: border,
+        };
+        self.labelled(canvas, a, label, style, look);
         canvas.set_clip(before);
     }
 
@@ -54,44 +58,44 @@ impl Painting<'_> {
         filled: bool,
         icon: Option<Icon>,
     ) {
-        let (cx, cy) = centre(a);
-        let border = self.s(4).max(1);
-        let radius = self.s(corner::BUTTON);
-        canvas.round(a, radius, if filled { BLACK } else { WHITE });
-        canvas.round_frame(a, radius, border, BLACK);
-        let style = self
-            .screen_size
-            .text(42)
-            .ink(if filled { WHITE } else { BLACK });
-        let side = if icon.is_some() { self.s(48) } else { 0 };
-        let gap = if icon.is_some() { self.s(10) } else { 0 };
-        let width = self
-            .width_of(label, style)
-            .min(a.w - 2 * border - side - gap);
-        let x = cx - (width + side + gap) / 2;
-        if let Some(icon) = icon {
-            self.icon(canvas, icon, side, x, cy);
-        }
-        self.line(canvas, label, style, x + side + gap, cy, width + 1);
+        let style = self.screen_size.text(42);
+        self.framed(canvas, a, label, style, filled, icon);
     }
 
     pub(super) fn strong(
         &mut self,
         canvas: &mut Canvas,
         a: Rect,
-        label: &str,
+        (label, icon): (&str, Option<Icon>),
         filled: bool,
         px: i32,
     ) {
-        let (cx, cy) = centre(a);
+        let style = self.screen_size.text(px).bold();
+        self.framed(canvas, a, label, style, filled, icon);
+    }
+
+    /// The box of a button and its words, white on black if `filled`.
+    fn framed(
+        &mut self,
+        canvas: &mut Canvas,
+        a: Rect,
+        label: &str,
+        style: Style,
+        filled: bool,
+        icon: Option<Icon>,
+    ) {
         let border = self.s(4).max(1);
         let radius = self.s(corner::BUTTON);
         canvas.round(a, radius, if filled { BLACK } else { WHITE });
         canvas.round_frame(a, radius, border, BLACK);
-        let style = self.screen_size.text(px).bold();
         let style = style.ink(if filled { WHITE } else { BLACK });
-        let width = self.width_of(label, style).min(a.w - 2 * border);
-        self.line(canvas, label, style, cx - width / 2, cy, width + 1);
+        let look = Label {
+            icon,
+            px: size::text::BODY,
+            centred: true,
+            pad: border,
+        };
+        self.labelled(canvas, a, label, style, look);
     }
 
     pub(super) fn link(&mut self, canvas: &mut Canvas, a: Rect, label: &str) {
@@ -135,19 +139,22 @@ impl Painting<'_> {
         &mut self,
         canvas: &mut Canvas,
         a: Rect,
-        label: &str,
+        (label, icon): (&str, Option<Icon>),
         bold: bool,
         centred: bool,
     ) {
-        let (cx, cy) = centre(a);
-        let mut style = self.screen_size.text(if centred { 44 } else { 40 });
+        let px = if centred { 44 } else { 40 };
+        let mut style = self.screen_size.text(px);
         if bold {
             style = style.bold();
         }
-        let pad = self.s(if centred { 20 } else { 40 });
-        let width = self.width_of(label, style).min(a.w - 2 * pad);
-        let x = if centred { cx - width / 2 } else { a.x + pad };
-        self.line(canvas, label, style, x, cy, width + 1);
+        let look = Label {
+            icon,
+            px: size::text::BODY,
+            centred,
+            pad: self.s(if centred { 20 } else { 40 }),
+        };
+        self.labelled(canvas, a, label, style, look);
     }
 
     pub(super) fn quick(

@@ -29,6 +29,41 @@ const LOGIN_CHECK: (&str, &str) = ("spectrum.s3.amazonaws.com:80", "/kindle-wifi
 const MOST_BYTES: u64 = 1 << 18;
 /// And no more networks than this are listed.
 const MOST_NETWORKS: usize = 100;
+// How long each step may take before it is given up
+const PATIENCE: Duration = Duration::from_secs(5);
+const SCANNING: Duration = Duration::from_secs(20);
+const JOINING: Duration = Duration::from_secs(30);
+/// How often a program that runs is looked at, and the Kindle's service
+const POLL: Duration = Duration::from_millis(10);
+const SERVICE_POLL: Duration = Duration::from_millis(250);
+// What WPA takes as a password: its passphrase, or the key itself in hex
+const PASSPHRASE: std::ops::RangeInclusive<usize> = 8..=63;
+const PRINTABLE: std::ops::Range<u8> = 0x20..0x7f;
+const KEY_BYTES: usize = 32;
+const KEY_HEX_DIGITS: usize = 2 * KEY_BYTES;
+/// The rounds of WPA's key, as IEEE 802.11 says
+const WPA_ROUNDS: u32 = 4096;
+const HEX: u32 = 16;
+const NIBBLE: u32 = 4;
+const LOW_NIBBLE: u8 = 0x0f;
+/// The bars of the status line
+const MOST_BARS: u8 = 3;
+/// The most `signalStrength` says, if a network does not say
+const MOST_SIGNAL: u32 = 5;
+/// A thread that only reads a pipe needs little stack
+const READER_STACK: usize = 64 << 10;
+/// Room for the answer before it grows
+const ANSWER_ROOM: usize = 1 << 14;
+/// A byte that is not UTF-8 becomes this many
+const LOSSY_GROWTH: usize = 3;
+/// What a profile holds besides its name and key
+const PROFILE_WORDS: usize = 200;
+// The parts of the time to join: how soon a give-up counts, and how long an
+// address is waited for after joining
+const GIVE_UP_PART: u32 = 6;
+const ADDRESS_PART: u32 = 3;
+/// As much of an answer as holds the first digit of its status
+const STATUS_START: usize = "HTTP/1.1 302".len();
 
 /// The programs and files asked, and how long for.
 #[derive(Clone, Debug)]
@@ -55,9 +90,9 @@ impl Default for Radio {
             hash: "lipc-hash-prop".into(),
             routes: "/proc/net/route".into(),
             check: Some((LOGIN_CHECK.0.into(), LOGIN_CHECK.1.into())),
-            patience: Duration::from_secs(5),
-            scanning: Duration::from_secs(20),
-            joining: Duration::from_secs(30),
+            patience: PATIENCE,
+            scanning: SCANNING,
+            joining: JOINING,
         }
     }
 }
@@ -150,30 +185,30 @@ fn plain(name: &str) -> bool {
 /// printable ASCII, or the 64 hex digits of the key itself.
 pub fn fits(password: &str) -> bool {
     match password.len() {
-        8..=63 => password.bytes().all(|b| (0x20..0x7f).contains(&b)),
-        64 => password.bytes().all(|b| b.is_ascii_hexdigit()),
+        n if PASSPHRASE.contains(&n) => password.bytes().all(|b| PRINTABLE.contains(&b)),
+        KEY_HEX_DIGITS => password.bytes().all(|b| b.is_ascii_hexdigit()),
         _ => false,
     }
 }
 
 /// The 64 hex digits of the network's key.
 fn key_of(name: &str, password: &str) -> Zeroizing<String> {
-    if password.len() == 64 {
+    if password.len() == KEY_HEX_DIGITS {
         return Zeroizing::new(password.to_owned());
     }
-    let mut key = Zeroizing::new([0u8; 32]);
+    let mut key = Zeroizing::new([0u8; KEY_BYTES]);
     ring::pbkdf2::derive(
         ring::pbkdf2::PBKDF2_HMAC_SHA1,
-        NonZeroU32::new(4096).unwrap_or(NonZeroU32::MIN),
+        NonZeroU32::new(WPA_ROUNDS).unwrap_or(NonZeroU32::MIN),
         name.as_bytes(),
         password.as_bytes(),
         &mut key[..],
     );
     // Sized beforehand, so that no copy of it is left behind by growing.
-    let mut hex = Zeroizing::new(String::with_capacity(64));
+    let mut hex = Zeroizing::new(String::with_capacity(KEY_HEX_DIGITS));
     for byte in key.iter() {
-        for half in [byte >> 4, byte & 15] {
-            hex.push(char::from_digit(half.into(), 16).unwrap_or('0'));
+        for half in [byte >> NIBBLE, byte & LOW_NIBBLE] {
+            hex.push(char::from_digit(half.into(), HEX).unwrap_or('0'));
         }
     }
     hex
@@ -262,7 +297,9 @@ fn string_end(text: &str) -> (String, &str) {
 /// Of the 1 to 3 bars the status line has, for `signal` of `most`.
 pub fn bars(signal: u32, most: u32) -> u8 {
     let most = most.max(1);
-    (signal.min(most) * 3).div_ceil(most).clamp(1, 3) as u8
+    (signal.min(most) * u32::from(MOST_BARS))
+        .div_ceil(most)
+        .clamp(1, MOST_BARS.into()) as u8
 }
 
 /// The bars of a "3/5", as `signalStrength` says it.
@@ -288,7 +325,7 @@ fn network(entry: &Entry) -> Option<Network> {
     };
     let most = entry
         .get("signal_max")
-        .map_or(5, |_| number(entry, "signal_max"));
+        .map_or(MOST_SIGNAL, |_| number(entry, "signal_max"));
     Some(Network {
         name,
         bars: bars(number(entry, "signal"), most),
@@ -345,9 +382,9 @@ impl Radio {
         // Read beside the wait: a long list does not fit in the pipe.
         let output = child.stdout.take()?;
         let reader = std::thread::Builder::new()
-            .stack_size(64 << 10)
+            .stack_size(READER_STACK)
             .spawn(move || {
-                let mut read = Zeroizing::new(Vec::with_capacity(1 << 14));
+                let mut read = Zeroizing::new(Vec::with_capacity(ANSWER_ROOM));
                 let _ = output.take(MOST_BYTES).read_to_end(&mut read);
                 read
             })
@@ -359,7 +396,7 @@ impl Radio {
                 Ok(None)
                     if started.elapsed() < self.patience && !cancel.load(Ordering::Relaxed) =>
                 {
-                    std::thread::sleep(Duration::from_millis(10));
+                    std::thread::sleep(POLL);
                 }
                 _ => {
                     let _ = child.kill();
@@ -392,7 +429,7 @@ impl Radio {
     /// Reads a hash array, with nothing given in.
     fn list(&self, property: &str, cancel: &AtomicBool) -> Option<Zeroizing<String>> {
         let out = self.run(&self.hash, &["-n", WIFID, property], None, cancel)?;
-        let mut text = Zeroizing::new(String::with_capacity(out.len() * 3));
+        let mut text = Zeroizing::new(String::with_capacity(out.len() * LOSSY_GROWTH));
         text.push_str(&String::from_utf8_lossy(&out));
         Some(text)
     }
@@ -429,7 +466,10 @@ impl Radio {
         let on = self.get("enable", cancel)? == "1";
         let connected = on.then(|| self.current(cancel)).flatten().map(|name| {
             let strength = self.get("signalStrength", cancel);
-            (name, strength.and_then(|s| bars_of(&s)).unwrap_or(3))
+            (
+                name,
+                strength.and_then(|s| bars_of(&s)).unwrap_or(MOST_BARS),
+            )
         });
         Some(WifiState {
             on,
@@ -451,7 +491,7 @@ impl Radio {
 
     /// Sleeps a short while; false if cancelled.
     fn pause(&self, cancel: &AtomicBool) -> bool {
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(SERVICE_POLL);
         !cancel.load(Ordering::Relaxed)
     }
 
@@ -515,7 +555,7 @@ impl Radio {
     /// at most the one entry that is new since then is ever removed.
     fn save(&self, name: &str, key: Option<&str>, before: &[String], cancel: &AtomicBool) -> bool {
         // Sized beforehand, so that no copy of the key is left behind.
-        let mut input = Zeroizing::new(String::with_capacity(2 * name.len() + 200));
+        let mut input = Zeroizing::new(String::with_capacity(2 * name.len() + PROFILE_WORDS));
         input.push_str("{index = (0), essid = ");
         quoted(&mut input, name);
         match key {
@@ -565,7 +605,7 @@ impl Radio {
                     return self.after_joining(cancel);
                 }
                 "PENDING" | "CONNECTING" => tried = true,
-                "READY" | "NA" if tried && started.elapsed() > self.joining / 6 => break,
+                "READY" | "NA" if tried && started.elapsed() > self.joining / GIVE_UP_PART => break,
                 _ => {}
             }
         }
@@ -593,7 +633,7 @@ impl Radio {
     fn after_joining(&self, cancel: &AtomicBool) -> Joined {
         let started = Instant::now();
         while !self.routed() {
-            if started.elapsed() >= self.joining / 3 {
+            if started.elapsed() >= self.joining / ADDRESS_PART {
                 return Joined::NoAddress;
             }
             if !self.pause(cancel) {
@@ -623,7 +663,7 @@ fn sent_elsewhere(host: &str, page: &str, patience: Duration) -> bool {
         let name = host.split(':').next().unwrap_or(host);
         let request = format!("GET {page} HTTP/1.0\r\nHost: {name}\r\nConnection: close\r\n\r\n");
         stream.write_all(request.as_bytes()).ok()?;
-        let mut status = [0; 12];
+        let mut status = [0; STATUS_START];
         stream.read_exact(&mut status).ok()?;
         Some(status.starts_with(b"HTTP/") && status[9] == b'3')
     };

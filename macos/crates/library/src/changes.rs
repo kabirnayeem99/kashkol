@@ -9,7 +9,7 @@ pub(crate) fn apply(mut details: BookDetails, change: DetailsChange) -> Result<B
             *field = value;
         }
     }
-    if change.rating_half_stars.is_some_and(|r| r > 10) {
+    if change.rating_half_stars.is_some_and(|r| !r.is_valid()) {
         return Err(Error::invalid("rating", "must be from 0 to 10 half stars"));
     }
     if change.series_index.is_some_and(|i| !i.is_finite()) {

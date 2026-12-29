@@ -4,7 +4,7 @@
 use kashkol_core::{
     make_ssh_key, ConnectionPhase, ConnectionState, EReaderListener, EReaderService, SshConfig,
 };
-use kashkol_library::{Library, ReadingStatus};
+use kashkol_library::{Library, Progress, ReadingStatus};
 use std::fs;
 use std::io::Write;
 use std::net::TcpListener;
@@ -296,7 +296,7 @@ fn send_read_and_remove() {
     );
     for (id, progress) in ids.iter().zip([25.0, 50.0]) {
         let book = library.book(*id).unwrap();
-        assert_eq!(book.reading.progress, Some(progress));
+        assert_eq!(book.reading.progress, Some(Progress(progress)));
         assert_eq!(book.reading.status, ReadingStatus::Reading);
         assert_eq!(library.highlights(*id).unwrap().len(), 1);
     }
@@ -602,7 +602,10 @@ fn kashkol_data_is_read_too() {
     assert_eq!(state.error, None);
     assert_eq!(state.last_progress_report.unwrap().updated.len(), 2);
     for (id, progress) in ids.iter().zip([70.0, 40.0]) {
-        assert_eq!(library.book(*id).unwrap().reading.progress, Some(progress));
+        assert_eq!(
+            library.book(*id).unwrap().reading.progress,
+            Some(Progress(progress))
+        );
     }
     let files = state.last_backup.unwrap().folder.join("Files");
     assert_eq!(
@@ -666,7 +669,7 @@ fn the_record_that_koreader_would_open_is_read() {
     assert_eq!(state.error, None);
     let read: Vec<Option<f64>> = ids
         .iter()
-        .map(|id| library.book(*id).unwrap().reading.progress)
+        .map(|id| library.book(*id).unwrap().reading.progress.map(|p| p.0))
         .collect();
     assert_eq!(read, [Some(70.0), Some(40.0), Some(30.0)]);
 }

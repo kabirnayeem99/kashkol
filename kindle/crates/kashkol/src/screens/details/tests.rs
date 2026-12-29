@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use super::*;
 use crate::cover_cache::CoverCache;
 use crate::layout::ScreenShape;

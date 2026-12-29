@@ -274,7 +274,7 @@ fn lua_spec(tree: &Tree, folder: &Path, data: &Path, sort: &str, options: &Optio
     }
     let location = match options.metadata_folder {
         MetadataFolder::BesideBook => "doc",
-        MetadataFolder::DataDir => "dir",
+        MetadataFolder::DataFolder => "dir",
         MetadataFolder::ContentHash => "hash",
     };
     let filter = if options.statuses.is_some() {
@@ -371,9 +371,9 @@ fn matches_koreader_lua() {
                     metadata_folder: if bits % 8 < 5 {
                         MetadataFolder::BesideBook
                     } else {
-                        MetadataFolder::DataDir
+                        MetadataFolder::DataFolder
                     },
-                    data_dir: Some(data.clone()),
+                    data_folder: Some(data.clone()),
                     with_progress: true,
                     ..Options::default()
                 };

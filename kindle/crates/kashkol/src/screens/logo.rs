@@ -2,20 +2,14 @@
 //! as the design has it: on the sleep screen, while the app starts and on the
 //! launcher's screens.
 
-use std::fs::OpenOptions;
-use std::io;
-use std::os::unix::fs::FileExt;
-use std::path::Path;
-use std::process::{Command, Stdio};
-
 use ui::canvas::PALE;
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
 use ui::widgets::{Kind, Node, ScreenSize};
 
 use crate::canvas::Canvas;
+pub use crate::launch_logo::write;
 use crate::layout::ScreenShape;
-use crate::screen_info::{Geometry, parse};
 use crate::screens::nodes::{self, Build};
 use crate::text::Fonts;
 
@@ -43,34 +37,9 @@ fn build(shape: ScreenShape) -> Build<()> {
     b
 }
 
-/// Draws it on a clear canvas. False if nothing was drawn.
-pub fn draw(canvas: &mut Canvas, fonts: &mut Fonts, shape: ScreenShape) -> bool {
-    canvas.clear();
+/// The first row the drawing touches, and the one after its last.
+pub(crate) fn rows_drawn(shape: ScreenShape) -> (i32, i32) {
     let b = build(shape);
-    !nodes::render(&mut Retained::default(), canvas, fonts, b.screen, b.nodes).is_empty()
-}
-
-/// Writes the rows of the drawing into the framebuffer, for the launcher,
-/// which has cleared the screen and refreshes it. Nothing else is shown.
-pub fn write(fbink: &Path, framebuffer: &Path, fonts: &Path, night: bool) -> io::Result<()> {
-    let asked = Command::new(fbink)
-        .arg("-e")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()?;
-    let Geometry {
-        screen: key,
-        stride,
-        ..
-    } = parse(&String::from_utf8_lossy(&asked.stdout)).map_err(io::Error::other)?;
-    let cannot = || io::Error::other("the drawing cannot be made");
-    let mut fonts = Fonts::open(fonts).map_err(|_| cannot())?;
-    let mut canvas = Canvas::new(key.width, key.height);
-    if !draw(&mut canvas, &mut fonts, key) {
-        return Err(cannot());
-    }
-    let framebuffer = OpenOptions::new().write(true).open(framebuffer)?;
-    let b = build(key);
     let top = b.nodes.iter().map(|n| n.area.y).min().unwrap_or(0).max(0);
     let bottom = b
         .nodes
@@ -78,13 +47,12 @@ pub fn write(fbink: &Path, framebuffer: &Path, fonts: &Path, night: bool) -> io:
         .map(|n| n.area.y + n.area.h)
         .max()
         .unwrap_or(0);
-    let width = key.width as usize;
-    for y in top..bottom.min(key.height) {
-        let mut row = canvas.pixels[y as usize * width..][..width].to_vec();
-        if night {
-            row.iter_mut().for_each(|v| *v = !*v);
-        }
-        framebuffer.write_all_at(&row, y as u64 * u64::from(stride))?;
-    }
-    Ok(())
+    (top, bottom)
+}
+
+/// Draws it on a clear canvas. False if nothing was drawn.
+pub fn draw(canvas: &mut Canvas, fonts: &mut Fonts, shape: ScreenShape) -> bool {
+    canvas.clear();
+    let b = build(shape);
+    !nodes::render(&mut Retained::default(), canvas, fonts, b.screen, b.nodes).is_empty()
 }

@@ -35,7 +35,7 @@ impl Kindle {
     }
 
     fn progress_of(&self, id: i64) -> Option<f64> {
-        self.library.book(id).unwrap().reading.progress
+        self.library.book(id).unwrap().reading.progress.map(|p| p.0)
     }
 }
 

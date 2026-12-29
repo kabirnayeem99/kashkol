@@ -7,7 +7,7 @@
 //! own folder ([`RecordFolders::own`]). KOReader's data is read once, by
 //! [`import`], and never written:
 //!
-//! - [`RecordFolders`] and [`ReadingRecord`]: position, highlights, notes, bookmarks and
+//! - [`RecordFolders`] and [`ReadingRecord`]: place, highlights, notes, bookmarks and
 //!   appearance of one book, in KOReader's `.sdr` record
 //! - [`AppSettings`]: the app's own settings
 //! - [`export`]: highlights as text or Markdown
@@ -23,7 +23,7 @@ pub mod export;
 mod folders;
 mod highlight;
 pub mod import;
-pub mod lua;
+pub use luadata::edit as lua;
 mod merge;
 mod safe;
 mod searches;
@@ -46,4 +46,4 @@ pub use store::{
     book_of_fingerprint, collections, history, note_read, read_again, set_read_again,
     statistics_file,
 };
-pub use time::format_datetime;
+pub use time::*;

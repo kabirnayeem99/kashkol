@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 const AGAIN: &str = "again.lua";
 pub(crate) const STORE: &str = "store";
 const MAX_HISTORY: usize = 10_000;
+/// A pointer or a note of a moved book holds a path and a number
+const MOST_NOTE_BYTES: usize = 4096;
+/// An MD5 as it is written
+const MD5_HEX_CHARS: usize = 32;
 
 /// KOReader's statistics database, as imported
 pub fn statistics_file(data: &Path) -> PathBuf {
@@ -22,7 +26,7 @@ pub fn statistics_file(data: &Path) -> PathBuf {
 
 pub(crate) fn pointer(store: &Path, md5: &str) -> Option<PathBuf> {
     // It names a file, so it must be a checksum and nothing else
-    (md5.len() == 32 && md5.bytes().all(|b| b.is_ascii_hexdigit()))
+    (md5.len() == MD5_HEX_CHARS && md5.bytes().all(|b| b.is_ascii_hexdigit()))
         .then(|| store.join("fingerprints").join(md5))
 }
 
@@ -44,7 +48,7 @@ fn stamp(folder: &Path) -> Option<u128> {
 
 /// Where the book of `folder` went, if nothing was saved there since
 fn left_behind(folder: &Path) -> Option<String> {
-    let note = String::from_utf8(safe::read(&folder.join(LEFT), 4096).ok()??).ok()?;
+    let note = String::from_utf8(safe::read(&folder.join(LEFT), MOST_NOTE_BYTES).ok()??).ok()?;
     let (then, went) = note.split_once('\n')?;
     (then.parse().ok() == stamp(folder)).then(|| went.to_owned())
 }
@@ -78,7 +82,7 @@ pub(crate) fn pointer_text(book: &str) -> Option<String> {
 }
 
 fn read_pointer(file: &Path) -> Option<(u64, String)> {
-    let text = String::from_utf8(safe::read(file, 4096).ok()??).ok()?;
+    let text = String::from_utf8(safe::read(file, MOST_NOTE_BYTES).ok()??).ok()?;
     let (size, book) = text.split_once('\n')?;
     Some((size.parse().ok()?, canonical(book).into_owned()))
 }
@@ -235,7 +239,8 @@ impl RecordFolders {
         let Some(text) = pointer_text(book) else {
             return;
         };
-        let same = safe::read(&pointer, 4096).is_ok_and(|b| b.as_deref() == Some(text.as_bytes()));
+        let same = safe::read(&pointer, MOST_NOTE_BYTES)
+            .is_ok_and(|b| b.as_deref() == Some(text.as_bytes()));
         if !same {
             // Without it only a later move is not followed
             let _ = pointer

@@ -1,7 +1,7 @@
 use kashkol_core::{
     ConnectionPhase, ConnectionState, EReaderListener, EReaderService, Sending, WirelessSettings,
 };
-use kashkol_library::{Library, ReadingStatus};
+use kashkol_library::{KoreaderStars, Library, Progress, ReadingStatus};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -128,10 +128,10 @@ fn send_read_and_read_progress() {
     );
     assert_eq!(listener.0.load(Ordering::SeqCst), 1);
     let book = library.book(ids[0]).unwrap();
-    assert_eq!(book.reading.progress, Some(25.0));
+    assert_eq!(book.reading.progress, Some(Progress(25.0)));
     assert_eq!(
         (book.reading.status, book.reading.koreader_stars),
-        (ReadingStatus::Reading, Some(5))
+        (ReadingStatus::Reading, Some(KoreaderStars(5)))
     );
     assert_eq!(library.highlights(ids[0]).unwrap()[0].text, "متن");
 

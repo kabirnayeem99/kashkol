@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 use reading_data::AppSettings;
 
+/// How long closing waits for the settings to be written
+const LAST_WRITE: Duration = Duration::from_secs(5);
+
 #[derive(Default)]
 struct Queue {
     /// The newest state not yet written, and where it goes.
@@ -108,7 +111,7 @@ impl Writer {
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        self.flush(Duration::from_secs(5));
+        self.flush(LAST_WRITE);
     }
 }
 

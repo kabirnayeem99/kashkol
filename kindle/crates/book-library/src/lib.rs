@@ -8,7 +8,6 @@
 
 mod books;
 mod fs;
-mod md5;
 mod order;
 mod sidecar;
 
@@ -106,7 +105,7 @@ pub struct Options {
     pub statuses: Option<Vec<ReadingStatus>>,
     pub metadata_folder: MetadataFolder,
     /// KOReader's data folder, needed for progress files kept away from books.
-    pub data_dir: Option<PathBuf>,
+    pub data_folder: Option<PathBuf>,
     /// Report sizes and dates even when the order does not need them.
     pub with_stat: bool,
     /// Report percent and status even when the order does not need them.
@@ -126,7 +125,7 @@ impl Default for Options {
             extra_extensions: Vec::new(),
             statuses: None,
             metadata_folder: MetadataFolder::BesideBook,
-            data_dir: None,
+            data_folder: None,
             with_stat: false,
             with_progress: false,
         }
@@ -212,7 +211,7 @@ pub fn list_with(
     options: &Options,
     source: &dyn PropertiesSource,
 ) -> io::Result<Listing> {
-    let sidecars = Sidecars::new(fs, options.metadata_folder, options.data_dir.as_deref())?;
+    let sidecars = Sidecars::new(fs, options.metadata_folder, options.data_folder.as_deref())?;
     let mut scan = Scan {
         fs,
         options,

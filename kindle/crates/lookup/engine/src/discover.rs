@@ -1,4 +1,4 @@
-//! Finds the `.ifo` files below the data directory, in directory order.
+//! Finds the `.ifo` files below the data folder, in folder order.
 
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -10,11 +10,11 @@ use crate::Host;
 const MAX_DEPTH: usize = 16;
 const MAX_FOUND: usize = 256;
 
-pub fn ifo_files(data_dir: &Path, host: &dyn Host) -> Vec<PathBuf> {
+pub fn ifo_files(data_folder: &Path, host: &dyn Host) -> Vec<PathBuf> {
     let mut found = Vec::new();
     // Directories being walked, to notice symlinks that lead back up.
     let mut ancestors = Vec::new();
-    walk(data_dir, &mut ancestors, &mut found, host);
+    walk(data_folder, &mut ancestors, &mut found, host);
     found
 }
 

@@ -164,7 +164,7 @@ need_quality() {
 # Runs a command in every workspace and fails if one does
 in_workspaces() {
     local status=0 workspace
-    for workspace in kindle macos quality; do
+    for workspace in kindle macos shared quality; do
         printf -- '-- %s\n' "$workspace"
         (cd "$ROOT_DIR/$workspace" && "$@") || status=1
     done
@@ -323,6 +323,9 @@ check_clippy() {
     # After the Kindle's, so that one build runs at a time
     cd "$ROOT_DIR/macos"
     cargo clippy --quiet --workspace --all-targets -- -D warnings || status=1
+    # None of the shared functions is over a size limit, so none may be
+    cd "$ROOT_DIR/shared"
+    cargo clippy --quiet --workspace --all-targets -- -D warnings "${flags[@]/--force-warn/--deny}" || status=1
     cd "$ROOT_DIR/quality"
     cargo clippy --quiet --all-targets -- -D warnings || status=1
     return "$status"

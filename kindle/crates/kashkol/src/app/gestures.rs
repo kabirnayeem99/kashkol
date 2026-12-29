@@ -1,5 +1,6 @@
 //! Touches: taps, swipes and a finger that is held.
 
+use super::SLEEP_WAIT_PART;
 use std::io;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -355,7 +356,7 @@ impl App {
             self.light_out(run.touched);
             self.closing = true;
             // Within some seconds it sleeps, or is taken not to.
-            self.light.due = Some(Instant::now() + self.minute / 12);
+            self.light.due = Some(Instant::now() + self.minute / SLEEP_WAIT_PART);
         }
         self.drop_queued_touches(events, &mut run.deferred);
         Ok(None)

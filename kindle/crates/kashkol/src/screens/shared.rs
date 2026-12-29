@@ -19,7 +19,7 @@ use ui::quick::Wifi;
 use crate::ahead::LayoutAhead;
 use crate::app::Event;
 use crate::canvas::{Canvas, Rect};
-use crate::light::LightLine;
+use crate::light_line::LightLine;
 use crate::screens::hardware::{Report, Tools};
 use crate::screens::pages::BookPageFit;
 use crate::screens::settings_data::LIGHT_MAX;

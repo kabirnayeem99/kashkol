@@ -5,8 +5,22 @@
 use std::fs;
 use std::path::Path;
 
+use crate::model;
+
 /// Raised when the arithmetic below changes, so kept files are worked out again.
 const VERSION: u32 = 1;
+
+/// The pixels an inch that sizes are given for: the Paperwhite 4's
+pub const DESIGN_DPI: i32 = 300;
+/// The Paperwhite 4 is used upright, which `fbink` calls this
+const PW4_ROTATION: i32 = 3;
+/// A cover is this many halves of its width tall
+const COVER_HALVES_TALL: i32 = 3;
+/// How much smaller than its column the grid's cover is
+const GRID_AIR: i32 = 18;
+/// A kept layout with more columns or rows, or a smaller cover, is damaged
+const MOST_ACROSS: i32 = 40;
+const LEAST_COVER_WIDTH: i32 = 8;
 
 const MARGIN: i32 = 60;
 const GAP: i32 = 32;
@@ -28,15 +42,15 @@ pub struct ScreenShape {
 impl ScreenShape {
     /// The Paperwhite 4.
     pub const PW4: ScreenShape = ScreenShape {
-        width: 1072,
-        height: 1448,
-        dpi: 300,
-        rotation: 3,
+        width: model::SCREEN_WIDTH,
+        height: model::SCREEN_HEIGHT,
+        dpi: DESIGN_DPI,
+        rotation: PW4_ROTATION,
     };
 
     /// `v` at 300 ppi, in this screen's pixels.
     pub fn scale(&self, v: i32) -> i32 {
-        v * self.dpi / 300
+        v * self.dpi / DESIGN_DPI
     }
 }
 
@@ -55,7 +69,7 @@ impl ScreenMetrics {
         let room = screen.width - 2 * margin;
         let columns = ((room + gap) / (screen.scale(MIN_COVER) + gap).max(1)).max(MIN_COLUMNS);
         let cover_width = (room - (columns - 1) * gap) / columns;
-        let cover_height = cover_width * 3 / 2;
+        let cover_height = cover_width * COVER_HALVES_TALL / 2;
         let below_header = screen.height - screen.scale(HEADER);
         let rows = (below_header / (cover_height + screen.scale(CAPTION))).max(1);
         ScreenMetrics {
@@ -74,8 +88,8 @@ impl ScreenMetrics {
     /// The cover of the library's grid: a little smaller than the columns
     /// allow, so that the titles under them have air.
     pub fn grid_cover(&self) -> (i32, i32) {
-        let width = self.cover_width - self.scale(18);
-        (width, width * 3 / 2)
+        let width = self.cover_width - self.scale(GRID_AIR);
+        (width, width * COVER_HALVES_TALL / 2)
     }
 
     pub fn margin(&self) -> i32 {
@@ -137,11 +151,11 @@ impl ScreenMetrics {
             cover_width: value("cover_width")?,
             cover_height: value("cover_height")?,
         };
-        let sensible = (1..=40).contains(&metrics.columns)
-            && (1..=40).contains(&metrics.rows)
-            && (8..=shape.width).contains(&metrics.cover_width)
+        let sensible = (1..=MOST_ACROSS).contains(&metrics.columns)
+            && (1..=MOST_ACROSS).contains(&metrics.rows)
+            && (LEAST_COVER_WIDTH..=shape.width).contains(&metrics.cover_width)
             && metrics.cover_width * metrics.columns <= shape.width
-            && metrics.cover_height == metrics.cover_width * 3 / 2
+            && metrics.cover_height == metrics.cover_width * COVER_HALVES_TALL / 2
             && metrics.cover_height * metrics.rows <= shape.height;
         (kept == shape && sensible).then_some(metrics)
     }

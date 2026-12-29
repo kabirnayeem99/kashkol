@@ -14,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use luadata::{Limits, Value};
 use reading_data::AppSettings;
 
+use crate::canvas::{HALF_OPAQUE, OPAQUE};
 use crate::cover_cache::hash;
 use crate::picture::{self, Failure, Grey, Layers};
 
@@ -29,6 +30,35 @@ const PREVIEWS_KEPT: usize = 300;
 const LAST: &str = "sleep-last.path";
 /// How many files that cannot be shown are passed over.
 const TRIES: usize = 8;
+/// The longest side a picture is decoded to, well above the screen's
+const MOST_SCALED_SIDE: f64 = 4000.0;
+/// Room for the head of the picture made ready, with its path
+const MOST_HEAD_BYTES: u64 = 8192;
+/// Pixels of a transparent picture looked at together, to pass what is clear
+const CLEAR_STRETCH: usize = 32;
+/// The light checks under a transparent picture, and how many go across
+const CHECK_GREY: u8 = 0xdd;
+const CHECKS_ACROSS: usize = 20;
+
+// Where a GIF, a BMP and a WebP say how large they are
+const GIF_WIDTH_AT: usize = 6;
+const GIF_HEIGHT_AT: usize = 8;
+const BMP_HEADER_SIZE_AT: usize = 14;
+/// The oldest BMP header, told by its own size
+const BMP_CORE_HEADER_BYTES: usize = 12;
+const BMP_WIDTH_AT: usize = 18;
+const BMP_CORE_HEIGHT_AT: usize = 20;
+const BMP_HEIGHT_AT: usize = 22;
+const RIFF_KIND: std::ops::Range<usize> = 8..12;
+const WEBP_CHUNK: std::ops::Range<usize> = 12..16;
+const VP8X_WIDTH_AT: usize = 24;
+const VP8X_HEIGHT_AT: usize = 27;
+const VP8_WIDTH_AT: usize = 26;
+const VP8_HEIGHT_AT: usize = 28;
+const VP8L_SIZE_AT: usize = 21;
+/// VP8 and VP8L give a side in 14 bits
+const WEBP_SIDE_BITS: u32 = 14;
+const WEBP_SIDE: usize = (1 << WEBP_SIDE_BITS) - 1;
 
 /// What a folder holds, each list in the order of the names.
 #[derive(Debug, Default)]
@@ -110,7 +140,7 @@ pub fn chosen(setting: &str, own: Option<&Path>) -> (Option<PathBuf>, Option<Pat
 /// KOReader's folders that hold pictures, read from its settings and never
 /// written. The one it showed pictures of at random comes first.
 pub fn koreader_folders(koreader: &Path) -> Vec<PathBuf> {
-    let keys: [&[u8]; 3] = [
+    let keys: [&[u8]; _] = [
         b"screensaver_dir",
         b"screensaver_document_cover",
         b"screensaver_type",
@@ -151,39 +181,45 @@ pub fn koreader_folders(koreader: &Path) -> Vec<PathBuf> {
 /// The width and height a GIF, a BMP or a WebP says it has.
 fn dimensions(data: &[u8]) -> Option<(usize, usize)> {
     let byte = |at: usize| data.get(at).map(|&b| usize::from(b));
-    let two = |at| Some(byte(at)? | byte(at + 1)? << 8);
-    let three = |at| Some(two(at)? | byte(at + 2)? << 16);
+    let two = |at| Some(byte(at)? | byte(at + 1)? << u8::BITS);
+    let three = |at| Some(two(at)? | byte(at + 2)? << u16::BITS);
     let four = |at| {
-        let bytes = data.get(at..at + 4)?.try_into().ok()?;
+        let bytes = data.get(at..at + size_of::<i32>())?.try_into().ok()?;
         Some(i32::from_le_bytes(bytes).unsigned_abs() as usize)
     };
     if data.starts_with(b"GIF8") {
-        return Some((two(6)?, two(8)?));
+        return Some((two(GIF_WIDTH_AT)?, two(GIF_HEIGHT_AT)?));
     }
     if data.starts_with(b"BM") {
         // The old header has 16 bits a side.
-        return if four(14)? == 12 {
-            Some((two(18)?, two(20)?))
+        return if four(BMP_HEADER_SIZE_AT)? == BMP_CORE_HEADER_BYTES {
+            Some((two(BMP_WIDTH_AT)?, two(BMP_CORE_HEIGHT_AT)?))
         } else {
-            Some((four(18)?, four(22)?))
+            Some((four(BMP_WIDTH_AT)?, four(BMP_HEIGHT_AT)?))
         };
     }
-    if !data.starts_with(b"RIFF") || data.get(8..12)? != b"WEBP" {
+    if !data.starts_with(b"RIFF") || data.get(RIFF_KIND)? != b"WEBP" {
         return None;
     }
-    match data.get(12..16)? {
-        b"VP8X" => Some((three(24)? + 1, three(27)? + 1)),
-        b"VP8 " => Some((two(26)? & 0x3fff, two(28)? & 0x3fff)),
+    match data.get(WEBP_CHUNK)? {
+        b"VP8X" => Some((three(VP8X_WIDTH_AT)? + 1, three(VP8X_HEIGHT_AT)? + 1)),
+        b"VP8 " => Some((
+            two(VP8_WIDTH_AT)? & WEBP_SIDE,
+            two(VP8_HEIGHT_AT)? & WEBP_SIDE,
+        )),
         b"VP8L" => {
-            let bits = four_bytes(data, 21)?;
-            Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+            let bits = four_bytes(data, VP8L_SIZE_AT)?;
+            Some((
+                (bits & WEBP_SIDE) + 1,
+                ((bits >> WEBP_SIDE_BITS) & WEBP_SIDE) + 1,
+            ))
         }
         _ => None,
     }
 }
 
 fn four_bytes(data: &[u8], at: usize) -> Option<usize> {
-    let bytes = data.get(at..at + 4)?.try_into().ok()?;
+    let bytes = data.get(at..at + size_of::<u32>())?.try_into().ok()?;
     Some(u32::from_le_bytes(bytes) as usize)
 }
 
@@ -221,7 +257,7 @@ pub fn decode(file: &Path, width: usize, height: usize) -> Result<Layers, Failur
     let scale = (width as f64 / w as f64)
         .max(height as f64 / h as f64)
         .min(1.0)
-        .min(4000.0 / w.max(h) as f64);
+        .min(MOST_SCALED_SIDE / w.max(h) as f64);
     let small = |side: usize| ((side as f64 * scale).round() as usize).max(1);
     let (w, h) = (small(w), small(h));
     // MuPDF knows no BMP's transparency, and its greys alone are enough.
@@ -233,7 +269,13 @@ pub fn decode(file: &Path, width: usize, height: usize) -> Result<Layers, Failur
         height: h,
         pixels,
     };
-    Ok((picture, alpha.iter().any(|&a| a < 255).then_some(alpha)))
+    Ok((
+        picture,
+        alpha
+            .iter()
+            .any(|&a| u32::from(a) < OPAQUE)
+            .then_some(alpha),
+    ))
 }
 
 /// The whole screen of `source`: filled, or all of it with white around.
@@ -273,7 +315,7 @@ pub fn screen(source: &Layers, width: usize, height: usize, whole: bool) -> Vec<
         width: source.width,
         height: source.height,
         pixels: weighed
-            .map(|(&g, &a)| ((u32::from(g) * u32::from(a) + 127) / 255) as u8)
+            .map(|(&g, &a)| ((u32::from(g) * u32::from(a) + HALF_OPAQUE) / OPAQUE) as u8)
             .collect(),
     };
     let shown = Grey {
@@ -285,9 +327,9 @@ pub fn screen(source: &Layers, width: usize, height: usize, whole: bool) -> Vec<
     let mut pixels = picture::shrink(&weighed, w, h);
     for (grey, &a) in pixels.iter_mut().zip(&alpha) {
         let a = u32::from(a);
-        *grey = (u32::from(*grey) * 255 + a / 2)
+        *grey = (u32::from(*grey) * OPAQUE + a / 2)
             .checked_div(a)
-            .map_or(crate::canvas::WHITE, |g| g.min(255) as u8);
+            .map_or(crate::canvas::WHITE, |g| g.min(OPAQUE) as u8);
     }
     picture::dither(&mut pixels, w);
     let mut sheet = centred(pixels, crate::canvas::WHITE);
@@ -314,7 +356,7 @@ pub fn paste(
     (x, y): (usize, usize),
     night: bool,
 ) {
-    let turn = if night { 255 } else { 0 };
+    let turn = if night { crate::canvas::WHITE } else { 0 };
     let shown = wide.min(across.saturating_sub(x));
     let lines = screen.chunks_mut(across.max(1)).skip(y);
     for (row, (line, greys)) in lines.zip(greys.chunks_exact(wide.max(1))).enumerate() {
@@ -328,15 +370,17 @@ pub fn paste(
         }
         let alphas = &alphas[row * wide..][..shown];
         // Most of such a picture is clear: a stretch of it costs one look.
-        for ((under, greys), alphas) in
-            (under.chunks_mut(32).zip(greys.chunks(32))).zip(alphas.chunks(32))
+        for ((under, greys), alphas) in (under
+            .chunks_mut(CLEAR_STRETCH)
+            .zip(greys.chunks(CLEAR_STRETCH)))
+        .zip(alphas.chunks(CLEAR_STRETCH))
         {
             if alphas.iter().fold(0, |all, &a| all | a) == 0 {
                 continue;
             }
             for ((under, &grey), &a) in under.iter_mut().zip(greys).zip(alphas) {
                 let (g, a) = (u32::from(grey ^ turn), u32::from(a));
-                *under = ((g * a + u32::from(*under) * (255 - a) + 127) / 255) as u8;
+                *under = ((g * a + u32::from(*under) * (OPAQUE - a) + HALF_OPAQUE) / OPAQUE) as u8;
             }
         }
     }
@@ -348,7 +392,11 @@ pub fn ground(width: usize, height: usize, side: usize) -> Vec<u8> {
     (0..width * height)
         .map(|i| {
             let odd = (i % width / side + i / width / side) % 2 == 1;
-            if odd { 221 } else { 255 }
+            if odd {
+                CHECK_GREY
+            } else {
+                crate::canvas::WHITE
+            }
         })
         .collect()
 }
@@ -358,7 +406,7 @@ pub fn on_ground(sheet: Vec<u8>, width: usize, height: usize) -> Vec<u8> {
     if sheet.len() != 2 * width * height {
         return sheet;
     }
-    let mut shown = ground(width, height, width / 20);
+    let mut shown = ground(width, height, width / CHECKS_ACROSS);
     let all = parts(&sheet, width * height);
     paste(&mut shown, width, all, width, (0, 0), false);
     shown
@@ -589,12 +637,12 @@ impl SleepPictureRequest {
         let mut data = Vec::new();
         File::open(self.cache.as_ref()?.join(NEXT))
             .ok()?
-            .take(2 * pixels as u64 + 8192)
+            .take(2 * pixels as u64 + MOST_HEAD_BYTES)
             .read_to_end(&mut data)
             .ok()?;
-        let (key, rest) = data.split_first_chunk::<8>()?;
-        let (stamp, rest) = rest.split_first_chunk::<8>()?;
-        let (length, rest) = rest.split_first_chunk::<4>()?;
+        let (key, rest) = data.split_first_chunk()?;
+        let (stamp, rest) = rest.split_first_chunk()?;
+        let (length, rest) = rest.split_first_chunk()?;
         let (name, rest) = rest.split_at_checked(u32::from_le_bytes(*length) as usize)?;
         let ready = Ready {
             key: u64::from_le_bytes(*key),

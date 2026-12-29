@@ -58,6 +58,7 @@ run_all() {
         start installer-system kindle/tests /usr/bin/python3 -m unittest discover
     fi
     start mac macos cargo test --locked --no-fail-fast --workspace
+    start shared shared cargo test --locked --no-fail-fast --workspace
     for i in "${!PIDS[@]}"; do
         if wait "${PIDS[$i]}"; then
             printf 'ok    %s\n' "${NAMES[$i]}"

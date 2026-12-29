@@ -3,6 +3,18 @@
 use crate::layout::ScreenShape;
 use crate::model;
 
+// A screen past these is not one the app can draw on
+const SHORTEST_SIDE: i32 = 400;
+const LONGEST_SIDE: i32 = 4000;
+const LEAST_DPI: i32 = 100;
+const MOST_DPI: i32 = 600;
+/// Rotations are numbered from 0, a quarter turn each
+const LAST_ROTATION: i32 = 3;
+/// One grey byte a pixel
+const GREY_BITS: i32 = 8;
+/// No line of the framebuffer is longer
+const MOST_STRIDE: i32 = 8192;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Geometry {
     pub screen: ScreenShape,
@@ -29,12 +41,12 @@ pub fn parse(text: &str) -> Result<Geometry, String> {
         rotation: value("currentRota")?,
     };
     let (bits, stride) = (value("BPP")?, value("lineLength")?);
-    let understood = (400..=4000).contains(&shape.width)
-        && (shape.width..=4000).contains(&shape.height)
-        && (100..=600).contains(&shape.dpi)
-        && (0..=3).contains(&shape.rotation)
-        && bits == 8
-        && (shape.width..=8192).contains(&stride)
+    let understood = (SHORTEST_SIDE..=LONGEST_SIDE).contains(&shape.width)
+        && (shape.width..=LONGEST_SIDE).contains(&shape.height)
+        && (LEAST_DPI..=MOST_DPI).contains(&shape.dpi)
+        && (0..=LAST_ROTATION).contains(&shape.rotation)
+        && bits == GREY_BITS
+        && (shape.width..=MOST_STRIDE).contains(&stride)
         && value("invertedGrayscale")? == 0;
     if !understood {
         return Err(format!(

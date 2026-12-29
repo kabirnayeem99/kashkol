@@ -11,7 +11,7 @@ pub use api::Candidate;
 pub use oauth::{TokenStore, Tokens};
 pub use send::{Sent, Unclear};
 
-use kashkol_library::{Library, ReadingStatus};
+use kashkol_library::{EditionId, HardcoverId, Library, ReadingStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
@@ -171,7 +171,7 @@ impl<S: TokenStore> Hardcover<S> {
     }
 
     /// Links a book to the chosen one, or with `None` to none of them
-    pub fn choose(&self, book_id: i64, choice: Option<(i64, Option<i64>)>) -> Result<()> {
+    pub fn choose(&self, book_id: i64, choice: Choice) -> Result<()> {
         link_book(&self.library, book_id, choice)
     }
 
@@ -245,11 +245,7 @@ pub fn books_to_choose(library: &Library) -> Result<Vec<Unclear>> {
 }
 
 /// Links a book to one at Hardcover, or with `None` to none
-pub fn link_book(
-    library: &Library,
-    book_id: i64,
-    choice: Option<(i64, Option<i64>)>,
-) -> Result<()> {
+pub fn link_book(library: &Library, book_id: i64, choice: Choice) -> Result<()> {
     let mut row = library.hardcover_link(book_id)?.unwrap_or_default();
     match choice {
         Some((book, edition)) => {
@@ -263,11 +259,26 @@ pub fn link_book(
     Ok(library.set_hardcover_link(book_id, &row)?)
 }
 
+/// The book at Hardcover, with the edition if one is known
+pub type Found = (HardcoverId, Option<EditionId>);
+
+/// `None` is "none of these"
+pub type Choice = Option<Found>;
+
+/// The status ids of a book at Hardcover
+mod there {
+    pub const READING: i64 = 2;
+    pub const READ: i64 = 3;
+    pub const PAUSED: i64 = 4;
+    pub const DID_NOT_FINISH: i64 = 5;
+    pub const IGNORED: i64 = 6;
+}
+
 /// The status as it is named at Hardcover
 fn status_id(status: ReadingStatus) -> i64 {
     if status == ReadingStatus::Finished {
-        3
+        there::READ
     } else {
-        2
+        there::READING
     }
 }

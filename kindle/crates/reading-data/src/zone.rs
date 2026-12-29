@@ -7,6 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+use crate::time::*;
+
 /// What is used when the Kindle's zone cannot be told: six hours east.
 pub const FALLBACK_MINUTES: i32 = 360;
 /// Where the Kindle keeps the zone it was registered in, the usual link to
@@ -17,7 +19,55 @@ const ZONES: &str = "/usr/share/zoneinfo";
 /// A zone's file is a few KiB.
 const MOST_BYTES: u64 = 1 << 16;
 const MOST_TRANSITIONS: usize = 4000;
-const MOST_OFFSET: i32 = 26 * 3600;
+const MOST_OFFSET: i32 = 26 * HOUR_SECONDS;
+const MINUTE_SECONDS: i32 = SECONDS_PER_MINUTE as i32;
+const HOUR_SECONDS: i32 = SECONDS_PER_HOUR as i32;
+/// The clock is moved at 2 in the morning if a rule names no time
+const CHANGE_SECOND: i32 = 2 * HOUR_SECONDS;
+/// What the rule of the United States says: the second Sunday of March and
+/// the first of November, which is meant where a rule names no dates
+const US_SUMMER_START: Day = Day::Week(3, 2, 0);
+const US_SUMMER_END: Day = Day::Week(11, 1, 0);
+/// The farthest hour a rule may name for a change, as TZif allows
+const MOST_CHANGE_HOURS: i32 = 167;
+const MOST_MINUTE_OR_SECOND: i32 = SECONDS_PER_MINUTE as i32 - 1;
+/// A week of 5 in a rule is the last of its month
+const LAST_WEEK: i32 = 5;
+const SATURDAY: i32 = 6;
+const DAYS_PER_WEEK: i64 = 7;
+/// 1970-01-01 was a Thursday, counted from Sunday
+const EPOCH_WEEKDAY: i64 = 4;
+const EPOCH_YEAR: i64 = 1970;
+const LEAP_FEBRUARY_DAYS: i64 = 29;
+/// The first day of March in the count that never has February 29
+const FIRST_JULIAN_DAY_OF_MARCH: u16 = 60;
+/// No calendar is kept further off than this many seconds
+const MOST_MOMENT: u64 = 1 << 40;
+/// No rule is longer than this
+const MOST_RULE_BYTES: usize = 100;
+/// A zone's name in a rule has at least this many letters
+const SHORTEST_NAME: usize = 3;
+const MOST_DIGITS: u32 = 3;
+const DECIMAL: i32 = 10;
+
+// The layout of a TZif file (RFC 8536): a header of the magic, the version,
+// unused bytes and six counts, then the data, once with short times and
+// from version 2 on again with long ones.
+const HEADER_BYTES: usize = 44;
+const VERSION_AT: usize = 4;
+const COUNTS_AT: usize = 20;
+const COUNT_BYTES: usize = size_of::<u32>();
+// Which of the six counts is which: the first three are of the indicators
+// and the leap seconds
+const TIMES_COUNT: usize = 3;
+const TYPES_COUNT: usize = 4;
+const CHARS_COUNT: usize = 5;
+const SHORT_TIME_BYTES: usize = size_of::<i32>();
+const LONG_TIME_BYTES: usize = size_of::<i64>();
+/// An offset, whether it is summer time, and the place of the name
+const TYPE_BYTES: usize = size_of::<i32>() + 2;
+/// A type is named by one byte
+const MOST_TYPES: usize = 1 << u8::BITS;
 
 /// When the clock is moved in each year.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +107,9 @@ pub struct Zone {
 
 impl Zone {
     pub fn fixed(minutes: i32) -> Zone {
-        let offset = minutes.saturating_mul(60).clamp(-MOST_OFFSET, MOST_OFFSET);
+        let offset = minutes
+            .saturating_mul(MINUTE_SECONDS)
+            .clamp(-MOST_OFFSET, MOST_OFFSET);
         Zone {
             first: offset,
             changes: Vec::new(),
@@ -105,22 +157,22 @@ impl Zone {
         let mut at = Reader(bytes);
         let mut header = Header::read(&mut at)?;
         let version = header.version;
-        let mut width = 4;
+        let mut width = SHORT_TIME_BYTES;
         if version >= b'2' {
             // The first part is the old one, with short times.
-            at.take(header.length(4)?)?;
+            at.take(header.length(SHORT_TIME_BYTES)?)?;
             header = Header::read(&mut at)?;
-            width = 8;
+            width = LONG_TIME_BYTES;
         }
         let Header { times, types, .. } = header;
-        if times > MOST_TRANSITIONS || types == 0 || types > 256 {
+        if times > MOST_TRANSITIONS || types == 0 || types > MOST_TYPES {
             return None;
         }
         let mut moments = Vec::with_capacity(times);
         for _ in 0..times {
             let bytes = at.take(width)?;
             let moment = match width {
-                4 => i64::from(i32::from_be_bytes(bytes.try_into().ok()?)),
+                SHORT_TIME_BYTES => i64::from(i32::from_be_bytes(bytes.try_into().ok()?)),
                 _ => i64::from_be_bytes(bytes.try_into().ok()?),
             };
             moments.push(moment);
@@ -128,8 +180,8 @@ impl Zone {
         let kinds = at.take(times)?;
         let mut offsets = Vec::with_capacity(types);
         for _ in 0..types {
-            let entry = at.take(6)?;
-            let offset = i32::from_be_bytes(entry.get(..4)?.try_into().ok()?);
+            let entry = at.take(TYPE_BYTES)?;
+            let offset = i32::from_be_bytes(entry.get(..size_of::<i32>())?.try_into().ok()?);
             if offset.checked_abs()? > MOST_OFFSET {
                 return None;
             }
@@ -137,7 +189,7 @@ impl Zone {
         }
         let rest = header
             .chars
-            .checked_add(header.leaps.checked_mul(width + 4)?)?
+            .checked_add(header.leaps.checked_mul(width + size_of::<i32>())?)?
             .checked_add(header.standard)?
             .checked_add(header.universal)?;
         at.take(rest)?;
@@ -149,7 +201,7 @@ impl Zone {
             changes.push((moment, *offsets.get(usize::from(kind))?));
         }
         // The rule for the years after the last change, between newlines.
-        let rule = if width == 8 {
+        let rule = if width == LONG_TIME_BYTES {
             let text = at.0.strip_prefix(b"\n")?;
             let text = text.get(..text.iter().position(|&b| b == b'\n')?)?;
             std::str::from_utf8(text).ok().and_then(Rule::parse)
@@ -216,22 +268,23 @@ struct Header {
 
 impl Header {
     fn read(at: &mut Reader) -> Option<Header> {
-        let bytes = at.take(44)?;
+        let bytes = at.take(HEADER_BYTES)?;
         if !bytes.starts_with(b"TZif") {
             return None;
         }
         let count = |i: usize| {
-            let four = bytes.get(20 + 4 * i..24 + 4 * i)?;
+            let at = COUNTS_AT + COUNT_BYTES * i;
+            let four = bytes.get(at..at + COUNT_BYTES)?;
             usize::try_from(u32::from_be_bytes(four.try_into().ok()?)).ok()
         };
         Some(Header {
-            version: *bytes.get(4)?,
+            version: *bytes.get(VERSION_AT)?,
             universal: count(0)?,
             standard: count(1)?,
             leaps: count(2)?,
-            times: count(3)?,
-            types: count(4)?,
-            chars: count(5)?,
+            times: count(TIMES_COUNT)?,
+            types: count(TYPES_COUNT)?,
+            chars: count(CHARS_COUNT)?,
         })
     }
 
@@ -239,9 +292,9 @@ impl Header {
     fn length(&self, width: usize) -> Option<usize> {
         self.times
             .checked_mul(width + 1)?
-            .checked_add(self.types.checked_mul(6)?)?
+            .checked_add(self.types.checked_mul(TYPE_BYTES)?)?
             .checked_add(self.chars)?
-            .checked_add(self.leaps.checked_mul(width + 4)?)?
+            .checked_add(self.leaps.checked_mul(width + size_of::<i32>())?)?
             .checked_add(self.standard)?
             .checked_add(self.universal)
     }
@@ -251,15 +304,22 @@ impl Header {
 fn days_of(year: i64, month: i64, day: i64) -> i64 {
     // After Howard Hinnant's days_from_civil.
     let year = year - i64::from(month <= 2);
-    let era = year.div_euclid(400);
-    let of_era = year.rem_euclid(400);
-    let month = if month > 2 { month - 3 } else { month + 9 };
-    let of_year = (153 * month + 2) / 5 + day - 1;
-    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+    let era = year.div_euclid(YEARS_PER_ERA);
+    let of_era = year.rem_euclid(YEARS_PER_ERA);
+    let month = if month > 2 {
+        month - MARCH
+    } else {
+        month + (MONTHS_PER_YEAR - MARCH)
+    };
+    let of_year = (DAYS_PER_FIVE_MONTHS * month + 2) / MONTHS_PER_CYCLE + day - 1;
+    era * DAYS_PER_ERA + of_era * DAYS_PER_YEAR + of_era / YEARS_PER_LEAP
+        - of_era / YEARS_PER_CENTURY
+        + of_year
+        - DAYS_BEFORE_1970
 }
 
 fn year_of(day: i64) -> i64 {
-    let mut year = 1970 + day.div_euclid(366);
+    let mut year = EPOCH_YEAR + day.div_euclid(DAYS_PER_YEAR + 1);
     while days_of(year + 1, 1, 1) <= day {
         year += 1;
     }
@@ -275,23 +335,23 @@ impl Day {
         let first = days_of(year, 1, 1);
         match self {
             Day::Julian(n) => {
-                let leap = days_of(year, 3, 1) - days_of(year, 2, 1) == 29;
-                first + i64::from(n) - 1 + i64::from(leap && n >= 60)
+                let leap = days_of(year, MARCH, 1) - days_of(year, 2, 1) == LEAP_FEBRUARY_DAYS;
+                first + i64::from(n) - 1 + i64::from(leap && n >= FIRST_JULIAN_DAY_OF_MARCH)
             }
             Day::Ordinal(n) => first + i64::from(n),
             Day::Week(month, week, weekday) => {
                 let month = i64::from(month);
                 let start = days_of(year, month, 1);
-                let next = if month == 12 {
+                let next = if month == MONTHS_PER_YEAR {
                     days_of(year + 1, 1, 1)
                 } else {
                     days_of(year, month + 1, 1)
                 };
-                // 1970 began on a Thursday.
-                let to_first = (i64::from(weekday) - (start + 4)).rem_euclid(7);
-                let mut day = start + to_first + 7 * (i64::from(week) - 1);
+                let to_first =
+                    (i64::from(weekday) - (start + EPOCH_WEEKDAY)).rem_euclid(DAYS_PER_WEEK);
+                let mut day = start + to_first + DAYS_PER_WEEK * (i64::from(week) - 1);
                 while day >= next {
-                    day -= 7;
+                    day -= DAYS_PER_WEEK;
                 }
                 day
             }
@@ -304,13 +364,15 @@ impl Rule {
         let Some(summer) = self.summer else {
             return self.offset;
         };
-        // No calendar is kept this far off.
-        if utc.unsigned_abs() > 1 << 40 {
+        if utc.unsigned_abs() > MOST_MOMENT {
             return self.offset;
         }
-        let year = year_of(utc.saturating_add(self.offset.into()).div_euclid(86_400));
+        let year = year_of(
+            utc.saturating_add(self.offset.into())
+                .div_euclid(SECONDS_PER_DAY),
+        );
         let moment = |(day, second): (Day, i32), shown: i32| {
-            day.in_year(year) * 86_400 + i64::from(second) - i64::from(shown)
+            day.in_year(year) * SECONDS_PER_DAY + i64::from(second) - i64::from(shown)
         };
         let start = moment(summer.start, self.offset);
         let end = moment(summer.end, summer.offset);
@@ -328,13 +390,13 @@ impl Rule {
     }
 
     fn parse(text: &str) -> Option<Rule> {
-        if text.len() > 100 || !text.is_ascii() {
+        if text.len() > MOST_RULE_BYTES || !text.is_ascii() {
             return None;
         }
         let mut text = Text(text.as_bytes());
         text.name()?;
         // The text counts west of UTC.
-        let offset = -text.time(24)?;
+        let offset = -text.time(HOURS_PER_DAY as i32)?;
         if text.0.is_empty() {
             return Some(Rule {
                 offset,
@@ -343,12 +405,15 @@ impl Rule {
         }
         text.name()?;
         let summer_offset = match text.0.first() {
-            Some(b',') | None => offset + 3600,
-            _ => -text.time(24)?,
+            Some(b',') | None => offset + HOUR_SECONDS,
+            _ => -text.time(HOURS_PER_DAY as i32)?,
         };
         let (start, end) = if text.0.is_empty() {
             // What is meant by no dates: the rule of the United States.
-            ((Day::Week(3, 2, 0), 7200), (Day::Week(11, 1, 0), 7200))
+            (
+                (US_SUMMER_START, CHANGE_SECOND),
+                (US_SUMMER_END, CHANGE_SECOND),
+            )
         } else {
             (text.moment()?, text.moment()?)
         };
@@ -385,7 +450,7 @@ impl Text<'_> {
             let end = self.0.iter().position(|b| !b.is_ascii_alphabetic());
             end.unwrap_or(self.0.len())
         };
-        if length < 3 {
+        if length < SHORTEST_NAME {
             return None;
         }
         self.0 = self.0.get(length..)?;
@@ -396,10 +461,10 @@ impl Text<'_> {
         let mut value: i32 = 0;
         let mut digits = 0;
         while let Some((&d, rest)) = self.0.split_first() {
-            if !d.is_ascii_digit() || digits == 3 {
+            if !d.is_ascii_digit() || digits == MOST_DIGITS {
                 break;
             }
-            value = value * 10 + i32::from(d - b'0');
+            value = value * DECIMAL + i32::from(d - b'0');
             self.0 = rest;
             digits += 1;
         }
@@ -412,11 +477,11 @@ impl Text<'_> {
         if !back {
             self.eat(b'+');
         }
-        let mut seconds = self.number(most_hours)? * 3600;
+        let mut seconds = self.number(most_hours)? * HOUR_SECONDS;
         if self.eat(b':') {
-            seconds += self.number(59)? * 60;
+            seconds += self.number(MOST_MINUTE_OR_SECOND)? * MINUTE_SECONDS;
             if self.eat(b':') {
-                seconds += self.number(59)?;
+                seconds += self.number(MOST_MINUTE_OR_SECOND)?;
             }
         }
         Some(if back { -seconds } else { seconds })
@@ -428,23 +493,23 @@ impl Text<'_> {
             return None;
         }
         let day = if self.eat(b'M') {
-            let month = self.number(12)?;
-            let week = self.eat(b'.').then(|| self.number(5))??;
-            let weekday = self.eat(b'.').then(|| self.number(6))??;
+            let month = self.number(MONTHS_PER_YEAR as i32)?;
+            let week = self.eat(b'.').then(|| self.number(LAST_WEEK))??;
+            let weekday = self.eat(b'.').then(|| self.number(SATURDAY))??;
             if month == 0 || week == 0 {
                 return None;
             }
             Day::Week(month as u8, week as u8, weekday as u8)
         } else if self.eat(b'J') {
-            let day = self.number(365)?;
+            let day = self.number(DAYS_PER_YEAR as i32)?;
             (day > 0).then_some(Day::Julian(day as u16))?
         } else {
-            Day::Ordinal(self.number(365)? as u16)
+            Day::Ordinal(self.number(DAYS_PER_YEAR as i32)? as u16)
         };
         let time = if self.eat(b'/') {
-            self.time(167)?
+            self.time(MOST_CHANGE_HOURS)?
         } else {
-            7200
+            CHANGE_SECOND
         };
         Some((day, time))
     }

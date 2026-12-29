@@ -356,7 +356,8 @@ pub(crate) fn book(site: &Site, id: i64) -> Answer {
     row("Tags", links(BookGroup::Tag, &book.tags));
     row("Language", links(BookGroup::Language, &book.languages));
     let stars = book.rating_half_stars.map_or(String::new(), |r| {
-        "★".repeat(usize::from(r / 2)) + if r % 2 == 1 { "½" } else { "" }
+        let (whole, half) = r.whole_and_half();
+        "★".repeat(usize::from(whole)) + if half { "½" } else { "" }
     });
     row("Rating", stars);
     row(

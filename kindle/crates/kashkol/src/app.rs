@@ -15,11 +15,11 @@ use std::time::{Duration, Instant, SystemTime};
 pub use device::{Device, Ended, Event, Limits};
 use gestures::{Followed, LightFinger, Press};
 
-use crate::backlight::Backlight;
 use crate::canvas::{Canvas, Rect};
 use crate::cover_cache::CoverCache;
 use crate::idle::Idle;
 use crate::layout::ScreenMetrics;
+use crate::light::Light;
 use crate::loading::Loading;
 use crate::log::{Log, clock};
 use crate::refresh;
@@ -75,7 +75,7 @@ pub struct App {
     /// The time of day, which runs on while the Kindle is suspended.
     pub wall: Box<dyn Fn() -> SystemTime>,
     idle: Idle,
-    light: Backlight,
+    light: Light,
     /// The panel's sleep button was tapped: the panel is to be closed.
     closing: bool,
     /// When the search for a network was last looked at.
@@ -91,6 +91,12 @@ struct Layer {
 }
 
 const MINUTE: Duration = Duration::from_secs(60);
+/// The rank of the way to show a change that leaves the least behind
+const CLEANEST: u8 = 3;
+// Parts of a minute, which the tests shorten: how long the Kindle has to fall
+// asleep, and how long the page is up before the light
+const SLEEP_WAIT_PART: u32 = 12;
+const PAGE_FIRST_PART: u32 = 100;
 
 /// The smallest rectangle holding both.
 fn union(a: Option<Rect>, b: Rect) -> Rect {
@@ -112,7 +118,7 @@ fn stronger(a: Refresh, b: Refresh) -> Refresh {
         Refresh::Fast => 0,
         Refresh::Partial => 1,
         Refresh::Page => 2,
-        Refresh::Full => 3,
+        Refresh::Full => CLEANEST,
     };
     if rank(a) >= rank(b) { a } else { b }
 }
@@ -139,7 +145,7 @@ impl App {
             followed: None,
             timing: false,
             tidied: false,
-            light: Backlight::default(),
+            light: Light::default(),
             closing: false,
             looked: Instant::now(),
             minute: MINUTE,

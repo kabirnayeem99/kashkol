@@ -8,15 +8,15 @@ mod made_up;
 pub mod overlay;
 pub mod select;
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use kashkol_engine::{Document, PageStyle, Selection};
 use reading_data::AnnotationId;
 
-use self::highlights::{DrawnHighlights, Stamp};
+use self::highlights::DrawnHighlights;
 use self::overlay::Choice;
 use self::select::{Selecting, Sizes};
 use crate::canvas::{Canvas, Rect};
+use crate::clock::record_time as now;
+use crate::highlighting::{self, Stamp};
 use crate::screens::{Context, Refresh, ScreenRequest, ShownBook, book_search, note};
 
 /// What selecting and marking need of an open book.
@@ -75,14 +75,6 @@ fn sizes(context: &Context) -> Sizes {
         dot: s(16),
         stem: s(5),
     }
-}
-
-/// Now, as the reader's clock has it.
-pub(super) fn now(settings: &reading_data::AppSettings) -> String {
-    let unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
-    reading_data::format_datetime(unix, settings.offset_minutes(unix))
 }
 
 impl Words {
@@ -270,13 +262,10 @@ impl Words {
             self.spoil(area, context);
             if overlay::delete_button(&context.metrics, area).contains(x, y) {
                 if let Some(record) = book.record() {
-                    if let Some(highlight) = self.highlights.list().iter().find(|m| m.id == id) {
-                        let data = context.shared.sources.data.as_deref();
-                        note::forget(data, record.path(), &highlight.start, &highlight.end);
-                    }
-                    highlights::delete(record, &id);
-                    // A save that fails is tried again when the book closes.
-                    let _ = record.save();
+                    let data = context.shared.sources.data.as_deref();
+                    let ends = self.highlights.list().iter().find(|m| m.id == id);
+                    let ends = ends.map(|m| (m.start.as_str(), m.end.as_str()));
+                    highlighting::remove(data, record, &id, ends);
                 }
                 // The lines under the highlight are all over the page
                 self.damage.push(area);
@@ -368,7 +357,7 @@ impl Words {
                     };
                     let chapter = Some(chapter.as_str()).filter(|c| !c.is_empty());
                     let id =
-                        highlights::highlight(record, &selecting.selection, chapter, page, stamp);
+                        highlighting::highlight(record, &selecting.selection, chapter, page, stamp);
                     let _ = record.save();
                     self.offered = Some((id, bar));
                     self.damage.push(overlay::offer(&context.metrics, bar).0);

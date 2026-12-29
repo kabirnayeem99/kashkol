@@ -265,6 +265,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "calibre-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "camino"
 version = "1.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1084,7 +1091,8 @@ dependencies = [
 name = "kashkol-koreader"
 version = "0.1.0"
 dependencies = [
- "md-5 0.10.6",
+ "calibre-protocol",
+ "koreader-files",
  "serde",
  "serde_json",
  "sha1",
@@ -1096,6 +1104,7 @@ name = "kashkol-library"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "kashkol-epub",
  "quick-xml",
  "rusqlite",
  "rustix",
@@ -1152,6 +1161,14 @@ dependencies = [
  "tempfile",
  "thiserror",
  "zip",
+]
+
+[[package]]
+name = "koreader-files"
+version = "0.1.0"
+dependencies = [
+ "md-5 0.10.6",
+ "serde",
 ]
 
 [[package]]

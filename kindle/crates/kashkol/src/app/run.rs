@@ -33,6 +33,9 @@ pub(super) struct Run {
     pub(super) deferred: Option<Event>,
 }
 
+/// The banner over the foot of a page is within its lowest tenth
+const BOTTOM_PARTS: i32 = 10;
+
 impl Run {
     /// How the run ends, if its time is up.
     fn over(&self) -> Option<Ended> {
@@ -248,7 +251,7 @@ impl App {
         if run.banner.is_some_and(|due| Instant::now() >= due) {
             run.banner = None;
             let (width, height) = (self.canvas.width, self.canvas.height);
-            let tenth = (height + 9) / 10;
+            let tenth = (height + BOTTOM_PARTS - 1) / BOTTOM_PARTS;
             let bottom = Rect::new(0, height - tenth, width, tenth);
             self.show_part(device, bottom, Refresh::Partial)?;
         }

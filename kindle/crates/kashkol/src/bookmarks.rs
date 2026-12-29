@@ -11,18 +11,18 @@ use reading_data::{Annotation, AnnotationId};
 /// How much of the page a bookmark keeps to be known by.
 const WORDS: usize = 80;
 
-pub(super) struct Bookmark {
-    pub(super) id: AnnotationId,
+pub(crate) struct Bookmark {
+    pub(crate) id: AnnotationId,
     /// Where in the text, as an xpointer
-    pub(super) place: String,
-    pub(super) chapter: String,
+    pub(crate) place: String,
+    pub(crate) chapter: String,
     /// The first words of the page
-    pub(super) words: String,
+    pub(crate) words: String,
 }
 
 /// How the book's places are told: by the text, or by the page number.
 #[derive(Clone, Copy)]
-pub(super) enum PlaceFinder<'a> {
+pub(crate) enum PlaceFinder<'a> {
     Laid(&'a Document),
     /// The place of a fixed page is its number from 1, as KOReader keeps it.
     Fixed,
@@ -36,7 +36,7 @@ impl PlaceFinder<'_> {
         }
     }
 
-    pub(super) fn page_of(self, place: &str) -> Option<u32> {
+    pub(crate) fn page_of(self, place: &str) -> Option<u32> {
         match self {
             PlaceFinder::Laid(document) => document.page_of_place(place),
             PlaceFinder::Fixed => place.parse::<u32>().ok()?.checked_sub(1),
@@ -60,7 +60,7 @@ fn text(bookmark: &Annotation, name: &str) -> String {
 }
 
 /// The bookmarks, in the order of the book.
-pub(super) fn all(record: &reading_data::ReadingRecord) -> Vec<Bookmark> {
+pub(crate) fn all(record: &reading_data::ReadingRecord) -> Vec<Bookmark> {
     record
         .annotations()
         .iter()
@@ -99,7 +99,7 @@ fn on_page(
         .collect()
 }
 
-pub(super) fn is_bookmarked(
+pub(crate) fn is_bookmarked(
     record: &reading_data::ReadingRecord,
     finder: PlaceFinder<'_>,
     page: u32,
@@ -127,8 +127,15 @@ fn start_of(finder: PlaceFinder<'_>, page: u32) -> String {
     start
 }
 
+/// Takes one bookmark away and writes the record.
+pub(crate) fn remove(record: &mut reading_data::ReadingRecord, id: &AnnotationId) {
+    record.remove_annotation(id);
+    // A save that fails is tried again when the book closes.
+    let _ = record.save();
+}
+
 /// Marks the page, or takes its bookmarks away, and writes the record.
-pub(super) fn toggle(
+pub(crate) fn toggle(
     record: &mut reading_data::ReadingRecord,
     finder: PlaceFinder<'_>,
     page: u32,
@@ -158,4 +165,49 @@ pub(super) fn toggle(
     }
     // A save that fails is tried again when the book closes.
     let _ = record.save();
+}
+
+#[cfg(test)]
+mod tests {
+    use reading_data::{ReadingRecord, RecordFolders};
+
+    use super::*;
+
+    fn record(folder: &std::path::Path) -> ReadingRecord {
+        let book = folder.join("made-up.pdf");
+        std::fs::write(&book, "made up").expect("a book");
+        RecordFolders::default()
+            .open(book.to_str().expect("a name"))
+            .expect("its record")
+    }
+
+    #[test]
+    fn a_fixed_page_is_marked_unmarked_and_both_are_saved() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut kept = record(folder.path());
+        for page in [6, 2] {
+            toggle(&mut kept, PlaceFinder::Fixed, page, "Two", 0);
+        }
+        let saved = all(&record(folder.path()));
+        assert_eq!(saved.len(), 2);
+        assert!(saved.iter().all(|b| b.chapter == "Two"));
+        assert!(is_bookmarked(&kept, PlaceFinder::Fixed, 6));
+        assert!(!is_bookmarked(&kept, PlaceFinder::Fixed, 3));
+
+        toggle(&mut kept, PlaceFinder::Fixed, 6, "Two", 0);
+        assert!(!is_bookmarked(
+            &record(folder.path()),
+            PlaceFinder::Fixed,
+            6
+        ));
+        let left = all(&kept);
+        remove(&mut kept, &left[0].id);
+        assert!(all(&record(folder.path())).is_empty());
+    }
+
+    #[test]
+    fn the_file_of_a_place_is_read_from_its_xpointer() {
+        assert_eq!(section_of("/body/DocFragment[12]/body/p[1]"), Some("12"));
+        assert_eq!(section_of("7"), None);
+    }
 }

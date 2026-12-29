@@ -4,6 +4,7 @@
 use crate::error::Result;
 use crate::fold::{for_search, splits_words};
 use crate::library::Library;
+use crate::values::Progress;
 use rusqlite::{params, Connection, ErrorCode, Transaction, TransactionBehavior};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -50,7 +51,7 @@ pub struct TextSection {
 pub struct InsideMatch {
     pub chapter: String,
     pub page: Option<u32>,
-    pub progress: f64,
+    pub progress: Progress,
     pub before: String,
     pub matched: String,
     pub after: String,
@@ -380,7 +381,7 @@ fn pieces(mut paragraph: &str) -> Vec<&str> {
 struct Passage<'a> {
     chapter: &'a str,
     page: Option<u32>,
-    progress: f64,
+    progress: Progress,
     text: String,
     words: String,
 }
@@ -404,7 +405,7 @@ fn passages(sections: &[TextSection]) -> Vec<Passage<'_>> {
                 passages.push(Passage {
                     chapter: &section.chapter,
                     page: section.page,
-                    progress: start as f64 * 100.0 / total as f64,
+                    progress: Progress::of_part(start, total),
                     text,
                     words: folded.join(" "),
                 });
@@ -764,7 +765,10 @@ mod tests {
         let found = passages(&sections);
         assert!(found.iter().all(|p| p.text.chars().count() <= PASSAGE_MAX));
         assert!(found[0].text.chars().count() >= PASSAGE_MIN);
-        assert_eq!((found[0].progress, found[0].chapter), (0.0, "One"));
+        assert_eq!(
+            (found[0].progress, found[0].chapter),
+            (Progress::NONE, "One")
+        );
         assert!(found.windows(2).all(|w| w[0].progress < w[1].progress));
         let two: Vec<_> = found.iter().filter(|p| p.chapter == "Two").collect();
         assert!(two.len() > 4 && two.iter().all(|p| p.text.ends_with('.')));

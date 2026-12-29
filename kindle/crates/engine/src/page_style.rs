@@ -1,6 +1,22 @@
 //! The page a book is laid out on when nothing else is chosen.
 
-use super::{Align, PageStyle};
+use super::{Align, PageStyle, WHITE};
+
+// The screen of a Kindle Paperwhite 4, in pixels
+const SCREEN_WIDTH: u32 = 1072;
+const SCREEN_HEIGHT: u32 = 1448;
+const MARGIN: u32 = 70;
+const FONT_SIZE: u32 = 40;
+const OWN_PERCENT: u32 = 100;
+const MIN_SPACE: u32 = 80;
+/// The best kerning crengine has, with HarfBuzz
+pub(crate) const BEST_KERNING: u32 = 3;
+/// The plain gamma of crengine's table
+pub(crate) const PLAIN_GAMMA: u32 = 15;
+pub(crate) const LIGHT_HINTING: u32 = 2;
+/// What the engine takes a screen to be
+const DPI: u32 = 96;
+const REGULAR_WEIGHT: u32 = 400;
 
 impl Default for PageStyle {
     /// For a Kindle Paperwhite 4
@@ -12,27 +28,27 @@ impl Default for PageStyle {
             fallback_fonts: ["Mutala Nastaliq", "Mutala", "Noto Nastaliq Urdu"]
                 .map(Into::into)
                 .into(),
-            width: 1072,
-            height: 1448,
-            margin_x: 70,
-            margin_y: 70,
-            margin_bottom: 70,
-            font_size: 40,
-            line_spacing: 100,
-            space_width: 100,
-            min_space: 80,
+            width: SCREEN_WIDTH,
+            height: SCREEN_HEIGHT,
+            margin_x: MARGIN,
+            margin_y: MARGIN,
+            margin_bottom: MARGIN,
+            font_size: FONT_SIZE,
+            line_spacing: OWN_PERCENT,
+            space_width: OWN_PERCENT,
+            min_space: MIN_SPACE,
             two_columns: false,
-            kerning: 3,
-            gamma: 15,
-            hinting: 2,
+            kerning: BEST_KERNING,
+            gamma: PLAIN_GAMMA,
+            hinting: LIGHT_HINTING,
             word_expansion: 0,
-            dpi: 96,
+            dpi: DPI,
             book_styles: true,
             book_fonts: false,
-            font_weight: 400,
+            font_weight: REGULAR_WEIGHT,
             align: Align::Book,
             hyphenation: true,
-            paper: 255,
+            paper: WHITE,
             ink: 0,
             dither: false,
         }

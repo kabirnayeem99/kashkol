@@ -1,68 +1,57 @@
-//! The front light, set and asked for on one thread. In one line behind each
-//! other, a question never overtakes a level still on its way, whose old value
-//! would then be taken for the present one.
+//! The front light on the way to sleep: out first, through the kernel's file,
+//! so that the level the Kindle has stored stays as it is, and back if the
+//! Kindle does not sleep or does not light it itself on waking.
 
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
-use crate::screens::Post;
-use crate::screens::hardware::{POWERD, Tools};
+/// The note of what the file held, for the launcher after a crash.
+const NOTE: &str = "light-out";
 
-/// The stack of a thread that only starts programs.
-const THREAD_STACK: usize = 128 << 10;
-
-enum Order {
-    Set(u8),
-    /// Asked after so many choices made here: see [`Shared::accepts`].
-    ///
-    /// [`Shared::accepts`]: crate::screens::Shared::accepts
-    Ask(u32),
+#[derive(Debug, Default)]
+pub struct Light {
+    /// What the file held before the light was put out here.
+    was: Option<(PathBuf, u32)>,
+    note: Option<PathBuf>,
+    /// When to bring it back: sleep was refused, or the page is up again.
+    pub due: Option<Instant>,
 }
 
-/// The way to the thread; none if it could not be started, and then the light
-/// stays as it is.
-pub(crate) struct LightLine(Option<Sender<Order>>);
-
-impl LightLine {
-    pub(crate) fn open(tools: Tools, post: Post) -> LightLine {
-        let (orders, received) = mpsc::channel();
-        let started = std::thread::Builder::new()
-            .name("light".into())
-            .stack_size(THREAD_STACK)
-            .spawn(move || serve(&tools, &received, &post));
-        LightLine(started.is_ok().then_some(orders))
-    }
-
-    pub(crate) fn set(&self, level: u8) {
-        self.tell(Order::Set(level));
-    }
-
-    pub(crate) fn ask(&self, changes: u32) {
-        self.tell(Order::Ask(changes));
-    }
-
-    fn tell(&self, order: Order) {
-        if let Some(orders) = &self.0 {
-            // The thread only ends when this end is dropped.
-            let _ = orders.send(order);
-        }
-    }
+fn level(file: &Path) -> Option<u32> {
+    fs::read_to_string(file).ok()?.trim().parse().ok()
 }
 
-fn serve(tools: &Tools, orders: &Receiver<Order>, post: &Post) {
-    while let Ok(first) = orders.recv() {
-        // Of several levels only the last matters, and it goes first.
-        let (mut level, mut asked) = (None, None);
-        for order in std::iter::once(first).chain(orders.try_iter()) {
-            match order {
-                Order::Set(to) => level = Some(to),
-                Order::Ask(changes) => asked = Some(changes),
-            }
+impl Light {
+    /// Puts the light out. False if it was off, or cannot be read or written.
+    pub fn out(&mut self, file: &Path, data: Option<&Path>) -> bool {
+        self.due = None;
+        let Some(was) = level(file).filter(|l| *l > 0) else {
+            return false;
+        };
+        if fs::write(file, "0").is_err() {
+            return false;
         }
-        if let Some(level) = level {
-            tools.set(POWERD, "flIntensity", level);
+        self.was = Some((file.to_owned(), was));
+        self.note = data.map(|d| d.join(NOTE));
+        if let Some(note) = &self.note {
+            // Without it only a crash now would leave the light out.
+            let _ = fs::write(note, was.to_string());
         }
-        if let Some(changes) = asked {
-            tools.report_light(post, changes);
+        true
+    }
+
+    /// Lights it as it was, unless the Kindle has done so itself.
+    pub fn back(&mut self) {
+        self.due = None;
+        let Some((file, was)) = self.was.take() else {
+            return;
+        };
+        if level(&file) == Some(0) && fs::write(&file, was.to_string()).is_err() {
+            return;
+        }
+        if let Some(note) = self.note.take() {
+            let _ = fs::remove_file(note);
         }
     }
 }

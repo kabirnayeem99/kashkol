@@ -4,6 +4,10 @@
 //! Books and reading data are only read, the latter from Kashkol's own store.
 //! A book's file is read again only when its size or date changed.
 
+mod pause;
+pub use pause::TouchPause;
+
+use crate::PERMILLE;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -11,10 +15,9 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use book_library::{Kind, Options, SortBy};
 use kashkol_services::calibre::{CalibreList, ListedBook};
@@ -30,8 +33,12 @@ const OLD_MAGIC: &[u8; 4] = b"KKI2";
 const MAX_DESCRIPTION: usize = 200;
 const MAX_FILE: u64 = 32 << 20;
 const MAX_TEXT: usize = 600;
-/// How long after a touch the check for changes waits.
-const QUIET: Duration = Duration::from_millis(400);
+/// No saved book takes fewer bytes, so a damaged count asks for no memory
+const SMALLEST_BOOK: usize = 32;
+// The saved byte of each status
+const READING_CODE: u8 = ReadingStatus::Reading as u8;
+const FINISHED_CODE: u8 = ReadingStatus::Finished as u8;
+const SET_ASIDE_CODE: u8 = ReadingStatus::SetAside as u8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ReadingStatus {
@@ -130,9 +137,9 @@ impl<'a> Parser<'a> {
             modified: i64::from_le_bytes(self.number()?),
             read: i64::from_le_bytes(self.number()?),
             status: match self.number::<1>()?[0] {
-                1 => ReadingStatus::Reading,
-                2 => ReadingStatus::Finished,
-                3 => ReadingStatus::SetAside,
+                READING_CODE => ReadingStatus::Reading,
+                FINISHED_CODE => ReadingStatus::Finished,
+                SET_ASIDE_CODE => ReadingStatus::SetAside,
                 _ => ReadingStatus::Unread,
             },
             permille: u16::from_le_bytes(self.number()?),
@@ -183,13 +190,13 @@ impl Catalogue {
 
     fn parse(data: &[u8]) -> Option<Catalogue> {
         let mut parser = Parser(data);
-        let magic = parser.take(4)?;
+        let magic = parser.take(MAGIC.len())?;
         let old = magic == OLD_MAGIC;
         if !old && magic != MAGIC {
             return None;
         }
         let count = u32::from_le_bytes(parser.number()?) as usize;
-        let mut books = Vec::with_capacity(count.min(data.len() / 32));
+        let mut books = Vec::with_capacity(count.min(data.len() / SMALLEST_BOOK));
         for _ in 0..count {
             books.push(parser.book(old)?);
         }
@@ -232,28 +239,6 @@ impl Catalogue {
         (0..self.books.len())
             .filter(|&i| self.books[i].opened || self.books[i].status == ReadingStatus::Reading)
             .max_by_key(|&i| self.books[i].read)
-    }
-}
-
-/// Lets the check for changes wait while the screen is being touched.
-#[derive(Clone, Default)]
-pub struct TouchPause {
-    touched: Arc<Mutex<Option<Instant>>>,
-}
-
-impl TouchPause {
-    pub fn touched(&self) {
-        *self.touched.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
-    }
-
-    fn wait(&self, cancel: &AtomicBool) {
-        while !cancel.load(Ordering::Relaxed) {
-            let touched = *self.touched.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(left) = touched.and_then(|t| QUIET.checked_sub(t.elapsed())) else {
-                return;
-            };
-            std::thread::sleep(left.min(Duration::from_millis(50)));
-        }
     }
 }
 
@@ -385,7 +370,7 @@ fn one_line(html: &str) -> Box<str> {
 pub(crate) fn read_record(own: &RecordFolders, path: &str, book: &mut Book) {
     let Ok(kept) = own.open(path) else { return };
     let share = kept.share_without_notes().or(kept.saved_place().fraction);
-    book.permille = (share.unwrap_or(0.0).clamp(0.0, 1.0) * 1000.0) as u16;
+    book.permille = (share.unwrap_or(0.0).clamp(0.0, 1.0) * f64::from(PERMILLE)) as u16;
     book.status = match kept.status() {
         Some(reading_data::ReadingStatus::Finished) => ReadingStatus::Finished,
         Some(reading_data::ReadingStatus::SetAside) => ReadingStatus::SetAside,
@@ -588,7 +573,7 @@ impl Scan {
         std::thread::spawn(move || {
             // Linux gives each thread its own niceness.
             #[cfg(target_os = "linux")]
-            let _ = rustix::process::nice(10);
+            let _ = rustix::process::nice(crate::BACKGROUND_NICENESS);
             let found = scan(&folder, data.as_deref(), &previous, rebuild, &shared);
             if sender.send(found).is_ok() {
                 wake();
@@ -623,6 +608,7 @@ impl Drop for Scan {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::time::Instant;
 
     fn folder(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("kashkol-{}-{name}", std::process::id()));

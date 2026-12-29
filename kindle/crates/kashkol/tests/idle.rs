@@ -13,10 +13,10 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use common::fonts_folder;
 use kashkol::app::{App, Device, Event, Limits};
-use kashkol::backlight::Backlight;
 use kashkol::canvas::{Canvas, Rect};
 use kashkol::cover_cache::CoverCache;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
+use kashkol::light::Light;
 use kashkol::log::Log;
 use kashkol::screens::panel::Tools;
 use kashkol::screens::{Context, Post, Refresh, Screen, ScreenRequest, Shared, TestPageFacts};
@@ -705,7 +705,7 @@ fn a_light_the_kindle_lit_itself_is_left_so() {
     let (tools, folder) = lipc("light-own", None, false);
     let file = &tools.backlight;
     fs::write(file, "900\n").unwrap();
-    let mut light = Backlight::default();
+    let mut light = Light::default();
     assert!(light.out(file, Some(&folder)));
     assert_eq!(fs::read_to_string(folder.join("light-out")).unwrap(), "900");
     fs::write(file, "300").unwrap();

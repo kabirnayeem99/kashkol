@@ -1,6 +1,7 @@
 use super::{SkipKind, SkippedItem};
 use crate::error::{Error, Result};
 use crate::model::{BookDetails, CustomColumn, CustomValue};
+use crate::values::HalfStars;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Row};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -109,8 +110,8 @@ fn read_all(conn: &Connection, skipped: &mut Vec<SkippedItem>) -> rusqlite::Resu
                 series_index: series.is_some().then(|| r.get(5)).transpose()?,
                 series,
                 rating_half_stars: first(&mut ratings)
-                    .and_then(|r| r.parse().ok())
-                    .filter(|r| *r <= 10),
+                    .and_then(|r| r.parse().ok().map(HalfStars))
+                    .filter(|r| r.is_valid()),
                 publisher: first(&mut publishers),
                 pubdate: r.get::<_, Option<String>>(7)?.filter(|d| is_known(d)),
                 languages: take(&mut languages, id),

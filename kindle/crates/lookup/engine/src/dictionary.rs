@@ -120,11 +120,11 @@ impl Dictionary {
         Ok((word, data))
     }
 
-    /// Headword and definition of entry `number`.
+    /// Headword and article text of entry `number`.
     pub fn result(&mut self, number: u32) -> Result<(Vec<u8>, Vec<u8>), Damage> {
         let (word, data) = self.article(number)?;
         match article::render(&data, &self.sequence) {
-            Some(definition) => Ok((word, definition)),
+            Some(text) => Ok((word, text)),
             None => damage("an article is cut short"),
         }
     }

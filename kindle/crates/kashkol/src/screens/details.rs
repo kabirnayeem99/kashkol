@@ -1,15 +1,18 @@
 //! One book: cover, title, author, description, a few facts, and what can be
 //! done with it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use reading_data::RecordFolders;
 use ui::canvas::PALE;
 use ui::icons::{self, Icon};
 use ui::rich::{self, Paragraph};
 use ui::screens::Block;
 use ui::widgets::{Act, Kind, Node, Row, ScreenSize, corner};
 
+use crate::book_details::{
+    by_author, collections_of, day_of, file_of, highlight_count, in_series, language_name,
+    of_subject, open_label, progress_of, save_finished, series_of, subjects_of,
+};
 use crate::canvas::{BLACK, Canvas, Rect};
 use crate::catalogue::{Book, ReadingStatus};
 use crate::cover_cache::{BookPreview, TitleAndAuthors};
@@ -18,8 +21,6 @@ use crate::layout::ScreenMetrics;
 use crate::screens::highlights;
 use crate::screens::library::draw_cover;
 use crate::screens::nodes;
-use crate::screens::settings::clock_and_date;
-use crate::screens::words::highlights::DrawnHighlights;
 use crate::screens::{
     Context, PAGE_TOP, Refresh, STATUS, Screen, ScreenName, ScreenRequest, button_node, components,
     draw_with_ui, head_back_area, page_head,
@@ -89,30 +90,6 @@ fn beside(metrics: &ScreenMetrics) -> i32 {
     cover.x + cover.w + metrics.scale(40)
 }
 
-fn size_of(path: &Path) -> Option<String> {
-    let bytes = std::fs::metadata(path).ok()?.len();
-    let tenths = (bytes * 10 + (1 << 19)) >> 20;
-    let kind = path.extension()?.to_string_lossy().to_uppercase();
-    Some(format!("{kind} · {}.{} MB", tenths / 10, tenths % 10))
-}
-
-/// "3 Jun", from a file's time; nothing for a time that was never set.
-fn day_of(time: i64) -> Option<String> {
-    let (_, date) = clock_and_date(time, &Default::default());
-    let (_, day) = date.split_once(' ')?;
-    Some(day.to_owned())
-}
-
-fn language_name(code: &str) -> &str {
-    match code.get(..2).unwrap_or("") {
-        "en" => "English",
-        "bn" => "বাংলা",
-        "ur" => "اردو",
-        "ar" => "العربية",
-        _ => code,
-    }
-}
-
 impl BookDetailsScreen {
     pub fn new(book: PathBuf) -> Self {
         BookDetailsScreen {
@@ -162,11 +139,7 @@ impl BookDetailsScreen {
             (width, 2),
             false,
         );
-        let series = if book.series_index > 0.0 {
-            format!("Book {} of {}", book.series_index, book.series)
-        } else {
-            book.series.to_string()
-        };
+        let series = series_of(book);
         for (text, px, target) in [
             (preview.titles.authors.as_str(), 40, Head::Author),
             (&series, 36, Head::Series),
@@ -184,10 +157,7 @@ impl BookDetailsScreen {
             self.head.push((row, target));
             y += row.h;
         }
-        let label = match book.status {
-            ReadingStatus::Reading | ReadingStatus::SetAside => "Continue",
-            _ => "Read",
-        };
+        let label = open_label(book.status);
         // As small as the one on the library's page.
         let style = context.style(40).bold();
         let wide = context.fonts.single(label, style).width as i32 + s(92);
@@ -195,11 +165,7 @@ impl BookDetailsScreen {
         components(canvas, context, vec![button_node(go, label, true)]);
         self.head.push((go, Head::Read));
         y = go.y + go.h;
-        if book.status != ReadingStatus::Unread {
-            let text = match book.status {
-                ReadingStatus::Finished => "Finished".to_owned(),
-                _ => format!("{}%", ((book.permille + 5) / 10).max(1)),
-            };
+        if let Some(text) = progress_of(book) {
             let style = context.style(36);
             y = context.fonts.paragraph_lines(
                 canvas,
@@ -333,7 +299,7 @@ impl BookDetailsScreen {
             let name = language_name(&book.language).to_owned();
             blocks.push((fact("Language", name), None));
         }
-        if let Some(file) = size_of(&self.book) {
+        if let Some(file) = file_of(&self.book) {
             blocks.push((fact("File", file), None));
         }
         if let Some(added) = day_of(book.modified) {
@@ -363,9 +329,7 @@ impl BookDetailsScreen {
             blocks.push((block, Some(Action::Highlights)));
         }
         let data = context.shared.sources.data.as_deref();
-        let names = data
-            .zip(self.book.to_str())
-            .map_or_else(Vec::new, |(d, b)| reading_data::collections(d, b));
+        let names = collections_of(data, &self.book);
         if !names.is_empty() {
             blocks.push((row("Collections", names.join(", "), false), None));
         }
@@ -387,14 +351,6 @@ impl BookDetailsScreen {
         blocks
     }
 
-    /// How many highlights the book has.
-    fn marked(&self, context: &Context) -> usize {
-        let data = context.shared.sources.data.as_deref();
-        data.zip(self.book.to_str())
-            .and_then(|(data, path)| RecordFolders::own(data).open(path).ok())
-            .map_or(0, |kept| DrawnHighlights::read(&kept).list().len())
-    }
-
     fn finish(&mut self, context: &mut Context) {
         let Some(index) = self.index(context) else {
             return;
@@ -402,23 +358,7 @@ impl BookDetailsScreen {
         let finished =
             context.covers.library.catalogue.books[index].status != ReadingStatus::Finished;
         let data = context.shared.sources.data.as_deref();
-        let saved = data.zip(self.book.to_str()).is_some_and(|(data, path)| {
-            let now = std::time::UNIX_EPOCH
-                .elapsed()
-                .map_or(0, |d| d.as_secs() as i64);
-            let today = reading_data::format_datetime(now, 0);
-            RecordFolders::own(data).open(path).is_ok_and(|mut kept| {
-                let status = if finished {
-                    reading_data::ReadingStatus::Finished
-                } else {
-                    reading_data::ReadingStatus::Reading
-                };
-                kept.set_status(status, today.get(..10).unwrap_or(&today));
-                // Finished anew: it gives way until it is read again.
-                (!finished || reading_data::set_read_again(data, path, false).is_ok())
-                    && kept.save().is_ok()
-            })
-        });
+        let saved = save_finished(data, &self.book, finished);
         if saved {
             let status = if finished {
                 ReadingStatus::Finished
@@ -458,13 +398,7 @@ impl Screen for BookDetailsScreen {
         }
         let library = &context.covers.library;
         let book = library.catalogue.books[index].clone();
-        let subjects: Vec<String> = library
-            .subjects
-            .subjects()
-            .into_iter()
-            .filter(|c| c.books.contains(&(index as u64)))
-            .map(|c| c.name)
-            .collect();
+        let subjects = subjects_of(&library.subjects, index);
         // Its height is known once it has been drawn.
         if self.top == 0 {
             let size = cover_size(&metrics);
@@ -477,7 +411,7 @@ impl Screen for BookDetailsScreen {
             });
             self.draw_head(canvas, context, &book, &preview);
         }
-        let marked = self.marked(context);
+        let marked = highlight_count(context.shared.sources.data.as_deref(), &self.book);
         let mut blocks = self.blocks(context, &book, &subjects, marked);
         self.heights = blocks.iter().map(|b| b.0.height).collect();
         let area = body(&metrics);
@@ -580,12 +514,11 @@ impl Screen for BookDetailsScreen {
             }
             // All of this author's books, or of this series.
             let book = &context.covers.library.catalogue.books[index];
-            let mut filter = crate::view::Filter::default();
-            if target == Head::Author {
-                filter.author = book.authors.split(", ").next().map(str::to_owned);
+            let filter = if target == Head::Author {
+                by_author(book)
             } else {
-                filter.series = Some(book.series.to_string());
-            }
+                in_series(book)
+            };
             let library = &mut context.covers.library;
             library.filter = filter;
             library.arrange();
@@ -595,10 +528,7 @@ impl Screen for BookDetailsScreen {
         if let Some((_, name)) = pill {
             // The books of that subject.
             let library = &mut context.covers.library;
-            library.filter = crate::view::Filter {
-                subject: crate::view::SubjectFilter::Named(name.clone()),
-                ..Default::default()
-            };
+            library.filter = of_subject(name);
             library.arrange();
             return ScreenRequest::Home;
         }

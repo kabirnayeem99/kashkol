@@ -3,12 +3,13 @@
 
 mod args;
 mod engine;
+mod limits;
 mod page_style;
 mod section;
 
 pub use kashkol_mupdf::{cover_grey, grey_alpha, pdf_page_grey};
 
-use engine::{c, c_path, entries, lock, take, Engine, KkDoc, KkLook, KkRect};
+use engine::{c, c_path, entries, lock, take, Engine, KkDoc, KkRect};
 use std::cell::{RefCell, RefMut};
 use std::ffi::{CString, OsStr};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -19,6 +20,20 @@ use std::{ops::Range, os::unix::ffi::OsStrExt};
 pub const FIRST_STABLE_DOM_VERSION: u32 = 20200223;
 
 pub const OLDEST_DOM_VERSION: u32 = 20171225;
+
+/// The paper of a page unless another is chosen
+const WHITE: u8 = u8::MAX;
+/// Progress is the stage times this, plus the percent, as `cpp/bridge.h` says
+const STAGE_STEP: u32 = 1000;
+// Why a book was not opened, as `cpp/bridge.h` says; 1 is that it cannot be
+const PROTECTED: i32 = 2;
+const FAILED: i32 = 3;
+const STOPPED: i32 = 4;
+
+/// No more boxes of one selection are asked for
+const MOST_BOXES: usize = 200;
+/// A link is its target, its own place and its boxes
+const LINK_FIELDS: usize = 3;
 
 const EPUB_CSS: &str = concat!(
     include_str!(concat!(env!("OUT_DIR"), "/vendor/crengine/data/html5.css")),
@@ -136,46 +151,6 @@ pub enum Align {
     /// Against the left edge, the right one in right to left text
     Left,
     Justified,
-}
-
-impl PageStyle {
-    fn size(&self) -> (u32, u32) {
-        (self.width.clamp(100, 4_000), self.height.clamp(100, 4_000))
-    }
-
-    fn with<T>(&self, f: impl FnOnce(&KkLook) -> T) -> T {
-        let int = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
-        let (font, fallback) = (c(&self.font), c(&self.fallback_fonts.join("|")));
-        let dark = self.paper < 128;
-        let color = |grey: u8| u32::from(if dark { !grey } else { grey }) * 0x01_0101;
-        f(&KkLook {
-            font: font.as_ptr(),
-            fallback_fonts: fallback.as_ptr(),
-            width: int(self.size().0),
-            height: int(self.size().1),
-            margin_x: int(self.margin_x.min(self.width / 3)),
-            margin_y: int(self.margin_y.min(self.height / 3)),
-            margin_bottom: int(self.margin_bottom.min(self.height / 3)),
-            font_size: int(self.font_size),
-            line_spacing: int(self.line_spacing.clamp(50, 300)),
-            space_width: int(self.space_width.clamp(10, 500)),
-            min_space: int(self.min_space.clamp(25, 100)),
-            columns: if self.two_columns { 2 } else { 1 },
-            dpi: int(self.dpi.clamp(48, 600)),
-            book_styles: self.book_styles.into(),
-            book_fonts: self.book_fonts.into(),
-            font_weight: int(self.font_weight.clamp(100, 950)),
-            align: self.align as i32,
-            hyphenation: self.hyphenation.into(),
-            paper: color(self.paper),
-            ink: color(self.ink),
-            invert: dark.into(),
-            kerning: int(self.kerning.min(3)),
-            gamma: int(self.gamma.min(56)),
-            hinting: int(self.hinting.min(2)),
-            word_expansion: int(self.word_expansion.min(20)),
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -409,9 +384,9 @@ fn note(book: &Path, style: &PageStyle) -> Option<String> {
     let file = std::fs::metadata(book).ok()?;
     let changed = file.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
     let mut style = style.clone();
-    (style.paper, style.ink, style.dither) = (255, 0, false);
+    (style.paper, style.ink, style.dither) = (WHITE, 0, false);
     // How the letters' edges are drawn, which breaks no line differently
-    (style.gamma, style.hinting) = (15, 2);
+    (style.gamma, style.hinting) = (page_style::PLAIN_GAMMA, page_style::LIGHT_HINTING);
     // The note has always called this `Look`: a saved one must still match
     let style = format!("{style:?}").replacen("PageStyle", "Look", 1);
     Some(format!("{} {:?} {style}", file.len(), changed.ok()?))
@@ -521,13 +496,13 @@ impl Opening {
     /// The stage and its percent, which never go backwards
     pub fn progress(&self) -> (Stage, u8) {
         let now = self.0.progress.load(Ordering::Relaxed);
-        let stage = match now / 1000 {
+        let stage = match now / STAGE_STEP {
             0 => Stage::Waiting,
             1 => Stage::Reading,
             2 => Stage::Layout,
             _ => Stage::Saving,
         };
-        (stage, (now % 1000) as u8)
+        (stage, (now % STAGE_STEP) as u8)
     }
 
     /// The opening ends with `Error::Cancelled` and leaves no saved layout
@@ -602,9 +577,9 @@ impl Source {
         }
         match error {
             0 if !raw.is_null() => Ok(raw),
-            2 => Err(Error::Protected),
-            3 => Err(Error::Engine),
-            4 => Err(Error::Cancelled),
+            PROTECTED => Err(Error::Protected),
+            FAILED => Err(Error::Engine),
+            STOPPED => Err(Error::Cancelled),
             _ => Err(Error::CannotOpen),
         }
     }
@@ -1053,7 +1028,7 @@ impl Document {
 
     pub fn draw(&self, page: u32) -> Result<Picture> {
         let (width, height) = self.state().style.size();
-        let mut pixels = vec![255; width as usize * height as usize];
+        let mut pixels = vec![WHITE; width as usize * height as usize];
         self.draw_into(page, &mut pixels)?;
         Ok(Picture {
             width,
@@ -1157,7 +1132,7 @@ impl Document {
 
     pub fn boxes(&self, page: u32, start: &str, end: &str) -> Vec<Rect> {
         let (start, end) = (c(start), c(end));
-        let mut boxes = [KkRect::default(); 200];
+        let mut boxes = [KkRect::default(); MOST_BOXES];
         // SAFETY: see set_look, and no more than boxes.len() are written
         let count = self.at(page, |raw, _| unsafe {
             engine::kk_boxes(
@@ -1187,7 +1162,7 @@ impl Document {
         let Ok(Some(found)) = found else {
             return Vec::new();
         };
-        entries::<3>(&found)
+        entries::<LINK_FIELDS>(&found)
             .into_iter()
             .map(|[href, place, boxes]| Link {
                 href: href.to_owned(),

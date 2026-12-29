@@ -6,11 +6,21 @@ use super::{ScreenSize, height_of, line_height};
 use crate::canvas::{BLACK, Canvas, Rect};
 use crate::data::Data;
 use crate::icons::{Icon, Painter};
+use crate::size::icon;
 use crate::text::{Fonts, Line, Style};
 
 mod drawing {
     include!(concat!(env!("OUT_DIR"), "/drawing.rs"));
     pub static DRAWING: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/drawing.grey"));
+}
+
+/// How words with an icon before them stand.
+pub(super) struct Label {
+    pub icon: Option<Icon>,
+    /// The design size the icon goes with.
+    pub px: i32,
+    pub centred: bool,
+    pub pad: i32,
 }
 
 /// The middle of an area, across and down.
@@ -78,6 +88,78 @@ impl Painting<'_> {
         self.icons.draw(canvas, icon, x, middle - side / 2, side);
     }
 
+    /// One line of words in `area`, an icon before it: the only rule of where
+    /// an icon stands beside words. `pad` is kept free at both ends.
+    pub(super) fn labelled(
+        &mut self,
+        canvas: &mut Canvas,
+        area: Rect,
+        words: &str,
+        style: Style,
+        look: Label,
+    ) {
+        let (cx, cy) = centre(area);
+        let room = (area.w - 2 * look.pad).max(1);
+        let mut side = look.icon.map_or(0, |_| self.s(icon::beside(look.px)));
+        let gap = if side > 0 { self.s(icon::GAP) } else { 0 };
+        let natural = self.width_of(words, style);
+        // A word is never cut to make room for the sign before it.
+        let fits = side + gap + natural <= room;
+        side = if fits { side } else { 0 };
+        let beside = if side > 0 { side + gap } else { 0 };
+        let width = natural.min(room - beside);
+        let x = if look.centred {
+            cx - (width + beside) / 2
+        } else {
+            area.x + look.pad
+        };
+        let Some(line) = self
+            .fonts
+            .wrap(words, style, (width + 1).max(1) as f32, 1)
+            .pop()
+        else {
+            return;
+        };
+        let (icon_at, words_at) = order(x, width, side, beside - side, line.rtl);
+        let base = Fonts::middle(&line, cy as f32, style);
+        self.fonts.draw(canvas, &line, words_at as f32, base, style);
+        if let Some(picture) = look.icon.filter(|_| side > 0) {
+            let top = cy - side / 2;
+            if style.ink == BLACK {
+                self.icons.draw(canvas, picture, icon_at, top, side);
+            } else {
+                self.icons
+                    .draw_in(canvas, picture, icon_at, top, side, style.ink);
+            }
+        }
+    }
+
+    /// The words of a [`Kind::Text`]; with an icon before them they are one
+    /// line.
+    fn words(
+        &mut self,
+        canvas: &mut Canvas,
+        a: Rect,
+        text: &str,
+        (px, bold, centred, lines): (i32, bool, bool, usize),
+        icon: Option<Icon>,
+    ) {
+        if icon.is_none() {
+            return self.text(canvas, a, text, (px, bold), centred, lines);
+        }
+        let mut style = self.screen_size.text(px);
+        if bold {
+            style = style.bold();
+        }
+        let look = Label {
+            icon,
+            px,
+            centred,
+            pad: 0,
+        };
+        self.labelled(canvas, a, text, style, look);
+    }
+
     pub fn node(&mut self, canvas: &mut Canvas, node: &Node, data: &dyn Data) {
         let a = node.area;
         let (cx, cy) = centre(a);
@@ -95,7 +177,7 @@ impl Painting<'_> {
                 bold,
                 centred,
                 lines,
-            } => self.text(canvas, a, text, (*px, *bold), *centred, *lines),
+            } => self.words(canvas, a, text, (*px, *bold, *centred, *lines), node.icon),
             Kind::Icon(icon, side) => {
                 self.icon(canvas, *icon, *side, cx - side / 2, cy);
             }
@@ -106,13 +188,15 @@ impl Painting<'_> {
                 selected,
                 first,
                 last,
-            } => self.segment(canvas, a, label, *selected, *first, *last),
+            } => self.segment(canvas, a, (label, node.icon), *selected, (*first, *last)),
             Kind::Button {
                 label,
                 filled,
                 icon,
-            } => self.button(canvas, a, label, *filled, *icon),
-            Kind::Strong { label, filled, px } => self.strong(canvas, a, label, *filled, *px),
+            } => self.button(canvas, a, label, *filled, node.icon.or(*icon)),
+            Kind::Strong { label, filled, px } => {
+                self.strong(canvas, a, (label, node.icon), *filled, *px)
+            }
             Kind::Link(label) => self.link(canvas, a, label),
             Kind::RowButton { label, icon, width } => {
                 self.row_button(canvas, a, label, *icon, *width)
@@ -121,7 +205,7 @@ impl Painting<'_> {
                 label,
                 bold,
                 centred,
-            } => self.plain(canvas, a, label, *bold, *centred),
+            } => self.plain(canvas, a, (label, node.icon), *bold, *centred),
             Kind::Quick {
                 icon,
                 label,
@@ -215,4 +299,32 @@ fn art(canvas: &mut Canvas, a: Rect) {
     }
     // As thick against the drawing as its own lines.
     canvas.round_frame(a, radius, (a.w * 7 / 400).max(1), BLACK);
+}
+
+/// Where the icon and the words go from `x`: the icon is before the words as
+/// they are read, so at the right of right-to-left ones.
+fn order(x: i32, width: i32, side: i32, gap: i32, rtl: bool) -> (i32, i32) {
+    if rtl {
+        (x + width + gap, x)
+    } else {
+        (x, x + side + gap)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_icon_stands_before_the_words_as_they_are_read() {
+        assert_eq!(order(100, 300, 48, 10, false), (100, 158));
+        assert_eq!(order(100, 300, 48, 10, true), (410, 100));
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
+        let mut fonts = Fonts::open(&folder).unwrap();
+        let style = ScreenSize::PW4.text(crate::size::text::BODY);
+        for (words, rtl) in [("اردو", true), ("বাংলা", false), ("Copy", false)] {
+            let line = fonts.wrap(words, style, 500.0, 1).pop().unwrap();
+            assert_eq!(line.rtl, rtl, "{words}");
+        }
+    }
 }

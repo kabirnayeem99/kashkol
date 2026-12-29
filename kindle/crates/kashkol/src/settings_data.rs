@@ -2,9 +2,6 @@
 //! changes. The frame keeps one [`SettingsData`] and asks it first; a key it
 //! does not know (the clock, Wi-Fi and so on) is the frame's own.
 
-use std::path::Path;
-use std::process::Command;
-
 use kashkol_services::lookup::{Choice, Language as Script, Listed, listed};
 use reading_data::{AppSettings, HighlightStyle, LibraryView, SleepScreen, TextAlignment};
 use ui::data::{Action, Key, Shows, Value};
@@ -13,6 +10,7 @@ use ui::screens::{SLEEP_SCREENS, ScreenId};
 
 use crate::appearance::{FONTS, Language, face, set_face};
 use crate::goal;
+pub use crate::hardware::storage_free;
 
 /// What does not work yet and so is not shown. A row appears when its line
 /// here goes; a test then asks who reads its setting.
@@ -30,7 +28,7 @@ const NOT_YET: &[Shows] = &[
     Shows::Setting(Key::OwnAppearance),
     Shows::Setting(Key::RefreshPictures),
     // The corner that closes the book.
-    Shows::Gesture(4),
+    Shows::Gesture(GESTURE_CLOSE_CORNER),
 ];
 
 /// Whether a part of the settings is to be seen.
@@ -115,6 +113,21 @@ fn dictionary_note(language: Script) -> &'static str {
 pub const LIGHT_MAX: u32 = 24;
 const SLEEP_AFTER: [u32; 4] = [5, 10, 15, 30];
 const BATTERY_AT: [u32; 4] = [20, 30, 40, 100];
+/// Shown where a saved value is none of the choices, or a row none of them.
+const DEFAULT_SLEEP_AFTER: u32 = SLEEP_AFTER[0];
+const DEFAULT_BATTERY_AT: u32 = BATTERY_AT[2];
+/// The boldness settings, saved from 1; the page's steps count from 0.
+const BOLDEST: u32 = 5;
+/// The gesture switches, in the order of `ui::screens::GESTURES`.
+const GESTURE_PAGES: usize = 1;
+const GESTURE_PANEL: usize = 2;
+const GESTURE_TOOLBAR: usize = 3;
+const GESTURE_CLOSE_CORNER: usize = 4;
+const GESTURE_LIGHT_CORNER: usize = 5;
+const GESTURE_CONTENTS_CORNER: usize = 6;
+const GESTURE_EDGE_LIGHT: usize = 7;
+const GESTURE_TWO_FINGERS: usize = 8;
+const GESTURE_SLANT: usize = 9;
 
 /// What About shows and the hardware has to say.
 #[derive(Clone, Debug, Default)]
@@ -129,27 +142,6 @@ pub struct Facts {
     pub warm_light: bool,
     /// See `Device::system_sleeps`.
     pub system_sleeps: bool,
-}
-
-/// Free space where `folder` is, as "5.2 GB". It runs `df`, so call it off the
-/// event loop.
-pub fn storage_free(folder: &Path) -> Option<String> {
-    let out = Command::new("df").arg("-Pk").arg(folder).output().ok()?;
-    free_of(std::str::from_utf8(&out.stdout).ok()?)
-}
-
-/// The "Available" column of `df -Pk`.
-fn free_of(df: &str) -> Option<String> {
-    let line = df.lines().nth(1)?;
-    // The first column may hold spaces, the numbers do not.
-    let fields: Vec<&str> = line.split_whitespace().collect();
-    let percent = fields.iter().position(|f| f.ends_with('%'))?;
-    let kib: u64 = fields.get(percent.checked_sub(1)?)?.parse().ok()?;
-    Some(if kib >= 1 << 20 {
-        format!("{:.1} GB", kib as f64 / f64::from(1 << 20))
-    } else {
-        format!("{} MB", kib >> 10)
-    })
 }
 
 fn highlight_name(style: HighlightStyle) -> &'static str {
@@ -193,15 +185,15 @@ fn look_words(settings: &AppSettings, language: Language) -> String {
 /// has none.
 fn gesture(settings: &mut AppSettings, i: usize) -> Option<&mut bool> {
     Some(match i {
-        1 => &mut settings.swipe_pages,
-        2 => &mut settings.swipe_top_panel,
-        3 => &mut settings.tap_toolbar,
-        4 => &mut settings.tap_corner_close,
-        5 => &mut settings.tap_bottom_left_light,
-        6 => &mut settings.tap_bottom_right_contents,
-        7 => &mut settings.swipe_left_edge_light,
-        8 => &mut settings.two_fingers_status,
-        9 => &mut settings.slant_swipe_refresh,
+        GESTURE_PAGES => &mut settings.swipe_pages,
+        GESTURE_PANEL => &mut settings.swipe_top_panel,
+        GESTURE_TOOLBAR => &mut settings.tap_toolbar,
+        GESTURE_CLOSE_CORNER => &mut settings.tap_corner_close,
+        GESTURE_LIGHT_CORNER => &mut settings.tap_bottom_left_light,
+        GESTURE_CONTENTS_CORNER => &mut settings.tap_bottom_right_contents,
+        GESTURE_EDGE_LIGHT => &mut settings.swipe_left_edge_light,
+        GESTURE_TWO_FINGERS => &mut settings.two_fingers_status,
+        GESTURE_SLANT => &mut settings.slant_swipe_refresh,
         _ => return None,
     })
 }
@@ -245,22 +237,24 @@ pub struct SettingsData {
     pub settings: AppSettings,
     pub facts: Facts,
     /// The words of the three "books" rows, made when a look changes.
-    looks: [String; 3],
+    looks: [String; LANGUAGE_COUNT],
     /// And of the three font rows.
-    fonts: [String; 3],
+    fonts: [String; LANGUAGE_COUNT],
     /// The names of the dictionaries found, once they are known, and the
     /// rows made of them.
     names: Option<Vec<String>>,
     dictionaries: Vec<Listed>,
 }
 
-const LANGUAGES: [Language; 3] = [Language::English, Language::Bangla, Language::Urdu];
+/// One row of the settings for each.
+const LANGUAGE_COUNT: usize = 3;
+const LANGUAGES: [Language; LANGUAGE_COUNT] = [Language::English, Language::Bangla, Language::Urdu];
 
-fn looks(settings: &AppSettings) -> [String; 3] {
+fn looks(settings: &AppSettings) -> [String; LANGUAGE_COUNT] {
     LANGUAGES.map(|l| look_words(settings, l))
 }
 
-fn font_words(settings: &AppSettings) -> [String; 3] {
+fn font_words(settings: &AppSettings) -> [String; LANGUAGE_COUNT] {
     let usual = AppSettings::default();
     LANGUAGES.map(|l| {
         let font = face(settings, l).font;
@@ -350,7 +344,7 @@ impl SettingsData {
             ),
             Key::DictionaryOn(i) => Value::Bool(self.dictionaries.get(i).is_some_and(|l| l.on)),
             Key::SshPort => int(s.ssh_port),
-            Key::Boldness => int(s.boldness.clamp(1, 5) - 1),
+            Key::Boldness => int(s.boldness.clamp(1, BOLDEST) - 1),
             Key::LibraryView => int((s.library_view == LibraryView::List).into()),
             Key::Alignment => int((s.alignment == TextAlignment::Left).into()),
             Key::Light => int(s.light.min(LIGHT_MAX)),
@@ -441,7 +435,7 @@ impl SettingsData {
                 return true;
             }
             Key::Boldness => {
-                self.settings.boldness = (n.min(4) + 1) as u32;
+                self.settings.boldness = (n.min(BOLDEST as usize - 1) + 1) as u32;
                 return true;
             }
             Key::LibraryView => {
@@ -501,10 +495,11 @@ impl SettingsData {
                 Key::DailyGoal => goal::choose_kind(s, n),
                 Key::GoalAmount => goal::choose(s, n),
                 Key::SleepAfter => {
-                    s.sleep_after_minutes = SLEEP_AFTER.get(n).copied().unwrap_or(5);
+                    s.sleep_after_minutes =
+                        SLEEP_AFTER.get(n).copied().unwrap_or(DEFAULT_SLEEP_AFTER);
                 }
                 Key::BatteryShownBelow => {
-                    s.battery_shown_at = BATTERY_AT.get(n).copied().unwrap_or(40);
+                    s.battery_shown_at = BATTERY_AT.get(n).copied().unwrap_or(DEFAULT_BATTERY_AT);
                 }
                 Key::PictureMode => s.change_picture_each_time = value.on(),
                 _ => {}
@@ -655,14 +650,5 @@ mod tests {
             data.get(Key::KeyboardLanguageOn(0)),
             Some(Value::Bool(true))
         );
-    }
-
-    #[test]
-    fn free_space_is_read_from_df() {
-        let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
-                  /dev/loop0 3000000 100 5452595 3% /mnt/us\n";
-        assert_eq!(free_of(df).as_deref(), Some("5.2 GB"));
-        assert_eq!(free_of("nonsense"), None);
-        assert!(storage_free(&std::env::temp_dir()).is_some());
     }
 }

@@ -105,6 +105,7 @@ dependencies = [
 name = "book-library"
 version = "0.1.0"
 dependencies = [
+ "koreader-files",
  "luadata",
 ]
 
@@ -120,6 +121,13 @@ name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+
+[[package]]
+name = "calibre-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "cc"
@@ -401,6 +409,8 @@ dependencies = [
 name = "kashkol-calibre"
 version = "0.1.0"
 dependencies = [
+ "calibre-protocol",
+ "kashkol-koreader",
  "rustix",
  "serde",
  "serde_json",
@@ -429,6 +439,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kashkol-koreader"
+version = "0.1.0"
+dependencies = [
+ "calibre-protocol",
+ "koreader-files",
+ "serde",
+ "serde_json",
+ "sha1",
+ "thiserror",
+]
+
+[[package]]
 name = "kashkol-lookup"
 version = "0.1.0"
 dependencies = [
@@ -447,7 +469,8 @@ dependencies = [
 name = "kashkol-reading-data"
 version = "0.1.0"
 dependencies = [
- "md-5",
+ "koreader-files",
+ "luadata",
  "rustix",
  "tempfile",
  "thiserror",
@@ -478,7 +501,7 @@ name = "kashkol-stats"
 version = "0.1.0"
 dependencies = [
  "kashkol-reading-data",
- "md-5",
+ "koreader-files",
  "rusqlite",
 ]
 
@@ -505,6 +528,14 @@ dependencies = [
  "kashkol-services",
  "tempfile",
  "ui",
+]
+
+[[package]]
+name = "koreader-files"
+version = "0.1.0"
+dependencies = [
+ "md-5",
+ "serde",
 ]
 
 [[package]]

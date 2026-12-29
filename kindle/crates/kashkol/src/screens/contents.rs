@@ -232,9 +232,7 @@ impl Screen for Contents {
                 let asked = self.asking.take().and_then(|i| self.bookmarks.get(i));
                 let record = context.book.as_deref_mut().and_then(|b| b.record());
                 if let (Some(bookmark), Some(record)) = (asked, record) {
-                    record.remove_annotation(&bookmark.id);
-                    // A save that fails is tried again when the book closes.
-                    let _ = record.save();
+                    bookmarks::remove(record, &bookmark.id);
                     self.bookmarks = bookmarks::all(record);
                 }
                 ScreenRequest::Update(Refresh::Partial)

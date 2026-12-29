@@ -2,11 +2,11 @@
 //! SQL condition on `books`. Never fails on what is typed: what is unfinished is
 //! left out, what makes no sense is searched for as it stands.
 
-use crate::epub::language;
 use crate::error::Result;
 use crate::fold::for_search;
-use crate::model::CustomValue;
-use crate::store;
+use crate::model::{CustomValue, ReadingStatus};
+use crate::{store, values::HalfStars};
+use kashkol_epub::three_letter_code;
 use rusqlite::{types::Value, Connection};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -102,7 +102,7 @@ enum Test {
     Text(Field, Text),
     Identifier(String, Option<Text>),
     Language(Vec<String>),
-    Status(&'static str),
+    Status(ReadingStatus),
     Number(Number, Op, f64, usize),
     Date(Date, Op, Day),
     CustomNumber(i64, Op, f64),
@@ -442,10 +442,10 @@ fn meaning(field: Field, value: &str) -> Meaning {
                 .filter(|c| !matches!(c, ' ' | '_' | '-' | '='))
                 .collect();
             match name.as_str() {
-                "unread" => Meaning::Test(Test::Status("unread")),
-                "reading" => Meaning::Test(Test::Status("reading")),
-                "finished" => Meaning::Test(Test::Status("finished")),
-                "onhold" => Meaning::Test(Test::Status("on_hold")),
+                "unread" => Meaning::Test(Test::Status(ReadingStatus::Unread)),
+                "reading" => Meaning::Test(Test::Status(ReadingStatus::Reading)),
+                "finished" => Meaning::Test(Test::Status(ReadingStatus::Finished)),
+                "onhold" => Meaning::Test(Test::Status(ReadingStatus::SetAside)),
                 _ if half_typed(&name, &["unread", "reading", "finished", "onhold"]) => Unfinished,
                 _ => Nonsense,
             }
@@ -471,7 +471,7 @@ fn meaning(field: Field, value: &str) -> Meaning {
                 match number(rest) {
                     _ if rest.is_empty() => Unfinished,
                     Some((n, _)) => {
-                        let n = if datatype == "rating" { n * 2.0 } else { n };
+                        let n = HalfStars::count_if(datatype == "rating", n);
                         Meaning::Test(Test::CustomNumber(id, op, n))
                     }
                     None if half_typed(&simple, &["true", "false"]) => Unfinished,
@@ -573,7 +573,7 @@ const LANGUAGES: &str = "arabic ar azerbaijani az belarusian be bulgarian bg ben
 fn language_codes(typed: &str) -> Option<Vec<String>> {
     let mut names = LANGUAGES.split_whitespace();
     while let (Some(name), Some(two)) = (names.next(), names.next()) {
-        let three = language(two);
+        let three = three_letter_code(two);
         if typed == for_search(name) || typed == two || typed == three {
             return Some(vec![three, two.to_owned()]);
         }
@@ -781,17 +781,14 @@ impl Sql<'_> {
                 )
             }
             Test::Status(status) => {
-                let status = self.bind(Value::Text((*status).into()));
+                let status = self.bind(Value::Text(status.name().into()));
                 format!(
                     "ifnull((SELECT status FROM reading WHERE book_id = books.id), 'unread') = {status}"
                 )
             }
             Test::Number(kind, op, n, decimals) => {
                 let mut value = column(*kind).to_owned();
-                let mut n = *n;
-                if *kind == Number::Rating {
-                    n *= 2.0;
-                }
+                let n = HalfStars::count_if(*kind == Number::Rating, *n);
                 if *kind == Number::Progress && matches!(op, Op::Eq | Op::Ne) {
                     value = format!("round({value}, {decimals})");
                 }

@@ -1,25 +1,27 @@
 //! What is kept about books for hardcover.app. Nothing here is read or written
 //! unless the user switched that on.
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Row};
 
 use crate::error::Result;
 use crate::library::{now, Library};
 use crate::model::ReadingStatus;
 use crate::store;
+use crate::values::{EditionId, HardcoverId, Progress};
 
 const SINCE: &str = "hardcover_since";
 const BACKFILL: &str = "hardcover_backfill";
 const CONNECTED: &str = "hardcover_connected";
 
 /// The link of a book and what was seen of its reading
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct HardcoverLink {
-    pub book: Option<i64>,
-    pub edition: Option<i64>,
+    pub book: Option<HardcoverId>,
+    pub edition: Option<EditionId>,
     pub left_out: bool,
-    pub seen_status: Option<String>,
-    pub seen_progress: Option<i64>,
+    pub seen_status: Option<ReadingStatus>,
+    /// Rounded to a whole percent
+    pub seen_progress: Option<Progress>,
     pub sent: bool,
     /// JSON, the books it may be
     pub candidates: Option<String>,
@@ -30,19 +32,20 @@ pub struct HardcoverLink {
 pub struct HardcoverBook {
     pub book_id: i64,
     pub status: ReadingStatus,
-    pub progress: Option<f64>,
+    pub progress: Option<Progress>,
     /// `YYYY-MM-DD`
     pub last_read: Option<String>,
     pub link: Option<HardcoverLink>,
 }
 
+/// An unknown name counts as unread
 fn status(name: &str) -> ReadingStatus {
-    match name {
-        "finished" => ReadingStatus::Finished,
-        "reading" => ReadingStatus::Reading,
-        "on_hold" => ReadingStatus::SetAside,
-        _ => ReadingStatus::Unread,
-    }
+    ReadingStatus::from_name(name).unwrap_or_default()
+}
+
+fn seen(row: &Row, column: usize) -> rusqlite::Result<Option<ReadingStatus>> {
+    let name: Option<String> = row.get(column)?;
+    Ok(name.as_deref().map(status))
 }
 
 impl Library {
@@ -137,7 +140,7 @@ impl Library {
                     book: r.get(5)?,
                     edition: r.get(6)?,
                     left_out: r.get(7)?,
-                    seen_status: r.get(8)?,
+                    seen_status: seen(r, 8)?,
                     seen_progress: r.get(9)?,
                     sent: r.get(10)?,
                     candidates: r.get(11)?,
@@ -169,7 +172,7 @@ impl Library {
                     book: r.get(0)?,
                     edition: r.get(1)?,
                     left_out: r.get(2)?,
-                    seen_status: r.get(3)?,
+                    seen_status: seen(r, 3)?,
                     seen_progress: r.get(4)?,
                     sent: r.get(5)?,
                     candidates: r.get(6)?,
@@ -192,7 +195,7 @@ impl Library {
                     link.book,
                     link.edition,
                     link.left_out,
-                    link.seen_status,
+                    link.seen_status.map(ReadingStatus::name),
                     link.seen_progress,
                     link.sent,
                     link.candidates

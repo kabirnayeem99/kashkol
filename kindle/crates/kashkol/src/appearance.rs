@@ -2,6 +2,9 @@
 //! engine takes. Sizes are kept in the settings' own numbers and are turned
 //! into pixels by the screen's density.
 
+use crate::PERCENT;
+use crate::canvas;
+use crate::layout::DESIGN_DPI;
 use kashkol_engine::{Align, PageStyle};
 use reading_data::Appearance;
 use reading_data::{Alignment, AppSettings, Margins, Spacing, TextAlignment};
@@ -15,6 +18,9 @@ pub enum Language {
 }
 
 impl Language {
+    /// Every language, in the order figures are given in
+    pub const ALL: [Language; 3] = [Language::English, Language::Bangla, Language::Urdu];
+
     /// From a book's language code; anything unknown reads as English.
     pub fn of(code: &str) -> Language {
         let code = code.trim().to_ascii_lowercase();
@@ -26,6 +32,27 @@ impl Language {
         }
     }
 }
+
+/// What a scale of a language may be, in percent
+const SCALE_LIMITS: (u32, u32) = (50, 250);
+// What the engine and KOReader take, past what the controls offer
+const SIZE_LIMITS: (f32, f32) = (12.0, 255.0);
+const WEIGHT_LIMITS: (f32, f32) = (-3.0, 5.5);
+const LINE_LIMITS: (u32, u32) = (50, 200);
+const MOST_MARGIN: u32 = 260;
+/// The best kerning, with HarfBuzz, which shaped scripts always have
+const BEST_KERNING: u32 = 3;
+const PLAIN_GAMMA: u32 = GAMMAS[1].0;
+const MOST_GAMMA: u32 = GAMMAS[GAMMAS.len() - 1].0;
+const LIGHT_HINTING: u32 = 2;
+/// The margin above and below a book has none of its own
+const DEFAULT_VERTICAL_MARGIN: u32 = 60;
+// KOReader's CSS weight of 0, and what one step of its weight adds to it
+const REGULAR_WEIGHT: f32 = 400.0;
+const WEIGHT_STEP: f32 = 100.0;
+// The engine draws the size 28 at 100 percent 40 pixels tall
+const SIZE_TIMES: f32 = 10.0;
+const SIZE_OVER: f32 = 700.0;
 
 /// The steps of the size control.
 pub const SIZES: [u32; 12] = [18, 20, 22, 24, 26, 28, 30, 33, 36, 40, 44, 50];
@@ -84,7 +111,7 @@ pub fn face(settings: &AppSettings, language: Language) -> Face {
     Face {
         font: family(font),
         size: size.clamp(SIZES[0], SIZES[11]),
-        scale: scale.clamp(50, 250),
+        scale: scale.clamp(SCALE_LIMITS.0, SCALE_LIMITS.1),
     }
 }
 
@@ -118,22 +145,30 @@ pub const SPACINGS: [Spacing; 4] = [
     Spacing::VeryLoose,
 ];
 
+const NARROW_MARGIN: u32 = 40;
+const NORMAL_MARGIN: u32 = 70;
+const WIDE_MARGIN: u32 = 110;
+
 /// The side margin in pixels at 300 ppi.
 pub fn margin_width(margins: Margins) -> u32 {
     match margins {
-        Margins::Narrow => 40,
-        Margins::Normal => 70,
-        Margins::Wide => 110,
+        Margins::Narrow => NARROW_MARGIN,
+        Margins::Normal => NORMAL_MARGIN,
+        Margins::Wide => WIDE_MARGIN,
     }
 }
+
+const TIGHT_LINES: u32 = 90;
+const LOOSE_LINES: u32 = 115;
+const VERY_LOOSE_LINES: u32 = 130;
 
 /// The line spacing in percent of the font's own.
 pub fn spacing_percent(spacing: Spacing) -> u32 {
     match spacing {
-        Spacing::Tight => 90,
-        Spacing::Normal => 100,
-        Spacing::Loose => 115,
-        Spacing::VeryLoose => 130,
+        Spacing::Tight => TIGHT_LINES,
+        Spacing::Normal => PERCENT,
+        Spacing::Loose => LOOSE_LINES,
+        Spacing::VeryLoose => VERY_LOOSE_LINES,
     }
 }
 
@@ -191,15 +226,15 @@ impl Value {
     /// Within what the engine and KOReader take.
     pub fn clamped(self) -> Value {
         match self {
-            Value::Size(v) => Value::Size(v.clamp(12.0, 255.0)),
-            Value::Weight(v) => Value::Weight(v.clamp(-3.0, 5.5)),
-            Value::Spacing(v) => Value::Spacing(v.clamp(50, 200)),
-            Value::Side(v) => Value::Side(v.min(260)),
-            Value::Top(v) => Value::Top(v.min(260)),
-            Value::Bottom(v) => Value::Bottom(v.clamp(STRIP, 260)),
-            Value::Kerning(v) => Value::Kerning(v.min(3)),
-            Value::Gamma(v) => Value::Gamma(v.min(56)),
-            Value::Hinting(v) => Value::Hinting(v.min(2)),
+            Value::Size(v) => Value::Size(v.clamp(SIZE_LIMITS.0, SIZE_LIMITS.1)),
+            Value::Weight(v) => Value::Weight(v.clamp(WEIGHT_LIMITS.0, WEIGHT_LIMITS.1)),
+            Value::Spacing(v) => Value::Spacing(v.clamp(LINE_LIMITS.0, LINE_LIMITS.1)),
+            Value::Side(v) => Value::Side(v.min(MOST_MARGIN)),
+            Value::Top(v) => Value::Top(v.min(MOST_MARGIN)),
+            Value::Bottom(v) => Value::Bottom(v.clamp(STRIP, MOST_MARGIN)),
+            Value::Kerning(v) => Value::Kerning(v.min(BEST_KERNING)),
+            Value::Gamma(v) => Value::Gamma(v.min(MOST_GAMMA)),
+            Value::Hinting(v) => Value::Hinting(v.min(LIGHT_HINTING)),
             Value::WordSpacing(v) => Value::WordSpacing(v.min(2)),
             Value::Expansion(v) => Value::Expansion(v.min(2)),
             same @ Value::SameMargins(_) => same,
@@ -381,6 +416,25 @@ pub fn shaped(language: Language) -> bool {
     language != Language::English
 }
 
+/// A book's own size: kept by halves if it was set here
+fn own_size(size: f64, exact: bool) -> f32 {
+    let size = if exact {
+        (size * 2.0).round() / 2.0
+    } else {
+        size.round().clamp(SIZES[0].into(), SIZES[11].into())
+    };
+    size as f32
+}
+
+/// A book's own weight: another program's is taken to the nearest step
+fn own_weight(over: f64, exact: bool) -> f32 {
+    if exact {
+        over as f32
+    } else {
+        nearest(&BOLD, over, f64::from)
+    }
+}
+
 pub fn choice(settings: &AppSettings, language: Language, book: &Appearance) -> ResolvedAppearance {
     let face = face(settings, language);
     let font = book
@@ -404,28 +458,15 @@ pub fn choice(settings: &AppSettings, language: Language, book: &Appearance) -> 
     // Another program's sizes are whole.
     let size = book
         .font_size
-        .map(|size| {
-            if exact("copt_font_size") {
-                (size * 2.0).round() / 2.0
-            } else {
-                size.round().clamp(SIZES[0].into(), SIZES[11].into())
-            }
-        })
-        .map(|size| size as f32)
+        .map(|size| own_size(size, exact("copt_font_size")))
         .or_else(|| default("size"))
         .unwrap_or(face.size as f32);
     // KOReader keeps a book's weight as hundreds over normal.
     let weight = book
         .font_weight
-        .map(|over| {
-            if exact("copt_font_base_weight") {
-                over as f32
-            } else {
-                nearest(&BOLD, over, f64::from)
-            }
-        })
+        .map(|over| own_weight(over, exact("copt_font_base_weight")))
         .or_else(|| default("weight"))
-        .unwrap_or_else(|| BOLD[(settings.boldness.clamp(1, 5) - 1) as usize]);
+        .unwrap_or_else(|| BOLD[(settings.boldness.clamp(1, BOLD.len() as u32) - 1) as usize]);
     let line = book
         .line_spacing
         .map(|percent| {
@@ -450,7 +491,12 @@ pub fn choice(settings: &AppSettings, language: Language, book: &Appearance) -> 
         })
         .or_else(|| default("side").map(|v| v as u32))
         .unwrap_or_else(|| margin_width(settings.margins));
-    let top = number("top", "copt_t_page_margin", book.top_margin, 60);
+    let top = number(
+        "top",
+        "copt_t_page_margin",
+        book.top_margin,
+        DEFAULT_VERTICAL_MARGIN,
+    );
     let same_margins = book
         .same_margins
         .filter(|_| exact("copt_sync_t_b_page_margins"))
@@ -459,25 +505,31 @@ pub fn choice(settings: &AppSettings, language: Language, book: &Appearance) -> 
     let bottom = if same_margins {
         top.max(STRIP)
     } else {
-        number("bottom", "copt_b_page_margin", book.bottom_margin, 60)
+        number(
+            "bottom",
+            "copt_b_page_margin",
+            book.bottom_margin,
+            DEFAULT_VERTICAL_MARGIN,
+        )
     };
     let full = shaped(language);
     ResolvedAppearance {
         font,
-        size: size.clamp(12.0, 255.0),
-        spacing: line.clamp(50, 200),
-        side: side.min(260),
-        top: top.min(260),
-        bottom: bottom.clamp(STRIP, 260),
+        size: size.clamp(SIZE_LIMITS.0, SIZE_LIMITS.1),
+        spacing: line.clamp(LINE_LIMITS.0, LINE_LIMITS.1),
+        side: side.min(MOST_MARGIN),
+        top: top.min(MOST_MARGIN),
+        bottom: bottom.clamp(STRIP, MOST_MARGIN),
         same_margins,
-        weight: weight.clamp(-3.0, 5.5),
+        weight: weight.clamp(WEIGHT_LIMITS.0, WEIGHT_LIMITS.1),
         kerning: if full {
-            3
+            BEST_KERNING
         } else {
-            number("kerning", "copt_font_kerning", book.kerning, 3).min(3)
+            number("kerning", "copt_font_kerning", book.kerning, BEST_KERNING).min(BEST_KERNING)
         },
-        gamma: number("gamma", "copt_font_gamma", book.gamma, 15).min(56),
-        hinting: number("hinting", "copt_font_hinting", book.hinting, 2).min(2),
+        gamma: number("gamma", "copt_font_gamma", book.gamma, PLAIN_GAMMA).min(MOST_GAMMA),
+        hinting: number("hinting", "copt_font_hinting", book.hinting, LIGHT_HINTING)
+            .min(LIGHT_HINTING),
         word_spacing: own("copt_word_spacing", book.word_spacing.map(|w| w.0))
             .map(|width| {
                 nearest(&[0, 1, 2], width, |i: u32| {
@@ -509,7 +561,7 @@ pub fn choice(settings: &AppSettings, language: Language, book: &Appearance) -> 
 impl ResolvedAppearance {
     /// The engine's size in pixels at 300 ppi, where 28 is 40.
     pub fn pixels(size: f32, percent: u32) -> u32 {
-        ((size * percent as f32 * 10.0 + 350.0) / 700.0) as u32
+        ((size * percent as f32 * SIZE_TIMES + SIZE_OVER / 2.0) / SIZE_OVER) as u32
     }
 }
 
@@ -568,7 +620,8 @@ pub fn page_style(
 ) -> PageStyle {
     let chosen = choice(settings, language, book);
     // Given for 300 ppi.
-    let scale = |v: u32| (v * dpi + 150) / 300;
+    let design = DESIGN_DPI as u32;
+    let scale = |v: u32| (v * dpi + design / 2) / design;
     let percent = face(settings, language).scale;
     let (space_width, min_space) = WORD_SPACINGS[chosen.word_spacing as usize];
     PageStyle {
@@ -581,7 +634,7 @@ pub fn page_style(
         margin_bottom: scale(chosen.bottom - STRIP),
         font_size: scale(ResolvedAppearance::pixels(chosen.size, percent)),
         line_spacing: chosen.spacing,
-        font_weight: (400.0 + chosen.weight * 100.0).round() as u32,
+        font_weight: (REGULAR_WEIGHT + chosen.weight * WEIGHT_STEP).round() as u32,
         kerning: chosen.kerning,
         gamma: chosen.gamma,
         hinting: chosen.hinting,
@@ -596,8 +649,8 @@ pub fn page_style(
         book_styles: chosen.styles,
         book_fonts: chosen.book_fonts,
         // Black on white also at night: the frame inverts what goes to the display.
-        paper: 255,
-        ink: 0,
+        paper: canvas::WHITE,
+        ink: canvas::BLACK,
         ..base.clone()
     }
 }

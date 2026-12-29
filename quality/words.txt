@@ -7,6 +7,7 @@ device kindle/crates/kashkol/tests/ DEVICE the model name of the hardware in the
 device kindle/crates/kashkol/src/app/ device.rs holds the trait of the Kindle's hardware
 device kindle/crates/ui/src/screens/ device.rs left over: it holds the settings screens
 device kindle/crates/ GET_DEVICE_INFORMATION calibre's protocol
+device kindle/crates/calibre/tests/with_mac.rs WirelessDevice a type of the Mac's koreader crate
 device kindle/crates/ SET_CALIBRE_DEVICE_INFO calibre's protocol
 device kindle/crates/ SET_CALIBRE_DEVICE_NAME calibre's protocol
 device kindle/crates/ device_information calibre's protocol
@@ -14,6 +15,9 @@ device kindle/crates/ device_model calibre's protocol
 device kindle/install.py device a USB or disk device, hardware of the computer
 device kindle/tests/test_install.py device a USB device, hardware of the computer
 device macos/crates/koreader/ * calibre's smart device protocol, which KOReader speaks
+device shared/crates/calibre-protocol/ GET_DEVICE_INFORMATION calibre's protocol
+device shared/crates/calibre-protocol/ SET_CALIBRE_DEVICE_NAME calibre's protocol
+device shared/crates/calibre-protocol/ SET_CALIBRE_DEVICE_INFO calibre's protocol
 device macos/crates/core/ DeviceInfo what calibre's protocol tells, a type of the koreader crate
 device macos/crates/core/ SshDevice a connection type of the koreader crate
 device macos/crates/tools/src/k2pdfopt.rs device k2pdfopt's device profile

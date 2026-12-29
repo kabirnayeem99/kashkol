@@ -15,9 +15,10 @@ const SOURCES: [&str; 7] = ["*.rs", "*.swift", "*.c", "*.cpp", "*.h", "*.py", "*
 /// Data, not code.
 const TABLES: [&str; 1] = ["kindle/crates/lookup/engine/src/unicode_tables.rs"];
 /// Where numbers must be named.
-const NUMBERED: [&str; 3] = [
+const NUMBERED: [&str; 4] = [
     "kindle/crates/*.rs",
     "macos/crates/*.rs",
+    "shared/crates/*.rs",
     "macos/app/Sources/*.swift",
 ];
 const NUMBERS_HEADER: &str =

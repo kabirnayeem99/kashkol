@@ -23,7 +23,9 @@ use crate::screens::settings_data::KeyboardLanguages;
 use crate::screens::{
     Context, Post, Refresh, Screen, ScreenName, ScreenRequest, Shared, draw_with_ui, settings_data,
 };
-use crate::wifi::{self, Joined, Network, Radio, Security, WifiState};
+use crate::wifi::{self, Joined, Network, Radio, Security};
+pub use crate::wifi_networks::Seen;
+use crate::wifi_networks::{self, Answer, Job, Row, Said, Tapped, rows};
 
 /// The longest text the password field takes.
 const LONGEST: usize = 128;
@@ -31,97 +33,6 @@ const LONGEST: usize = 128;
 const STOPPED: &str = "Turned off: no known network nearby";
 const UNFIT: &str = "8 to 63 characters";
 const HINT: &str = "Tap the connected network, or hold another, to forget one added here.";
-
-/// What the last page saw, to draw the next one with at once.
-#[derive(Clone, Debug, Default)]
-pub struct Seen {
-    state: WifiState,
-    found: Option<Vec<Network>>,
-}
-
-enum Job {
-    Look,
-    Scan,
-    Switch(bool),
-    Join(Network, Option<Zeroizing<String>>),
-    Forget(String),
-}
-
-enum Said {
-    /// None: the Kindle did not answer.
-    State(Option<WifiState>),
-    Found(Option<Vec<Network>>),
-    Joined(Joined),
-}
-
-struct Answer {
-    job: u64,
-    said: Said,
-}
-
-fn work(job: Job, radio: &Radio, data: Option<&PathBuf>, cancel: &AtomicBool, tell: &dyn Fn(Said)) {
-    let note = |name: &str, added: bool| {
-        if let Some(data) = data {
-            wifi::set_added(data, name, added);
-        }
-    };
-    let look = |scan: bool| {
-        let known = radio.state(cancel);
-        let saved = known.as_ref().and_then(|k| k.saved.as_ref());
-        if let (Some(data), Some(saved)) = (data, saved) {
-            wifi::keep_added(data, saved);
-        }
-        let on = known.as_ref().is_some_and(|k| k.on);
-        tell(Said::State(known));
-        if on && scan {
-            tell(Said::Found(radio.scan(cancel)));
-        }
-    };
-    match job {
-        Job::Look => look(true),
-        Job::Scan => tell(Said::Found(radio.scan(cancel))),
-        Job::Switch(on) => {
-            radio.switch(on, cancel);
-            look(on);
-        }
-        Job::Join(network, password) => {
-            let name = network.name.clone();
-            // Told as soon as the profile is there, so that a join cut short
-            // can still be forgotten.
-            let created = std::cell::Cell::new(false);
-            let password_text = password.as_ref().map(|p| p.as_str());
-            let result = radio.join(&network, password_text, cancel, &|| {
-                created.set(true);
-                note(&name, true);
-            });
-            drop(password);
-            let joined = matches!(result, Joined::Connected | Joined::LoginPage);
-            // What this join made and did not work is not left behind, unless
-            // it was cut short: the Kindle may still be joining. Nothing that
-            // was there before is ever removed here.
-            if created.get() && !joined && !cancel.load(Ordering::Relaxed) {
-                radio.forget(&name, cancel);
-                note(&name, false);
-            }
-            tell(Said::Joined(result));
-            look(false);
-        }
-        Job::Forget(name) => {
-            if radio.forget(&name, cancel) {
-                note(&name, false);
-            }
-            look(false);
-        }
-    }
-}
-
-struct Row {
-    network: Network,
-    title: String,
-    state: &'static str,
-    connected: bool,
-    saved: bool,
-}
 
 /// What the page shows.
 #[derive(Default)]
@@ -149,66 +60,8 @@ struct View {
 }
 
 impl View {
-    /// The connected network, then the saved ones, then the others.
     fn lay(&mut self) {
-        let known = &self.seen.state;
-        let found = self.seen.found.as_deref();
-        let mut rows = Vec::new();
-        let row = |network: Network, state, connected, saved| Row {
-            title: wifi::shown(&network.name),
-            network,
-            state,
-            connected,
-            saved,
-        };
-        let seen = |name: &str| found.and_then(|f| f.iter().find(|n| n.name == name));
-        let connected = known.connected.as_ref().filter(|_| known.on);
-        let saved_names = known.saved.as_deref().unwrap_or_default();
-        let as_saved = |name: &str| saved_names.iter().any(|s| s == name);
-        if let Some((name, bars)) = connected {
-            let mut network = seen(name).cloned().unwrap_or(Network {
-                name: name.clone(),
-                bars: *bars,
-                security: Security::Key,
-            });
-            network.bars = *bars;
-            rows.push(row(network, "Connected", true, as_saved(name)));
-        }
-        let other = |name: &str| connected.is_none_or(|c| c.0 != name);
-        if known.on {
-            let mut saved: Vec<Row> = (saved_names.iter())
-                .filter(|name| other(name))
-                .map(|name| match seen(name) {
-                    Some(network) => row(network.clone(), "Saved", false, true),
-                    None => {
-                        let network = Network {
-                            name: name.clone(),
-                            bars: 1,
-                            security: Security::Key,
-                        };
-                        let state = if found.is_some() {
-                            "Out of range"
-                        } else {
-                            "Saved"
-                        };
-                        row(network, state, false, true)
-                    }
-                })
-                .collect();
-            // Those in range first, the strongest on top.
-            saved.sort_by_key(|r| (r.state != "Saved", u8::MAX - r.network.bars));
-            rows.extend(saved);
-            let new = found
-                .unwrap_or_default()
-                .iter()
-                .filter(|n| other(&n.name) && !as_saved(&n.name));
-            rows.extend(new.map(|n| row(n.clone(), "", false, false)));
-        }
-        self.rows = rows;
-    }
-
-    fn ours(&self, row: &Row) -> bool {
-        row.saved && self.added.contains(&row.network.name)
+        self.rows = rows(&self.seen);
     }
 }
 
@@ -239,7 +92,7 @@ impl Data for View {
             Key::EntryNote => Value::Text(if self.unfit { UNFIT } else { "" }),
             Key::NetworkScanning => Value::Bool(self.scanning),
             Key::NetworkHint => {
-                let any = self.rows.iter().any(|r| self.ours(r));
+                let any = self.rows.iter().any(|r| r.ours(&self.added));
                 Value::Text(if any { HINT } else { "" })
             }
             Key::Entry => Value::Text(&self.password),
@@ -292,15 +145,8 @@ impl WifiScreen {
         self.view.scanning = matches!(job, Job::Look | Job::Scan | Job::Switch(true));
         self.view.joining = matches!(job, Job::Join(..));
         let (radio, data) = (self.radio.clone(), self.data.clone());
-        let (post, cancel, number) = (self.post.clone(), self.cancel.clone(), self.job);
-        let started = std::thread::Builder::new()
-            .name("wifi".into())
-            .stack_size(128 << 10)
-            .spawn(move || {
-                let tell = |said| post.send(Answer { job: number, said });
-                work(job, &radio, data.as_ref(), &cancel, &tell);
-            });
-        if started.is_err() {
+        let (post, cancel) = (self.post.clone(), self.cancel.clone());
+        if !wifi_networks::start(job, self.job, radio, data, post, cancel) {
             self.view.scanning = false;
             self.view.note = Joined::Failed.words().into();
         }
@@ -319,25 +165,26 @@ impl WifiScreen {
         let Some(row) = self.view.rows.get(i) else {
             return;
         };
-        let (network, connected, saved) = (row.network.clone(), row.connected, row.saved);
-        if connected {
-            self.ask_to_forget(i);
-        } else if network.security == Security::Other {
-            self.view.note = Joined::InSettings.words().into();
-        } else if saved || network.security == Security::Open {
-            self.join(network, None);
-        } else {
-            self.view.name = wifi::shown(&network.name);
-            self.view.password = Zeroizing::new(String::with_capacity(LONGEST));
-            self.chosen = Some(network);
-            self.view.unfit = false;
-            self.ui.open(ScreenId::TextEntry(Purpose::Password));
+        let (network, tapped) = (row.network.clone(), row.tapped());
+        match tapped {
+            Tapped::AskToForget => {
+                self.ask_to_forget(i);
+            }
+            Tapped::InSettings => self.view.note = Joined::InSettings.words().into(),
+            Tapped::Join => self.join(network, None),
+            Tapped::AskForPassword => {
+                self.view.name = wifi::shown(&network.name);
+                self.view.password = Zeroizing::new(String::with_capacity(LONGEST));
+                self.chosen = Some(network);
+                self.view.unfit = false;
+                self.ui.open(ScreenId::TextEntry(Purpose::Password));
+            }
         }
     }
 
     /// Only for a network Kashkol added.
     fn ask_to_forget(&mut self, i: usize) -> bool {
-        let Some(row) = self.view.rows.get(i).filter(|r| self.view.ours(r)) else {
+        let Some(row) = self.view.rows.get(i).filter(|r| r.ours(&self.view.added)) else {
             return false;
         };
         self.view.name.clone_from(&row.title);
@@ -440,18 +287,12 @@ impl WifiScreen {
         context.shared.network_in_use();
         match &answer.said {
             Said::State(Some(known)) => {
-                // A list that could not be read leaves the one shown.
-                let before = self.view.seen.state.saved.take();
-                self.view.seen.state = known.clone();
-                if known.saved.is_none() {
-                    self.view.seen.state.saved = before;
-                }
+                self.view.seen.know(known);
                 if let Some(data) = &self.data {
                     self.view.added = wifi::added(data);
                 }
                 if !known.on {
                     self.view.scanning = false;
-                    self.view.seen.found = None;
                 }
                 self.tell_the_app(context.shared);
             }

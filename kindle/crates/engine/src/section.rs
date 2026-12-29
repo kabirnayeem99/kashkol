@@ -18,17 +18,44 @@ const MAX_LIST: usize = 4 << 20;
 const EMPTY: &[u8] = b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\
 <html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title></title></head><body></body></html>";
 
+// The records of a ZIP, as PKWARE's APPNOTE.TXT sets them out
 const CENTRAL: &[u8] = b"PK\x01\x02";
 const LOCAL: &[u8] = b"PK\x03\x04";
 const END: &[u8] = b"PK\x05\x06";
+const END_BYTES: usize = 22;
+const END_COUNT_AT: usize = 10;
+const END_LIST_AT: usize = 16;
+/// The end record's comment is no longer than its two bytes can say
+const MOST_COMMENT: usize = u16::MAX as usize;
+/// The very large kind of ZIP says so with all bits set
+const MANY_FILES: usize = u16::MAX as usize;
+const FAR_LIST: usize = u32::MAX as usize;
+const CENTRAL_BYTES: usize = 46;
+const CENTRAL_METHOD_AT: usize = 10;
+const CENTRAL_CRC_AT: usize = 16;
+const CENTRAL_PACKED_AT: usize = 20;
+const CENTRAL_UNPACKED_AT: usize = 24;
+const CENTRAL_NAME_LENGTH_AT: usize = 28;
+const CENTRAL_EXTRA_LENGTH_AT: usize = 30;
+const CENTRAL_COMMENT_LENGTH_AT: usize = 32;
+const CENTRAL_HEADER_AT: usize = 42;
+const LOCAL_BYTES: usize = 30;
+const LOCAL_NAME_LENGTH_AT: usize = 26;
+const LOCAL_EXTRA_LENGTH_AT: usize = 28;
+/// Version 2.0, what a reader needs for a file that is only stored
+const VERSION_NEEDED: u8 = 20;
+const STORED: usize = 0;
+const DEFLATED: usize = 8;
+/// The radix of a %xx in a link
+const HEX: u32 = 16;
 
 fn u16_at(b: &[u8], at: usize) -> Option<usize> {
-    let b = b.get(at..at.checked_add(2)?)?;
+    let b = b.get(at..at.checked_add(size_of::<u16>())?)?;
     Some(u16::from_le_bytes(b.try_into().ok()?).into())
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<usize> {
-    let b = b.get(at..at.checked_add(4)?)?;
+    let b = b.get(at..at.checked_add(size_of::<u32>())?)?;
     usize::try_from(u32::from_le_bytes(b.try_into().ok()?)).ok()
 }
 
@@ -63,14 +90,14 @@ impl Book {
 
     fn parse(bytes: Vec<u8>) -> Option<Book> {
         // The end record is followed only by a comment of up to 64 KiB
-        let from = bytes.len().saturating_sub(22 + 0xFFFF);
-        let end = (from..bytes.len().checked_sub(21)?)
+        let from = bytes.len().saturating_sub(END_BYTES + MOST_COMMENT);
+        let end = (from..bytes.len().checked_sub(END_BYTES - 1)?)
             .rev()
             .find(|&i| bytes[i..].starts_with(END))?;
-        let count = u16_at(&bytes, end + 10)?;
-        let list = u32_at(&bytes, end + 16)?;
+        let count = u16_at(&bytes, end + END_COUNT_AT)?;
+        let list = u32_at(&bytes, end + END_LIST_AT)?;
         // The very large kind of ZIP is left to the engine
-        if count == 0xFFFF || u32_at(&bytes, end + 16)? == 0xFFFF_FFFF {
+        if count == MANY_FILES || list == FAR_LIST {
             return None;
         }
         let mut entries = Vec::with_capacity(count);
@@ -79,18 +106,23 @@ impl Book {
             if !bytes.get(at..)?.starts_with(CENTRAL) {
                 return None;
             }
-            let name = u16_at(&bytes, at + 28)?;
-            let length = 46 + name + u16_at(&bytes, at + 30)? + u16_at(&bytes, at + 32)?;
+            let name = u16_at(&bytes, at + CENTRAL_NAME_LENGTH_AT)?;
+            let length = CENTRAL_BYTES
+                + name
+                + u16_at(&bytes, at + CENTRAL_EXTRA_LENGTH_AT)?
+                + u16_at(&bytes, at + CENTRAL_COMMENT_LENGTH_AT)?;
             bytes.get(at..at + length)?;
             let entry = ZipFile {
                 record: at,
                 length,
-                method: u16_at(&bytes, at + 10)?,
-                packed: u32_at(&bytes, at + 20)?,
-                unpacked: u32_at(&bytes, at + 24)?,
-                header: u32_at(&bytes, at + 42)?,
+                method: u16_at(&bytes, at + CENTRAL_METHOD_AT)?,
+                packed: u32_at(&bytes, at + CENTRAL_PACKED_AT)?,
+                unpacked: u32_at(&bytes, at + CENTRAL_UNPACKED_AT)?,
+                header: u32_at(&bytes, at + CENTRAL_HEADER_AT)?,
             };
-            let name = String::from_utf8_lossy(&bytes[at + 46..at + 46 + name]).into_owned();
+            let name =
+                String::from_utf8_lossy(&bytes[at + CENTRAL_BYTES..at + CENTRAL_BYTES + name])
+                    .into_owned();
             entries.push((name, entry));
             at += length;
         }
@@ -121,12 +153,15 @@ impl Book {
         if !self.bytes.get(at..)?.starts_with(LOCAL) {
             return None;
         }
-        let data = at + 30 + u16_at(&self.bytes, at + 26)? + u16_at(&self.bytes, at + 28)?;
+        let data = at
+            + LOCAL_BYTES
+            + u16_at(&self.bytes, at + LOCAL_NAME_LENGTH_AT)?
+            + u16_at(&self.bytes, at + LOCAL_EXTRA_LENGTH_AT)?;
         let data = self.bytes.get(data..data.checked_add(entry.packed)?)?;
         let mut out = Vec::new();
         match entry.method {
-            0 => out.extend_from_slice(data),
-            8 => {
+            STORED => out.extend_from_slice(data),
+            DEFLATED => {
                 DeflateDecoder::new(data)
                     .take(MAX_LIST as u64)
                     .read_to_end(&mut out)
@@ -179,7 +214,7 @@ impl Book {
         crc.update(EMPTY);
         let crc = crc.sum().to_le_bytes();
         out.extend_from_slice(LOCAL);
-        out.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend_from_slice(&[VERSION_NEEDED, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         out.extend_from_slice(&crc);
         out.extend_from_slice(&size);
         out.extend_from_slice(&size);
@@ -191,11 +226,17 @@ impl Book {
             let record = entry.record.checked_sub(self.list)?;
             out.extend_from_slice(old.get(record..record.checked_add(entry.length)?)?);
             if i != kept && self.sections.contains(&i) {
-                out[at + 10..at + 12].copy_from_slice(&[0, 0]);
-                out[at + 16..at + 20].copy_from_slice(&crc);
-                out[at + 20..at + 24].copy_from_slice(&size);
-                out[at + 24..at + 28].copy_from_slice(&size);
-                out[at + 42..at + 46].copy_from_slice(&u32::try_from(empty).ok()?.to_le_bytes());
+                let header = u32::try_from(empty).ok()?.to_le_bytes();
+                let changed: [(usize, &[u8]); _] = [
+                    (CENTRAL_METHOD_AT, &[0, 0]),
+                    (CENTRAL_CRC_AT, &crc),
+                    (CENTRAL_PACKED_AT, &size),
+                    (CENTRAL_UNPACKED_AT, &size),
+                    (CENTRAL_HEADER_AT, &header),
+                ];
+                for (field, value) in changed {
+                    out[at + field..][..value.len()].copy_from_slice(value);
+                }
             }
         }
         let length = u32::try_from(out.len() - list).ok()?.to_le_bytes();
@@ -271,7 +312,7 @@ fn join(folder: &str, href: &str) -> String {
         let escaped = (b == b'%')
             .then(|| std::str::from_utf8(after.get(..2)?).ok())
             .flatten()
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
+            .and_then(|h| u8::from_str_radix(h, HEX).ok());
         rest = match escaped {
             Some(byte) => {
                 bytes.push(byte);

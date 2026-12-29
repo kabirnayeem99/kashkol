@@ -3,12 +3,10 @@
 
 use std::any::Any;
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use kashkol_services::Task;
 use kashkol_services::lookup::Cancel;
-use kashkol_services::stats::Date;
 use reading_data::AppSettings;
 use reading_data::zone;
 use ui::data::{Action, Data, Key, Picture, Shows, Value};
@@ -17,13 +15,16 @@ use ui::ui::{Reply, Ui};
 use ui::widgets::{Act, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
+use crate::clock::change_zone;
+pub(crate) use crate::clock::{clock_and_date, now};
+pub(crate) use crate::hardware::{StorageFree, battery};
 use crate::idle;
 use crate::layout::ScreenMetrics;
 use crate::library::LibraryScanned;
-use crate::screens::hardware::Report;
+use crate::screens::hardware::{self, Report};
 use crate::screens::library_update::{LibraryUpdate, Tick};
 use crate::screens::settings_data::language_of;
-use crate::screens::settings_data::{Facts, LIGHT_MAX, SettingsData, shows, storage_free};
+use crate::screens::settings_data::{Facts, LIGHT_MAX, SettingsData, shows};
 use crate::screens::ssh::SshShown;
 use crate::screens::test_page::TestPage;
 use crate::screens::{
@@ -31,85 +32,7 @@ use crate::screens::{
     chooser, draw_with_ui,
 };
 use crate::sleep_pictures;
-use crate::statistics::after;
 use crate::text::Fonts;
-
-/// The free space, found off the event loop.
-pub(crate) struct StorageFree(pub String);
-
-/// The time of day and the date as the status bar shows them, in the zone of
-/// the settings. A clock that was never set shows neither.
-pub(crate) fn clock_and_date(now: i64, settings: &AppSettings) -> (String, String) {
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    if now < 1_700_000_000 {
-        return ("--:--".into(), String::new());
-    }
-    let local = now + i64::from(settings.offset_minutes(now)) * 60;
-    let (day, seconds) = (local.div_euclid(86_400), local.rem_euclid(86_400));
-    let (hour, minute) = (seconds / 3600, seconds / 60 % 60);
-    let time = if settings.clock_24_hours {
-        format!("{hour:02}:{minute:02}")
-    } else {
-        let half = if hour < 12 { "AM" } else { "PM" };
-        format!("{}:{minute:02} {half}", (hour + 11) % 12 + 1)
-    };
-    let epoch = Date {
-        year: 1970,
-        month: 1,
-        day: 1,
-    };
-    let date = after(epoch, day);
-    let weekday = DAYS[(day + 4).rem_euclid(7) as usize];
-    let month = MONTHS[usize::from(date.month.clamp(1, 12)) - 1];
-    (time, format!("{weekday} {} {month}", date.day))
-}
-
-pub(crate) fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
-}
-
-/// The charge in percent, and whether it is charging.
-pub(crate) fn battery() -> Option<(u32, bool)> {
-    let supplies = std::fs::read_dir("/sys/class/power_supply").ok()?;
-    supplies.flatten().find_map(|supply| {
-        let read = |name| std::fs::read_to_string(supply.path().join(name)).ok();
-        let percent = read("capacity")?.trim().parse().ok()?;
-        let charging = read("status").is_some_and(|s| s.trim() == "Charging");
-        Some((percent, charging))
-    })
-}
-
-/// What a tap on the time zone leads to: from "Automatic" through the half
-/// hours, starting beside the Kindle's own offset, and back to it when they
-/// have come round to that.
-fn change_zone(settings: &mut AppSettings, own: i32) {
-    let own = own - own.rem_euclid(30);
-    let from = if settings.time_automatic {
-        own
-    } else {
-        settings.utc_offset_minutes
-    };
-    let next = next_zone(from);
-    settings.time_automatic = !settings.time_automatic && next == own;
-    // The untouched offset stands for automatic in an old file.
-    if !settings.time_automatic {
-        settings.utc_offset_minutes = next;
-    }
-}
-
-/// The next time zone in half hours, from 12 hours behind to 14 ahead.
-fn next_zone(minutes: i32) -> i32 {
-    if minutes >= 14 * 60 {
-        -12 * 60
-    } else {
-        minutes + 30
-    }
-}
 
 /// The regular file of each of [`crate::appearance::FONTS`], in its order.
 const FONT_FILES: [&str; 2] = ["Mutala-Regular.ttf", "MutalaNastaliq-Regular.ttf"];
@@ -385,11 +308,12 @@ impl Settings {
                     Action::ChoosePicture => return ScreenRequest::Push(chooser::open(context)),
                     Action::UpdateLibrary | Action::RebuildLibrary => {
                         let rebuild = action == Action::RebuildLibrary;
-                        self.shown.update.start(rebuild, context);
+                        let post = &context.shared.post;
+                        self.shown.update.start(rebuild, context.covers, post);
                         return ScreenRequest::Update(Refresh::Partial);
                     }
                     Action::CancelScan => {
-                        self.shown.update.cancel(context);
+                        self.shown.update.cancel(context.covers);
                         return ScreenRequest::Update(Refresh::Partial);
                     }
                     Action::ChangeHighlightStyle => self.shown.settings.next_highlight_style(),
@@ -445,7 +369,7 @@ impl Screen for Settings {
         let reply = self.ui.tap(x, y, &mut self.shown);
         // Leaving the page stops the check it started.
         if self.ui.page() != Some(ScreenId::Library) {
-            self.shown.update.cancel(context);
+            self.shown.update.cancel(context.covers);
         }
         self.reply(reply, context)
     }
@@ -457,7 +381,7 @@ impl Screen for Settings {
 
     fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
         if event.is::<Tick>() || event.is::<LibraryScanned>() {
-            let ended = self.shown.update.ended(context);
+            let ended = self.shown.update.ended(context.covers);
             return if ended || self.shown.update.running() {
                 ScreenRequest::Update(Refresh::Partial)
             } else {
@@ -517,12 +441,7 @@ pub(crate) fn open_at(context: &mut Context, page: ScreenId) -> Box<dyn Screen> 
     let post = context.shared.post.clone();
     let data = context.shared.sources.data.clone();
     context.shared.ask_light();
-    thread::spawn(move || {
-        let place = data.as_deref().unwrap_or(Path::new("."));
-        if let Some(free) = storage_free(place) {
-            post.send(StorageFree(free));
-        }
-    });
+    hardware::ask_space(data, post);
     // The slider starts where the light is, as last known.
     if let Some(level) = context.shared.light {
         context.shared.settings.light = level.into();
@@ -709,40 +628,5 @@ mod tests {
                 crate::desktop::write_png(&file, &canvas).unwrap();
             }
         }
-    }
-
-    #[test]
-    fn the_clock_is_shown_in_the_zone_of_the_settings() {
-        let mut settings = AppSettings::default();
-        settings.clock_24_hours = true;
-        // 2027-01-01 20:05 UTC is Saturday 02:05 six hours east.
-        let now = 1_798_833_900;
-        assert_eq!(
-            clock_and_date(now, &settings),
-            ("02:05".into(), "Sat 2 Jan".into())
-        );
-        settings.clock_24_hours = false;
-        settings.time_automatic = false;
-        settings.utc_offset_minutes = 0;
-        assert_eq!(
-            clock_and_date(now, &settings),
-            ("8:05 PM".into(), "Fri 1 Jan".into())
-        );
-        assert_eq!(clock_and_date(100, &settings).0, "--:--");
-        assert_eq!(next_zone(14 * 60), -12 * 60);
-        // From "Automatic" all the way round and back.
-        let mut settings = AppSettings::default();
-        change_zone(&mut settings, 345);
-        assert_eq!(
-            (settings.time_automatic, settings.utc_offset_minutes),
-            (false, 360)
-        );
-        let taps = (1..100)
-            .find(|_| {
-                change_zone(&mut settings, 345);
-                settings.time_automatic
-            })
-            .unwrap();
-        assert_eq!(taps, 52);
     }
 }

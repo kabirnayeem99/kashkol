@@ -4,6 +4,9 @@ use super::{Block, Build, ScreenId};
 use crate::canvas::Rect;
 use crate::data::{Data, Key, List, Shows, Value};
 use crate::icons::{self, Icon};
+use crate::parts::sign;
+use crate::parts::{TitleButton, title_nodes};
+use crate::size::{icon, text};
 use crate::widgets::{Act, Kind, Node, Row, StatusBar, Tail, height_of, row_text};
 
 fn status_bar(data: &dyn Data, date: bool) -> StatusBar {
@@ -141,27 +144,12 @@ impl Build<'_> {
                 .push(Node::new(reach, Kind::Hit).act(Act::Open(ScreenId::Panel)));
             y = area.h;
         }
-        let side = self.scaled(106);
-        let back = Rect::new(self.scaled(18), y + self.scaled(3), side, side);
-        let icon = Kind::Icon(Icon(&icons::PREVP), self.scaled(64));
-        self.built.fixed.push(Node::new(back, icon).act(Act::Back));
-        let x = back.right() - self.scaled(9);
-        let title = Node::new(
-            Rect::new(
-                x,
-                y,
-                self.screen_width() - x - self.scaled(24 + room),
-                self.scaled(112),
-            ),
-            Kind::Text {
-                text: title.into(),
-                px: 46,
-                bold: true,
-                centred: false,
-                lines: 1,
-            },
-        );
-        self.built.fixed.push(title);
+        let screen = self.screen_size;
+        let (back, words) = title_nodes(screen, y, title, Some(TitleButton::Back), room);
+        self.built
+            .fixed
+            .extend(back.map(|back| back.act(Act::Back)));
+        self.built.fixed.push(words);
         let top = y + self.scaled(112);
         self.built.body = Rect::new(0, top, self.screen_width(), self.screen_size.height - top);
     }
@@ -320,7 +308,12 @@ impl Build<'_> {
         let style = self.screen_size.text(42);
         let width = match width {
             Some(w) => self.scaled(w),
-            None => self.fonts.single(label, style).width.ceil() as i32 + 2 * self.scaled(38),
+            None => {
+                let beside = icon::beside(text::BODY) + icon::GAP;
+                let picture = sign(label).map_or(0, |_| self.scaled(beside));
+                let words = self.fonts.single(label, style).width.ceil() as i32;
+                words + picture + 2 * self.scaled(38)
+            }
         }
         .min(self.wide - 2 * self.scaled(40));
         let x = if filled {
@@ -334,7 +327,9 @@ impl Build<'_> {
             filled,
             icon: None,
         };
-        self.push(area.bottom(), vec![Node::new(area, kind).act(act)]);
+        let mut node = Node::new(area, kind).act(act);
+        node.icon = sign(label);
+        self.push(area.bottom(), vec![node]);
     }
 
     /// A [`Kind::Link`] in the middle, its area wider than its words.

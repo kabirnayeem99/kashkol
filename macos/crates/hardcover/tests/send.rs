@@ -1,7 +1,7 @@
 //! Against a pretend Hardcover on the loopback address, with made-up books.
 
 use kashkol_hardcover::{Config, Error, Hardcover, TokenStore, Tokens};
-use kashkol_library::{Library, ReadingStatus, ReadingSummary};
+use kashkol_library::{HardcoverId, Library, Progress, ReadingStatus, ReadingSummary};
 use percent_encoding::percent_decode_str;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -259,7 +259,7 @@ impl TestLibrary {
         let today = self.library.hardcover_since().unwrap();
         let state = ReadingSummary {
             status,
-            progress: Some(percent),
+            progress: Some(Progress(percent)),
             last_read: day.map(str::to_owned).or(today),
             ..ReadingSummary::default()
         };
@@ -430,7 +430,9 @@ fn an_unclear_book_waits_for_the_user() {
     hardcover.send().unwrap();
     assert!(operations(&server).is_empty());
 
-    hardcover.choose(book, Some((31, None))).unwrap();
+    hardcover
+        .choose(book, Some((HardcoverId(31), None)))
+        .unwrap();
     assert!(hardcover.books_to_choose().unwrap().is_empty());
     assert_eq!(hardcover.send().unwrap().books, 1);
     assert_eq!(entry(&server, 31).0, 2);

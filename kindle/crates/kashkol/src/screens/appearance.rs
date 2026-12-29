@@ -5,22 +5,22 @@
 //! when the taps have stopped for a moment, so that several make one change.
 
 use std::any::Any;
-use std::thread;
-use std::time::Duration;
 
-use kashkol_engine::PageStyle;
 use reading_data::{Alignment, AppSettings, Appearance};
 use ui::canvas::{BLACK, PALE, Rect as Area, WHITE};
 use ui::data::Shows;
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
+use ui::parts::Lead;
 use ui::screens::ScreenId;
-use ui::widgets::{Kind, Node, Row, ScreenSize, Tail};
+use ui::size::{self, height, icon, line, space, text};
+use ui::widgets::{Row, ScreenSize, Tail};
 
 use crate::appearance::{
-    FONTS, Face, GAMMAS, Language, MARGINS, ResolvedAppearance, SIZES, SPACINGS, Value, WEIGHTS,
-    choice, face, keep_as_defaults, margin_width, page_style, set_face, shaped, spacing_percent,
+    FONTS, GAMMAS, Language, MARGINS, ResolvedAppearance, SIZES, SPACINGS, Value, WEIGHTS,
+    margin_width, shaped, spacing_percent,
 };
+use crate::appearance_choices::{Choices, Pick, Stepper, THEMES, TapsStopped, Target};
 use crate::canvas::{Canvas, Rect};
 use crate::layout::ScreenMetrics;
 use crate::screens::ScreenRequest::{self, Push};
@@ -30,30 +30,50 @@ use crate::screens::settings_data::shows;
 use crate::screens::view_sheet;
 use crate::screens::{Context, Refresh, Screen, settings};
 
-/// How long after the last tap the book is laid out.
-const PAUSE: Duration = Duration::from_millis(600);
-
+/// Holding a stepper goes this many steps.
+const HELD: i32 = 10;
 /// The sheet's height, for 300 ppi.
 const SHEET: i32 = 930;
-/// The height of the tabs, and of one control under them.
+/// From the top of the tabs to the line's end, and one control under them.
 const TAB_BAR: i32 = 118;
 const ROW: i32 = 112;
-/// Between the line under the tabs and the first control.
-const GAP: i32 = 8;
-/// Segmented choices: where they begin, how wide all of them are together and how high each is.
-/// They keep clear of the lines above and below; the whole height of the row takes the tap.
-const CHOICES_X: i32 = 368;
-const CHOICES_W: i32 = 644;
+/// A name, a value or a sign in its row: from the row's top, and a name's width.
+const NAME_DOWN: i32 = 6;
+const NAME_WIDE: i32 = 300;
+const LONG_NAME_WIDE: i32 = 420;
+/// Segmented choices: where they begin, how wide all of them are together and
+/// how high each is. They keep clear of the lines above and below; the whole
+/// height of the row takes the tap.
+const CHOICES: (i32, i32) = (368, 644);
 const CHOICE_H: i32 = 76;
-
-/// The taps have stopped, unless there have been more since.
-struct TapsStopped(u32);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Target {
-    Book,
-    Defaults(Language),
-}
+/// Where and how wide they are with more to show: four long words, which have
+/// more letters than this, or many choices.
+const LONG_WORDS: usize = 18;
+const WIDE_CHOICES: (i32, i32) = (248, 764);
+const MANY_CHOICES: (i32, i32) = (232, 780);
+/// The minus and plus of the size and of a stepper, and a stepper's value.
+const SIZE_SIGNS: [i32; 2] = [230, 906];
+const STEPPER_SIGNS: [i32; 2] = [540, 906];
+const VALUE: (i32, i32) = (646, 260);
+/// The size's little squares: the first, how far apart, and each box.
+const PIP_X: i32 = 356;
+const PIP_STEP: i32 = 45;
+const PIP: (i32, i32, i32) = (45, 37, 22);
+/// The themes: two buttons a line, this far apart.
+const THEMES_TOP: i32 = 150;
+const THEME_LINE: i32 = 136;
+const BUTTON_WIDE: i32 = 461;
+const BUTTON_APART: i32 = 491;
+const SAVE_ROW: i32 = 450;
+/// The rows of the More tab.
+const STATUS_ROW: i32 = 125;
+const STYLE_ROW: i32 = 237;
+const FONTS_WORDS: (i32, i32) = (362, 70);
+const FORCED_WORDS: i32 = 440;
+const FONT_CHOICES: i32 = 431;
+const SAME_WIDE: i32 = 520;
+const SWITCH_WIDE: i32 = 216;
+const DEFAULTS_ROW: i32 = 570;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
@@ -79,42 +99,12 @@ const DEFAULT_TABS: [(Tab, &str); 3] = [
     (Tab::Text, "Text"),
 ];
 
-/// Name, size, line spacing and margins; the last two by their steps.
-const THEMES: [(&str, u32, usize, usize); 3] = [
-    ("Standard", 28, 1, 1),
-    ("Compact", 24, 0, 0),
-    ("Large", 36, 2, 1),
-];
-
-/// A value with − and + beside it. Holding one of them goes ten steps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stepper {
-    FineSize,
-    FineWeight,
-    LineHeight,
-    Side,
-    Top,
-    Bottom,
-    Contrast,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tap {
     Back,
     Tab(Tab),
-    MySettings,
-    Theme(usize),
-    SaveAsMine,
-    Font(usize),
-    Size(i32),
-    Set(Value),
-    Step(Stepper, i32),
-    Alignment(Alignment),
-    Hyphenation,
-    SameMargins,
+    Pick(Pick),
     StatusLine,
-    OwnAppearance,
-    BookFonts(Option<bool>),
     ReadingDefaults,
 }
 
@@ -139,13 +129,26 @@ struct Sheetful {
 
 impl Sheetful {
     fn name(&mut self, name: &str, y: i32, about: &'static str) {
-        self.b.text(name, (60, y + 6, 300, 100), 40, false, false);
-        self.names.push((self.b.area(60, y + 6, 300, 100), about));
+        self.label(name, y, NAME_WIDE);
+        self.explains(y, NAME_WIDE, about);
+    }
+
+    fn label(&mut self, name: &str, y: i32, wide: i32) {
+        let area = (size::MARGIN, y + NAME_DOWN, wide, height::TOUCH);
+        self.b.text(name, area, text::BODY, false, false);
+    }
+
+    /// Holding this much of a row says what it means.
+    fn explains(&mut self, y: i32, wide: i32, about: &'static str) {
+        let area = self
+            .b
+            .area(size::MARGIN, y + NAME_DOWN, wide, height::TOUCH);
+        self.names.push((area, about));
     }
 
     /// The line above a group of rows that belong together.
     fn rule(&mut self, y: i32) {
-        self.b.fill(60, y, 952, 4, PALE);
+        self.b.fill(size::MARGIN, y, size::INSIDE, line::RULE, PALE);
     }
 
     fn segments(&mut self, labels: &[&str], on: Option<usize>, y: i32, tap: impl Fn(usize) -> Tap) {
@@ -153,58 +156,50 @@ impl Sheetful {
         // row's name leaves to the others
         let letters: usize = labels.iter().map(|l| l.chars().count()).sum();
         let (from, wide) = match labels.len() {
-            4 if letters > 18 => (248, 764),
-            0..=4 => (CHOICES_X, CHOICES_W),
-            _ => (232, 780),
+            4 if letters > LONG_WORDS => WIDE_CHOICES,
+            0..=4 => CHOICES,
+            _ => MANY_CHOICES,
         };
-        let mut x = from;
-        for (i, (label, each)) in labels.iter().zip(shares(labels, wide)).enumerate() {
-            let kind = Kind::Segment {
-                label: (*label).into(),
-                selected: on == Some(i),
-                first: i == 0,
-                last: i + 1 == labels.len(),
-            };
-            let area = self.b.area(x, y + (ROW - CHOICE_H) / 2 + 1, each, CHOICE_H);
-            self.b.nodes.push(Node::new(area, kind));
-            self.b.taps.push((self.b.area(x, y, each, ROW), tap(i)));
-            x += each;
+        let each: Vec<_> = (labels.iter().copied()).zip(shares(labels, wide)).collect();
+        self.b.choices((from, y), (ROW, CHOICE_H), &each, on, tap);
+    }
+
+    /// Minus and plus at `places`.
+    fn signs(&mut self, places: [i32; 2], y: i32, tap: impl Fn(i32) -> Tap) {
+        for (x, sign, by) in [(places[0], &icons::MINUS, -1), (places[1], &icons::PLUS, 1)] {
+            let area = (x, y + NAME_DOWN, height::TOUCH, height::TOUCH);
+            self.b.icon_button(Icon(sign), area, icon::CONTROL, tap(by));
         }
     }
 
     fn fonts(&mut self, chosen: &str, y: i32) {
         self.name("Font", y, ABOUT_FONT);
         let on = FONTS.iter().position(|&f| f == chosen);
-        self.segments(&["Mutala", "Nastaliq"], on, y, Tap::Font);
+        let tap = |i| Tap::Pick(Pick::Font(i));
+        self.segments(&["Mutala", "Nastaliq"], on, y, tap);
     }
 
     fn size(&mut self, size: f32, y: i32) {
         self.name("Size", y, ABOUT_SIZE);
         let step = SIZES.iter().filter(|&&s| s as f32 <= size).count();
-        for (x, icon, by) in [(230, &icons::MINUS, -1), (906, &icons::PLUS, 1)] {
-            let area = self.b.area(x, y + 6, 106, 100);
-            let kind = Kind::Icon(Icon(icon), self.b.screen.s(56));
-            self.b.nodes.push(Node::new(area, kind));
-            self.b.taps.push((area, Tap::Size(by)));
-        }
+        self.signs(SIZE_SIGNS, y, |by| Tap::Pick(Pick::Size(by)));
+        let (down, wide, high) = PIP;
+        let edge = line::RULE;
         for i in 0..SIZES.len() {
-            let x = 356 + 45 * i as i32;
-            self.b.fill(x, y + 45, 37, 22, BLACK);
+            let x = PIP_X + PIP_STEP * i as i32;
+            self.b.fill(x, y + down, wide, high, BLACK);
             if i >= step {
-                self.b.fill(x + 4, y + 49, 29, 14, WHITE);
+                let (w, h) = (wide - 2 * edge, high - 2 * edge);
+                self.b.fill(x + edge, y + down + edge, w, h, WHITE);
             }
         }
     }
 
     fn stepper(&mut self, name: &str, value: &str, stepper: Stepper, y: i32) {
-        self.b.text(name, (60, y + 6, 420, 100), 40, false, false);
-        self.b.text(value, (646, y + 6, 260, 100), 40, false, true);
-        for (x, icon, by) in [(540, &icons::MINUS, -1), (906, &icons::PLUS, 1)] {
-            let area = self.b.area(x, y + 6, 106, 100);
-            let kind = Kind::Icon(Icon(icon), self.b.screen.s(56));
-            self.b.nodes.push(Node::new(area, kind));
-            self.b.taps.push((area, Tap::Step(stepper, by)));
-        }
+        self.label(name, y, LONG_NAME_WIDE);
+        let area = (VALUE.0, y + NAME_DOWN, VALUE.1, height::TOUCH);
+        self.b.text(value, area, text::BODY, false, true);
+        self.signs(STEPPER_SIGNS, y, |by| Tap::Pick(Pick::Step(stepper, by)));
     }
 
     fn choices(
@@ -224,7 +219,7 @@ impl Sheetful {
         let mut row = Row::new(name);
         row.tail = Tail::Switch(on);
         row.rule = false;
-        self.b.row(row, y + 2, 60, 952, tap);
+        self.b.list_row(row, y + line::THIN, Some(tap));
     }
 
     fn font_tab(&mut self, chosen: &ResolvedAppearance, y: i32) {
@@ -238,7 +233,7 @@ impl Sheetful {
         let on = WEIGHTS.iter().position(|&w| w == chosen.weight);
         let labels = ["−1", "−½", "0", "+½", "+1", "+1½", "+3"];
         self.choices("Weight", ABOUT_WEIGHT, &labels, on, y, |i| {
-            Tap::Set(Value::Weight(WEIGHTS[i]))
+            Tap::Pick(Pick::Set(Value::Weight(WEIGHTS[i])))
         });
         let weight = signed(chosen.weight);
         self.stepper("Fine weight", &weight, Stepper::FineWeight, y + ROW);
@@ -250,7 +245,7 @@ impl Sheetful {
             .position(|&s| spacing_percent(s) == chosen.spacing);
         let labels = ["Tight", "Normal", "Loose", "Wider"];
         self.choices("Spacing", ABOUT_SPACING, &labels, on, y, |i| {
-            Tap::Set(Value::Spacing(spacing_percent(SPACINGS[i])))
+            Tap::Pick(Pick::Set(Value::Spacing(spacing_percent(SPACINGS[i]))))
         });
         let line = format!("{} %", chosen.spacing);
         self.stepper("Line height", &line, Stepper::LineHeight, y + ROW);
@@ -259,7 +254,7 @@ impl Sheetful {
         let at = y + 2 * ROW;
         self.rule(at);
         self.choices("Margins", ABOUT_MARGINS, &labels, on, at, |i| {
-            Tap::Set(Value::Side(margin_width(MARGINS[i])))
+            Tap::Pick(Pick::Set(Value::Side(margin_width(MARGINS[i]))))
         });
         let side = chosen.side.to_string();
         self.stepper("Left and right", &side, Stepper::Side, y + 3 * ROW);
@@ -277,7 +272,7 @@ impl Sheetful {
             "Same top and bottom",
             chosen.same_margins,
             y + ROW,
-            Tap::SameMargins,
+            Tap::Pick(Pick::SameMargins),
         );
     }
 
@@ -291,27 +286,26 @@ impl Sheetful {
             let labels = ["Off", "Fast", "Good", "Best"];
             let on = Some(chosen.kerning as usize);
             self.choices("Kerning", ABOUT_KERNING, &labels, on, y, |i| {
-                Tap::Set(Value::Kerning(i as u32))
+                Tap::Pick(Pick::Set(Value::Kerning(i as u32)))
             });
             y += ROW;
         }
         let labels = ["Small", "Medium", "Large"];
         let on = Some(chosen.word_spacing as usize);
         self.choices("Word spacing", ABOUT_WORDS, &labels, on, y, |i| {
-            Tap::Set(Value::WordSpacing(i as u32))
+            Tap::Pick(Pick::Set(Value::WordSpacing(i as u32)))
         });
         y += ROW;
         if !full {
             let labels = ["None", "Some", "More"];
             let on = Some(chosen.expansion as usize);
             self.choices("Expansion", ABOUT_EXPANSION, &labels, on, y, |i| {
-                Tap::Set(Value::Expansion(i as u32))
+                Tap::Pick(Pick::Set(Value::Expansion(i as u32)))
             });
             y += ROW;
         }
         self.rule(y);
-        self.names
-            .push((self.b.area(60, y + 6, 300, 100), ABOUT_CONTRAST));
+        self.explains(y, NAME_WIDE, ABOUT_CONTRAST);
         let gamma = GAMMAS.iter().find(|g| g.0 == chosen.gamma);
         let gamma = gamma.map_or("", |g| g.1);
         self.stepper("Contrast", gamma, Stepper::Contrast, y);
@@ -319,7 +313,7 @@ impl Sheetful {
         let labels = ["Off", "Native", "Auto"];
         let on = Some(chosen.hinting as usize);
         self.choices("Hinting", ABOUT_HINTING, &labels, on, y, |i| {
-            Tap::Set(Value::Hinting(i as u32))
+            Tap::Pick(Pick::Set(Value::Hinting(i as u32)))
         });
         y += ROW;
         if book {
@@ -328,14 +322,16 @@ impl Sheetful {
             let on = Some(usize::from(!justified));
             let labels = ["Justified", "Left"];
             self.choices("Alignment", ABOUT_ALIGNMENT, &labels, on, y, |i| {
-                Tap::Alignment([Alignment::Justified, Alignment::Left][i.min(1)])
+                Tap::Pick(Pick::Alignment(
+                    [Alignment::Justified, Alignment::Left][i.min(1)],
+                ))
             });
             y += ROW;
             if language == Language::English {
-                self.names
-                    .push((self.b.area(60, y + 6, 700, 100), ABOUT_HYPHENATION));
+                // A switch's name has most of its row.
+                self.explains(y, size::INSIDE - LONG_NAME_WIDE, ABOUT_HYPHENATION);
                 let on = chosen.hyphenation;
-                self.switch("Hyphenation", on, y, Tap::Hyphenation);
+                self.switch("Hyphenation", on, y, Tap::Pick(Pick::Hyphenation));
             }
         }
     }
@@ -371,19 +367,47 @@ fn signed(weight: f32) -> String {
     }
 }
 
+/// The rest: the status line, the publisher's say and the way to the defaults.
+fn more_tab(b: &mut Build<Tap>, chosen: &ResolvedAppearance, choices: &Choices) {
+    if shows(Shows::Group(ScreenId::StatusLine)) {
+        let mut row = Row::new("Status line");
+        row.chevron = true;
+        b.list_row(row, STATUS_ROW, Some(Tap::StatusLine));
+    }
+    let mut row = Row::new("Ignore the publisher’s style");
+    row.tail = Tail::Switch(!chosen.styles);
+    b.list_row(row, STYLE_ROW, Some(Tap::Pick(Pick::OwnAppearance)));
+    let words = (size::MARGIN, FONTS_WORDS.0, size::INSIDE, FONTS_WORDS.1);
+    b.text("Use the book’s fonts", words, text::BODY, false, false);
+    if choices.forced {
+        // Nothing to choose: the choice is greyed out.
+        let area = (size::MARGIN, FORCED_WORDS, size::INSIDE, height::TOUCH);
+        b.note(FORCED_FONTS, area, false);
+    } else {
+        let on = match choices.own.publisher_fonts {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        };
+        let each = [
+            ("Same as Settings", SAME_WIDE),
+            ("On", SWITCH_WIDE),
+            ("Off", SWITCH_WIDE),
+        ];
+        let at = (size::MARGIN, FONT_CHOICES);
+        b.choices(at, (ROW, CHOICE_H), &each, Some(on), |i| {
+            Tap::Pick(Pick::BookFonts([None, Some(true), Some(false)][i]))
+        });
+    }
+    let mut row = Row::new("Reading defaults");
+    row.chevron = true;
+    b.list_row(row, DEFAULTS_ROW, Some(Tap::ReadingDefaults));
+}
+
 struct Sheet {
-    target: Target,
     tab: Tab,
-    language: Language,
-    /// The book's own choices; for defaults, none.
-    own: Appearance,
-    /// The appearance the book has for those choices, as far as this sheet knows.
-    applied: Option<PageStyle>,
-    /// The last wait that was started.
-    wait: u32,
+    choices: Choices,
     screen: Retained,
-    /// The book cannot be read without its own fonts.
-    forced: bool,
     taps: Vec<(Area, Tap)>,
     names: Vec<(Area, &'static str)>,
     /// What a held name said, shown in place of the tabs until a tap.
@@ -391,16 +415,11 @@ struct Sheet {
 }
 
 impl Sheet {
-    fn new(target: Target, language: Language, own: Appearance) -> Sheet {
+    fn new(choices: Choices) -> Sheet {
         Sheet {
-            target,
             tab: Tab::Font,
-            language,
-            own,
-            applied: None,
-            wait: 0,
+            choices,
             screen: Retained::default(),
-            forced: false,
             taps: Vec::new(),
             names: Vec::new(),
             about: None,
@@ -408,136 +427,64 @@ impl Sheet {
     }
 
     fn build(&self, metrics: ScreenMetrics, settings: &AppSettings) -> Sheetful {
-        let (shape, high) = (metrics.screen, metrics.screen.height);
-        let size = ScreenSize::new(shape.width, high, shape.dpi);
-        let chosen = choice(settings, self.language, &self.own);
-        let book = self.target == Target::Book;
-        let top = if book { high - size.s(SHEET) } else { 0 };
+        let shape = metrics.screen;
+        let size = ScreenSize::new(shape.width, shape.height, shape.dpi);
+        let chosen = self.choices.resolved(settings);
+        let language = self.choices.language;
+        let book = self.choices.target == Target::Book;
         let mut sheet = Sheetful {
-            b: Build::new(size, top),
+            b: if book {
+                Build::sheet(size, SHEET)
+            } else {
+                Build::page(size)
+            },
             names: Vec::new(),
         };
         let b = &mut sheet.b;
-        let white = Area::new(0, top, shape.width, high - top);
-        b.nodes.push(Node::new(white, Kind::Fill(WHITE)));
         let (tabs, bar): (&[(Tab, &str)], i32) = if book {
-            b.fill(0, 0, 1072, 4, BLACK);
             (&TABS, 0)
         } else {
-            let title = match self.language {
+            let title = match language {
                 Language::English => "English books",
                 Language::Bangla => "বাংলা books",
                 Language::Urdu => "\u{200e}اردو books",
             };
-            let back = b.area(12, 30, 120, 110);
-            b.nodes
-                .push(Node::new(back, Kind::Icon(Icon(&icons::PREVP), size.s(64))));
-            b.taps.push((back, Tap::Back));
-            b.text(title, (150, 30, 800, 110), 56, true, false);
-            (&DEFAULT_TABS, 150)
+            b.title_bar(title, Lead::Back(Tap::Back));
+            (&DEFAULT_TABS, height::TITLE_BAR)
         };
         if let Some(about) = self.about {
-            let area = b.area(60, bar + 8, 952, 104);
-            let kind = Kind::Note {
-                text: about.into(),
-                centred: true,
-            };
-            b.nodes.push(Node::new(area, kind));
+            let area = (size::MARGIN, bar + space::XS, size::INSIDE, height::TOUCH);
+            b.note(about, area, true);
+            let under = bar + TAB_BAR - line::RULE;
+            b.fill(0, under, size::PAGE, line::RULE, PALE);
         } else {
-            let each = 1000 / tabs.len() as i32;
-            for (i, (tab, name)) in tabs.iter().enumerate() {
-                let x = 36 + each * i as i32;
-                let on = *tab == self.tab;
-                b.text(name, (x, bar + 8, each, 100), 40, on, true);
-                if on {
-                    b.fill(x + each / 2 - 80, bar + 104, 160, 10, BLACK);
-                }
-                b.taps.push((b.area(x, bar, each, 114), Tap::Tab(*tab)));
-            }
+            let names: Vec<_> = tabs.iter().map(|t| (t.1, None)).collect();
+            let on = tabs.iter().position(|t| t.0 == self.tab);
+            b.tabs(&names, on.unwrap_or(0), bar, |i| Tap::Tab(tabs[i].0));
         }
-        b.fill(0, bar + 114, 1072, 4, PALE);
-        let y = bar + TAB_BAR + GAP;
+        let y = bar + TAB_BAR + space::XS;
         match self.tab {
             Tab::Themes => {
-                let own = &self.own;
-                let mine = own.font_size.is_none()
-                    && own.font_weight.is_none()
-                    && own.alignment.is_none()
-                    && own.line_spacing.is_none()
-                    && own.side_margins.is_none()
-                    && own.exact.is_empty();
-                b.button("My settings", mine, (60, 150, 461), Tap::MySettings);
-                for (i, &(name, size, spacing, margins)) in THEMES.iter().enumerate() {
-                    let on = !mine
-                        && chosen.size == size as f32
-                        && chosen.spacing == spacing_percent(SPACINGS[spacing])
-                        && chosen.side == margin_width(MARGINS[margins]);
+                let mine = self.choices.is_mine();
+                let mine_at = (size::MARGIN, THEMES_TOP, BUTTON_WIDE);
+                b.button("My settings", mine, mine_at, Tap::Pick(Pick::MySettings));
+                for (i, &(name, ..)) in THEMES.iter().enumerate() {
+                    let on = self.choices.theme_is(i, &chosen);
+                    let place = i as i32 + 1;
                     let at = (
-                        60 + 491 * ((i as i32 + 1) % 2),
-                        150 + 136 * ((i as i32 + 1) / 2),
+                        size::MARGIN + BUTTON_APART * (place % 2),
+                        THEMES_TOP + THEME_LINE * (place / 2),
+                        BUTTON_WIDE,
                     );
-                    b.button(name, on, (at.0, at.1, 461), Tap::Theme(i));
+                    b.button(name, on, at, Tap::Pick(Pick::Theme(i)));
                 }
-                b.row(
-                    Row::new("Save current settings"),
-                    450,
-                    60,
-                    952,
-                    Tap::SaveAsMine,
-                );
+                let row = Row::new("Save current settings");
+                b.list_row(row, SAVE_ROW, Some(Tap::Pick(Pick::SaveAsMine)));
             }
             Tab::Font => sheet.font_tab(&chosen, y),
             Tab::Layout => sheet.layout_tab(&chosen, y),
-            Tab::Text => sheet.text_tab(&chosen, self.language, book, y),
-            Tab::More => {
-                if shows(Shows::Group(ScreenId::StatusLine)) {
-                    let mut row = Row::new("Status line");
-                    row.chevron = true;
-                    b.row(row, 125, 60, 952, Tap::StatusLine);
-                }
-                let mut row = Row::new("Ignore the publisher’s style");
-                row.tail = Tail::Switch(!chosen.styles);
-                b.row(row, 237, 60, 952, Tap::OwnAppearance);
-                b.text("Use the book’s fonts", (60, 362, 800, 70), 40, false, false);
-                if self.forced {
-                    // Nothing to choose: the choice is greyed out.
-                    let area = b.area(60, 440, 952, 106);
-                    let kind = Kind::Note {
-                        text: FORCED_FONTS.into(),
-                        centred: false,
-                    };
-                    b.nodes.push(Node::new(area, kind));
-                }
-                let on = match self.own.publisher_fonts {
-                    None => 0,
-                    Some(true) => 1,
-                    Some(false) => 2,
-                };
-                let labels = ["Same as Settings", "On", "Off"];
-                for (i, (label, x, w)) in [
-                    (labels[0], 60, 520),
-                    (labels[1], 580, 216),
-                    (labels[2], 796, 216),
-                ]
-                .into_iter()
-                .enumerate()
-                .filter(|_| !self.forced)
-                {
-                    let area = b.area(x, 450, w, CHOICE_H);
-                    let kind = Kind::Segment {
-                        label: label.into(),
-                        selected: on == i,
-                        first: i == 0,
-                        last: i == 2,
-                    };
-                    b.nodes.push(Node::new(area, kind));
-                    b.taps
-                        .push((area, Tap::BookFonts([None, Some(true), Some(false)][i])));
-                }
-                let mut row = Row::new("Reading defaults");
-                row.chevron = true;
-                b.row(row, 570, 60, 952, Tap::ReadingDefaults);
-            }
+            Tab::Text => sheet.text_tab(&chosen, language, book, y),
+            Tab::More => more_tab(b, &chosen, &self.choices),
         }
         sheet
     }
@@ -550,220 +497,21 @@ impl Sheet {
         nodes::render(&mut self.screen, canvas, context.fonts, b.screen, b.nodes)
     }
 
-    /// The page style the open book should have now.
-    fn wanted(&self, context: &mut Context) -> Option<PageStyle> {
-        let book = context.book.as_ref()?;
-        Some(page_style(
-            &context.shared.settings,
-            self.language,
-            &self.own,
-            book.style(),
-            context.metrics.screen.dpi as u32,
-        ))
-    }
-
-    /// Starts the wait after which the book is laid out, if it has to be.
-    fn settle(&mut self, context: &mut Context) {
-        if self.target != Target::Book || self.wanted(context) == self.applied {
-            return;
-        }
-        self.wait = self.wait.wrapping_add(1);
-        let (wait, post) = (self.wait, context.shared.post.clone());
-        thread::spawn(move || {
-            thread::sleep(PAUSE);
-            post.send(TapsStopped(wait));
-        });
-    }
-
-    /// Lays the book out as chosen. False if nothing had to change.
-    fn apply(&mut self, context: &mut Context) -> bool {
-        let wanted = self.wanted(context);
-        if wanted == self.applied {
-            return false;
-        }
-        let (Some(style), Some(book)) = (wanted, context.book.as_mut()) else {
-            return false;
-        };
-        let done = book.set_style(style.clone());
-        self.forced = book.fonts_forced();
-        // One that cannot be had is not tried at every tap.
-        self.applied = Some(style);
-        done
-    }
-
-    /// Keeps the book's own choices with the book.
-    fn keep_own(&self, context: &mut Context, reset: bool, fonts: bool) {
-        let Some(record) = context.book.as_mut().and_then(|b| b.record()) else {
-            return;
-        };
-        if reset {
-            record.reset_appearance();
-        }
-        record.set_appearance(&self.own);
-        if fonts {
-            record.use_publisher_fonts(self.own.publisher_fonts);
-        }
-    }
-
-    /// Changes the settings for this language and has them written.
-    fn change_defaults(&self, context: &mut Context, change: impl FnOnce(&mut AppSettings, Face)) {
-        let face = face(&context.shared.settings, self.language);
-        change(&mut context.shared.settings, face);
-        context.shared.save_settings();
-    }
-
-    /// Keeps one value for the book, or for its language.
-    fn change(&mut self, context: &mut Context, values: &[Value]) {
-        if self.target == Target::Book {
-            for value in values {
-                value.save_to_book(&mut self.own);
-            }
-            self.keep_own(context, false, false);
-        } else {
-            let language = self.language;
-            self.change_defaults(context, |s, _| {
-                for value in values {
-                    value.save_as_default(s, language);
-                }
-            });
-        }
-    }
-
-    /// What `by` steps of a stepper come to; nothing at its end.
-    fn stepped(&self, settings: &AppSettings, stepper: Stepper, by: i32) -> Option<Value> {
-        let chosen = choice(settings, self.language, &self.own);
-        let add = |v: u32, step: i32| (v as i32 + step * by).max(0) as u32;
-        let (now, next) = match stepper {
-            Stepper::FineSize => {
-                // Halves that give the same pixels are passed over
-                let percent = face(settings, self.language).scale;
-                let mut size = chosen.size;
-                for _ in 0..by.abs() {
-                    let from = ResolvedAppearance::pixels(size, percent);
-                    while ResolvedAppearance::pixels(size, percent) == from
-                        && Value::Size(size + 0.5 * by.signum() as f32).clamped()
-                            == Value::Size(size + 0.5 * by.signum() as f32)
-                    {
-                        size += 0.5 * by.signum() as f32;
-                    }
-                }
-                (Value::Size(chosen.size), Value::Size(size))
-            }
-            Stepper::FineWeight => (
-                Value::Weight(chosen.weight),
-                Value::Weight(chosen.weight + 0.25 * by as f32),
-            ),
-            Stepper::LineHeight => (
-                Value::Spacing(chosen.spacing),
-                Value::Spacing(add(chosen.spacing, 1)),
-            ),
-            Stepper::Side => (Value::Side(chosen.side), Value::Side(add(chosen.side, 2))),
-            Stepper::Top => (Value::Top(chosen.top), Value::Top(add(chosen.top, 2))),
-            Stepper::Bottom => (
-                Value::Bottom(chosen.bottom),
-                Value::Bottom(add(chosen.bottom, 2)),
-            ),
-            Stepper::Contrast => {
-                let at = GAMMAS.iter().position(|g| g.0 == chosen.gamma).unwrap_or(1);
-                let to = (at as i32 + by.signum()).clamp(0, GAMMAS.len() as i32 - 1);
-                (
-                    Value::Gamma(chosen.gamma),
-                    Value::Gamma(GAMMAS[to as usize].0),
-                )
-            }
-        };
-        let next = next.clamped();
-        (next != now).then_some(next)
-    }
-
     fn act(&mut self, tap: Tap, context: &mut Context) -> ScreenRequest {
-        let language = self.language;
-        let chosen = choice(&context.shared.settings, language, &self.own);
-        let book = self.target == Target::Book;
         match tap {
             Tap::Back => return ScreenRequest::Back,
             Tap::Tab(tab) => self.tab = tab,
-            Tap::MySettings => {
-                self.own = Appearance::default();
-                self.keep_own(context, true, false);
-            }
-            Tap::Theme(i) => {
-                let (_, size, spacing, margins) = THEMES[i.min(THEMES.len() - 1)];
-                let values = [
-                    Value::Size(size as f32),
-                    Value::Spacing(spacing_percent(SPACINGS[spacing])),
-                    Value::Side(margin_width(MARGINS[margins])),
-                ];
-                self.change(context, &values);
-            }
-            Tap::SaveAsMine => {
-                self.change_defaults(context, |s, _| keep_as_defaults(s, language, &chosen));
-                self.own = Appearance {
-                    publisher_fonts: self.own.publisher_fonts,
-                    ..Appearance::default()
-                };
-                self.keep_own(context, true, true);
-            }
-            Tap::Font(i) => {
-                let font = FONTS[i.min(FONTS.len() - 1)].to_owned();
-                if book {
-                    self.own.font_face = Some(font);
-                    self.keep_own(context, false, false);
-                } else {
-                    self.change_defaults(context, |s, face| {
-                        set_face(s, language, Face { font, ..face });
-                    });
+            Tap::Pick(pick) => {
+                if !self.choices.pick(pick, context) {
+                    return ScreenRequest::Nothing;
                 }
-            }
-            Tap::Size(by) => {
-                let steps = SIZES.iter().map(|&s| s as f32);
-                let size = if by > 0 {
-                    steps.clone().find(|&s| s > chosen.size)
-                } else {
-                    steps.rev().find(|&s| s < chosen.size)
-                };
-                let Some(size) = size else {
-                    return ScreenRequest::Nothing;
-                };
-                self.change(context, &[Value::Size(size)]);
-            }
-            Tap::Set(value) => self.change(context, &[value]),
-            Tap::Step(stepper, by) => {
-                let Some(value) = self.stepped(&context.shared.settings, stepper, by) else {
-                    return ScreenRequest::Nothing;
-                };
-                self.change(context, &[value]);
-            }
-            Tap::SameMargins => {
-                // The bottom one stays where it is until it is moved
-                let values = [
-                    Value::SameMargins(!chosen.same_margins),
-                    Value::Bottom(chosen.bottom),
-                ];
-                self.change(context, &values);
-            }
-            Tap::Alignment(align) => {
-                self.own.alignment = Some(align);
-                self.keep_own(context, false, false);
-            }
-            Tap::Hyphenation => {
-                self.own.hyphenation = Some(!chosen.hyphenation);
-                self.keep_own(context, false, false);
-            }
-            Tap::OwnAppearance => {
-                self.own.publisher_styles = Some(!chosen.styles);
-                self.keep_own(context, false, false);
-            }
-            Tap::BookFonts(choice) => {
-                self.own.publisher_fonts = choice;
-                self.keep_own(context, false, true);
             }
             Tap::StatusLine => return Push(settings::open_at(context, ScreenId::StatusLine)),
             Tap::ReadingDefaults => {
                 return ScreenRequest::Push(settings::open_at(context, ScreenId::ReadingDefaults));
             }
         }
-        self.settle(context);
+        self.choices.settle(context);
         ScreenRequest::Update(Refresh::Partial)
     }
 }
@@ -773,13 +521,13 @@ impl Screen for Sheet {
         self.screen.forget();
         self.render(canvas, context);
         // A screen above may have changed the settings.
-        self.settle(context);
+        self.choices.settle(context);
     }
 
     fn area(&self, metrics: &ScreenMetrics) -> Option<Rect> {
         let height = metrics.scale(SHEET);
         let full = metrics.screen;
-        (self.target == Target::Book)
+        (self.choices.target == Target::Book)
             .then(|| Rect::new(0, full.height - height, full.width, height))
     }
 
@@ -792,7 +540,7 @@ impl Screen for Sheet {
             && y < area.y
         {
             // Closing does not wait.
-            self.apply(context);
+            self.choices.apply(context);
             return ScreenRequest::Back;
         }
         if self.about.take().is_some() {
@@ -808,8 +556,8 @@ impl Screen for Sheet {
     /// Ten steps of a stepper, or what a name means.
     fn hold(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         let tap = self.taps.iter().rev().find(|(area, _)| area.contains(x, y));
-        if let Some(&(_, Tap::Step(stepper, by))) = tap {
-            return self.act(Tap::Step(stepper, 10 * by), context);
+        if let Some(&(_, Tap::Pick(Pick::Step(stepper, by)))) = tap {
+            return self.act(Tap::Pick(Pick::Step(stepper, HELD * by)), context);
         }
         let name = self.names.iter().find(|(area, _)| area.contains(x, y));
         let Some(&(_, about)) = name else {
@@ -821,7 +569,7 @@ impl Screen for Sheet {
 
     fn event(&mut self, event: &dyn Any, context: &mut Context) -> ScreenRequest {
         match event.downcast_ref() {
-            Some(&TapsStopped(wait)) if wait == self.wait && self.apply(context) => {
+            Some(&TapsStopped(wait)) if self.choices.stopped(wait, context) => {
                 ScreenRequest::Redraw(Refresh::Page)
             }
             _ => ScreenRequest::Nothing,
@@ -839,26 +587,22 @@ pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
     if let Some(view) = book.page_fit() {
         return Some(view_sheet::open(view));
     }
-    let language = Language::of(book.language());
-    let own = book.record().map(|s| s.appearance()).unwrap_or_default();
-    let mut sheet = Sheet::new(Target::Book, language, own);
-    sheet.applied = sheet.wanted(context);
-    sheet.forced = context.book.as_ref().is_some_and(|b| b.fonts_forced());
-    Some(Box::new(sheet))
+    Some(Box::new(Sheet::new(Choices::of_open_book(context)?)))
 }
 
 /// The appearance of every book in `language`.
 pub fn defaults(language: Language) -> Box<dyn Screen> {
-    Box::new(Sheet::new(
+    Box::new(Sheet::new(Choices::new(
         Target::Defaults(language),
         language,
         Appearance::default(),
-    ))
+    )))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ui::widgets::Kind;
 
     #[test]
     fn every_segments_word_has_air_on_both_sides() {
@@ -876,7 +620,8 @@ mod tests {
             for language in [Language::English, Language::Bangla, Language::Urdu] {
                 for target in [Target::Book, Target::Defaults(language)] {
                     for (tab, _) in TABS {
-                        let mut sheet = Sheet::new(target, language, Appearance::default());
+                        let choices = Choices::new(target, language, Appearance::default());
+                        let mut sheet = Sheet::new(choices);
                         sheet.tab = tab;
                         let built = sheet.build(metrics, &settings).b;
                         for node in &built.nodes {
@@ -902,15 +647,20 @@ mod tests {
     fn a_book_that_needs_its_fonts_has_no_choice_of_them() {
         let metrics = ScreenMetrics::compute(crate::layout::ScreenShape::PW4);
         let settings = AppSettings::default();
-        let mut sheet = Sheet::new(Target::Book, Language::Bangla, Appearance::default());
+        let mut sheet = Sheet::new(Choices::new(
+            Target::Book,
+            Language::Bangla,
+            Appearance::default(),
+        ));
         sheet.tab = Tab::More;
         let choices = |sheet: &Sheet| {
             let built = sheet.build(metrics, &settings).b;
             let taps = built.taps.iter();
-            taps.filter(|t| matches!(t.1, Tap::BookFonts(_))).count()
+            taps.filter(|t| matches!(t.1, Tap::Pick(Pick::BookFonts(_))))
+                .count()
         };
         assert_eq!(choices(&sheet), 3);
-        sheet.forced = true;
+        sheet.choices.forced = true;
         assert_eq!(choices(&sheet), 0);
     }
 }

@@ -18,11 +18,11 @@ It takes the shell scripts and Python files from git's list, by ending or first 
 
 `shellcheck` and `shfmt` check the shell scripts (`brew install shellcheck shfmt`), with the settings in `.shellcheckrc` and `.editorconfig`. The scripts that run on the Kindle are also read by `dash -n`, or `busybox ash -n`.
 
-Clippy checks every workspace and refuses every warning. The limits on the size of functions are for the Kindle's only.
+Clippy checks every workspace and refuses every warning. The limits on the size of functions are for the Kindle's and the shared one only.
 
 The `files`, `numbers`, `words` and `clippy` checks use a small Rust program in `quality/`, a workspace of its own, which `check.sh` builds first. `quality/` also holds the lists of the functions and files that are over the limits today. When you make one smaller, `./check.sh --shrink files clippy` records it. The lists only shrink: split new code instead of adding to them.
 
-`quality/numbers.txt` counts the unnamed numbers in each Rust file of the two workspaces and each Swift file of the Mac app. Name a new number as a constant, or use the shared size and spacing constants. When a file has fewer, `./check.sh --shrink numbers` records it. To write the list for the first time, or anew after branches are joined, delete it and count again; the command does not overwrite a list:
+`quality/numbers.txt` counts the unnamed numbers in each Rust file of `kindle/`, `macos/` and `shared/` and each Swift file of the Mac app. Name a new number as a constant, or use the shared size and spacing constants. When a file has fewer, `./check.sh --shrink numbers` records it. To write the list for the first time, or anew after branches are joined, delete it and count again; the command does not overwrite a list:
 
     rm quality/numbers.txt
     cargo run --release --quiet --manifest-path quality/Cargo.toml -- numbers --new
@@ -43,6 +43,14 @@ To run this and all tests before each push, turn the hook on once in each clone 
 
     git config hook.kashkol.event pre-push
     git config hook.kashkol.command ./pre-push.sh
+
+## Shared crates
+
+`shared/` holds what both apps use. Each app builds these crates itself, with its own settings.
+
+    (cd shared && cargo test --workspace)
+
+With `KOREADER_SOURCE` they are also compared with KOReader's own code.
 
 ## macOS app
 

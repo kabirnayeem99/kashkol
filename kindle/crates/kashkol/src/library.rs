@@ -1,6 +1,7 @@
 //! The library as it stands: the saved list, what is picked out of it and the
 //! check for changes running behind the screen.
 
+use crate::PERMILLE;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,6 +14,9 @@ use crate::catalogue::{
     Book, Catalogue, Control, ReadingStatus, Scan, ScanError, TouchPause, read_record,
 };
 use crate::view::{Filter, Item, Sort, items, subjects_of};
+
+/// How often the count of a scan is passed on
+const COUNT_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// The saved list's name in the data folder.
 const INDEX: &str = "library.kki";
@@ -112,7 +116,7 @@ impl Library {
                         count.load(std::sync::atomic::Ordering::Relaxed),
                         std::sync::atomic::Ordering::Relaxed,
                     );
-                    std::thread::park_timeout(std::time::Duration::from_millis(5));
+                    std::thread::park_timeout(COUNT_POLL);
                 }
                 scan.join().unwrap_or(Err(ScanError::Cancelled))
             });
@@ -272,7 +276,7 @@ impl Library {
             book.status = status;
             book.opened &= status != ReadingStatus::Finished;
             if status == ReadingStatus::Finished {
-                book.permille = 1000;
+                book.permille = PERMILLE;
             }
             self.arrange();
             self.check(false);

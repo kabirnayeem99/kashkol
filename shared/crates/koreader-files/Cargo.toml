@@ -1,0 +1,22 @@
+[package]
+name = "koreader-files"
+description = "Where KOReader keeps what it knows about a book, after its own code"
+version.workspace = true
+edition.workspace = true
+# Follows KOReader's code (AGPL-3.0), named at the top of each file
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# For the Mac, which sends these types on. The Kindle leaves it off
+serde = ["dep:serde"]
+
+[dependencies]
+md-5 = "0.10"
+serde = { version = "1", features = ["derive"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"

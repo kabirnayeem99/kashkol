@@ -3,8 +3,7 @@
 //! told on a thread of its own, which ends soon after the panel closes.
 
 use std::any::Any;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, Sender};
 
 use ui::draw::{Refresh as Ink, Retained};
 use ui::quick::{self, Light, Panel, Tap, Toggle, Wifi};
@@ -13,72 +12,16 @@ use ui::widgets::{Node, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::ScreenMetrics;
+pub(crate) use crate::quick_panel::stepped;
+use crate::quick_panel::{LIGHT_MAX, Order, THREAD_STACK, serve, wifi_after_tap};
 pub use crate::screens::hardware::Tools;
-use crate::screens::hardware::{CONNECTED, POWERD, Report, WIFID};
+use crate::screens::hardware::{CONNECTED, Report};
 use crate::screens::settings::{self, battery, clock_and_date, now};
 use crate::screens::ssh::PanelTap;
 use crate::screens::{
-    Context, Post, Refresh, Screen, ScreenName, ScreenRequest, Shared, WorkerAnswered,
-    draw_with_ui, registry,
+    Context, Refresh, Screen, ScreenName, ScreenRequest, Shared, WorkerAnswered, draw_with_ui,
+    registry,
 };
-
-/// The stack of a thread that only starts programs.
-const THREAD_STACK: usize = 128 << 10;
-/// The brightest the Paperwhite 4's light goes.
-const LIGHT_MAX: u8 = 24;
-/// How long joining a network is waited for.
-const JOINING: Duration = Duration::from_secs(20);
-
-/// The level `steps` brighter, or dimmer for fewer than none.
-pub(crate) fn stepped(level: u8, steps: i32) -> u8 {
-    i32::from(level)
-        .saturating_add(steps)
-        .clamp(0, i32::from(LIGHT_MAX)) as u8
-}
-
-enum Order {
-    Wifi(bool),
-    Sleep,
-}
-
-/// Does what the panel asks until it is closed.
-fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post) {
-    // Set while a network is being joined.
-    let mut joining: Option<Instant> = None;
-    loop {
-        let next = if joining.is_some() {
-            commands.recv_timeout(Duration::from_secs(1))
-        } else {
-            commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        };
-        match next {
-            Ok(Order::Wifi(on)) => {
-                if on {
-                    tools.set("com.lab126.cmd", "wirelessEnable", 1);
-                    tools.set(WIFID, "enable", 1);
-                    joining = Some(Instant::now());
-                } else {
-                    joining = None;
-                    tools.wifi_off(post);
-                }
-            }
-            Ok(Order::Sleep) => tools.set(POWERD, "powerButton", 1),
-            Err(RecvTimeoutError::Timeout) => {
-                let state = tools.wifi();
-                let over = joining.is_some_and(|at| at.elapsed() >= JOINING);
-                let state = match state {
-                    Some(state @ Wifi::Connected { .. }) => state,
-                    _ if !over => continue,
-                    Some(Wifi::NoKnownNetwork) => Wifi::NoKnownNetwork,
-                    _ => Wifi::Failed,
-                };
-                joining = None;
-                post.send(Report::done(state));
-            }
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
-    }
-}
 
 pub struct QuickPanel {
     panel: Panel,
@@ -192,11 +135,8 @@ impl QuickPanel {
         match tap {
             Tap::Close => ScreenRequest::Back,
             Tap::Wifi => {
-                let on = match self.panel.wifi {
-                    Wifi::Off | Wifi::NoKnownNetwork | Wifi::Failed => true,
-                    Wifi::Connected { .. } | Wifi::Connecting | Wifi::TurningOn => false,
-                    // Not known yet, or already stopping.
-                    Wifi::Unknown | Wifi::TurningOff => return ScreenRequest::Nothing,
+                let Some(on) = wifi_after_tap(self.panel.wifi) else {
+                    return ScreenRequest::Nothing;
                 };
                 context.shared.wifi_chosen(on, self.panel.wifi);
                 self.panel.wifi = if on {

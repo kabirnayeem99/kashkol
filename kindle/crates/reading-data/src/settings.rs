@@ -183,15 +183,25 @@ fn book_sources() -> Vec<BookSource> {
     .to_vec()
 }
 
-/// Of 24
+const DEFAULT_SSH_PORT: u32 = 2222;
+/// A middling level of the Kindle's 0 to 24
 const DEFAULT_LIGHT: u32 = 9;
+const DEFAULT_FONT_SIZE: u32 = 28;
+/// A font's own size, in percent
+const OWN_SCALE: u32 = 100;
+/// Nastaliq's letters are small for their size, so it starts a little larger
+const URDU_SCALE: u32 = 110;
+const DEFAULT_IDLE_MINUTES: u32 = 5;
+/// The sleep screen shows the battery from this charge down, in percent
+const DEFAULT_BATTERY_SHOWN_AT: u32 = 40;
+const DEFAULT_SAVE_SECONDS: u32 = 30;
 
 settings! {
     wifi_off_after_use: bool = "wifi.off_after_use", true;
     wifi_stop_searching: bool = "wifi.stop_searching", true;
 
     ssh_enabled: bool = "ssh.enabled", false;
-    ssh_port: u32 = "ssh.port", 2222;
+    ssh_port: u32 = "ssh.port", DEFAULT_SSH_PORT;
     ssh_off_on_close: bool = "ssh.off_on_close", true;
 
     full_refresh: FullRefresh = "display.full_refresh", FullRefresh::Every12Pages;
@@ -208,14 +218,14 @@ settings! {
     night_mode: bool = "display.night_mode", false;
 
     english_font: String = "reading.en.font", "Literata".to_owned();
-    english_size: u32 = "reading.en.size", 28;
-    english_scale: u32 = "reading.en.scale", 100;
+    english_size: u32 = "reading.en.size", DEFAULT_FONT_SIZE;
+    english_scale: u32 = "reading.en.scale", OWN_SCALE;
     bangla_font: String = "reading.bn.font", "Literata".to_owned();
-    bangla_size: u32 = "reading.bn.size", 28;
-    bangla_scale: u32 = "reading.bn.scale", 100;
+    bangla_size: u32 = "reading.bn.size", DEFAULT_FONT_SIZE;
+    bangla_scale: u32 = "reading.bn.scale", OWN_SCALE;
     urdu_font: String = "reading.ur.font", "Mutala Nastaliq".to_owned();
-    urdu_size: u32 = "reading.ur.size", 28;
-    urdu_scale: u32 = "reading.ur.scale", 110;
+    urdu_size: u32 = "reading.ur.size", DEFAULT_FONT_SIZE;
+    urdu_scale: u32 = "reading.ur.scale", URDU_SCALE;
     /// The finer options of a language, as the Aa sheet keeps them; what is
     /// not named follows the settings above
     english_text: String = "reading.en.text", String::new();
@@ -283,9 +293,9 @@ settings! {
     sleep_screen: SleepScreen = "sleep.screen", SleepScreen::Statistics;
     /// Without a touch; 0 leaves it to the Kindle. Not under the name of the
     /// setting that did nothing, whose 10 is in the files written so far.
-    sleep_after_minutes: u32 = "sleep.idle_minutes", 5;
+    sleep_after_minutes: u32 = "sleep.idle_minutes", DEFAULT_IDLE_MINUTES;
     /// 100 is always
-    battery_shown_at: u32 = "sleep.battery_shown_at", 40;
+    battery_shown_at: u32 = "sleep.battery_shown_at", DEFAULT_BATTERY_SHOWN_AT;
     low_battery_warning: bool = "sleep.warn_at_15", true;
     sleep_on_cover: bool = "sleep.on_cover", true;
     change_picture_each_time: bool = "sleep.change_picture", false;
@@ -299,7 +309,7 @@ settings! {
     sleep_turn: u32 = "sleep.turn", 0;
 
     set_clock_on_wifi: bool = "time.set_on_wifi", true;
-    utc_offset_minutes: i32 = "time.utc_offset_minutes", 360;
+    utc_offset_minutes: i32 = "time.utc_offset_minutes", zone::FALLBACK_MINUTES;
     /// The Kindle's own zone instead of the offset above
     time_automatic: bool = "time.automatic", true;
     /// Off: 2:05 PM. Until this name the setting was "time.24_hours", which
@@ -320,7 +330,7 @@ settings! {
     book_sources: Vec<BookSource> = "catalogues", book_sources();
 
     /// Seconds between saves of the place while pages are turned
-    save_interval_seconds: u32 = "position.save_interval_seconds", 30;
+    save_interval_seconds: u32 = "position.save_interval_seconds", DEFAULT_SAVE_SECONDS;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -365,7 +375,7 @@ impl AppSettings {
     /// Minutes east of UTC at that moment.
     pub fn offset_minutes(&self, unix: i64) -> i32 {
         if self.time_automatic {
-            zone::current().offset(unix) / 60
+            zone::current().offset(unix) / crate::time::SECONDS_PER_MINUTE as i32
         } else {
             self.utc_offset_minutes
         }
