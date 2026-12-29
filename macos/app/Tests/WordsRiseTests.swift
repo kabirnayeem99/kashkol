@@ -35,7 +35,7 @@ final class WordsRiseTests: XCTestCase {
 
     private func add(_ files: [URL]) async throws {
         model.add(files)
-        try await wait("adding") { model.job == nil }
+        try await wait("adding") { model.task == nil }
         model.report = nil
         let core = try XCTUnwrap(model.core)
         try await wait("indexing") { model.indexer.progress == nil && (try? core.booksToIndex().isEmpty) == true }

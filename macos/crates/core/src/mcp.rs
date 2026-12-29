@@ -1,6 +1,6 @@
-use crate::{HardcoverChoice, Proposals, Tools};
+use crate::{BookTools, HardcoverChoice, Suggestions};
 use kashkol_hardcover as hardcover;
-use kashkol_library::{Book, BookUpdate, Facet, Library, SearchQuery, SortField};
+use kashkol_library::{Book, BookGroup, DetailsChange, Library, SearchQuery, SortBy};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -25,7 +25,7 @@ const OFF: &str = "Hardcover is switched off in Kashkol.";
 
 pub struct McpServer {
     library: Library,
-    proposals: Proposals,
+    suggestions: Suggestions,
     /// Whether this build knows Hardcover at all
     hardcover: bool,
 }
@@ -36,7 +36,7 @@ struct SearchArgs {
     #[serde(default)]
     query: String,
     #[serde(default)]
-    sort: SortField,
+    sort: SortBy,
     #[serde(default)]
     descending: bool,
     #[serde(default)]
@@ -60,8 +60,8 @@ struct BookArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FacetArgs {
-    field: Facet,
+struct GroupArgs {
+    field: BookGroup,
 }
 
 #[derive(Deserialize)]
@@ -155,7 +155,7 @@ fn tools() -> Value {
         },
         {
             "name": "suggest_changes",
-            "description": "Suggest new metadata for one book. Nothing changes until the user accepts it in Kashkol. Give only the fields to change. Lists replace the whole list. An empty string or list, or a rating of 0, clears a field.",
+            "description": "Suggest new book details for one book. Nothing changes until the user accepts it in Kashkol. Give only the fields to change. Lists replace the whole list. An empty string or list, or a rating of 0, clears a field.",
             "inputSchema": {"type": "object", "additionalProperties": false, "properties": {
                 "book_id": book_id,
                 "reason": {"type": "string", "description": "Shown to the user, one sentence"},
@@ -214,7 +214,7 @@ fn summary(book: &Book) -> Value {
         "languages": book.languages,
         "formats": book.files.iter().map(|f| &f.format).collect::<Vec<_>>(),
         "reading_status": book.reading.status,
-        "percent": book.reading.percent,
+        "percent": book.reading.progress,
         "highlights": book.highlight_count,
     })
 }
@@ -232,7 +232,7 @@ fn message(e: impl std::fmt::Display) -> String {
 impl McpServer {
     pub fn new(library: Library) -> Self {
         Self {
-            proposals: Proposals::new(library.clone()),
+            suggestions: Suggestions::new(library.clone()),
             library,
             hardcover: hardcover::Config::hardcover().available(),
         }
@@ -253,7 +253,7 @@ impl McpServer {
             return Ok(json!({ "status": OFF }));
         }
         let status = hardcover::status(&self.library).map_err(message)?;
-        let unclear: Vec<Value> = hardcover::unclear(&self.library)
+        let unclear: Vec<Value> = hardcover::books_to_choose(&self.library)
             .map_err(message)?
             .into_iter()
             .map(|u| {
@@ -285,12 +285,12 @@ impl McpServer {
             book: args.hardcover_book_id,
             edition: args.edition_id,
         };
-        let proposal = self
-            .proposals
+        let suggestion = self
+            .suggestions
             .add_hardcover(args.book_id, choice, args.reason)
             .map_err(message)?;
         Ok(json!({
-            "suggestion_id": proposal.id,
+            "suggestion_id": suggestion.id,
             "status": "Waiting for the user to accept it in Kashkol. Nothing was changed yet.",
         }))
     }
@@ -320,7 +320,7 @@ impl McpServer {
                 let book = self.library.book(args.book_id).map_err(message)?;
                 let mut answer = serde_json::to_value(book).map_err(message)?;
                 if self.hardcover_on()? {
-                    let row = self.library.hardcover_row(args.book_id).map_err(message)?;
+                    let row = self.library.hardcover_link(args.book_id).map_err(message)?;
                     if let Some((id, edition)) = row.and_then(|r| Some((r.book?, r.edition))) {
                         answer["hardcover"] = json!({
                             "book_id": id,
@@ -338,15 +338,15 @@ impl McpServer {
             }
             "preview_epub_changes" => {
                 let args: BookArgs = arguments(args)?;
-                let preview = Tools::new(self.library.clone())
-                    .embed_details(args.book_id, false)
+                let preview = BookTools::new(self.library.clone())
+                    .write_details_into_book(args.book_id, false)
                     .map_err(message)?;
                 let preview = preview.ok_or("The book has no EPUB file")?;
                 serde_json::to_value(preview).map_err(message)
             }
             "list_values" => {
-                let args: FacetArgs = arguments(args)?;
-                let values = self.library.facet(args.field).map_err(message)?;
+                let args: GroupArgs = arguments(args)?;
+                let values = self.library.groups(args.field).map_err(message)?;
                 Ok(json!({ "values": values }))
             }
             "suggest_changes" => {
@@ -358,19 +358,19 @@ impl McpServer {
                 if let Some(key) = changes.keys().find(|k| !EDITABLE.contains(&k.as_str())) {
                     return Err(format!("There is no field named {key}"));
                 }
-                let update: BookUpdate = arguments(args.changes)?;
-                let proposal = self
-                    .proposals
+                let update: DetailsChange = arguments(args.changes)?;
+                let suggestion = self
+                    .suggestions
                     .add(args.book_id, update, args.reason)
                     .map_err(message)?;
                 Ok(json!({
-                    "suggestion_id": proposal.id,
+                    "suggestion_id": suggestion.id,
                     "status": "Waiting for the user to accept it in Kashkol. Nothing was changed yet.",
                 }))
             }
             "list_suggestions" => {
                 let NoArgs {} = arguments(args)?;
-                let list = self.proposals.list().map_err(message)?;
+                let list = self.suggestions.list().map_err(message)?;
                 Ok(json!({ "suggestions": list }))
             }
             "hardcover_status" if self.hardcover => {
@@ -406,7 +406,7 @@ impl McpServer {
                     json!({
                         "chapter": h.chapter,
                         "page": h.page,
-                        "percent": h.percent.round(),
+                        "percent": h.progress.round(),
                         "text": h.before + &h.matched + &h.after,
                     })
                 })

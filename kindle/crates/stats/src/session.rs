@@ -205,6 +205,8 @@ impl Statistics {
 
     /// [`Statistics::pace`] of a record that is not open, in its own layout.
     pub fn pace_of(&self, id: i64) -> Result<Option<f64>, Error> {
+        /// The column of the record's page count.
+        const PAGES: usize = 3;
         let db = self.db()?;
         let max_seconds = self.settings.max_seconds;
         let (read, seconds) = capped_totals(db, id, max_seconds)?;
@@ -221,7 +223,7 @@ impl Statistics {
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
-                    row.get::<_, u32>(3)?,
+                    row.get::<_, u32>(PAGES)?,
                 ))
             })
             .optional()?;
@@ -258,7 +260,8 @@ impl Statistics {
         let Some((id, pages)) = record else {
             return Ok(None);
         };
-        let left = f64::from(pages) * f64::from(1000 - permille.min(1000)) / 1000.0;
+        const WHOLE: u16 = 1000;
+        let left = f64::from(pages) * f64::from(WHOLE - permille.min(WHOLE)) / f64::from(WHOLE);
         Ok(self.pace_of(id)?.map(|pace| (left * pace).round() as u64))
     }
 

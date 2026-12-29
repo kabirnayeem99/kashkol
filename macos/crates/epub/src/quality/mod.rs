@@ -7,7 +7,7 @@ mod metadata;
 use serde::{Deserialize, Serialize};
 
 pub use epub::check_epub;
-pub use metadata::{check_metadata, BookMetadata};
+pub use metadata::{check_details, DetailsCheck};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -68,7 +68,7 @@ struct OpeningScene {
     private func transform(_ angle: Double) -> CATransform3D {
         var t = CATransform3DIdentity
         t.m34 = -1 / 1800
-        // The free edge comes towards the reader
+        // The free edge comes towards the person
         return CATransform3DRotate(t, spineOnRight ? angle : -angle, 0, 1, 0)
     }
 

@@ -203,12 +203,20 @@ impl<'a> Sidecars<'a> {
 
     /// `util.partialMD5`: up to twelve 1 KiB samples spread through the file.
     fn partial_md5(&self, path: &Path) -> Option<String> {
+        const SAMPLE_BYTES: u64 = 1024;
+        // After the start of the file: at this offset, then four times as far
+        // each time.
+        const FIRST_OFFSET: u64 = 1024;
+        const LAST_STEP: i32 = 10;
         let mut file = retry(|| self.fs.open(path)).ok()?;
         let mut samples = Vec::new();
-        for offset in std::iter::once(0).chain((0..=10).map(|i| 1024_u64 << (2 * i))) {
+        for offset in std::iter::once(0).chain((0..=LAST_STEP).map(|i| FIRST_OFFSET << (2 * i))) {
             file.seek(SeekFrom::Start(offset)).ok()?;
             let before = samples.len();
-            (&mut file).take(1024).read_to_end(&mut samples).ok()?;
+            (&mut file)
+                .take(SAMPLE_BYTES)
+                .read_to_end(&mut samples)
+                .ok()?;
             if samples.len() == before {
                 break;
             }

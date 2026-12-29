@@ -21,8 +21,8 @@ fn ready() {
     set_up(&cache, &patterns, &fonts);
 }
 
-fn look() -> Look {
-    Look {
+fn appearance() -> Appearance {
+    Appearance {
         font: "Georgia".into(),
         fallback_fonts: ["Kohinoor Bangla", "Noto Nastaliq Urdu", "Helvetica"]
             .map(String::from)
@@ -96,7 +96,7 @@ fn paragraphs(word: &str, count: usize) -> String {
 
 fn open(folder: &TempDir, chapters: &[String]) -> Document {
     ready();
-    Document::open(&book(folder, chapters), &look(), "en", None).unwrap()
+    Document::open(&book(folder, chapters), &appearance(), "en", None).unwrap()
 }
 
 #[test]
@@ -113,19 +113,25 @@ fn pages_contents_and_places() {
     assert_eq!(titles, [(1, "Chapter 0"), (1, "Chapter 1")]);
     assert_eq!(contents[0].page, 0);
     assert_eq!(
-        doc.page_of_place(&contents[1].place),
+        doc.page_of_xpointer(&contents[1].xpointer),
         Some(contents[1].page)
     );
     assert!(doc.page_text(contents[1].page).contains("two0"));
     for page in 0..doc.page_count() {
-        assert_eq!(doc.page_of_place(&doc.place(page)), Some(page));
+        assert_eq!(
+            doc.page_of_xpointer(&doc.xpointer_at_page(page)),
+            Some(page)
+        );
     }
-    assert_eq!(doc.place(9999), doc.place(doc.page_count() - 1));
     assert_eq!(
-        doc.page_of_place("/body/DocFragment[77]/body/p[1]/text().0"),
+        doc.xpointer_at_page(9999),
+        doc.xpointer_at_page(doc.page_count() - 1)
+    );
+    assert_eq!(
+        doc.page_of_xpointer("/body/DocFragment[77]/body/p[1]/text().0"),
         None
     );
-    assert_eq!(doc.page_of_place("nonsense"), None);
+    assert_eq!(doc.page_of_xpointer("nonsense"), None);
 }
 
 /// KOReader writes [1] or leaves it out, depending on its version
@@ -134,41 +140,41 @@ fn places_as_koreader_writes_them() {
     let dir = TempDir::new().unwrap();
     let doc = open(&dir, &[paragraphs("one", 60), paragraphs("two", 60)]);
     let short = "/body/DocFragment[2]/body/p[50]/text().10";
-    let page = doc.page_of_place(short).unwrap();
+    let page = doc.page_of_xpointer(short).unwrap();
     assert!(doc.page_text(page).contains("two49"));
     let long = "/body[1]/DocFragment[2]/body[1]/p[50]/text()[1].10";
-    assert_eq!(doc.page_of_place(long), Some(page));
+    assert_eq!(doc.page_of_xpointer(long), Some(page));
     drop(doc);
     let path = dir.path().join("book.epub");
-    let old = Document::open(&path, &look(), "en", Some(FIRST_STABLE_DOM_VERSION)).unwrap();
+    let old = Document::open(&path, &appearance(), "en", Some(FIRST_STABLE_DOM_VERSION)).unwrap();
     assert_eq!(old.dom_version(), FIRST_STABLE_DOM_VERSION);
     assert!(old
-        .page_text(old.page_of_place(short).unwrap())
+        .page_text(old.page_of_xpointer(short).unwrap())
         .contains("two49"));
 }
 
 #[test]
-fn another_look_keeps_places() {
+fn another_appearance_keeps_places() {
     let dir = TempDir::new().unwrap();
     let doc = open(&dir, &[paragraphs("one", 60), paragraphs("two", 60)]);
-    let (pages, place) = (doc.page_count(), doc.place(3));
+    let (pages, place) = (doc.page_count(), doc.xpointer_at_page(3));
     let first = doc.page_text(3);
     let first = first
         .split_whitespace()
         .find(|w| w.starts_with("one"))
         .unwrap();
-    let mut large = look();
+    let mut large = appearance();
     large.font_size = 48;
-    doc.set_look(&large);
+    doc.set_appearance(&large);
     assert!(doc.page_count() > pages * 2);
-    let page = doc.page_of_place(&place).unwrap();
+    let page = doc.page_of_xpointer(&place).unwrap();
     assert!(page > 3);
     let near = doc.page_text(page) + &doc.page_text(page + 1);
     assert!(near.contains(first), "{first} is not in {near}");
     large.two_columns = true;
     large.width = 1200;
     let one_column = doc.page_count();
-    doc.set_look(&large);
+    doc.set_appearance(&large);
     assert!(doc.page_count() < one_column);
 }
 
@@ -255,19 +261,19 @@ fn drawing() {
         )],
     );
     let count =
-        |p: &Picture, color: [u8; 3]| p.pixels.chunks(4).filter(|c| c[..3] == color).count();
+        |p: &PageImage, color: [u8; 3]| p.pixels.chunks(4).filter(|c| c[..3] == color).count();
     let light = doc.draw(0);
     assert_eq!((light.width, light.height), (600, 800));
     assert_eq!(light.pixels.len(), 600 * 800 * 4);
     assert_eq!(light.pixels[..3], [255, 255, 255]);
     assert!(count(&light, [0, 0, 0]) > 20);
-    let mut dark = look();
+    let mut dark = appearance();
     (dark.paper, dark.ink) = (0x1C_1C1E, 0xD8_D8D8);
-    doc.set_look(&dark);
+    doc.set_appearance(&dark);
     let dark = doc.draw(0);
     assert_eq!(dark.pixels[..3], [0x1E, 0x1C, 0x1C]);
     assert!(count(&dark, [0xD8, 0xD8, 0xD8]) > 20);
-    let is_red = |p: &Picture| {
+    let is_red = |p: &PageImage| {
         p.pixels
             .chunks(4)
             .filter(|c| c[2] > 200 && c[0] < 60 && c[1] < 60)
@@ -304,11 +310,11 @@ fn files_that_are_no_books() {
     ready();
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("a.epub");
-    assert!(Document::open(&path, &look(), "en", None).is_err());
+    assert!(Document::open(&path, &appearance(), "en", None).is_err());
     std::fs::write(&path, b"PK\x03\x04 not a zip").unwrap();
-    let _ = Document::open(&path, &look(), "en", None);
+    let _ = Document::open(&path, &appearance(), "en", None);
     std::fs::write(&path, vec![0; 100_000]).unwrap();
-    let _ = Document::open(&path, &look(), "en", None);
+    let _ = Document::open(&path, &appearance(), "en", None);
 }
 
 #[test]
@@ -339,7 +345,7 @@ fn two_books_that_look_different() {
             .repeat(4000);
     let first = open(&a, std::slice::from_ref(&long));
     let pictures: Vec<_> = (0..first.page_count()).map(|p| first.draw(p)).collect();
-    let other = Look {
+    let other = Appearance {
         font: "Helvetica".into(),
         fallback_fonts: vec!["Noto Nastaliq Urdu".into(), "Kohinoor Bangla".into()],
         font_size: 37,
@@ -348,7 +354,7 @@ fn two_books_that_look_different() {
         two_columns: true,
         paper: 0x1C_1C1E,
         ink: 0xD8_D8D8,
-        ..look()
+        ..appearance()
     };
     let path = book(&b, &[long]);
     let second = Document::open(&path, &other, "de", None).unwrap();
@@ -362,7 +368,7 @@ fn two_books_that_look_different() {
             assert!(second.draw(p) == others[j], "page {p} of the second book");
         }
     }
-    first.set_look(&look());
+    first.set_appearance(&appearance());
     assert_eq!(first.page_count() as usize, pictures.len());
     assert!(first.draw(1) == pictures[1]);
     assert!(second.draw(1) == others[1]);

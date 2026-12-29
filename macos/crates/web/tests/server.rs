@@ -1,4 +1,4 @@
-use kashkol_library::{BookUpdate, Library};
+use kashkol_library::{DetailsChange, Library};
 use kashkol_web::{Error, Settings, WebServer};
 use md5::{Digest, Md5};
 use std::fs;
@@ -128,12 +128,12 @@ impl Fixture {
         library
             .update(
                 urdu,
-                BookUpdate {
+                DetailsChange {
                     tags: Some(vec!["شاعری & غزل/نظم".into()]),
                     series: Some("دیوان \"بڑا\"".into()),
                     series_index: Some(2.0),
                     description: Some("<p onclick=\"x\">نیا<script>bad()</script></p>".into()),
-                    ..BookUpdate::default()
+                    ..DetailsChange::default()
                 },
             )
             .unwrap();
@@ -389,6 +389,101 @@ fn pages_and_reading() {
         f.get(&format!("/content/{}/{file}/OPS/Text/two.xhtml", locked.id))
             .status,
         404
+    );
+}
+
+/// The sorting a list page shows as chosen
+fn shown_sort(reply: &Reply) -> &str {
+    let (before, _) = reply.text().split_once("\" selected>").unwrap();
+    before.rsplit('"').next().unwrap()
+}
+
+/// The `name=value` a browser would send back
+fn kept_cookie(reply: &Reply) -> Option<&str> {
+    reply.header("Set-Cookie")?.split(';').next()
+}
+
+#[test]
+fn sorting_is_remembered() {
+    let f = Fixture::new();
+    let with = |target: &str, cookies: &str| {
+        f.request("GET", target, &[BASIC, &format!("Cookie: {cookies}")])
+    };
+    let first = f.get("/");
+    assert_eq!(shown_sort(&first), "title");
+    assert_eq!(first.header("Set-Cookie"), None);
+    assert_eq!(first.header("Cache-Control"), Some("private, no-store"));
+
+    let chosen = f.get("/?sort=added");
+    assert_eq!(
+        chosen.header("Set-Cookie"),
+        Some("kashkol_sort=added; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly")
+    );
+    let cookie = kept_cookie(&chosen).unwrap().to_owned();
+    // Each request is a connection of its own
+    for target in ["/", "/?q=", "/?page=1", "/by/language?v=ur"] {
+        let reply = with(target, &cookie);
+        assert_eq!(shown_sort(&reply), "added", "{target}");
+        assert_eq!(reply.header("Set-Cookie"), None, "{target}");
+    }
+    assert_eq!(
+        shown_sort(&with("/", &format!("a=1; {cookie}; b=2"))),
+        "added"
+    );
+
+    // The address goes before the cookie, and is remembered in turn
+    let other = with("/?sort=author", &cookie);
+    assert_eq!(shown_sort(&other), "author");
+    assert_eq!(kept_cookie(&other), Some("kashkol_sort=author"));
+}
+
+#[test]
+fn broken_sorting_is_ignored() {
+    let f = Fixture::new();
+    let long = format!("a={}; kashkol_sort=added", "b".repeat(9000));
+    for cookies in [
+        "kashkol_sort=",
+        "kashkol_sort=nothing",
+        "kashkol_sort=Added",
+        "kashkol_sort=\"added\"",
+        "kashkol_sort =added",
+        "xkashkol_sort=added",
+        "kashkol_sort",
+        "kashkol_series_sort=added",
+        "=;;;=",
+        &long,
+    ] {
+        let reply = f.request("GET", "/", &[BASIC, &format!("Cookie: {cookies}")]);
+        assert_eq!(
+            (reply.status, shown_sort(&reply)),
+            (200, "title"),
+            "{cookies}"
+        );
+        assert!(!reply.text().contains("nothing"), "{cookies}");
+    }
+    for target in ["/?sort=", "/?sort=%3Cx%3E", "/?sort=title%3B+Path%3D%2Fx"] {
+        let reply = f.request("GET", target, &[BASIC, "Cookie: kashkol_sort=rating"]);
+        assert_eq!(shown_sort(&reply), "rating", "{target}");
+        assert_eq!(reply.header("Set-Cookie"), None, "{target}");
+    }
+}
+
+#[test]
+fn series_keep_a_sorting_of_their_own() {
+    let f = Fixture::new();
+    let series = "/by/series?v=%D8%AF%DB%8C%D9%88%D8%A7%D9%86+%22%D8%A8%DA%91%D8%A7%22";
+    let with = |target: &str, cookies: &str| {
+        f.request("GET", target, &[BASIC, &format!("Cookie: {cookies}")])
+    };
+    assert_eq!(shown_sort(&with(series, "kashkol_sort=added")), "series");
+    let chosen = f.get(&format!("{series}&sort=rating"));
+    assert_eq!(kept_cookie(&chosen), Some("kashkol_series_sort=rating"));
+    let both = "kashkol_sort=added; kashkol_series_sort=rating";
+    assert_eq!(shown_sort(&with(series, both)), "rating");
+    assert_eq!(shown_sort(&with("/", both)), "added");
+    assert_eq!(
+        shown_sort(&with("/", "kashkol_series_sort=rating")),
+        "title"
     );
 }
 

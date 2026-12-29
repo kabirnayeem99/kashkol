@@ -27,14 +27,19 @@ pub struct Book {
 
 /// KOReader's `util.partialMD5`: of 1 KiB samples at growing offsets.
 pub fn partial_md5(path: &Path) -> io::Result<String> {
+    const SAMPLE_BYTES: u64 = 1024;
+    // After the start of the file: at this offset, then four times as far each
+    // time.
+    const FIRST_OFFSET: u64 = 1024;
+    const LAST_STEP: i32 = 10;
     let mut file = File::open(path)?;
     let mut hash = Md5::new();
-    let mut sample = Vec::with_capacity(1024);
+    let mut sample = Vec::with_capacity(SAMPLE_BYTES as usize);
     // LuaJIT's `lshift(1024, -2)` wraps to 0.
-    for offset in std::iter::once(0).chain((0..=10).map(|i| 1024_u64 << (2 * i))) {
+    for offset in std::iter::once(0).chain((0..=LAST_STEP).map(|i| FIRST_OFFSET << (2 * i))) {
         file.seek(SeekFrom::Start(offset))?;
         sample.clear();
-        (&mut file).take(1024).read_to_end(&mut sample)?;
+        (&mut file).take(SAMPLE_BYTES).read_to_end(&mut sample)?;
         if sample.is_empty() {
             break;
         }

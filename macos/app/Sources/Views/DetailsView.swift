@@ -22,7 +22,7 @@ struct DetailsView: View {
 private struct BookDetails: View {
     @Environment(AppModel.self) private var model
     let book: Book
-    @State private var custom: [CustomField] = []
+    @State private var custom: [CustomColumnValue] = []
     @State private var isDropTarget = false
 
     var body: some View {
@@ -52,7 +52,7 @@ private struct BookDetails: View {
                 HStack {
                     Button("Open") { model.openFromShelf(book) }
                     Button("Edit…") { model.sheet = .edit([book.id]) }
-                    Button("Send") { model.send([book.id]) }.disabled(!model.deviceIsPresent)
+                    Button("Send") { model.send([book.id]) }.disabled(!model.ereaderIsPresent)
                 }
                 reading
                 BookFacts(book: book, custom: custom)
@@ -65,20 +65,20 @@ private struct BookDetails: View {
         }
         .task(id: book.modifiedAt) {
             guard let core = model.core else { return }
-            custom = (try? await offMain { try core.customFields(bookId: book.id) }) ?? []
+            custom = (try? await offMain { try core.customColumnValues(bookId: book.id) }) ?? []
         }
     }
 
     private var reading: some View {
         GroupBox("Reading") {
             VStack(alignment: .leading, spacing: 8) {
-                Picker("Status", selection: Binding(get: { book.status }, set: { model.setStatus([book.id], $0) })) {
+                Picker("Reading Status", selection: Binding(get: { book.status }, set: { model.setStatus([book.id], $0) })) {
                     ForEach(ReadingStatus.all, id: \.self) { Text($0.title).tag($0) }
                 }
-                if let percent = book.percent {
-                    ProgressView(value: percent, total: 100) { Text("\(Int(percent.rounded()))% read").font(.callout) }
+                if let progress = book.progress {
+                    ProgressView(value: progress, total: 100) { Text("\(Int(progress.rounded()))% read").font(.callout) }
                 }
-                if let stars = book.deviceRating { Text(String(repeating: "★", count: Int(stars))).help("Rated in KOReader") }
+                if let stars = book.koreaderStars { Text(String(repeating: "★", count: Int(stars))).help("Rated in KOReader") }
                 if let review = book.review { Text(review).textSelection(.enabled) }
                 if let date = book.lastRead { Text("Last read \(date)").font(.callout).foregroundStyle(.secondary) }
                 if book.highlightCount > 0 {

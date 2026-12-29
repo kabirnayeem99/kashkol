@@ -304,7 +304,10 @@ fn sort_key(found: &Found, sort: SortBy, case_insensitive: bool) -> Key {
         accessed: 0,
     });
     // KOReader rounds down to two decimals before comparing.
-    let rounded = |p: f64| (p * 100.0).floor() / 100.0;
+    const HUNDREDTHS: f64 = 100.0;
+    /// Puts a book set aside before those that were never opened or are at 0.
+    const SET_ASIDE_PERCENT: f64 = -0.01;
+    let rounded = |p: f64| (p * HUNDREDTHS).floor() / HUNDREDTHS;
     let properties = found.properties.as_deref();
     let title = || {
         let title = properties.and_then(|p| p.title.as_deref());
@@ -343,7 +346,7 @@ fn sort_key(found: &Found, sort: SortBy, case_insensitive: bool) -> Key {
         SortBy::PercentFinishedLast => Key::FinishedLast {
             percent: match entry.status {
                 Some(ReadingStatus::Finished) => 1.0,
-                Some(ReadingStatus::SetAside) => -0.01,
+                Some(ReadingStatus::SetAside) => SET_ASIDE_PERCENT,
                 _ => rounded(entry.percent.unwrap_or(-1.0)),
             },
             key: natural_key(&text),

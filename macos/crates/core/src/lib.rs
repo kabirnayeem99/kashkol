@@ -1,25 +1,26 @@
 mod backup;
-mod device;
 mod earlier;
-mod embed;
+mod ereader;
 mod error;
 mod fulltext;
 mod identify;
 pub mod mcp;
-mod proposals;
-mod sync;
+mod progress;
+mod suggestions;
 mod tools;
+mod write_details;
 
 pub use backup::Backup;
-pub use device::{
-    DeviceListener, DevicePhase, DeviceService, DeviceSettings, DeviceState, OnDevice, Sending,
+pub use ereader::{
+    ConnectionPhase, ConnectionState, EReaderListener, EReaderListing, EReaderService, Sending,
+    WirelessSettings,
 };
-pub use embed::{write_problem, Embedded, WriteProblem};
 pub use error::{Error, Result};
 pub use fulltext::index_epub;
-pub use proposals::{HardcoverChoice, Proposal, Proposals};
-pub use sync::{find_book, sync_disk, SyncReport};
-pub use tools::Tools;
+pub use progress::{library_book_for, read_progress_from_usb, ProgressReport};
+pub use suggestions::{HardcoverChoice, Suggestion, Suggestions};
+pub use tools::BookTools;
+pub use write_details::{write_problem, WriteProblem, WrittenDetails};
 
 pub use kashkol_koreader::SshConfig;
 

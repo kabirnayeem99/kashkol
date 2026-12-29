@@ -7,8 +7,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly ROOT_DIR
 
 # In the order they are printed
-readonly CHECKS=(rustfmt files ruff mypy pyright shellcheck shfmt syntax swiftlint machete deny
-    advisories clippy)
+readonly CHECKS=(rustfmt files numbers words ruff mypy pyright typescript shellcheck shfmt syntax swiftlint
+    machete deny advisories clippy)
+
+# The web library's browser scripts and the JavaScript made from them
+readonly SCRIPTS_DIR=macos/crates/web/scripts
+readonly ASSETS_DIR=macos/crates/web/src/assets
+# What that JavaScript was made with. Another version may write it differently
+readonly TSC_VERSION=5.9.3
 
 export CARGO_BUILD_JOBS=4
 # Homebrew's rustup is not on PATH by itself, and rust-toolchain.toml needs it
@@ -41,8 +47,10 @@ Usage: $SCRIPT_NAME [options] [check...]
 Checks (default: all): ${CHECKS[*]}
 
 Options:
-      --format   format all Rust, shell and Python code, check nothing
-      --shrink   record smaller files and functions in quality/*.txt
+      --format   format all Rust, shell and Python code and write the JavaScript
+                 made from TypeScript anew, check nothing
+      --shrink   record smaller files, functions and counts in quality/*.txt, and
+                 remove the lines of quality/words.txt that nothing needs
   -h, --help     show this help
 EOF
 }
@@ -133,6 +141,7 @@ need_rustfmt() {
 }
 need_ruff() { need "brew install ruff, or pipx install ruff" ruff --version; }
 need_shfmt() { need "brew install shfmt, or apt install shfmt" shfmt --version; }
+need_tsc() { need "brew install typescript" tsc --version; }
 
 # Runs a command in both workspaces and fails if either does
 in_workspaces() {
@@ -152,6 +161,16 @@ check_rustfmt() {
 check_files() {
     need_python || return 1
     python3 "$ROOT_DIR/quality/limits.py" files ${SHRINK[@]+"${SHRINK[@]}"}
+}
+
+check_numbers() {
+    need_python || return 1
+    python3 "$ROOT_DIR/quality/limits.py" numbers ${SHRINK[@]+"${SHRINK[@]}"}
+}
+
+check_words() {
+    need_python || return 1
+    python3 "$ROOT_DIR/quality/words.py" ${SHRINK[@]+"${SHRINK[@]}"}
 }
 
 # The settings of the three Python checks are in pyproject.toml
@@ -176,6 +195,56 @@ check_pyright() {
     pyright "${PYTHON_CODE[@]}"
 }
 
+# Says so if tsc is not the version the JavaScript was made with
+note_tsc_version() {
+    local version
+    version="$(tsc --version)" || return 1
+    [[ $version == "Version $TSC_VERSION" ]] ||
+        printf 'note: the JavaScript was made with TypeScript %s, this is %s. If only that differs, run ./check.sh --format and set TSC_VERSION in check.sh.\n' \
+            "$TSC_VERSION" "${version#Version }"
+}
+
+# Writes into the folder $1 the JavaScript made from the TypeScript
+compile_scripts() {
+    local folder="$1" script name
+    tsc --project "$ROOT_DIR/$SCRIPTS_DIR" --outDir "$folder" || return 1
+    for script in "$ROOT_DIR/$SCRIPTS_DIR"/*.ts; do
+        name="${script##*/}"
+        {
+            printf '// Made from scripts/%s. Do not edit: change that file and run ./check.sh --format\n' "$name"
+            cat "$folder/${name%.ts}.js"
+        } >"$folder/made" || return 1
+        mv "$folder/made" "$folder/${name%.ts}.js" || return 1
+    done
+}
+
+check_typescript() {
+    need_tsc || return 1
+    need "brew install node" node --version || return 1
+    local made="$LOG_DIR/typescript" file name status=0
+    if ! compile_scripts "$made"; then
+        note_tsc_version
+        return 1
+    fi
+    for file in "$made"/*.js; do
+        name="${file##*/}"
+        cmp -s "$file" "$ROOT_DIR/$ASSETS_DIR/$name" && continue
+        printf '%s/%s is not what its TypeScript gives: run ./check.sh --format\n' "$ASSETS_DIR" "$name"
+        status=1
+    done
+    for file in "$ROOT_DIR/$ASSETS_DIR"/*.js; do
+        [[ -f $made/${file##*/} ]] && continue
+        printf '%s/%s has no TypeScript in %s\n' "$ASSETS_DIR" "${file##*/}" "$SCRIPTS_DIR"
+        status=1
+    done
+    ((status == 0)) || note_tsc_version
+    cd "$ROOT_DIR"
+    local tsc
+    tsc="$(command -v tsc)" || return 1
+    node quality/typescript_rules.js "$tsc" "$SCRIPTS_DIR" || status=1
+    return "$status"
+}
+
 check_shellcheck() {
     need "brew install shellcheck, or apt install shellcheck" shellcheck --version || return 1
     cd "$ROOT_DIR"
@@ -188,13 +257,13 @@ check_shfmt() {
     shfmt -d "${SHELL_SCRIPTS[@]}"
 }
 
-# The Kindle's shell takes less than bash, so its scripts are read by a small one
+# The Kindle's shell takes less than bash, so its scripts are read by a small shell
 check_syntax() {
-    local reader=() script status=0
+    local small_shell=() script status=0
     if command -v dash >/dev/null 2>&1; then
-        reader=(dash)
+        small_shell=(dash)
     elif command -v busybox >/dev/null 2>&1; then
-        reader=(busybox ash)
+        small_shell=(busybox ash)
     else
         echo 'missing tool: dash or busybox (install: brew install dash, or apt install dash)'
         return 1
@@ -202,7 +271,7 @@ check_syntax() {
     cd "$ROOT_DIR"
     for script in "${SHELL_SCRIPTS[@]}"; do
         case "$script" in
-            kindle/launcher/* | kindle/scriptlet/*) "${reader[@]}" -n "$script" || status=1 ;;
+            kindle/launcher/* | kindle/scriptlet/*) "${small_shell[@]}" -n "$script" || status=1 ;;
             *) ;;
         esac
     done
@@ -253,12 +322,27 @@ check_clippy() {
         python3 "$ROOT_DIR/quality/limits.py" clippy ${SHRINK[@]+"${SHRINK[@]}"} || status=1
     # Build scripts fail here, not in the JSON
     ((status == 0)) || grep -vE '^ *(Compiling|Checking|Blocking|Finished) ' "$LOG_DIR/clippy.stderr" || true
+    # After the Kindle's, so that one build runs at a time
+    cd "$ROOT_DIR/macos"
+    cargo clippy --quiet --workspace --all-targets -- -D warnings || status=1
     return "$status"
+}
+
+write_scripts() {
+    if ! command -v tsc >/dev/null 2>&1; then
+        echo 'no tsc: the JavaScript is not written anew (install: brew install typescript)' >&2
+        return 0
+    fi
+    LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/check.XXXXXX")" || die "cannot make a temporary folder"
+    compile_scripts "$LOG_DIR" || die "the TypeScript does not compile"
+    cp "$LOG_DIR"/*.js "$ROOT_DIR/$ASSETS_DIR/"
+    note_tsc_version >&2
 }
 
 format_all() {
     { need_rustfmt && need_shfmt && need_ruff; } >&2 || exit 1
     in_workspaces cargo fmt --all
+    write_scripts
     cd "$ROOT_DIR"
     shfmt -w "${SHELL_SCRIPTS[@]}"
     ruff format --quiet "${PYTHON_ALL[@]}"

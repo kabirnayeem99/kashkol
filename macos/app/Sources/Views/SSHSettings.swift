@@ -14,8 +14,8 @@ struct SSHSettings: View {
     var body: some View {
         Section {
             TextField("Address", text: $host, prompt: Text(verbatim: "192.168.1.50"))
-            TextField("Port", text: $port, prompt: Text(verbatim: String(SSH.defaultPort)))
-            TextField("User", text: $user, prompt: Text(verbatim: SSH.defaultUser))
+            TextField("Port", text: $port, prompt: Text(verbatim: String(SSHKey.defaultPort)))
+            TextField("User", text: $user, prompt: Text(verbatim: SSHKey.defaultUser))
             TextField("Books folder", text: $folder, prompt: Text("The one in KOReader’s settings"))
             LabeledContent("Key") {
                 HStack {
@@ -42,7 +42,7 @@ struct SSHSettings: View {
             if let problem { Text(problem).foregroundStyle(.red) }
             if knowsEReader {
                 Button("Forget This E-reader") {
-                    do { try SSH.forget() } catch { problem = error.text }
+                    do { try SSHKey.forget() } catch { problem = error.text }
                     look()
                 }
                 .help("Accept another e-reader, or this one after KOReader was installed afresh")
@@ -54,16 +54,16 @@ struct SSHSettings: View {
                 .foregroundStyle(.secondary)
         }
         .onAppear(perform: look)
-        .onChange(of: model.device?.name) { look() }
+        .onChange(of: model.connection?.name) { look() }
     }
 
     private func look() {
-        knowsEReader = FileManager.default.fileExists(atPath: SSH.knownHosts.path)
-        if FileManager.default.fileExists(atPath: SSH.ownKey.path) { makeKey() }
+        knowsEReader = FileManager.default.fileExists(atPath: SSHKey.knownHosts.path)
+        if FileManager.default.fileExists(atPath: SSHKey.ownKey.path) { makeKey() }
     }
 
     private func makeKey() {
-        do { (publicKey, problem) = (try makeSshKey(path: SSH.ownKey.path), nil) } catch { problem = error.text }
+        do { (publicKey, problem) = (try makeSshKey(path: SSHKey.ownKey.path), nil) } catch { problem = error.text }
     }
 
     private func chooseKey() {

@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use kashkol_epub::ModifyReport;
+use kashkol_epub::CleanUpReport;
 
 use crate::builder::read_zip;
 
 type Files = HashMap<String, Vec<u8>>;
 
-pub fn assert_valid_output(input: &Path, output: &Path, report: &ModifyReport) {
+pub fn assert_valid_output(input: &Path, output: &Path, report: &CleanUpReport) {
     let raw = std::fs::read(output).unwrap();
     assert_eq!(&raw[..4], b"PK\x03\x04");
     assert_eq!(&raw[8..10], [0, 0], "mimetype is compressed");

@@ -1,6 +1,6 @@
 //! Follows calibre's `devices/smart_device_app/driver.py` by Kovid Goyal, GPL v3.
 
-use crate::device::Device;
+use crate::device::WirelessDevice;
 use crate::{Error, Result};
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, TcpListener, UdpSocket};
@@ -23,15 +23,15 @@ pub struct ServerConfig {
 }
 
 #[derive(Debug, Clone)]
-pub struct Stopper(Arc<AtomicBool>);
+pub struct WirelessStopper(Arc<AtomicBool>);
 
-impl Stopper {
+impl WirelessStopper {
     pub fn stop(&self) {
         self.0.store(true, Ordering::SeqCst);
     }
 }
 
-pub struct Server {
+pub struct WirelessServer {
     listener: TcpListener,
     port: u16,
     config: ServerConfig,
@@ -40,7 +40,7 @@ pub struct Server {
     discovery: Option<(u16, JoinHandle<()>)>,
 }
 
-impl Server {
+impl WirelessServer {
     pub fn start(config: ServerConfig) -> Result<Self> {
         let any = Ipv4Addr::UNSPECIFIED;
         let listener = match config.port {
@@ -83,11 +83,11 @@ impl Server {
         self.discovery_port() == Some(BROADCAST_PORTS[0])
     }
 
-    pub fn stopper(&self) -> Stopper {
-        Stopper(self.stopped.clone())
+    pub fn stopper(&self) -> WirelessStopper {
+        WirelessStopper(self.stopped.clone())
     }
 
-    pub fn accept(&self) -> Result<Device> {
+    pub fn accept(&self) -> Result<WirelessDevice> {
         loop {
             if self.stopped.load(Ordering::SeqCst) {
                 return Err(Error::Stopped);
@@ -95,7 +95,7 @@ impl Server {
             match self.listener.accept() {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(false)?;
-                    match Device::open(stream, &self.config) {
+                    match WirelessDevice::open(stream, &self.config) {
                         // KOReader opens and closes a connection to check the address
                         Err(Error::Disconnected) => {}
                         ans => return ans,
@@ -110,7 +110,7 @@ impl Server {
     }
 }
 
-impl Drop for Server {
+impl Drop for WirelessServer {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::SeqCst);
         if let Some((_, thread)) = self.discovery.take() {

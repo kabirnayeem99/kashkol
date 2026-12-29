@@ -11,7 +11,7 @@ struct SearchHelpButton: View {
                 SearchHelp { example in
                     model.searchScope = .library
                     switch model.filter {
-                    case .device, .suggestions, .ereader: model.filter = .all
+                    case .koreader, .suggestions, .ereader: model.filter = .all
                     default: break
                     }
                     model.query = example
@@ -42,8 +42,8 @@ struct SearchHelp: View {
             ("Without a cover", "cover:false"),
         ]),
         ("Reading", [
-            ("Status", "status:\"on hold\""),
-            ("Progress", "progress:>50"),
+            ("Reading Status", "status:\"on hold\""),
+            ("Read so far", "progress:>50"),
             ("With highlights", "highlights:true"),
             ("Read since", "last_read:>=30daysago"),
         ]),

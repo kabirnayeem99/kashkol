@@ -2,14 +2,14 @@ import SwiftUI
 
 enum Sheet: Identifiable {
     case edit([Int64]), delete([Int64]), highlights(Int64)
-    case modify([Int64]), resizeCover([Int64]), k2pdfopt([Int64])
+    case cleanUp([Int64]), resizeCover([Int64]), k2pdfopt([Int64])
 
     var id: String {
         switch self {
         case .edit(let ids): "edit\(ids)"
         case .delete(let ids): "delete\(ids)"
         case .highlights(let id): "highlights\(id)"
-        case .modify(let ids): "modify\(ids)"
+        case .cleanUp(let ids): "cleanUp\(ids)"
         case .resizeCover(let ids): "cover\(ids)"
         case .k2pdfopt(let ids): "k2\(ids)"
         }
@@ -33,7 +33,7 @@ struct ContentView: View {
                     Sidebar().navigationSplitViewColumnWidth(min: 190, ideal: 220)
                 } detail: {
                     detail
-                        .safeAreaInset(edge: .bottom, spacing: 0) { JobBar() }
+                        .safeAreaInset(edge: .bottom, spacing: 0) { TaskBar() }
                         .inspector(isPresented: $showDetails) {
                             DetailsView().inspectorColumnWidth(min: 260, ideal: 310, max: 460)
                         }
@@ -60,7 +60,7 @@ struct ContentView: View {
             Color.clear.sheet(item: $model.report) { ReportView(report: $0) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await model.reloadProposals() }
+            Task { await model.reloadSuggestions() }
         }
     }
 
@@ -69,7 +69,7 @@ struct ContentView: View {
             InsideView()
         } else {
             switch model.filter {
-            case .device: DeviceView()
+            case .koreader: EReaderConnectionView()
             case .suggestions: SuggestionsView()
             case .ereader(let root): EReaderView(root: root).id(root)
             default: BrowserView()
@@ -93,7 +93,7 @@ private struct SheetContent: View {
         switch sheet {
         case .edit(let ids): EditView(books: model.books.filter { ids.contains($0.id) })
         case .highlights(let id): HighlightsView(id: id)
-        case .modify(let ids): ModifyView(books: model.books.filter { ids.contains($0.id) })
+        case .cleanUp(let ids): CleanUpView(books: model.books.filter { ids.contains($0.id) })
         case .resizeCover(let ids): ResizeCoverView(books: model.books.filter { ids.contains($0.id) })
         case .k2pdfopt(let ids): K2View(books: model.books.filter { ids.contains($0.id) })
         case .delete(let ids): DeleteView(ids: ids)
@@ -135,36 +135,36 @@ struct Sidebar: View {
         @Bindable var model = model
         List(selection: Binding(get: { model.filter }, set: { if let new = $0 { model.filter = new } })) {
             Section("Library") {
-                Label("All Books", systemImage: "books.vertical").badge(model.books.count).tag(BrowseFilter.all)
-                Label("Reading", systemImage: "book").badge(count(.reading)).tag(BrowseFilter.reading)
-                Label("Unread", systemImage: "book.closed").badge(count(.unread)).tag(BrowseFilter.unread)
-                Label("Finished", systemImage: "checkmark.circle").badge(count(.finished)).tag(BrowseFilter.finished)
-                Label("On Hold", systemImage: "pause.circle").badge(count(.onHold)).tag(BrowseFilter.onHold)
+                Label("All Books", systemImage: "books.vertical").badge(model.books.count).tag(LibraryFilter.all)
+                Label("Reading", systemImage: "book").badge(count(.reading)).tag(LibraryFilter.reading)
+                Label("Unread", systemImage: "book.closed").badge(count(.unread)).tag(LibraryFilter.unread)
+                Label("Finished", systemImage: "checkmark.circle").badge(count(.finished)).tag(LibraryFilter.finished)
+                Label("On Hold", systemImage: "pause.circle").badge(count(.setAside)).tag(LibraryFilter.setAside)
                 if !model.duplicateIDs.isEmpty {
-                    Label("Duplicates", systemImage: "square.on.square").badge(model.duplicateIDs.count).tag(BrowseFilter.duplicates)
+                    Label("Duplicates", systemImage: "square.on.square").badge(model.duplicateIDs.count).tag(LibraryFilter.duplicates)
                 }
             }
-            Section("Devices") {
+            Section("E-readers") {
                 KOReaderRow()
-                    .badge(model.device?.books.count ?? 0)
-                    .tag(BrowseFilter.device)
+                    .badge(model.connection?.books.count ?? 0)
+                    .tag(LibraryFilter.koreader)
                     .dropDestination(for: BookID.self) { dropped, _ in
                         model.send(dropped.map(\.id))
                         return true
                     }
                 EReaderRows()
-                Label("AI Suggestions", systemImage: "sparkles").badge(model.proposals.count).tag(BrowseFilter.suggestions)
+                Label("AI Suggestions", systemImage: "sparkles").badge(model.suggestions.count).tag(LibraryFilter.suggestions)
             }
-            facets("Authors", model.authors, $authorsOpen, "person") { .author($0) }
-            facets("Series", model.series, $seriesOpen, "square.stack") { .series($0) }
-            facets("Tags", model.tags, $tagsOpen, "tag") { .tag($0) }
+            groupSection("Authors", model.authors, $authorsOpen, "person") { .author($0) }
+            groupSection("Series", model.series, $seriesOpen, "square.stack") { .series($0) }
+            groupSection("Tags", model.tags, $tagsOpen, "tag") { .tag($0) }
         }
     }
 
     private func count(_ status: ReadingStatus) -> Int { model.books.count { $0.status == status } }
 
-    @ViewBuilder private func facets(
-        _ title: String, _ values: [FacetCount], _ isOpen: Binding<Bool>, _ symbol: String, filter: @escaping (String) -> BrowseFilter
+    @ViewBuilder private func groupSection(
+        _ title: String, _ values: [BookGroupCount], _ isOpen: Binding<Bool>, _ symbol: String, filter: @escaping (String) -> LibraryFilter
     ) -> some View {
         if !values.isEmpty {
             Section(title, isExpanded: isOpen) {
@@ -190,7 +190,7 @@ struct MainToolbar: ToolbarContent {
             Menu("Tools", systemImage: "wrench.and.screwdriver") { ToolButtons(model: model, books: model.selectedBooks) }
                 .help("Tools for the selected books")
             Button("Send to KOReader", systemImage: "paperplane") { model.send(model.selectedBooks.map(\.id)) }
-                .disabled(model.selection.isEmpty || !model.deviceIsPresent)
+                .disabled(model.selection.isEmpty || !model.ereaderIsPresent)
                 .help("Send the selected books to KOReader")
             WirelessButton()
             Menu("Sort", systemImage: "arrow.up.arrow.down") {
@@ -216,11 +216,11 @@ struct KOReaderRow: View {
 
     var body: some View {
         HStack {
-            Label(model.device?.name ?? "KOReader", systemImage: "ipad.landscape")
-            if model.device == nil, !host.isEmpty {
+            Label(model.connection?.name ?? "KOReader", systemImage: "ipad.landscape")
+            if model.connection == nil, !host.isEmpty {
                 Spacer()
                 Button("Connect") {
-                    model.filter = .device
+                    model.filter = .koreader
                     Task { await model.startSSH() }
                 }
                 .controlSize(.small)
@@ -234,24 +234,24 @@ struct WirelessButton: View {
     @Environment(AppModel.self) private var model
 
     private var symbol: String {
-        if model.device == nil { return "wifi.slash" }
-        return model.deviceIsPresent ? "checkmark.icloud" : "wifi"
+        if model.connection == nil { return "wifi.slash" }
+        return model.ereaderIsPresent ? "checkmark.icloud" : "wifi"
     }
 
     private var status: String {
-        guard let device = model.device else { return "Wireless is off. Click to let KOReader connect." }
-        if device.overSsh { return "\(device.name.map { "\($0) is connected" } ?? "Connecting") by SSH. Click to disconnect." }
-        return device.name.map { "\($0) is connected. Click to switch off." } ?? "Waiting for KOReader. Click to switch off."
+        guard let connection = model.connection else { return "Wireless is off. Click to let KOReader connect." }
+        if connection.overSsh { return "\(connection.name.map { "\($0) is connected" } ?? "Connecting") by SSH. Click to disconnect." }
+        return connection.name.map { "\($0) is connected. Click to switch off." } ?? "Waiting for KOReader. Click to switch off."
     }
 
     var body: some View {
         Button("Wireless", systemImage: symbol) {
             Task {
-                if model.device == nil {
-                    await model.startDevice()
-                    model.filter = .device
+                if model.connection == nil {
+                    await model.startWireless()
+                    model.filter = .koreader
                 } else {
-                    await model.stopDevice()
+                    await model.stopEreader()
                 }
             }
         }
@@ -259,37 +259,37 @@ struct WirelessButton: View {
     }
 }
 
-struct JobBar: View {
+struct TaskBar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let job = model.job {
+        if let task = model.task {
             HStack(spacing: 12) {
-                if let voyage = job.voyage {
-                    BoatStrip(voyage: voyage, fraction: job.fraction ?? Double(job.done) / Double(max(job.total, 1)))
-                } else if job.total > 0 {
-                    ProgressView(value: job.fraction ?? Double(job.done) / Double(job.total)).frame(width: 160)
+                if let boat = task.boat {
+                    BoatStrip(boat: boat, fraction: task.fraction ?? Double(task.done) / Double(max(task.total, 1)))
+                } else if task.total > 0 {
+                    ProgressView(value: task.fraction ?? Double(task.done) / Double(task.total)).frame(width: 160)
                 } else {
                     ProgressView().controlSize(.small)
                 }
-                Text(job.title).fontWeight(.medium)
-                Text(job.current).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text(task.title).fontWeight(.medium)
+                Text(task.current).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 Spacer()
-                if job.total > 0 { Text("\(job.done) / \(job.total)").monospacedDigit().foregroundStyle(.secondary) }
-                Button(job.isCancelled ? "Stopping…" : "Stop") { job.cancel() }.keyboardShortcut(".").disabled(job.isCancelled)
+                if task.total > 0 { Text("\(task.done) / \(task.total)").monospacedDigit().foregroundStyle(.secondary) }
+                Button(task.isCancelled ? "Stopping…" : "Stop") { task.cancel() }.keyboardShortcut(".").disabled(task.isCancelled)
             }
             .padding(.horizontal, 16).padding(.vertical, 9)
             .background(.bar)
             .overlay(alignment: .top) { Divider() }
         } else {
-            VoyageBar()
+            ProgressBoatBar()
         }
     }
 }
 
 struct ReportView: View {
     @Environment(\.dismiss) private var dismiss
-    let report: Report
+    let report: TaskReport
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

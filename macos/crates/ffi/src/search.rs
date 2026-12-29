@@ -1,9 +1,9 @@
-use crate::{Kashkol, Result};
+use crate::{LibraryCore, Result};
 use kashkol_core::library as lib;
 use std::path::Path;
 
 #[derive(uniffi::Record)]
-pub struct IndexJob {
+pub struct BookToIndex {
     pub book_id: i64,
     pub sha256: String,
     pub format: String,
@@ -18,28 +18,28 @@ pub struct TextSection {
 }
 
 #[derive(uniffi::Record)]
-pub struct InsideHit {
+pub struct InsideMatch {
     pub chapter: String,
     pub page: Option<u32>,
-    pub percent: f64,
+    pub progress: f64,
     pub before: String,
     pub matched: String,
     pub after: String,
 }
 
 #[derive(uniffi::Record)]
-pub struct InsideBook {
+pub struct BookMatches {
     pub book_id: i64,
     pub count: u32,
-    pub hits: Vec<InsideHit>,
+    pub hits: Vec<InsideMatch>,
 }
 
 #[uniffi::export]
-impl Kashkol {
-    pub fn books_to_index(&self) -> Result<Vec<IndexJob>> {
-        let jobs = self.library.books_to_index()?.into_iter();
-        Ok(jobs
-            .map(|j| IndexJob {
+impl LibraryCore {
+    pub fn books_to_index(&self) -> Result<Vec<BookToIndex>> {
+        let unindexed = self.library.books_to_index()?.into_iter();
+        Ok(unindexed
+            .map(|j| BookToIndex {
                 book_id: j.book_id,
                 sha256: j.sha256,
                 format: j.format,
@@ -75,22 +75,22 @@ impl Kashkol {
         book_id: Option<i64>,
         max_books: u32,
         per_book: u32,
-    ) -> Result<Vec<InsideBook>> {
+    ) -> Result<Vec<BookMatches>> {
         let books = self
             .library
             .search_inside(&text, book_id, max_books, per_book)?;
         Ok(books
             .into_iter()
-            .map(|b| InsideBook {
+            .map(|b| BookMatches {
                 book_id: b.book_id,
                 count: b.count,
                 hits: b
                     .hits
                     .into_iter()
-                    .map(|h| InsideHit {
+                    .map(|h| InsideMatch {
                         chapter: h.chapter,
                         page: h.page,
-                        percent: h.percent,
+                        progress: h.progress,
                         before: h.before,
                         matched: h.matched,
                         after: h.after,

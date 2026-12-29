@@ -1,9 +1,9 @@
 //! Which book of the library each book on an e-reader is: by what [`find_book`]
 //! knows, else by the partial MD5 that KOReader knows a file by
 
-use crate::sync::{find_book, AT_ONCE};
+use crate::progress::{library_book_for, AT_ONCE};
 use crate::Result;
-use kashkol_koreader::{partial_md5_of, DeviceBook, Link};
+use kashkol_koreader::{partial_md5_of, EReaderBook, EReaderConnection};
 use kashkol_library::{Book, Library};
 use std::collections::HashMap;
 
@@ -45,17 +45,17 @@ impl Fingerprints {
 pub(crate) struct Hashes(HashMap<(String, Option<u64>), String>);
 
 impl Hashes {
-    fn ask(&mut self, device: &mut dyn Link, books: &[&DeviceBook]) -> Result<()> {
-        let key = |book: &DeviceBook| (book.path.clone(), book.size);
-        let new: Vec<&&DeviceBook> = books
+    fn ask(&mut self, ereader: &mut dyn EReaderConnection, books: &[&EReaderBook]) -> Result<()> {
+        let key = |book: &EReaderBook| (book.path.clone(), book.size);
+        let new: Vec<&&EReaderBook> = books
             .iter()
             .filter(|b| !self.0.contains_key(&key(b)))
             .collect();
         for some in new.chunks(AT_ONCE) {
             let paths: Vec<&str> = some.iter().map(|b| b.path.as_str()).collect();
-            let mut md5s = device.file_md5s(&paths)?;
+            let mut md5s = ereader.file_md5s(&paths)?;
             if md5s.iter().all(Option::is_none) {
-                md5s = device.partial_md5s(&paths)?;
+                md5s = ereader.partial_md5s(&paths)?;
             }
             for (book, md5) in some.iter().zip(md5s) {
                 if let Some(md5) = md5 {
@@ -66,7 +66,7 @@ impl Hashes {
         Ok(())
     }
 
-    fn of(&self, book: &DeviceBook) -> Option<&str> {
+    fn of(&self, book: &EReaderBook) -> Option<&str> {
         let md5 = self.0.get(&(book.path.clone(), book.size))?;
         Some(md5)
     }
@@ -75,15 +75,15 @@ impl Hashes {
 /// The book of the library that each of `books` is, if it is one
 pub(crate) fn identify(
     library: &Library,
-    device: &mut dyn Link,
-    books: &[DeviceBook],
+    ereader: &mut dyn EReaderConnection,
+    books: &[EReaderBook],
     hashes: &mut Hashes,
 ) -> Result<Vec<Option<Book>>> {
     let mut found = Vec::with_capacity(books.len());
     for book in books {
-        found.push(find_book(library, book)?);
+        found.push(library_book_for(library, book)?);
     }
-    let unknown: Vec<&DeviceBook> = books
+    let unknown: Vec<&EReaderBook> = books
         .iter()
         .zip(&found)
         .filter_map(|(book, known)| known.is_none().then_some(book))
@@ -91,7 +91,7 @@ pub(crate) fn identify(
     if unknown.is_empty() {
         return Ok(found);
     }
-    hashes.ask(device, &unknown)?;
+    hashes.ask(ereader, &unknown)?;
     let prints = Fingerprints::read(library)?;
     for (book, known) in books.iter().zip(&mut found) {
         if let (None, Some(md5)) = (&known, hashes.of(book)) {
@@ -104,20 +104,20 @@ pub(crate) fn identify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kashkol_koreader::{BookToSend, DeviceInfo, Error, ReadingState};
+    use kashkol_koreader::{BookToSend, DeviceInfo, Error, Sidecar};
     use kashkol_library::SentCopy;
 
     /// As over Wi-Fi: only KOReader's records can be asked for
     struct Wireless;
 
-    impl Link for Wireless {
+    impl EReaderConnection for Wireless {
         fn info(&self) -> &DeviceInfo {
             unreachable!()
         }
         fn free_space(&mut self) -> kashkol_koreader::Result<u64> {
             Err(Error::Disconnected)
         }
-        fn books(&mut self) -> kashkol_koreader::Result<Vec<DeviceBook>> {
+        fn books(&mut self) -> kashkol_koreader::Result<Vec<EReaderBook>> {
             Err(Error::Disconnected)
         }
         fn send_book(
@@ -130,16 +130,16 @@ mod tests {
         fn delete_books(&mut self, _: &[String]) -> kashkol_koreader::Result<()> {
             Err(Error::Disconnected)
         }
-        fn reading_states(
+        fn sidecars(
             &mut self,
             paths: &[&str],
-        ) -> kashkol_koreader::Result<Vec<kashkol_koreader::Result<Option<ReadingState>>>> {
+        ) -> kashkol_koreader::Result<Vec<kashkol_koreader::Result<Option<Sidecar>>>> {
             Ok(paths
                 .iter()
                 .map(|path| {
-                    Ok(Some(ReadingState {
+                    Ok(Some(Sidecar {
                         partial_md5: Some((*path).to_owned()),
-                        ..ReadingState::default()
+                        ..Sidecar::default()
                     }))
                 })
                 .collect())
@@ -167,14 +167,14 @@ mod tests {
         };
         library.remember_sent(&copy).unwrap();
         // The path stands for the checksum in the record of the book there
-        let on_device = |path: &str| DeviceBook {
+        let on_ereader = |path: &str| EReaderBook {
             path: path.into(),
             uuid: None,
             title: "Untold".into(),
             authors: Vec::new(),
             size: None,
         };
-        let books = [on_device(md5), on_device("another")];
+        let books = [on_ereader(md5), on_ereader("another")];
         let found = identify(&library, &mut Wireless, &books, &mut Hashes::default()).unwrap();
         let ids: Vec<_> = found.iter().map(|b| b.as_ref().map(|b| b.id)).collect();
         assert_eq!(ids, [Some(book_id), None]);

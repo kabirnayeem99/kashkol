@@ -1,7 +1,7 @@
 mod common;
 
 use common::Fixture;
-use kashkol_library::{InsideBook, TextSection};
+use kashkol_library::{BookMatches, TextSection};
 use std::fs;
 
 fn section(chapter: &str, text: &str) -> TextSection {
@@ -13,14 +13,14 @@ fn section(chapter: &str, text: &str) -> TextSection {
 }
 
 fn index(fx: &Fixture, sections: &[(i64, Vec<TextSection>)]) {
-    for job in fx.library.books_to_index().unwrap() {
-        let text = sections.iter().find(|(id, _)| *id == job.book_id);
+    for book in fx.library.books_to_index().unwrap() {
+        let text = sections.iter().find(|(id, _)| *id == book.book_id);
         let text = text.map(|(_, text)| text.clone()).unwrap_or_default();
-        fx.library.index_text(&job.sha256, text).unwrap();
+        fx.library.index_text(&book.sha256, text).unwrap();
     }
 }
 
-fn counts(found: &[InsideBook]) -> Vec<(i64, u32)> {
+fn counts(found: &[BookMatches]) -> Vec<(i64, u32)> {
     found.iter().map(|b| (b.book_id, b.count)).collect()
 }
 
@@ -92,7 +92,7 @@ fn inside_all_books() {
     assert_eq!(found[0].hits.len(), 2);
     let hit = &found[0].hits[0];
     assert_eq!(
-        (hit.chapter.as_str(), hit.percent, hit.page),
+        (hit.chapter.as_str(), hit.progress, hit.page),
         ("Loomings", 0.0, None)
     );
     assert_eq!(
@@ -133,17 +133,17 @@ fn follows_the_files() {
     // A format the reader prefers is what counts from then on
     let epub = fx.file("one.epub", "not really one");
     fx.library.add_format(first, epub).unwrap();
-    let jobs = fx.library.books_to_index().unwrap();
-    assert_eq!((jobs.len(), jobs[0].format.as_str()), (1, "epub"));
-    assert!(jobs[0].path.is_file());
+    let unindexed = fx.library.books_to_index().unwrap();
+    assert_eq!((unindexed.len(), unindexed[0].format.as_str()), (1, "epub"));
+    assert!(unindexed[0].path.is_file());
     assert_eq!(find(&fx, "pears"), [(second, 1)]);
     fx.library
-        .index_text(&jobs[0].sha256, vec![section("", "plums")])
+        .index_text(&unindexed[0].sha256, vec![section("", "plums")])
         .unwrap();
     assert_eq!(find(&fx, "plums"), [(first, 1)]);
     // Again, which replaces what was there
     fx.library
-        .index_text(&jobs[0].sha256, vec![section("", "figs")])
+        .index_text(&unindexed[0].sha256, vec![section("", "figs")])
         .unwrap();
     assert_eq!(
         (find(&fx, "plums"), find(&fx, "figs")),

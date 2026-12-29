@@ -56,7 +56,7 @@ struct BrowserView: View {
                 Text("Drop books here, or bring in your calibre library.")
             } actions: {
                 Button("Add Books…") { chooseBooks(model) }
-                Button("Import from calibre…") { chooseCalibre(model) }.disabled(model.job != nil)
+                Button("Import from calibre…") { chooseCalibre(model) }.disabled(model.task != nil)
             }
         } else {
             ContentUnavailableView("Nothing Here", systemImage: "tray")
@@ -65,10 +65,10 @@ struct BrowserView: View {
 
     private var title: String {
         switch model.filter {
-        case .all, .device, .suggestions, .ereader: "All Books"
+        case .all, .koreader, .suggestions, .ereader: "All Books"
         case .reading: "Reading"
         case .finished: "Finished"
-        case .onHold: "On Hold"
+        case .setAside: "On Hold"
         case .unread: "Unread"
         case .duplicates: "Duplicates"
         case .author(let name), .tag(let name), .series(let name): name
@@ -174,15 +174,15 @@ struct ProgressLine: View {
             Label("File missing", systemImage: "exclamationmark.triangle").font(.caption2).foregroundStyle(.orange)
         } else if book.status == .finished {
             Label("Finished", systemImage: "checkmark.circle.fill").font(.caption2).foregroundStyle(.green)
-        } else if let percent = book.percent {
-            ProgressView(value: percent, total: 100).controlSize(.mini).help("\(Int(percent.rounded()))% read")
+        } else if let progress = book.progress {
+            ProgressView(value: progress, total: 100).controlSize(.mini).help("\(Int(progress.rounded()))% read")
         }
     }
 }
 
 /// The library sorts, so this only tells it by what
 struct SortColumn: SortComparator, Hashable {
-    let field: SortField
+    let field: SortBy
     var order: Foundation.SortOrder = .forward
 
     func compare(_ lhs: Book, _ rhs: Book) -> ComparisonResult { .orderedSame }
@@ -213,8 +213,8 @@ struct BookTable: View {
                 TableColumn("Tags") { Text($0.tags.joined(separator: ", ")) }
                 TableColumn("Formats") { Text($0.formats) }.width(ideal: 80)
                 TableColumn("Pages", sortUsing: SortColumn(field: .pages)) { Text($0.pages.map(String.init) ?? "").monospacedDigit() }.width(ideal: 50)
-                TableColumn("Read", sortUsing: SortColumn(field: .percent)) { Text($0.percent.map { "\(Int($0.rounded()))%" } ?? "").monospacedDigit() }.width(ideal: 45)
-                TableColumn("Status") { Label($0.status.title, systemImage: $0.status.symbol) }.width(ideal: 90)
+                TableColumn("Read so far", sortUsing: SortColumn(field: .progress)) { Text($0.progress.map { "\(Int($0.rounded()))%" } ?? "").monospacedDigit() }.width(ideal: 75)
+                TableColumn("Reading Status") { Label($0.status.title, systemImage: $0.status.symbol) }.width(ideal: 90)
             } rows: {
                 ForEach(books, id: \.id) { TableRow($0).draggable(BookID(id: $0.id)) }
             }

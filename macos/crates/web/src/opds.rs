@@ -2,11 +2,11 @@
 
 use crate::http::{Request, Response};
 use crate::routes::{
-    download_name, facet_kind, is_present, page_number, Answer, Failure, Shelf, Site,
+    download_name, group_from_word, is_present, list_page, Answer, Failure, Listing, Site,
 };
 use crate::text::{self, encode, escape};
 use kashkol_epub::safe_html;
-use kashkol_library::{Book, Facet, SortField};
+use kashkol_library::{Book, BookGroup, SortBy};
 
 const PER_PAGE: u32 = 50;
 const NAVIGATION: &str = "application/atom+xml;profile=opds-catalog;kind=navigation";
@@ -21,14 +21,14 @@ const SECTIONS: &[(&str, &str, &str)] = &[
     ("languages", "Languages", "Books by language"),
 ];
 
-struct Feed<'a> {
+struct OpdsFeed<'a> {
     site: &'a Site,
     out: String,
     kind: &'static str,
     updated: String,
 }
 
-impl<'a> Feed<'a> {
+impl<'a> OpdsFeed<'a> {
     fn new(
         site: &'a Site,
         kind: &'static str,
@@ -37,12 +37,7 @@ impl<'a> Feed<'a> {
         address: &str,
     ) -> Result<Self, Failure> {
         // The newest change, so that clients know when to look again
-        let newest = site.list(
-            &Shelf::All(String::new()),
-            (SortField::Modified, true),
-            1,
-            1,
-        )?;
+        let newest = site.list(&Listing::All(String::new()), (SortBy::Modified, true), 1, 1)?;
         let updated = text::timestamp(newest.books.first().map_or(0, |b| b.modified_at));
         let mut feed = Self {
             site,
@@ -189,13 +184,13 @@ fn books(
     request: &Request,
     title: &str,
     address: &str,
-    shelf: &Shelf,
-    sort: (SortField, bool),
+    listing: &Listing,
+    sort: (SortBy, bool),
 ) -> Answer {
-    let number = page_number(request);
-    let found = site.list(shelf, sort, number, PER_PAGE)?;
+    let number = list_page(request);
+    let found = site.list(listing, sort, number, PER_PAGE)?;
     let here = format!("{address}page={number}");
-    let mut feed = Feed::new(site, ACQUISITION, address, title, &here)?;
+    let mut feed = OpdsFeed::new(site, ACQUISITION, address, title, &here)?;
     feed.link("up", "/opds", NAVIGATION);
     feed.paging(address, number, found.total as usize);
     for book in &found.books {
@@ -204,24 +199,30 @@ fn books(
     Ok(feed.finish())
 }
 
-fn names(site: &Site, request: &Request, section: &str, title: &str, facet: Facet) -> Answer {
-    let all = site.library.facet(facet)?;
+fn group_feed(
+    site: &Site,
+    request: &Request,
+    section: &str,
+    title: &str,
+    group: BookGroup,
+) -> Answer {
+    let all = site.library.groups(group)?;
     let address = format!("/opds/{section}?");
-    let number = page_number(request);
+    let number = list_page(request);
     let here = format!("{address}page={number}");
-    let mut feed = Feed::new(site, NAVIGATION, &address, title, &here)?;
+    let mut feed = OpdsFeed::new(site, NAVIGATION, &address, title, &here)?;
     feed.link("up", "/opds", NAVIGATION);
     feed.paging(&address, number, all.len());
-    let kind = match facet {
-        Facet::Author => "author",
-        Facet::Series => "series",
-        Facet::Tag => "tag",
-        Facet::Language => "language",
+    let kind = match group {
+        BookGroup::Author => "author",
+        BookGroup::Series => "series",
+        BookGroup::Tag => "tag",
+        BookGroup::Language => "language",
     };
     let skipped = (number - 1) as usize * PER_PAGE as usize;
     for item in all.iter().skip(skipped).take(PER_PAGE as usize) {
-        let shown = match facet {
-            Facet::Language => text::language(&item.value),
+        let shown = match group {
+            BookGroup::Language => text::language(&item.value),
             _ => &item.value,
         };
         let about = if item.books == 1 {
@@ -257,7 +258,7 @@ fn description() -> Response {
 pub(crate) fn answer(site: &Site, request: &Request, path: &[&str]) -> Answer {
     match path {
         [] | [""] => {
-            let mut feed = Feed::new(site, NAVIGATION, "", "Kashkol", "/opds")?;
+            let mut feed = OpdsFeed::new(site, NAVIGATION, "", "Kashkol", "/opds")?;
             for (section, title, about) in SECTIONS {
                 let kind = match *section {
                     "new" | "titles" => ACQUISITION,
@@ -278,49 +279,49 @@ pub(crate) fn answer(site: &Site, request: &Request, path: &[&str]) -> Answer {
             request,
             "Newest",
             "/opds/new?",
-            &Shelf::All(String::new()),
-            (SortField::Added, true),
+            &Listing::All(String::new()),
+            (SortBy::Added, true),
         ),
         ["titles"] => books(
             site,
             request,
             "Titles",
             "/opds/titles?",
-            &Shelf::All(String::new()),
-            (SortField::Title, false),
+            &Listing::All(String::new()),
+            (SortBy::Title, false),
         ),
-        ["authors"] => names(site, request, "authors", "Authors", Facet::Author),
-        ["series"] => names(site, request, "series", "Series", Facet::Series),
-        ["tags"] => names(site, request, "tags", "Tags", Facet::Tag),
-        ["languages"] => names(site, request, "languages", "Languages", Facet::Language),
+        ["authors"] => group_feed(site, request, "authors", "Authors", BookGroup::Author),
+        ["series"] => group_feed(site, request, "series", "Series", BookGroup::Series),
+        ["tags"] => group_feed(site, request, "tags", "Tags", BookGroup::Tag),
+        ["languages"] => group_feed(site, request, "languages", "Languages", BookGroup::Language),
         ["by", kind] => {
-            let facet = facet_kind(kind).ok_or(Failure::NotFound)?;
+            let group = group_from_word(kind).ok_or(Failure::NotFound)?;
             let value = request.query("v").ok_or(Failure::NotFound)?;
-            let sort = match facet {
-                Facet::Series => SortField::Series,
-                _ => SortField::Title,
+            let sort = match group {
+                BookGroup::Series => SortBy::Series,
+                _ => SortBy::Title,
             };
-            let title = match facet {
-                Facet::Language => text::language(&value).to_owned(),
+            let title = match group {
+                BookGroup::Language => text::language(&value).to_owned(),
                 _ => value.clone(),
             };
             let address = format!("/opds/by/{kind}?v={}&", encode(&value));
-            let shelf = Shelf::By(facet, value);
-            books(site, request, &title, &address, &shelf, (sort, false))
+            let listing = Listing::By(group, value);
+            books(site, request, &title, &address, &listing, (sort, false))
         }
         ["search.xml"] => Ok(description()),
         ["search"] => {
             let typed = request.query("q").unwrap_or_default();
             let address = format!("/opds/search?q={}&", encode(&typed));
             let title = format!("Search: {typed}");
-            let shelf = Shelf::All(typed);
+            let listing = Listing::All(typed);
             books(
                 site,
                 request,
                 &title,
                 &address,
-                &shelf,
-                (SortField::Title, false),
+                &listing,
+                (SortBy::Title, false),
             )
         }
         _ => Err(Failure::NotFound),

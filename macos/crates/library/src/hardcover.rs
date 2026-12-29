@@ -14,12 +14,12 @@ const CONNECTED: &str = "hardcover_connected";
 
 /// The link of a book and what was seen of its reading
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct HardcoverRow {
+pub struct HardcoverLink {
     pub book: Option<i64>,
     pub edition: Option<i64>,
     pub left_out: bool,
     pub seen_status: Option<String>,
-    pub seen_percent: Option<i64>,
+    pub seen_progress: Option<i64>,
     pub sent: bool,
     /// JSON, the books it may be
     pub candidates: Option<String>,
@@ -27,20 +27,20 @@ pub struct HardcoverRow {
 
 /// A book that is being read or was finished
 #[derive(Debug, Clone, PartialEq)]
-pub struct HardcoverEntry {
+pub struct HardcoverBook {
     pub book_id: i64,
     pub status: ReadingStatus,
-    pub percent: Option<f64>,
+    pub progress: Option<f64>,
     /// `YYYY-MM-DD`
     pub last_read: Option<String>,
-    pub row: Option<HardcoverRow>,
+    pub link: Option<HardcoverLink>,
 }
 
 fn status(name: &str) -> ReadingStatus {
     match name {
         "finished" => ReadingStatus::Finished,
         "reading" => ReadingStatus::Reading,
-        "on_hold" => ReadingStatus::OnHold,
+        "on_hold" => ReadingStatus::SetAside,
         _ => ReadingStatus::Unread,
     }
 }
@@ -122,7 +122,7 @@ impl Library {
     }
 
     /// The books being read or finished
-    pub fn hardcover_entries(&self) -> Result<Vec<HardcoverEntry>> {
+    pub fn hardcover_books(&self) -> Result<Vec<HardcoverBook>> {
         let db = self.db();
         let mut query = db.prepare_cached(
             "SELECT r.book_id, r.status, r.percent, r.last_read, h.book_id IS NOT NULL,
@@ -133,30 +133,30 @@ impl Library {
         )?;
         let rows = query.query_map([], |r| {
             let row = if r.get(4)? {
-                Some(HardcoverRow {
+                Some(HardcoverLink {
                     book: r.get(5)?,
                     edition: r.get(6)?,
                     left_out: r.get(7)?,
                     seen_status: r.get(8)?,
-                    seen_percent: r.get(9)?,
+                    seen_progress: r.get(9)?,
                     sent: r.get(10)?,
                     candidates: r.get(11)?,
                 })
             } else {
                 None
             };
-            Ok(HardcoverEntry {
+            Ok(HardcoverBook {
                 book_id: r.get(0)?,
                 status: status(&r.get::<_, String>(1)?),
-                percent: r.get(2)?,
+                progress: r.get(2)?,
                 last_read: r.get(3)?,
-                row,
+                link: row,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn hardcover_row(&self, book_id: i64) -> Result<Option<HardcoverRow>> {
+    pub fn hardcover_link(&self, book_id: i64) -> Result<Option<HardcoverLink>> {
         Ok(self
             .db()
             .prepare_cached(
@@ -165,12 +165,12 @@ impl Library {
                  FROM hardcover_books WHERE book_id = ?1",
             )?
             .query_row([book_id], |r| {
-                Ok(HardcoverRow {
+                Ok(HardcoverLink {
                     book: r.get(0)?,
                     edition: r.get(1)?,
                     left_out: r.get(2)?,
                     seen_status: r.get(3)?,
-                    seen_percent: r.get(4)?,
+                    seen_progress: r.get(4)?,
                     sent: r.get(5)?,
                     candidates: r.get(6)?,
                 })
@@ -178,10 +178,10 @@ impl Library {
             .optional()?)
     }
 
-    pub fn set_hardcover_row(&self, book_id: i64, row: &HardcoverRow) -> Result<()> {
+    pub fn set_hardcover_link(&self, book_id: i64, link: &HardcoverLink) -> Result<()> {
         let _lock = self.lock()?;
         self.write(|tx| {
-            store::read_metadata(tx, book_id)?;
+            store::read_details(tx, book_id)?;
             tx.execute(
                 "INSERT OR REPLACE INTO hardcover_books
                     (book_id, hardcover_book, edition, left_out, seen_status, seen_percent,
@@ -189,13 +189,13 @@ impl Library {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     book_id,
-                    row.book,
-                    row.edition,
-                    row.left_out,
-                    row.seen_status,
-                    row.seen_percent,
-                    row.sent,
-                    row.candidates
+                    link.book,
+                    link.edition,
+                    link.left_out,
+                    link.seen_status,
+                    link.seen_progress,
+                    link.sent,
+                    link.candidates
                 ],
             )?;
             Ok(())

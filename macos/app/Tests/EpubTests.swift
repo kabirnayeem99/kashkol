@@ -74,17 +74,17 @@ final class EpubTests: XCTestCase {
         return try XCTUnwrap(model.books.first { $0.id == id })
     }
 
-    private func openSession(_ book: Book, seconds: Double = 10) async throws -> (ReaderSession, EpubPages) {
-        let session = ReaderSession(book.id, model: model)
-        await session.open()
-        let pages = try XCTUnwrap(session.pages as? EpubPages, "\(session.phase)")
+    private func openForReading(_ book: Book, seconds: Double = 10) async throws -> (OpenBook, EpubPages) {
+        let openBook = OpenBook(book.id, model: model)
+        await openBook.open()
+        let pages = try XCTUnwrap(openBook.pages as? EpubPages, "\(openBook.phase)")
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = pages.makeView()
         window.layoutIfNeeded()
         windows.append(window)
         try await wait("laying out", seconds: seconds) { pages.pageCount > 0 }
-        return (session, pages)
+        return (openBook, pages)
     }
 
     private func wait(_ what: String, seconds: Double = 10, _ done: () -> Bool) async throws {
@@ -96,57 +96,57 @@ final class EpubTests: XCTestCase {
     }
 
     private func turn(_ pages: EpubPages, to number: Int) async throws {
-        let old = pages.place.place
+        let old = pages.place.xpointer
         pages.go(toPage: number)
-        try await wait("turning to \(number)") { pages.place.place != old }
+        try await wait("turning to \(number)") { pages.place.xpointer != old }
     }
 
     func testOpeningTurningAndPlaces() async throws {
         let book = try await openBook(english())
         let core = try XCTUnwrap(model.core)
-        var (session, pages) = try await openSession(book)
+        var (openBook, pages) = try await openForReading(book)
         XCTAssertGreaterThan(pages.pageCount, 6)
         XCTAssertEqual(pages.page, 1)
         XCTAssertFalse(pages.isRightToLeft)
         XCTAssertEqual(pages.contents.map(\.title), ["Chapter 1", "Chapter 2", "Chapter 3"])
         XCTAssertTrue(pages.fonts.contains("Iowan Old Style"))
-        XCTAssertNil(pages.place.place, "nobody moved yet")
+        XCTAssertNil(pages.place.xpointer, "nobody moved yet")
 
         try await turn(pages, to: 4)
-        let place = try XCTUnwrap(pages.place.place)
+        let place = try XCTUnwrap(pages.place.xpointer)
         XCTAssertTrue(place.contains("DocFragment[1]") && place.contains("/p["), place)
         let before = pages.pageCount
 
         pages.appearance.fontSize = 30
         try await wait("larger text") { pages.pageCount > before }
-        XCTAssertEqual(pages.place.place, place)
+        XCTAssertEqual(pages.place.xpointer, place)
         XCTAssertGreaterThan(pages.page, 4)
         let larger = pages.pageCount
 
         pages.go(toPage: pages.contents[1].page ?? 0)
         pages.appearance.fontSize = 24
-        try await wait("chapter 2") { pages.place.place?.contains("DocFragment[2]") == true && pages.pageCount < larger }
+        try await wait("chapter 2") { pages.place.xpointer?.contains("DocFragment[2]") == true && pages.pageCount < larger }
         XCTAssertEqual(pages.page, pages.contents[1].page)
         pages.appearance.fontSize = 30
         try await wait("the larger text again") { pages.pageCount == larger }
-        pages.go(to: Place(place: place, page: nil, percent: 0, domVersion: pages.place.domVersion, updatedAt: 0))
+        pages.go(to: Place(xpointer: place, page: nil, progress: 0, domVersion: pages.place.domVersion, updatedAt: 0))
         windows.last?.setContentSize(CGSize(width: 900, height: 800))
         windows.last?.layoutIfNeeded()
         try await wait("a larger window") { pages.pageCount < larger }
-        XCTAssertEqual(pages.place.place, place)
+        XCTAssertEqual(pages.place.xpointer, place)
 
-        session.close()
-        try await wait("saving") { (try? core.places(bookId: book.id, format: "epub").mac?.place) == place }
+        openBook.close()
+        try await wait("saving") { (try? core.places(bookId: book.id, format: "epub").mac?.xpointer) == place }
         XCTAssertNotNil(try core.places(bookId: book.id, format: "epub").mac?.domVersion)
-        (session, pages) = try await openSession(book)
-        XCTAssertEqual(pages.place.place, place)
+        (openBook, pages) = try await openForReading(book)
+        XCTAssertEqual(pages.place.xpointer, place)
         XCTAssertGreaterThan(pages.page, 1)
-        session.close()
+        openBook.close()
     }
 
     func testContentsSearchAndHighlights() async throws {
         let book = try await openBook(english())
-        var (session, pages) = try await openSession(book)
+        var (openBook, pages) = try await openForReading(book)
         pages.go(to: pages.contents[2])
         try await wait("chapter 3") { pages.page == pages.contents[2].page }
 
@@ -157,9 +157,9 @@ final class EpubTests: XCTestCase {
         try await wait("the match") { pages.page == hits[0].page }
         pages.clearSearch()
 
-        let place = pages.place.place
+        let place = pages.place.xpointer
         pages.go(toPage: 2)
-        try await wait("page 2") { pages.place.place != place }
+        try await wait("page 2") { pages.place.xpointer != place }
         for y in stride(from: 60.0, to: 300, by: 12) where pages.selection == nil {
             pages.select(from: CGPoint(x: 200, y: y), to: CGPoint(x: 200, y: y), isDone: true)
             try await Task.sleep(for: .milliseconds(100))
@@ -167,29 +167,29 @@ final class EpubTests: XCTestCase {
         let selection = try XCTUnwrap(pages.selection)
         XCTAssertFalse(selection.text.isEmpty)
         XCTAssertGreaterThan(selection.rect.width, 3)
-        session.addHighlight(color: "yellow", note: "A note")
-        try await wait("the highlight") { session.highlights.count == 1 }
-        XCTAssertEqual(session.highlights[0].text, selection.text)
-        XCTAssertNotNil(session.highlights[0].start)
-        session.close()
+        openBook.addHighlight(color: "yellow", note: "A note")
+        try await wait("the highlight") { openBook.highlights.count == 1 }
+        XCTAssertEqual(openBook.highlights[0].text, selection.text)
+        XCTAssertNotNil(openBook.highlights[0].start)
+        openBook.close()
 
-        (session, pages) = try await openSession(book)
+        (openBook, pages) = try await openForReading(book)
         try await wait("the highlight again") { pages.highlights.count == 1 }
         pages.go(to: pages.highlights[0])
         try await wait("its page") { pages.page == 2 }
-        session.close()
+        openBook.close()
     }
 
     func testRightToLeftAndFonts() async throws {
         let text = (1...80).map { "<p>یہ اردو کی کتاب کا پیراگراف نمبر \($0) ہے اور اس میں کچھ الفاظ ہیں۔</p>" }.joined()
-        let (session, pages) = try await openSession(openBook(makeEpub("اردو کتاب", language: "ur", chapters: [text])), seconds: 30)
+        let (openBook, pages) = try await openForReading(openBook(makeEpub("اردو کتاب", language: "ur", chapters: [text])), seconds: 30)
         XCTAssertTrue(pages.isRightToLeft)
         XCTAssertFalse(pages.appearanceOptions.contains(.columns))
         XCTAssertEqual(pages.fonts.first, "Noto Nastaliq Urdu")
         pages.appearance.font = "Geeza Pro"
         XCTAssertEqual(Preferences.readerFont(.urdu), "Geeza Pro")
         XCTAssertNil(Preferences.readerFont(.latin))
-        session.close()
+        openBook.close()
     }
 
     func testScripts() {
@@ -198,21 +198,21 @@ final class EpubTests: XCTestCase {
         XCTAssertEqual(EpubScript(languages: [], title: "اردو کہانیاں"), .urdu)
         XCTAssertEqual(EpubScript(languages: [], title: "প্রজেক্ট"), .bengali)
         XCTAssertEqual(EpubScript(languages: ["en"], title: ""), .latin)
-        let device = Place(place: "/body", page: nil, percent: 5, domVersion: nil, updatedAt: 1)
-        XCTAssertNil(EpubPages.domVersion(for: Places(mac: nil, device: nil)))
-        XCTAssertEqual(EpubPages.domVersion(for: Places(mac: nil, device: device)), 20171225)
+        let koreader = Place(xpointer: "/body", page: nil, progress: 5, domVersion: nil, updatedAt: 1)
+        XCTAssertNil(EpubPages.domVersion(for: SavedPlaces(mac: nil, koreader: nil)))
+        XCTAssertEqual(EpubPages.domVersion(for: SavedPlaces(mac: nil, koreader: koreader)), 20171225)
     }
 
     func testFB2() async throws {
         let url = folder.appending(path: "in/book.fb2")
         let text = (1...80).map { "<p>Line number\($0) of a book in another format.</p>" }.joined()
         try Data(#"<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>Other</book-title><lang>en</lang></title-info></description><body><section><title><p>First</p></title>\#(text)</section></body></FictionBook>"#.utf8).write(to: url)
-        let (session, pages) = try await openSession(openBook(url))
+        let (openBook, pages) = try await openForReading(openBook(url))
         XCTAssertGreaterThan(pages.pageCount, 2)
         var hits: [SearchHit] = []
         await pages.search("number70") { hits += $0 }
         XCTAssertEqual(hits.count, 1)
-        session.close()
+        openBook.close()
     }
 
     func testDamagedBook() async throws {
@@ -231,7 +231,7 @@ final class EpubTests: XCTestCase {
     func testPictures() async throws {
         guard let pictures = environment["PICTURES"], let books = environment["EPUBS"] else { throw XCTSkip("no PICTURES and EPUBS") }
         for (i, url) in try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: books), includingPropertiesForKeys: nil).filter({ readerFormats.subtracting(["pdf"]).contains($0.pathExtension) }).enumerated() {
-            let (session, pages) = try await openSession(openBook(url), seconds: 60)
+            let (openBook, pages) = try await openForReading(openBook(url), seconds: 60)
             for (name, color) in [("light", PaperColor.light), ("dark", .dark)] {
                 pages.paperColor = color
                 try await turn(pages, to: pages.pageCount / 3 + (color == .dark ? 1 : 0))
@@ -245,7 +245,7 @@ final class EpubTests: XCTestCase {
             }
             let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: ReaderContent(session: session).environment(model))
+            window.contentView = NSHostingView(rootView: ReaderContent(openBook: openBook).environment(model))
             window.orderBack(nil)
             windows.append(window)
             try await Task.sleep(for: .seconds(url.lastPathComponent.contains("Byte") || pages.isRightToLeft ? 6 : 2))
@@ -253,7 +253,7 @@ final class EpubTests: XCTestCase {
             let picture = try XCTUnwrap(whole.bitmapImageRepForCachingDisplay(in: whole.bounds))
             whole.cacheDisplay(in: whole.bounds, to: picture)
             try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: pictures).appending(path: "window-\(i).png"))
-            session.close()
+            openBook.close()
         }
     }
 }

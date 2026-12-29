@@ -4,23 +4,22 @@
 //! Only what differs is written, as ranges of the package text, so that a book
 //! that already says it all is not touched. `dc:identifier` is never changed,
 //! as obfuscated fonts depend on it, and no page is added, as that would move
-//! the places and highlights that readers have saved.
+//! the places and highlights that reading apps have saved.
 
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::book::Book;
-use crate::drm::ENCRYPTION_FILE;
+use crate::book::EpubPackage;
+use crate::details_cover::set_cover;
 use crate::error::{invalid, Result};
-use crate::href;
 use crate::markup::{decode_entities, local_name, Edits, TokenKind};
-use crate::opf::{Item, NewItem, Opf};
+use crate::opf::Opf;
 use crate::report::{Change, Warning};
 use crate::tree::Tree;
 
 /// What the book should say. Anything empty leaves what the book has.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Details {
+pub struct EpubDetails {
     pub title: String,
     pub authors: Vec<String>,
     pub series: Option<String>,
@@ -67,7 +66,7 @@ impl DetailsReport {
 pub fn write_details(
     input: &Path,
     output: Option<&Path>,
-    details: &Details,
+    details: &EpubDetails,
     cover: Option<&NewCover<'_>>,
 ) -> Result<DetailsReport> {
     let mut book = open(input)?;
@@ -97,8 +96,8 @@ pub fn write_details(
     Ok(report)
 }
 
-fn open(path: &Path) -> Result<Book> {
-    let mut book = Book::open(path)?;
+fn open(path: &Path) -> Result<EpubPackage> {
+    let mut book = EpubPackage::open(path)?;
     book.archive().ensure_intact()?;
     let package = book.opf.path.clone();
     if book.text(&package)?.lossy {
@@ -111,12 +110,12 @@ fn open(path: &Path) -> Result<Book> {
 }
 
 fn apply(
-    book: &mut Book,
-    details: &Details,
+    book: &mut EpubPackage,
+    details: &EpubDetails,
     cover: Option<&NewCover<'_>>,
     changes: &mut Vec<Change>,
 ) -> Result<()> {
-    type Edit = fn(&Opf, &Details) -> Option<(String, String)>;
+    type Edit = fn(&Opf, &EpubDetails) -> Option<(String, String)>;
     let edits: [Edit; 8] = [
         title,
         authors,
@@ -436,7 +435,7 @@ fn single(opf: &Opf, name: &str, what: &str, wanted: &str) -> Option<(String, St
     Some((package.finish()?, description))
 }
 
-fn title(opf: &Opf, details: &Details) -> Option<(String, String)> {
+fn title(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
     let wanted = one_line(&details.title);
     if wanted.is_empty() {
         return None;
@@ -450,7 +449,7 @@ fn title(opf: &Opf, details: &Details) -> Option<(String, String)> {
     Some((package.finish().unwrap_or(text), description))
 }
 
-fn authors(opf: &Opf, details: &Details) -> Option<(String, String)> {
+fn authors(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
     let mut wanted = tidy(&details.authors);
     wanted.retain(|a| a != "Unknown");
     if wanted.is_empty() {
@@ -505,7 +504,7 @@ fn number(index: f64) -> String {
     format!("{index}")
 }
 
-fn series(opf: &Opf, details: &Details) -> Option<(String, String)> {
+fn series(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
     let wanted = one_line(details.series.as_deref()?);
     if wanted.is_empty() {
         return None;
@@ -584,7 +583,7 @@ fn series(opf: &Opf, details: &Details) -> Option<(String, String)> {
     Some((package.finish()?, description))
 }
 
-fn description(opf: &Opf, details: &Details) -> Option<(String, String)> {
+fn description(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
     let wanted = filled(&details.description)?;
     let mut package = Package::new(opf)?;
     let found = package.first("description");
@@ -604,7 +603,7 @@ fn description(opf: &Opf, details: &Details) -> Option<(String, String)> {
     Some((package.finish()?, said))
 }
 
-fn tags(opf: &Opf, details: &Details) -> Option<(String, String)> {
+fn tags(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
     let wanted = tidy(&details.tags);
     if wanted.is_empty() {
         return None;
@@ -655,7 +654,7 @@ fn codes<'a>(list: impl IntoIterator<Item = &'a String>) -> Vec<String> {
     found
 }
 
-fn languages(opf: &Opf, details: &Details) -> Option<(String, String)> {
+fn languages(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
     let wanted = codes(&details.languages);
     if wanted.is_empty() {
         return None;
@@ -678,7 +677,7 @@ fn languages(opf: &Opf, details: &Details) -> Option<(String, String)> {
     Some((package.finish()?, description))
 }
 
-fn publisher(opf: &Opf, details: &Details) -> Option<(String, String)> {
+fn publisher(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
     let wanted = one_line(details.publisher.as_deref()?);
     if wanted.is_empty() {
         return None;
@@ -700,7 +699,7 @@ fn date_of(text: &str) -> Option<&str> {
     valid.then_some(day)
 }
 
-fn date(opf: &Opf, details: &Details) -> Option<(String, String)> {
+fn date(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
     let wanted = date_of(details.date.as_deref()?)?;
     let mut package = Package::new(opf)?;
     let dates = package.entries("date");
@@ -727,185 +726,8 @@ fn date(opf: &Opf, details: &Details) -> Option<(String, String)> {
     Some((package.finish()?, description))
 }
 
-fn is_picture(item: &Item) -> bool {
-    item.media_type.starts_with("image/") && item.media_type != "image/svg+xml"
-}
-
-/// The picture the book shows as its cover, found the way the library finds it.
-fn current_cover(book: &Book) -> Option<Item> {
-    let opf = &book.opf;
-    let pictures: Vec<&Item> = opf
-        .items
-        .iter()
-        .filter(|i| is_picture(i) && i.name.as_deref().is_some_and(|n| book.contains(n)))
-        .collect();
-    let has_property = |i: &&&Item| i.properties.iter().any(|p| p == "cover-image");
-    let named = |i: &&&Item| {
-        opf.cover_meta
-            .as_deref()
-            .is_some_and(|content| i.id == content || href::resolve(&opf.path, content) == i.name)
-    };
-    let looks = |i: &&&Item| {
-        let name = i.name.as_deref().map_or("", href::basename);
-        i.id.to_lowercase().contains("cover") || name.to_lowercase().contains("cover")
-    };
-    pictures
-        .iter()
-        .find(has_property)
-        .or_else(|| pictures.iter().find(named))
-        .or_else(|| pictures.iter().find(looks))
-        .map(|i| (**i).clone())
-}
-
-fn kind_of(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
-    match bytes {
-        [0xff, 0xd8, 0xff, ..] => Some(("image/jpeg", "jpg")),
-        [0x89, b'P', b'N', b'G', ..] => Some(("image/png", "png")),
-        [b'G', b'I', b'F', b'8', ..] => Some(("image/gif", "gif")),
-        _ => None,
-    }
-}
-
-fn is_encrypted(book: &mut Book, name: &str) -> Result<bool> {
-    if !book.contains(ENCRYPTION_FILE) {
-        return Ok(false);
-    }
-    let text = book.text(ENCRYPTION_FILE)?;
-    let tree = Tree::xml(&text.text);
-    let found = tree.named("cipherreference").any(|node| {
-        let uri = tree.attribute(node, "URI");
-        uri.and_then(|uri| href::resolve("", &uri)).as_deref() == Some(name)
-    });
-    Ok(found)
-}
-
-/// Whether a page is nothing but a cover: the first, or the one the guide calls
-/// the cover, with hardly any text.
-fn is_cover_page(opf: &Opf, name: &str, text: &str) -> bool {
-    let first = opf
-        .spine
-        .first()
-        .and_then(|s| opf.item(&s.idref)?.name.as_deref());
-    let guide = opf
-        .guide
-        .iter()
-        .any(|g| g.kind == "cover" && g.name.as_deref() == Some(name));
-    if first != Some(name) && !guide {
-        return false;
-    }
-    let tree = Tree::html(text);
-    let Some(body) = tree.named("body").next() else {
-        return true;
-    };
-    let words: usize = tree
-        .inner(body)
-        .iter()
-        .filter(|t| t.kind == TokenKind::Text)
-        .map(|t| t.text(text).trim().chars().count())
-        .sum();
-    words < 200
-}
-
-/// Whether the text of the book shows a picture, other than on a cover page.
-fn used_in_text(book: &mut Book, name: &str) -> Result<bool> {
-    let base = href::basename(name).to_owned();
-    let encoded = href::encode(&base);
-    let mut names = book.styled_names();
-    names.extend(book.css_names());
-    for page in names {
-        let text = book.text(&page)?;
-        let text = &text.text;
-        if (text.contains(&base) || text.contains(&encoded))
-            && !is_cover_page(&book.opf, &page, text)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn set_cover(book: &mut Book, cover: &NewCover<'_>, changes: &mut Vec<Change>) -> Result<()> {
-    let mut picture = cover.picture.to_vec();
-    let current = current_cover(book);
-    if let Some(item) = &current {
-        let name = item.name.clone().unwrap_or_default();
-        let old = book.bytes(&name)?;
-        let kept = if old == cover.picture {
-            Some(old.clone())
-        } else {
-            (cover.keep)(&old)
-        };
-        if let Some(smaller) = kept.as_deref().filter(|k| *k != old) {
-            picture = smaller.to_vec();
-        }
-        let same = kept.as_ref() == Some(&old);
-        let converted = || {
-            if kind_of(&picture).is_some_and(|k| k.0 == item.media_type) {
-                Some(picture.clone())
-            } else if kept.is_some() {
-                None
-            } else {
-                (cover.convert)(&item.media_type)
-            }
-        };
-        let replacement = if same { None } else { converted() };
-        if same || replacement.as_ref() == Some(&old) {
-            // Right already; only a book that declares no cover is told.
-            let declared = item.properties.iter().any(|p| p == "cover-image")
-                || book.opf.cover_meta.as_deref() == Some(&item.id);
-            if !declared && !item.id.is_empty() {
-                declare(book, &item.id, changes)?;
-            }
-            return Ok(());
-        }
-        let may_replace = !item.id.is_empty()
-            && !book.is_in_other_rendition(&name)
-            && !is_encrypted(book, &name)?
-            && !used_in_text(book, &name)?;
-        if let Some(bytes) = replacement.filter(|_| may_replace) {
-            book.put_picture(&name, bytes, changes, "new cover picture".into());
-            return declare(book, &item.id, changes);
-        }
-    }
-
-    let Some((media_type, extension)) = kind_of(&picture) else {
-        book.warn(
-            "cover",
-            "not set: the picture is not a JPEG, PNG or GIF image",
-        );
-        return Ok(());
-    };
-    let package = book.opf.path.clone();
-    let folder = match href::dirname(&package) {
-        "" => String::new(),
-        folder => format!("{folder}/"),
-    };
-    let name = (1..)
-        .map(|n| match n {
-            1 => format!("{folder}kashkol-cover.{extension}"),
-            n => format!("{folder}kashkol-cover-{n}.{extension}"),
-        })
-        .find(|name| book.find_similar(name).is_none() && book.opf.item_named(name).is_none())
-        .unwrap_or_default();
-    book.put_picture(&name, picture, changes, "added the cover picture".into());
-    let item = NewItem {
-        name: name.clone(),
-        media_type: media_type.into(),
-        properties: Vec::new(),
-    };
-    book.edit_package(changes, "listed the cover picture", |opf| {
-        opf.with_items(&[item])
-    })?;
-    let id = book
-        .opf
-        .item_named(&name)
-        .map(|item| item.id.clone())
-        .ok_or_else(|| invalid("the cover could not be listed"))?;
-    declare(book, &id, changes)
-}
-
 /// Says which item is the cover, the EPUB 2 way and, in EPUB 3, that way too.
-fn declare(book: &mut Book, id: &str, changes: &mut Vec<Change>) -> Result<()> {
+pub(crate) fn declare(book: &mut EpubPackage, id: &str, changes: &mut Vec<Change>) -> Result<()> {
     book.edit_package(changes, "declared the cover", |opf| {
         let mut package = Package::new(opf)?;
         let mut metas = package.named_meta("cover").into_iter();

@@ -39,7 +39,7 @@ final class EpubPages: ReaderPages {
     @ObservationIgnored private(set) var document: EpubDocument?
     @ObservationIgnored private(set) var view: EpubView!
 
-    @ObservationIgnored private(set) var laidOut: EpubLook?
+    @ObservationIgnored private(set) var laidOut: EpubAppearance?
     @ObservationIgnored private var layingOut: Task<Void, Never>?
     @ObservationIgnored private var isLayingOut = false
     @ObservationIgnored private var asked = 0
@@ -52,14 +52,14 @@ final class EpubPages: ReaderPages {
     @ObservationIgnored private var wayBack: [Place] = []
     @ObservationIgnored private var isClosed = false
 
-    static func open(_ url: URL, book: Book, format: String, core: Kashkol) async throws -> EpubPages {
+    static func open(_ url: URL, book: Book, format: String, core: LibraryCore) async throws -> EpubPages {
         let id = book.id
         let places = try await offMain { try core.places(bookId: id, format: format) }
         return EpubPages(url, languages: book.languages, title: book.title, domVersion: domVersion(for: places))
     }
 
-    static func domVersion(for places: Places) -> UInt32? {
-        guard let known = [places.mac, places.device].compactMap({ $0 }).first(where: { $0.place != nil }) else { return nil }
+    static func domVersion(for places: SavedPlaces) -> UInt32? {
+        guard let known = [places.mac, places.koreader].compactMap({ $0 }).first(where: { $0.xpointer != nil }) else { return nil }
         return known.domVersion ?? oldestDomVersion()
     }
 
@@ -70,7 +70,7 @@ final class EpubPages: ReaderPages {
         let code = languages.first.flatMap { Locale.Language(identifier: $0).languageCode?.identifier(.alpha2) }
         language = code ?? (script == .urdu ? "ur" : script == .bengali ? "bn" : "en")
         self.domVersion = domVersion
-        place = Place(place: nil, page: nil, percent: 0, domVersion: domVersion, updatedAt: 0)
+        place = Place(xpointer: nil, page: nil, progress: 0, domVersion: domVersion, updatedAt: 0)
         view = EpubView(self)
     }
 
@@ -98,7 +98,7 @@ final class EpubPages: ReaderPages {
     private func layOutNow() async {
         isLayingOut = true
         defer { isLayingOut = false }
-        while !isClosed, let look = wantedLook(), look != laidOut {
+        while !isClosed, let appearance = wantedAppearance(), appearance != laidOut {
             view.showsProgress = true
             clearSelection()
             asked += 1
@@ -111,10 +111,10 @@ final class EpubPages: ReaderPages {
                     var wanted = last
                     if let open {
                         document = open
-                        if let turnedTo { wanted.place = document.place(page: turnedTo) }
-                        document.setLook(look: look)
+                        if let turnedTo { wanted.xpointer = document.xpointerAtPage(page: turnedTo) }
+                        document.setAppearance(appearance: appearance)
                     } else {
-                        document = try EpubDocument.open(path: path, look: look, language: language, domVersion: domVersion)
+                        document = try EpubDocument.open(path: path, appearance: appearance, language: language, domVersion: domVersion)
                     }
                     let count = document.pageCount()
                     return LaidOut(document: document, count: count, place: wanted, page: Self.page(of: wanted, in: document),
@@ -122,17 +122,17 @@ final class EpubPages: ReaderPages {
                 }
                 guard !isClosed else { return EpubEngine.close(new.document) }
                 document = new.document
-                laidOut = look
+                laidOut = appearance
                 pageCount = Int(new.count)
                 if moves == movesBefore {
-                    if turnedTo != nil { (place.place, needsPlace) = (new.place.place, false) }
+                    if turnedTo != nil { (place.xpointer, needsPlace) = (new.place.xpointer, false) }
                     page = Int(new.page) + 1
                 } else {
                     page = min(page, pageCount)
                     if !needsPlace { go(to: place) }
                 }
                 contents = new.contents.enumerated().map { i, c in
-                    ContentsEntry(id: i, title: c.title.isEmpty ? "Untitled" : c.title, depth: max(0, Int(c.depth) - 1), page: Int(c.page) + 1, target: c.place)
+                    ContentsEntry(id: i, title: c.title.isEmpty ? "Untitled" : c.title, depth: max(0, Int(c.depth) - 1), page: Int(c.page) + 1, target: c.xpointer)
                 }
                 fonts = script.fonts.filter(new.fonts.contains) + new.fonts.filter { !EpubScript.ofAllFonts.contains($0) && !$0.hasPrefix(".") }
                 if place.domVersion != new.domVersion { place.domVersion = new.domVersion }
@@ -159,11 +159,11 @@ final class EpubPages: ReaderPages {
     /// By its percentage if the exact place is not there, as in another edition
     nonisolated private static func page(of place: Place, in document: EpubDocument) -> UInt32 {
         let count = max(1, document.pageCount())
-        if let exact = place.place.flatMap({ document.pageOfPlace(place: $0) }) { return min(exact, count - 1) }
-        return UInt32(min(max((place.percent / 100 * Double(count)).rounded() - 1, 0), Double(count - 1)))
+        if let exact = place.xpointer.flatMap({ document.pageOfXpointer(xpointer: $0) }) { return min(exact, count - 1) }
+        return UInt32(min(max((place.progress / 100 * Double(count)).rounded() - 1, 0), Double(count - 1)))
     }
 
-    private func wantedLook() -> EpubLook? {
+    private func wantedAppearance() -> EpubAppearance? {
         guard let pixels = view.pixels else { return nil }
         let (size, scale) = pixels
         func rgb(_ color: NSColor) -> UInt32 {
@@ -175,7 +175,7 @@ final class EpubPages: ReaderPages {
         case 1: false
         default: true
         }
-        return EpubLook(
+        return EpubAppearance(
             font: chosen.font ?? script.fonts[0], fallbackFonts: script.fallbackFonts,
             width: UInt32(size.width), height: UInt32(size.height),
             marginX: UInt32(chosen.margins * scale), marginY: UInt32(36 * scale),
@@ -196,11 +196,11 @@ final class EpubPages: ReaderPages {
         let hasFound = found != nil
         Task {
             guard let (picture, place, boxes) = try? await EpubEngine.run({
-                (document.draw(page: number), moved ? document.place(page: number) : nil, document.boxes(page: number, ranges: ranges))
+                (document.draw(page: number), moved ? document.xpointerAtPage(page: number) : nil, document.boxes(page: number, ranges: ranges))
             }), question == asked else { return }
             if let place {
                 needsPlace = false
-                self.place = Place(place: place, page: nil, percent: percent, domVersion: document.domVersion(), updatedAt: 0)
+                self.place = Place(xpointer: place, page: nil, progress: progress, domVersion: document.domVersion(), updatedAt: 0)
             }
             var marks: [EpubView.Mark] = []
             for (highlight, boxes) in zip(shown, boxes) where !boxes.isEmpty {
@@ -211,7 +211,7 @@ final class EpubPages: ReaderPages {
         }
     }
 
-    var percent: Double { pageCount == 0 ? place.percent : Double(page) / Double(pageCount) * 100 }
+    var progress: Double { pageCount == 0 ? place.progress : Double(page) / Double(pageCount) * 100 }
 
     /// With two columns a step is both, as one more is the same spread again
     func nextPage() {
@@ -240,7 +240,7 @@ final class EpubPages: ReaderPages {
 
     func go(to place: Place) {
         view.turner.moved()
-        self.place = Place(place: place.place, page: nil, percent: place.percent, domVersion: place.domVersion, updatedAt: 0)
+        self.place = Place(xpointer: place.xpointer, page: nil, progress: place.progress, domVersion: place.domVersion, updatedAt: 0)
         moves += 1
         needsPlace = false
         let move = moves
@@ -281,7 +281,7 @@ final class EpubPages: ReaderPages {
     private func go(toPlace place: String, otherwise other: Int) {
         guard let document else { return }
         Task {
-            let number = try? await EpubEngine.run { document.pageOfPlace(place: place) }
+            let number = try? await EpubEngine.run { document.pageOfXpointer(xpointer: place) }
             guard !isClosed else { return }
             go(toPage: number.map { Int($0) + 1 } ?? other)
         }
@@ -293,7 +293,7 @@ final class EpubPages: ReaderPages {
     }
 
     /// The page is set here together with its place, so that both are right when this returns
-    func jump(to passage: InsideHit) async {
+    func jump(to passage: InsideMatch) async {
         // The first layout has to wait until the view has a size
         for _ in 0..<600 where !isClosed && view.problem == nil && (document == nil || isLayingOut) {
             try? await Task.sleep(for: .milliseconds(50))
@@ -301,7 +301,7 @@ final class EpubPages: ReaderPages {
         guard let document, !isClosed else { return }
         moves += 1
         let (move, count) = (moves, pageCount)
-        let unmarked = Place(place: nil, page: nil, percent: passage.percent, domVersion: place.domVersion, updatedAt: 0)
+        let unmarked = Place(xpointer: nil, page: nil, progress: passage.progress, domVersion: place.domVersion, updatedAt: 0)
         let answer = try? await EpubEngine.run { () -> (EpubRange?, UInt32, String) in
             var range: EpubRange?
             var number: UInt32?
@@ -310,11 +310,11 @@ final class EpubPages: ReaderPages {
                 let hits = Self.hits(document.search(text: needle, max: 20_000))
                 if let hit = passage.closest(in: hits, to: needle, pageCount: count) {
                     range = Self.range(of: hit)
-                    number = range.flatMap { document.pageOfPlace(place: $0.start) }
+                    number = range.flatMap { document.pageOfXpointer(xpointer: $0.start) }
                 }
             }
             let shown = number ?? Self.page(of: unmarked, in: document)
-            return (range, shown, document.place(page: shown))
+            return (range, shown, document.xpointerAtPage(page: shown))
         }
         guard let (range, number, start) = answer, !isClosed, move == moves else { return }
         view.turner.moved()
@@ -322,7 +322,7 @@ final class EpubPages: ReaderPages {
         found = range
         page = min(Int(number) + 1, max(pageCount, 1))
         needsPlace = false
-        place = Place(place: start, page: nil, percent: percent, domVersion: document.domVersion(), updatedAt: 0)
+        place = Place(xpointer: start, page: nil, progress: progress, domVersion: document.domVersion(), updatedAt: 0)
         refresh()
     }
 

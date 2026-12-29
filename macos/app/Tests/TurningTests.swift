@@ -110,34 +110,34 @@ final class TurningTests: XCTestCase {
         return url
     }
 
-    private func open(_ url: URL, size: CGSize = CGSize(width: 600, height: 760)) async throws -> (ReaderSession, any ReaderPages) {
+    private func open(_ url: URL, size: CGSize = CGSize(width: 600, height: 760)) async throws -> (OpenBook, any ReaderPages) {
         let core = try XCTUnwrap(model.core, model.alert?.message ?? "")
         let id = try core.add(file: url.path).bookId
         await model.reload()
-        let session = ReaderSession(id, model: model)
-        await session.open()
-        let pages = try XCTUnwrap(session.pages, "\(session.phase)")
+        let openBook = OpenBook(id, model: model)
+        await openBook.open()
+        let pages = try XCTUnwrap(openBook.pages, "\(openBook.phase)")
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = pages.makeView()
         window.orderBack(nil)
         window.layoutIfNeeded()
         windows.append(window)
-        return (session, pages)
+        return (openBook, pages)
     }
 
-    private func epub(_ url: URL, size: CGSize = CGSize(width: 600, height: 760), columns: Int = 1) async throws -> (ReaderSession, EpubPages, PageTurner) {
-        let (session, any) = try await open(url, size: size)
+    private func epub(_ url: URL, size: CGSize = CGSize(width: 600, height: 760), columns: Int = 1) async throws -> (OpenBook, EpubPages, PageTurner) {
+        let (openBook, any) = try await open(url, size: size)
         let pages = try XCTUnwrap(any as? EpubPages)
         let turner = pages.view.turner
         (turner.isSeen, turner.isReduced) = ({ _ in true }, { false })
         pages.appearance.columns = columns
         try await wait("laying out") { pages.pageCount > 0 && pages.columns == columns && pages.view.snapshot(of: pages.page) != nil }
-        return (session, pages, turner)
+        return (openBook, pages, turner)
     }
 
-    private func pdf(_ url: URL, two: Bool = false, size: CGSize = CGSize(width: 600, height: 760)) async throws -> (ReaderSession, PDFPages, PageTurner) {
-        let (session, any) = try await open(url, size: size)
+    private func pdf(_ url: URL, two: Bool = false, size: CGSize = CGSize(width: 600, height: 760)) async throws -> (OpenBook, PDFPages, PageTurner) {
+        let (openBook, any) = try await open(url, size: size)
         let pages = try XCTUnwrap(any as? PDFPages)
         let turner = pages.view.turner
         (turner.isSeen, turner.isReduced) = ({ _ in true }, { false })
@@ -145,7 +145,7 @@ final class TurningTests: XCTestCase {
         pages.appearance.twoPages = two
         pages.appearance.fit = .page
         try await Task.sleep(for: .milliseconds(100))
-        return (session, pages, turner)
+        return (openBook, pages, turner)
     }
 
     private func ready(_ turner: PageTurner, _ source: any TurnSource) async throws {
@@ -190,9 +190,9 @@ final class TurningTests: XCTestCase {
     // MARK: Turning
 
     func testDraggingInAnEPUB() async throws {
-        let (session, pages, turner) = try await epub(english())
+        let (openBook, pages, turner) = try await epub(english())
         pages.go(toPage: 4)
-        try await wait("page 4") { pages.view.snapshot(of: 4) != nil && pages.place.place != nil }
+        try await wait("page 4") { pages.view.snapshot(of: 4) != nil && pages.place.xpointer != nil }
         try await ready(turner, pages)
         let place = pages.place
 
@@ -213,7 +213,7 @@ final class TurningTests: XCTestCase {
         XCTAssertEqual(pages.page, 5, "at once, the curl is only laid over it")
         turner.finishAnimating()
         try await wait("the sheet to go") { turner.curlView == nil }
-        try await wait("the place") { pages.place.place != place.place }
+        try await wait("the place") { pages.place.xpointer != place.xpointer }
 
         // A quick flick turns from early on, the other way
         try await ready(turner, pages)
@@ -235,11 +235,11 @@ final class TurningTests: XCTestCase {
         XCTAssertFalse(turner.swipe(dx: -3, dy: -20, phase: .changed, time: 0.1))
         XCTAssertFalse(turner.swipe(dx: -200, dy: 0, phase: .changed, time: 0.2), "a gesture stays what it started as")
         XCTAssertNil(turner.curlView)
-        session.close()
+        openBook.close()
     }
 
     func testKeysResizingAndClosing() async throws {
-        let (session, pages, turner) = try await epub(english())
+        let (openBook, pages, turner) = try await epub(english())
         try await ready(turner, pages)
         pages.nextPage()
         XCTAssertEqual(pages.page, 2)
@@ -279,13 +279,13 @@ final class TurningTests: XCTestCase {
         try await ready(turner, pages)
         pages.nextPage()
         XCTAssertNotNil(turner.curlView)
-        session.close()
+        openBook.close()
         XCTAssertNil(turner.curlView)
         XCTAssertEqual(turner.pagesKept, [])
     }
 
     func testNoneAndReducedMotion() async throws {
-        let (session, pages, turner) = try await epub(english())
+        let (openBook, pages, turner) = try await epub(english())
         try await ready(turner, pages)
         turner.isReduced = { true }
         pages.nextPage()
@@ -301,7 +301,7 @@ final class TurningTests: XCTestCase {
         XCTAssertNil(turner.curlView)
         pages.nextPage()
         XCTAssertNil(turner.curlView)
-        session.close()
+        openBook.close()
 
         // Settings saved before there was the choice
         UserDefaults.standard.set(["paper": "sepia", "continuous": false], forKey: "readerAppearance")
@@ -314,7 +314,7 @@ final class TurningTests: XCTestCase {
     }
 
     func testRightToLeft() async throws {
-        let (session, pages, turner) = try await epub(urdu())
+        let (openBook, pages, turner) = try await epub(urdu())
         XCTAssertTrue(pages.isRightToLeft)
         pages.go(toPage: 3)
         try await wait("page 3") { pages.view.snapshot(of: 3) != nil }
@@ -329,11 +329,11 @@ final class TurningTests: XCTestCase {
         try await ready(turner, pages)
         swipe(turner, -400, every: 0.1)
         XCTAssertEqual(pages.page, 3)
-        session.close()
+        openBook.close()
     }
 
     func testTwoColumns() async throws {
-        let (session, pages, turner) = try await epub(english(), size: CGSize(width: 1100, height: 760), columns: 2)
+        let (openBook, pages, turner) = try await epub(english(), size: CGSize(width: 1100, height: 760), columns: 2)
         let count = pages.pageCount
         XCTAssertGreaterThan(count, 6)
         pages.nextPage()
@@ -352,19 +352,19 @@ final class TurningTests: XCTestCase {
         try await ready(turner, pages)
         swipe(turner, -400, every: 0.1)
         XCTAssertEqual(pages.page, 5)
-        session.close()
+        openBook.close()
     }
 
     func testPicturesOfTurning() async throws {
         for (paper, name) in [(PaperColor.light, "light"), (.dark, "dark")] {
-            let (session, pages, turner) = try await epub(english())
+            let (openBook, pages, turner) = try await epub(english())
             pages.paperColor = paper
             pages.go(toPage: 3)
             try await Task.sleep(for: .milliseconds(300))
             try await wait("page 3") { pages.view.snapshot(of: 3) != nil }
             try await frames(turner, pages, forward: true, "epub-\(name)")
             if paper == .light { try await frames(turner, pages, forward: false, "epub-back") }
-            session.close()
+            openBook.close()
         }
     }
 
@@ -372,7 +372,7 @@ final class TurningTests: XCTestCase {
     func testPDF() async throws {
         let url = try makePDF()
         for two in [false, true] {
-            let (session, pages, turner) = try await pdf(url, two: two, size: CGSize(width: two ? 1000 : 600, height: 760))
+            let (openBook, pages, turner) = try await pdf(url, two: two, size: CGSize(width: two ? 1000 : 600, height: 760))
             XCTAssertTrue(pages.canCurl)
             pages.go(toPage: 2)
             try await Task.sleep(for: .milliseconds(100))
@@ -411,7 +411,7 @@ final class TurningTests: XCTestCase {
             XCTAssertGreaterThan(InkScene(page: shown.image, scale: 2, paper: .white, ink: .black).dropCount, 20)
             pages.appearance.continuous = true
             XCTAssertFalse(pages.canCurl)
-            session.close()
+            openBook.close()
         }
     }
 
@@ -419,7 +419,7 @@ final class TurningTests: XCTestCase {
 
     func testInk() async throws {
         for (paper, name) in [(PaperColor.light, "light"), (.dark, "dark")] {
-            let (session, pages, _) = try await epub(english(), size: CGSize(width: 520, height: 560))
+            let (openBook, pages, _) = try await epub(english(), size: CGSize(width: 520, height: 560))
             pages.paperColor = paper
             try await Task.sleep(for: .milliseconds(300))
             try await wait("the page") { pages.view.snapshot(of: 1) != nil }
@@ -445,7 +445,7 @@ final class TurningTests: XCTestCase {
             playing.stop()
             XCTAssertNil(playing.superview)
             XCTAssertNil(FinishInk.play(over: pages, isSeen: { _ in true }, isReduced: true))
-            session.close()
+            openBook.close()
         }
     }
 
@@ -484,7 +484,7 @@ final class TurningTests: XCTestCase {
     func testOpeningScene() async throws {
         let size = CGSize(width: 1100, height: 760)
         let cover = try XCTUnwrap(ReaderOpening.plainCover("The Lantern Road"))
-        let (session, pages, _) = try await epub(english(), size: CGSize(width: 440, height: 600))
+        let (openBook, pages, _) = try await epub(english(), size: CGSize(width: 440, height: 600))
         let shown = try XCTUnwrap(pages.shownPicture())
         for right in [false, true] {
             let from = CGRect(x: right ? 140 : 830, y: 90, width: 126, height: 190)
@@ -499,7 +499,7 @@ final class TurningTests: XCTestCase {
                 try save(render(scene.root, size: size), "open-\(right ? "rtl" : "ltr")-\(Int(t * 100))")
             }
         }
-        session.close()
+        openBook.close()
     }
 
     /// A cover that is scrolled away, or not in any window, is no place to grow from
@@ -531,9 +531,9 @@ final class TurningTests: XCTestCase {
         let core = try XCTUnwrap(model.core)
         var ids: [Int64] = []
         for url in [try english(), try urdu(), try makePDF()] { ids.append(try core.add(file: url.path).bookId) }
-        for id in ids.prefix(2) { _ = try core.setReading(id: id, status: .finished) }
+        for id in ids.prefix(2) { _ = try core.setReadingStatus(id: id, status: .finished) }
         await model.reload()
-        try save(Picture.draw(size: CGSize(width: 40, height: 40), scale: 8) { Seal.draw(in: $0, rect: CGRect(x: 0, y: 0, width: 40, height: 40)) }, "seal")
+        try save(Picture.draw(size: CGSize(width: 40, height: 40), scale: 8) { FinishedSeal.draw(in: $0, rect: CGRect(x: 0, y: 0, width: 40, height: 40)) }, "seal")
         guard environment["PICTURES"] != nil else { return }
         for (scheme, name) in [(ColorScheme.light, "light"), (.dark, "dark")] {
             let view = BookGrid(books: model.books).environment(model).frame(width: 560, height: 320)

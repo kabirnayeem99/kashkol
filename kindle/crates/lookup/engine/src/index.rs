@@ -17,7 +17,7 @@ use crate::source::{Damage, Source, damage, open_file};
 use crate::unicode::stardict_cmp;
 
 /// Entries per table offset, as in the original's `.idx.oft`.
-const PAGE: u32 = 32;
+pub(crate) const PAGE: u32 = 32;
 /// Headwords are meant to be under 256 bytes; this is only a safety limit.
 const MAX_KEY: usize = 4096;
 /// Matches taken from one file for one word.
@@ -26,6 +26,8 @@ const BLOCK: usize = 64 * 1024;
 const OFT_MAGIC: &[u8; 30] = b"StarDict's Cache, Version: 0.2";
 const OFT_MARK: u32 = 0x51a4_d1c1;
 const OFT_HEADER: u64 = 34;
+/// One offset of a table.
+const OFFSET_BYTES: usize = size_of::<u32>();
 
 /// What all files of a library share.
 pub struct Shared {
@@ -168,16 +170,21 @@ fn open_cache(path: &Path, source_length: u64, offsets: u64) -> Option<File> {
         return None;
     }
     let (file, length) = open_file(cache).ok()?;
-    if length != OFT_HEADER + 4 * offsets {
+    if length != OFT_HEADER + OFFSET_BYTES as u64 * offsets {
         return None;
     }
-    let mut header = [0; OFT_HEADER as usize + 4];
+    // The header is the magic and the mark; the first offset, which follows,
+    // is always zero.
+    const MARK_AT: usize = OFT_MAGIC.len();
+    const FIRST_AT: usize = OFT_HEADER as usize;
+    let mut header = [0; FIRST_AT + OFFSET_BYTES];
     file.read_exact_at(&mut header, 0).ok()?;
-    let mut last = [0; 4];
-    file.read_exact_at(&mut last, length - 4).ok()?;
-    let valid = header[..30] == OFT_MAGIC[..]
-        && header[30..34] == OFT_MARK.to_le_bytes()
-        && header[34..38] == [0; 4]
+    let mut last = [0; OFFSET_BYTES];
+    file.read_exact_at(&mut last, length - OFFSET_BYTES as u64)
+        .ok()?;
+    let valid = header[..MARK_AT] == OFT_MAGIC[..]
+        && header[MARK_AT..FIRST_AT] == OFT_MARK.to_le_bytes()
+        && header[FIRST_AT..] == [0; OFFSET_BYTES]
         && u64::from(u32::from_le_bytes(last)) == source_length;
     valid.then_some(file)
 }
@@ -226,7 +233,7 @@ impl Index {
 
     fn build_table(&mut self) -> Result<(), Damage> {
         let size = self.count.div_ceil(PAGE) as usize + 1;
-        claim(&self.budget, 4 * size)?;
+        claim(&self.budget, OFFSET_BYTES * size)?;
         let mut offsets = Vec::with_capacity(size);
         let mut cursor = Cursor::new();
         let mut number = 0;
@@ -253,8 +260,9 @@ impl Index {
     fn bounds(&self, number: u32) -> Result<(u64, u64), Damage> {
         let (start, end) = match &self.table {
             Table::Cache { file, .. } => {
-                let mut pair = [0; 8];
-                file.read_exact_at(&mut pair, OFT_HEADER + 4 * u64::from(number))?;
+                let mut pair = [0; 2 * OFFSET_BYTES];
+                let at = OFT_HEADER + OFFSET_BYTES as u64 * u64::from(number);
+                file.read_exact_at(&mut pair, at)?;
                 let [a, b, c, d, e, f, g, h] = pair;
                 (
                     u32::from_le_bytes([a, b, c, d]),

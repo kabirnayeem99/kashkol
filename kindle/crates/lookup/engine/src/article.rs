@@ -2,6 +2,8 @@
 
 /// Field types that are zero-terminated text for every consumer.
 const TEXT_TYPES: &[u8] = b"mtylgxk";
+/// The 32-bit length before a field of known size.
+const LENGTH_BYTES: usize = size_of::<u32>();
 
 fn until_zero(bytes: &[u8]) -> &[u8] {
     bytes
@@ -12,18 +14,22 @@ fn until_zero(bytes: &[u8]) -> &[u8] {
 
 /// A 32-bit length followed by that many bytes, as the original reads it.
 fn sized_length(bytes: &[u8]) -> Option<usize> {
-    let length: [u8; 4] = bytes.get(..4)?.try_into().ok()?;
+    let length: [u8; LENGTH_BYTES] = bytes.get(..LENGTH_BYTES)?.try_into().ok()?;
     usize::try_from(u32::from_le_bytes(length))
         .ok()?
-        .checked_add(4)
+        .checked_add(LENGTH_BYTES)
 }
 
 /// Whether the bytes look overwritten by zeros rather than written that way.
 pub fn looks_zeroed(data: &[u8], sequence: &[u8]) -> bool {
+    /// This many zero bytes in a row are not written on purpose.
+    const ZERO_RUN: usize = 16;
     let binary = sequence.iter().any(u8::is_ascii_uppercase);
     !data.is_empty()
         && (data.iter().all(|&byte| byte == 0)
-            || (!sequence.is_empty() && !binary && data.windows(16).any(|run| run == [0; 16])))
+            || (!sequence.is_empty()
+                && !binary
+                && data.windows(ZERO_RUN).any(|run| run == [0; ZERO_RUN])))
 }
 
 /// Rebuilds the layout the original works on: every field preceded by its
@@ -32,7 +38,7 @@ fn fields(data: &[u8], sequence: &[u8]) -> Option<Vec<u8>> {
     let Some((&last, head)) = sequence.split_last() else {
         return Some(data.to_vec());
     };
-    let mut out = Vec::with_capacity(data.len() + sequence.len() + 4);
+    let mut out = Vec::with_capacity(data.len() + sequence.len() + LENGTH_BYTES);
     let mut rest = data;
     for &kind in head {
         let length = if kind.is_ascii_uppercase() {
@@ -130,7 +136,10 @@ fn xdxf_to_text(mut text: &[u8], out: &mut Vec<u8>) {
                 // The headword is repeated in the article: leave it out.
                 b"k" => {
                     const CLOSE: &[u8] = b"</k>";
-                    if let Some(at) = text[end..].windows(4).position(|tag| tag == CLOSE) {
+                    if let Some(at) = text[end..]
+                        .windows(CLOSE.len())
+                        .position(|tag| tag == CLOSE)
+                    {
                         used = end + at + CLOSE.len();
                     }
                 }

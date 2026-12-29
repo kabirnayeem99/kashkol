@@ -128,8 +128,10 @@ impl Outbox {
             titles: books.iter().map(|book| book.title.clone()).collect(),
             answer,
         }));
+        /// How often a waiting question looks whether to give up.
+        const STOP_POLL: Duration = Duration::from_millis(100);
         while !stopped.load(Ordering::SeqCst) {
-            match answered.recv_timeout(Duration::from_millis(100)) {
+            match answered.recv_timeout(STOP_POLL) {
                 Ok(delete) => return delete && !stopped.load(Ordering::SeqCst),
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}

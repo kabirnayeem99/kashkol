@@ -1,10 +1,10 @@
 use crate::{Error, Result};
 use kashkol_epub::{
-    check_epub, check_metadata, count_pages_and_words, modify_epub, BookMetadata, Finding,
-    ModifyOptions, ModifyReport,
+    check_details, check_epub, clean_up_book, count_pages_and_words, CleanUpOptions, CleanUpReport,
+    DetailsCheck, Finding,
 };
 use kashkol_library::{Book, BookFile, Library};
-use kashkol_tools::{Cancel, K2Options, ResizeOptions};
+use kashkol_tools::{Cancel, CoverSizeOptions, ReflowOptions};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[derive(Clone)]
-pub struct Tools {
+pub struct BookTools {
     pub(crate) library: Library,
     /// Books whose EPUB still has to be given their details
     pub(crate) marked: Arc<Mutex<BTreeSet<i64>>>,
@@ -24,9 +24,9 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(crate) struct Workspace(pub(crate) PathBuf);
+pub(crate) struct TempFolder(pub(crate) PathBuf);
 
-impl Workspace {
+impl TempFolder {
     pub(crate) fn new() -> Result<Self> {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -39,7 +39,7 @@ impl Workspace {
     }
 }
 
-impl Drop for Workspace {
+impl Drop for TempFolder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
@@ -67,7 +67,7 @@ fn cover(book: &Book) -> Result<Vec<u8>> {
     })
 }
 
-impl Tools {
+impl BookTools {
     pub fn new(library: Library) -> Self {
         Self {
             library,
@@ -76,12 +76,12 @@ impl Tools {
         }
     }
 
-    pub fn modify_epub(&self, book_id: i64, options: ModifyOptions) -> Result<ModifyReport> {
+    pub fn clean_up_epub(&self, book_id: i64, options: CleanUpOptions) -> Result<CleanUpReport> {
         let book = self.library.book(book_id)?;
         let epub = file(&book, "epub")?;
-        let workspace = Workspace::new()?;
-        let output = workspace.0.join("book.epub");
-        let report = modify_epub(epub.path.clone(), output.clone(), options)?;
+        let temp = TempFolder::new()?;
+        let output = temp.0.join("book.epub");
+        let report = clean_up_book(epub.path.clone(), output.clone(), options)?;
         if report.changed {
             self.library.replace_file(epub.id, output)?;
         }
@@ -103,7 +103,7 @@ impl Tools {
 
     pub fn check(&self, book_id: i64) -> Result<Vec<Finding>> {
         let book = self.library.book(book_id)?;
-        let mut findings = check_metadata(BookMetadata {
+        let mut findings = check_details(DetailsCheck {
             title: book.title.clone(),
             authors: book.authors.clone(),
             tags: book.tags.clone(),
@@ -133,10 +133,12 @@ impl Tools {
                 what: "EPUB or PDF file".into(),
             });
         };
-        Ok(self.library.set_statistics(book_id, Some(pages), words)?)
+        Ok(self
+            .library
+            .set_page_and_word_count(book_id, Some(pages), words)?)
     }
 
-    pub fn resize_cover(&self, book_id: i64, options: &ResizeOptions) -> Result<bool> {
+    pub fn resize_cover(&self, book_id: i64, options: &CoverSizeOptions) -> Result<bool> {
         let book = self.library.book(book_id)?;
         let Some(resized) = kashkol_tools::resize_cover(&cover(&book)?, options)? else {
             return Ok(false);
@@ -149,8 +151,8 @@ impl Tools {
         let book = self.library.book(book_id)?;
         let pdf = file(&book, "pdf")?;
         let image = cover(&book)?;
-        let workspace = Workspace::new()?;
-        let output = workspace.0.join("book.pdf");
+        let temp = TempFolder::new()?;
+        let output = temp.0.join("book.pdf");
         kashkol_tools::insert_pdf_cover(&pdf.path, &image, &output)?;
         Ok(self.library.replace_file(pdf.id, output)?)
     }
@@ -159,13 +161,13 @@ impl Tools {
         &self,
         book_id: i64,
         program: &Path,
-        options: &K2Options,
+        options: &ReflowOptions,
         cancel: &Cancel,
     ) -> Result<Book> {
         let book = self.library.book(book_id)?;
         let pdf = file(&book, "pdf")?;
-        let workspace = Workspace::new()?;
-        let output = workspace.0.join("book.pdf");
+        let temp = TempFolder::new()?;
+        let output = temp.0.join("book.pdf");
         kashkol_tools::run_k2pdfopt(program, options, &pdf.path, &output, cancel)?;
         Ok(self.library.replace_file(pdf.id, output)?)
     }

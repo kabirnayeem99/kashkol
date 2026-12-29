@@ -6,7 +6,7 @@ struct ReaderPanels: View {
     var body: some View {
         switch controls.panel {
         case .contents: ContentsPanel(controls: controls)
-        case .search: SearchPanel(controls: controls)
+        case .search: BookSearchPanel(controls: controls)
         case .highlights: HighlightsPanel(controls: controls)
         case nil: Color.clear
         }
@@ -56,7 +56,7 @@ private struct ContentsPanel: View {
     }
 }
 
-private struct SearchPanel: View {
+private struct BookSearchPanel: View {
     @Bindable var controls: ReaderControls
     @State private var hits: [SearchHit] = []
     @State private var current: Int?
@@ -155,27 +155,27 @@ private struct HighlightsPanel: View {
     @State private var selected: Int64?
     @FocusState private var hasFocus: Bool
 
-    private var session: ReaderSession { controls.session }
+    private var openBook: OpenBook { controls.openBook }
     private var pages: any ReaderPages { controls.pages }
 
     private func go(to id: Int64?) {
         selected = id
-        if let highlight = session.highlights.first(where: { $0.id == id }) { pages.go(to: highlight) }
+        if let highlight = openBook.highlights.first(where: { $0.id == id }) { pages.go(to: highlight) }
     }
 
     private func deleteSelected() {
-        guard let index = session.highlights.firstIndex(where: { $0.id == selected }) else { return }
-        let id = session.highlights[index].id
-        selected = (session.highlights.dropFirst(index + 1).first ?? session.highlights.prefix(index).last)?.id
-        session.deleteHighlight(id)
+        guard let index = openBook.highlights.firstIndex(where: { $0.id == selected }) else { return }
+        let id = openBook.highlights[index].id
+        selected = (openBook.highlights.dropFirst(index + 1).first ?? openBook.highlights.prefix(index).last)?.id
+        openBook.deleteHighlight(id)
     }
 
     var body: some View {
-        if session.highlights.isEmpty {
+        if openBook.highlights.isEmpty {
             ContentUnavailableView("No Highlights", systemImage: "highlighter", description: Text("Select text in the book to highlight it."))
         } else {
-            List(session.highlights, id: \.id, selection: Binding(get: { selected }, set: { go(to: $0) })) { highlight in
-                HighlightRow(session: session, highlight: highlight) { go(to: highlight.id) }
+            List(openBook.highlights, id: \.id, selection: Binding(get: { selected }, set: { go(to: $0) })) { highlight in
+                HighlightRow(openBook: openBook, highlight: highlight) { go(to: highlight.id) }
             }
             .focused($hasFocus)
             .onKeyPress(.return) {
@@ -183,19 +183,19 @@ private struct HighlightsPanel: View {
                 return .handled
             }
             .onDeleteCommand(perform: deleteSelected)
-            .onAppear { if controls.panelHasKeys { (selected, hasFocus) = (session.highlights.first?.id, true) } }
+            .onAppear { if controls.panelHasKeys { (selected, hasFocus) = (openBook.highlights.first?.id, true) } }
         }
     }
 }
 
 private struct HighlightRow: View {
-    let session: ReaderSession
+    let openBook: OpenBook
     let highlight: Highlight
     let go: () -> Void
     @State private var isWriting = false
 
     private var about: String {
-        [highlight.chapter, highlight.page.map { "page \($0)" }, highlight.fromDevice ? "KOReader" : highlight.fromKashkol ? "Kindle" : nil].compactMap { $0 }.joined(separator: " · ")
+        [highlight.chapter, highlight.page.map { "page \($0)" }, highlight.fromKoreader ? "KOReader" : highlight.fromKashkol ? "Kindle" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -222,7 +222,7 @@ private struct HighlightRow: View {
         .contextMenu { actions }
         .popover(isPresented: $isWriting, arrowEdge: .leading) {
             NoteEditor(note: highlight.note ?? "") { note in
-                session.updateHighlight(highlight.id, note: note)
+                openBook.updateHighlight(highlight.id, note: note)
                 isWriting = false
             } cancel: { isWriting = false }
             .padding(8)
@@ -233,7 +233,7 @@ private struct HighlightRow: View {
         Button(highlight.note == nil ? "Add Note…" : "Edit Note…") { isWriting = true }
         Menu("Colour") {
             ForEach(HighlightColor.choices, id: \.self) { color in
-                Button(color.title) { session.updateHighlight(highlight.id, color: color.rawValue) }
+                Button(color.title) { openBook.updateHighlight(highlight.id, color: color.rawValue) }
             }
         }
         Button("Copy") {
@@ -241,6 +241,6 @@ private struct HighlightRow: View {
             NSPasteboard.general.setString([highlight.text, highlight.note].compactMap { $0 }.joined(separator: "\n"), forType: .string)
         }
         Divider()
-        Button("Delete", role: .destructive) { session.deleteHighlight(highlight.id) }
+        Button("Delete", role: .destructive) { openBook.deleteHighlight(highlight.id) }
     }
 }

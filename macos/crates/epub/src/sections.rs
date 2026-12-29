@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::book::Book;
+use crate::book::EpubPackage;
 use crate::error::Result;
 use crate::href;
 use crate::markup::{decode_entities, TokenKind};
@@ -18,7 +18,7 @@ pub struct Section {
 }
 
 pub fn book_sections(path: &Path) -> Result<Vec<Section>> {
-    let mut book = Book::open(path)?;
+    let mut book = EpubPackage::open(path)?;
     let titles = titles(&mut book);
     let (main, extra): (Vec<_>, Vec<_>) = book.opf.spine.iter().partition(|s| s.linear);
     let names: Vec<String> = main
@@ -52,7 +52,7 @@ pub fn book_sections(path: &Path) -> Result<Vec<Section>> {
 
 /// The first entry of the table of contents for each file, from the EPUB 3 nav
 /// or else the NCX
-fn titles(book: &mut Book) -> HashMap<String, String> {
+fn titles(book: &mut EpubPackage) -> HashMap<String, String> {
     let mut entries = Vec::new();
     if let Some((path, source)) = book
         .nav_name()

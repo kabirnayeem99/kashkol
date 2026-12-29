@@ -41,7 +41,7 @@ final class ReaderOpening {
 
     /// A reader window has been made and is not yet on screen. The animation starts
     /// here and now, as the render server can carry it on while the book loads.
-    func appeared(_ window: NSWindow, id: Int64, book: @MainActor () -> Book?, session: @escaping @MainActor () -> ReaderSession?) {
+    func appeared(_ window: NSWindow, id: Int64, book: @MainActor () -> Book?, openBook: @escaping @MainActor () -> OpenBook?) {
         let wanted = fromShelf.map { $0.id == id && $0.at.timeIntervalSinceNow > -2 } ?? false
         fromShelf = nil
         open[id] = WeakWindow(window: window)
@@ -53,7 +53,7 @@ final class ReaderOpening {
         var overlay: NSWindow?
         if wanted, !isReduced(), !window.styleMask.contains(.fullScreen), let place = shelfPlace(of: id), !place.window.styleMask.contains(.fullScreen),
            let book = book(), Self.opensHere(book), let screen = window.screen ?? place.window.screen, let cover = coverImage(book) {
-            overlay = swingOpen(window, to: frame, on: screen, book: book, cover: cover, from: place.rect, session: session)
+            overlay = swingOpen(window, to: frame, on: screen, book: book, cover: cover, from: place.rect, openBook: openBook)
         }
         DispatchQueue.main.async { [self] in
             // SwiftUI sets its own size after this
@@ -80,7 +80,7 @@ final class ReaderOpening {
 
     private func swingOpen(
         _ window: NSWindow, to frame: CGRect, on screen: NSScreen, book: Book, cover: CGImage, from: CGRect,
-        session: @escaping @MainActor () -> ReaderSession?
+        openBook: @escaping @MainActor () -> OpenBook?
     ) -> NSWindow {
         let overlay = Self.overlay(on: screen)
         let scene = scene(overlay, to: frame, book: book, cover: cover, from: from, pages: nil)
@@ -101,7 +101,7 @@ final class ReaderOpening {
         // The page goes onto the paper as soon as there is one
         Task {
             while running?.overlay === overlay {
-                let now = session()
+                let now = openBook()
                 switch now?.phase {
                 case .locked, .failed, .elsewhere: return finish()
                 default: break
@@ -117,7 +117,7 @@ final class ReaderOpening {
     }
 
     /// The window is closing: the same backwards, or a plain fade
-    func closing(_ window: NSWindow, id: Int64, session: ReaderSession?) {
+    func closing(_ window: NSWindow, id: Int64, openBook: OpenBook?) {
         open[id] = nil
         finish()
         // Quitting, or nothing to go back to
@@ -126,9 +126,9 @@ final class ReaderOpening {
         window.animationBehavior = .none
         let overlay = Self.overlay(on: screen)
         let place = isReduced() || window.styleMask.contains(.fullScreen) ? nil : shelfPlace(of: id)
-        if let place, let book = session?.book, let cover = coverImage(book) {
-            let scene = scene(overlay, to: window.frame, book: book, cover: cover, from: place.rect, pages: session?.pages)
-            if let shown = Self.shown(session?.pages, in: window) { scene.show(shown) }
+        if let place, let book = openBook?.book, let cover = coverImage(book) {
+            let scene = scene(overlay, to: window.frame, book: book, cover: cover, from: place.rect, pages: openBook?.pages)
+            if let shown = Self.shown(openBook?.pages, in: window) { scene.show(shown) }
             scene.apply(1)
             overlay.orderFront(nil)
             running = (nil, overlay, watch())
@@ -136,11 +136,11 @@ final class ReaderOpening {
                 if self?.running?.overlay === overlay { self?.finish() }
             }
         } else {
-            guard let shown = Self.shown(session?.pages, in: window) else { return }
+            guard let shown = Self.shown(openBook?.pages, in: window) else { return }
             let root = CALayer()
             let page = CALayer()
             page.frame = window.frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
-            page.backgroundColor = paper(session?.pages).cgColor
+            page.backgroundColor = paper(openBook?.pages).cgColor
             page.cornerRadius = 8
             page.contents = shown
             page.masksToBounds = true
@@ -276,16 +276,16 @@ final class ShelfAnchorView: NSView {
 struct OpeningHook: NSViewRepresentable {
     let id: Int64
     let book: @MainActor () -> Book?
-    let session: @MainActor () -> ReaderSession?
+    let openBook: @MainActor () -> OpenBook?
 
     func makeNSView(context: Context) -> HookView { HookView() }
 
-    func updateNSView(_ view: HookView, context: Context) { (view.id, view.book, view.session) = (id, book, session) }
+    func updateNSView(_ view: HookView, context: Context) { (view.id, view.book, view.openBook) = (id, book, openBook) }
 
     final class HookView: NSView {
         var id: Int64 = 0
         var book: @MainActor () -> Book? = { nil }
-        var session: @MainActor () -> ReaderSession? = { nil }
+        var openBook: @MainActor () -> OpenBook? = { nil }
         private var observer: NSObjectProtocol?
         private var hasAppeared = false
 
@@ -298,13 +298,13 @@ struct OpeningHook: NSViewRepresentable {
             guard let window, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
             observer = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak window] _ in
                 MainActor.assumeIsolated {
-                    if let self, let window { ReaderOpening.shared.closing(window, id: self.id, session: self.session()) }
+                    if let self, let window { ReaderOpening.shared.closing(window, id: self.id, openBook: self.openBook()) }
                 }
             }
             // The first time only: a window moved between tabs is not opening
             guard !hasAppeared else { return }
             hasAppeared = true
-            ReaderOpening.shared.appeared(window, id: id, book: { [weak self] in self?.book() }) { [weak self] in self?.session() }
+            ReaderOpening.shared.appeared(window, id: id, book: { [weak self] in self?.book() }) { [weak self] in self?.openBook() }
         }
     }
 }

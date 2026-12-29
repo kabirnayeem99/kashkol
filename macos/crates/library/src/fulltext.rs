@@ -2,7 +2,7 @@
 //! own that can be thrown away at any time: the app fills it again.
 
 use crate::error::Result;
-use crate::fold::{fold, splits_words};
+use crate::fold::{for_search, splits_words};
 use crate::library::Library;
 use rusqlite::{params, Connection, ErrorCode, Transaction, TransactionBehavior};
 use std::collections::{HashMap, HashSet};
@@ -31,7 +31,7 @@ PRAGMA user_version = 1;
 
 /// A book whose text is not in the index yet
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IndexJob {
+pub struct BookToIndex {
     pub book_id: i64,
     pub sha256: String,
     pub format: String,
@@ -47,21 +47,21 @@ pub struct TextSection {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct InsideHit {
+pub struct InsideMatch {
     pub chapter: String,
     pub page: Option<u32>,
-    pub percent: f64,
+    pub progress: f64,
     pub before: String,
     pub matched: String,
     pub after: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct InsideBook {
+pub struct BookMatches {
     pub book_id: i64,
     /// Passages with all the words, which may be more than `hits`
     pub count: u32,
-    pub hits: Vec<InsideHit>,
+    pub hits: Vec<InsideMatch>,
 }
 
 /// Opened when first needed, so that a bad cache never stops a library from opening
@@ -172,7 +172,7 @@ fn words(text: &str) -> Vec<Word> {
                     .map(|c| c.to_ascii_lowercase())
                     .collect()
             } else {
-                fold(run)
+                for_search(run)
             };
             // A ligature can fold into several words
             for word in folded.split(' ') {
@@ -380,7 +380,7 @@ fn pieces(mut paragraph: &str) -> Vec<&str> {
 struct Passage<'a> {
     chapter: &'a str,
     page: Option<u32>,
-    percent: f64,
+    progress: f64,
     text: String,
     words: String,
 }
@@ -404,7 +404,7 @@ fn passages(sections: &[TextSection]) -> Vec<Passage<'_>> {
                 passages.push(Passage {
                     chapter: &section.chapter,
                     page: section.page,
-                    percent: start as f64 * 100.0 / total as f64,
+                    progress: start as f64 * 100.0 / total as f64,
                     text,
                     words: folded.join(" "),
                 });
@@ -452,7 +452,7 @@ fn indexed(db: &Connection) -> rusqlite::Result<HashSet<String>> {
 
 /// The file of a book that the reader opens, see `fileToRead` in the app
 struct Readable {
-    job: IndexJob,
+    to_index: BookToIndex,
     sort_title: String,
 }
 
@@ -468,7 +468,7 @@ impl Library {
         let mut files: Vec<Readable> = statement
             .query_map([book_id], |r| {
                 Ok(Readable {
-                    job: IndexJob {
+                    to_index: BookToIndex {
                         book_id: r.get(0)?,
                         sha256: r.get(1)?,
                         format: r.get(2)?,
@@ -478,7 +478,7 @@ impl Library {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        files.dedup_by_key(|f| f.job.book_id);
+        files.dedup_by_key(|f| f.to_index.book_id);
         Ok(files)
     }
 
@@ -488,7 +488,7 @@ impl Library {
 
     /// The books whose text is still to be given to `index_text`. Also forgets
     /// files that are no longer in the library.
-    pub fn books_to_index(&self) -> Result<Vec<IndexJob>> {
+    pub fn books_to_index(&self) -> Result<Vec<BookToIndex>> {
         let files = self.readable(None)?;
         let kept: HashSet<String> = self
             .db()
@@ -512,8 +512,8 @@ impl Library {
         let mut seen = HashSet::new();
         Ok(files
             .into_iter()
-            .map(|f| f.job)
-            .filter(|job| !done.contains(&job.sha256) && seen.insert(job.sha256.clone()))
+            .map(|f| f.to_index)
+            .filter(|book| !done.contains(&book.sha256) && seen.insert(book.sha256.clone()))
             .collect())
     }
 
@@ -524,7 +524,7 @@ impl Library {
             .search_index()
             .with(&self.search_path(), false, |db| indexed(db))?
             .unwrap_or_default();
-        let left = files.iter().filter(|f| !done.contains(&f.job.sha256));
+        let left = files.iter().filter(|f| !done.contains(&f.to_index.sha256));
         Ok(left.count() as u32)
     }
 
@@ -563,7 +563,7 @@ impl Library {
                     let mut index =
                         tx.prepare_cached("INSERT INTO words (rowid, folded) VALUES (?1, ?2)")?;
                     for p in &passages {
-                        text.execute(params![id, p.chapter, p.page, p.percent, p.text])?;
+                        text.execute(params![id, p.chapter, p.page, p.progress, p.text])?;
                         index.execute(params![id, p.words])?;
                         id += 1;
                     }
@@ -591,7 +591,7 @@ impl Library {
         book_id: Option<i64>,
         max_books: u32,
         per_book: u32,
-    ) -> Result<Vec<InsideBook>> {
+    ) -> Result<Vec<BookMatches>> {
         let terms = terms(text);
         if terms.is_empty() {
             return Ok(Vec::new());
@@ -611,10 +611,10 @@ fn search(
     terms: &[Term],
     max_books: usize,
     per_book: usize,
-) -> rusqlite::Result<Vec<InsideBook>> {
+) -> rusqlite::Result<Vec<BookMatches>> {
     let mut wanted: HashMap<&str, Vec<&Readable>> = HashMap::new();
     for file in files {
-        wanted.entry(&file.job.sha256).or_default().push(file);
+        wanted.entry(&file.to_index.sha256).or_default().push(file);
     }
     struct File<'a> {
         first: i64,
@@ -668,7 +668,11 @@ fn search(
         .flat_map(|f| f.books.iter().map(move |book| (*book, f)))
         .collect();
     books.sort_by(|(a, x), (b, y)| {
-        (y.count, &a.sort_title, a.job.book_id).cmp(&(x.count, &b.sort_title, b.job.book_id))
+        (y.count, &a.sort_title, a.to_index.book_id).cmp(&(
+            x.count,
+            &b.sort_title,
+            b.to_index.book_id,
+        ))
     });
     books.truncate(max_books);
     let mut passage =
@@ -682,10 +686,10 @@ fn search(
                 .map(|id| {
                     passage.query_row([id], |r| {
                         let (before, matched, after) = snippet(r.get_ref(3)?.as_str()?, terms);
-                        Ok(InsideHit {
+                        Ok(InsideMatch {
                             chapter: r.get(0)?,
                             page: r.get(1)?,
-                            percent: r.get(2)?,
+                            progress: r.get(2)?,
                             before,
                             matched,
                             after,
@@ -693,8 +697,8 @@ fn search(
                     })
                 })
                 .collect::<rusqlite::Result<_>>()?;
-            Ok(InsideBook {
-                book_id: book.job.book_id,
+            Ok(BookMatches {
+                book_id: book.to_index.book_id,
                 count: file.count,
                 hits,
             })
@@ -717,7 +721,7 @@ mod tests {
             "می\u{200C}خواہم کتـــاب۔ مُحَمَّد، ۱۹۴۷ ﷺ",
             "আমি বই পড়ি। कि का",
         ] {
-            let same = fold(text).replace(['+', '#', '&', '@'], " ");
+            let same = for_search(text).replace(['+', '#', '&', '@'], " ");
             let same: Vec<&str> = same.split_whitespace().collect();
             assert_eq!(folded(text), same, "{text}");
         }
@@ -760,8 +764,8 @@ mod tests {
         let found = passages(&sections);
         assert!(found.iter().all(|p| p.text.chars().count() <= PASSAGE_MAX));
         assert!(found[0].text.chars().count() >= PASSAGE_MIN);
-        assert_eq!((found[0].percent, found[0].chapter), (0.0, "One"));
-        assert!(found.windows(2).all(|w| w[0].percent < w[1].percent));
+        assert_eq!((found[0].progress, found[0].chapter), (0.0, "One"));
+        assert!(found.windows(2).all(|w| w[0].progress < w[1].progress));
         let two: Vec<_> = found.iter().filter(|p| p.chapter == "Two").collect();
         assert!(two.len() > 4 && two.iter().all(|p| p.text.ends_with('.')));
         let marks = "a\u{64e}".repeat(1500);

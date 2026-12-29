@@ -10,7 +10,7 @@ const MAX_TAGS: usize = 5;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct BookMetadata {
+pub struct DetailsCheck {
     pub title: String,
     pub authors: Vec<String>,
     pub tags: Vec<String>,
@@ -20,13 +20,13 @@ pub struct BookMetadata {
     pub languages: Vec<String>,
 }
 
-pub fn check_metadata(metadata: BookMetadata) -> Vec<Finding> {
+pub fn check_details(details: DetailsCheck) -> Vec<Finding> {
     let mut findings = Vec::new();
-    check_title(&metadata, &mut findings);
-    check_authors(&metadata, &mut findings);
-    check_tags(&metadata, &mut findings);
-    check_series(&metadata, &mut findings);
-    check_languages(&metadata, &mut findings);
+    check_title(&details, &mut findings);
+    check_authors(&details, &mut findings);
+    check_tags(&details, &mut findings);
+    check_series(&details, &mut findings);
+    check_languages(&details, &mut findings);
     findings
 }
 
@@ -42,8 +42,8 @@ fn is_unknown(text: &str) -> bool {
     )
 }
 
-fn check_title(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
-    let title = metadata.title.trim();
+fn check_title(details: &DetailsCheck, findings: &mut Vec<Finding>) {
+    let title = details.title.trim();
     if is_unknown(title) {
         findings.push(Finding::new(
             FindingKind::MissingTitle,
@@ -70,7 +70,7 @@ fn check_title(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
     if is_one_case(title) && title.split_whitespace().count() > 1 {
         add("The title is all in capitals or all in lower case.");
     }
-    if metadata
+    if details
         .authors
         .iter()
         .any(|a| a.trim().to_lowercase() == lower)
@@ -79,8 +79,8 @@ fn check_title(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_authors(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
-    if metadata.authors.iter().all(|a| is_unknown(a)) {
+fn check_authors(details: &DetailsCheck, findings: &mut Vec<Finding>) {
+    if details.authors.iter().all(|a| is_unknown(a)) {
         findings.push(Finding::new(
             FindingKind::MissingAuthor,
             Severity::Error,
@@ -89,7 +89,7 @@ fn check_authors(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
         return;
     }
     let mut seen = HashSet::new();
-    for author in &metadata.authors {
+    for author in &details.authors {
         let author = author.trim();
         let mut add =
             |message: String| suspicious(findings, FindingKind::SuspiciousAuthor, message);
@@ -122,8 +122,8 @@ fn check_authors(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_tags(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
-    let tags: Vec<&str> = metadata.tags.iter().map(|t| t.trim()).collect();
+fn check_tags(details: &DetailsCheck, findings: &mut Vec<Finding>) {
+    let tags: Vec<&str> = details.tags.iter().map(|t| t.trim()).collect();
     if tags.iter().all(|t| t.is_empty()) {
         findings.push(Finding::new(
             FindingKind::MissingTags,
@@ -154,15 +154,11 @@ fn check_tags(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_series(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
+fn check_series(details: &DetailsCheck, findings: &mut Vec<Finding>) {
     let mut add = |message: &str| suspicious(findings, FindingKind::SuspiciousSeries, message);
-    let series = metadata
-        .series
-        .as_deref()
-        .map(str::trim)
-        .unwrap_or_default();
+    let series = details.series.as_deref().map(str::trim).unwrap_or_default();
     if series.is_empty() {
-        if metadata.series.is_some() {
+        if details.series.is_some() {
             add("The series name is empty.");
         }
         return;
@@ -173,7 +169,7 @@ fn check_series(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
     if is_garbled(series) {
         add("The series name contains garbled characters.");
     }
-    match metadata.series_index {
+    match details.series_index {
         None => add("The book is in a series but has no number."),
         Some(index) if !index.is_finite() || index < 0.0 => add("The series number is not valid."),
         Some(_) => {}
@@ -187,8 +183,8 @@ fn check_series(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_languages(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
-    let languages: Vec<String> = metadata
+fn check_languages(details: &DetailsCheck, findings: &mut Vec<Finding>) {
+    let languages: Vec<String> = details
         .languages
         .iter()
         .map(|l| l.trim().to_lowercase())
@@ -213,7 +209,7 @@ fn check_languages(metadata: &BookMetadata, findings: &mut Vec<Finding>) {
             return;
         }
     }
-    if let Some((script, codes)) = script_of(&metadata.title) {
+    if let Some((script, codes)) = script_of(&details.title) {
         if !primary.iter().any(|code| codes.contains(code)) {
             let message = format!(
                 "The title is in {script} script, but the language is {}.",
@@ -308,25 +304,22 @@ fn starts_with_number_prefix(title: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn book(title: &str, author: &str, language: &str) -> BookMetadata {
-        BookMetadata {
+    fn book(title: &str, author: &str, language: &str) -> DetailsCheck {
+        DetailsCheck {
             title: title.into(),
             authors: vec![author.into()],
             tags: vec!["Fiction".into()],
             languages: vec![language.into()],
-            ..BookMetadata::default()
+            ..DetailsCheck::default()
         }
     }
 
-    fn kinds(metadata: BookMetadata) -> Vec<FindingKind> {
-        check_metadata(metadata)
-            .into_iter()
-            .map(|f| f.kind)
-            .collect()
+    fn kinds(details: DetailsCheck) -> Vec<FindingKind> {
+        check_details(details).into_iter().map(|f| f.kind).collect()
     }
 
     #[test]
-    fn good_metadata_has_no_findings() {
+    fn good_details_have_no_findings() {
         for metadata in [
             book("1984", "George Orwell", "en"),
             book("Catch-22", "Joseph Heller", "eng"),
@@ -337,7 +330,7 @@ mod tests {
             book("红楼梦", "曹雪芹", "zh"),
             book("Âme Ârdente", "Zoë Ù", "fr"),
         ] {
-            assert_eq!(check_metadata(metadata), []);
+            assert_eq!(check_details(metadata), []);
         }
     }
 
@@ -345,7 +338,7 @@ mod tests {
     fn missing_everything() {
         use FindingKind::*;
         assert_eq!(
-            kinds(BookMetadata::default()),
+            kinds(DetailsCheck::default()),
             [MissingTitle, MissingAuthor, MissingTags, MissingLanguage]
         );
         assert_eq!(

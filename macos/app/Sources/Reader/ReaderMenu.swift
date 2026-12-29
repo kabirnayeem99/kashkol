@@ -4,13 +4,13 @@ struct ReaderMenu: View {
     @Bindable var controls: ReaderControls
     @State private var size = CGSize(width: 220, height: 36)
 
-    private var session: ReaderSession { controls.session }
+    private var openBook: OpenBook { controls.openBook }
     private var pages: any ReaderPages { controls.pages }
     private var isWriting: Bool {
         get { controls.isWriting }
         nonmutating set { controls.isWriting = newValue }
     }
-    private var clicked: Highlight? { pages.clickedHighlight.flatMap { click in session.highlights.first { $0.id == click.id } } }
+    private var clicked: Highlight? { pages.clickedHighlight.flatMap { click in openBook.highlights.first { $0.id == click.id } } }
     private var rect: CGRect? { clicked == nil ? pages.selection?.rect : pages.clickedHighlight?.rect }
 
     var body: some View {
@@ -41,10 +41,10 @@ struct ReaderMenu: View {
         if isWriting {
             NoteEditor(note: clicked?.note ?? "") { note in
                 if let clicked {
-                    session.updateHighlight(clicked.id, note: note)
+                    openBook.updateHighlight(clicked.id, note: note)
                     pages.clickedHighlight = nil
                 } else {
-                    session.addHighlight(color: HighlightColor.yellow.rawValue, note: note)
+                    openBook.addHighlight(color: HighlightColor.yellow.rawValue, note: note)
                 }
                 isWriting = false
             } cancel: { isWriting = false }
@@ -60,10 +60,10 @@ struct ReaderMenu: View {
         HStack(spacing: 8) {
             ColorButtons(current: clicked?.color) { color in
                 if let clicked {
-                    session.updateHighlight(clicked.id, color: color)
+                    openBook.updateHighlight(clicked.id, color: color)
                     pages.clickedHighlight = nil
                 } else {
-                    session.addHighlight(color: color)
+                    openBook.addHighlight(color: color)
                 }
             }
             Divider().frame(height: 18)
@@ -79,7 +79,7 @@ struct ReaderMenu: View {
                 }
             }
             if let clicked {
-                Button("Delete Highlight", systemImage: "trash") { session.deleteHighlight(clicked.id) }
+                Button("Delete Highlight", systemImage: "trash") { openBook.deleteHighlight(clicked.id) }
             }
         }
         .labelStyle(.iconOnly)

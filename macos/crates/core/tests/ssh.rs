@@ -2,7 +2,7 @@
 //! with `dropbear` and `dropbearkey`.
 
 use kashkol_core::{
-    make_ssh_key, DeviceListener, DevicePhase, DeviceService, DeviceState, SshConfig,
+    make_ssh_key, ConnectionPhase, ConnectionState, EReaderListener, EReaderService, SshConfig,
 };
 use kashkol_library::{Library, ReadingStatus};
 use std::fs;
@@ -14,10 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-struct Listener(Mutex<Vec<DeviceState>>);
+struct Listener(Mutex<Vec<ConnectionState>>);
 
-impl DeviceListener for Listener {
-    fn device_changed(&self, state: DeviceState) {
+impl EReaderListener for Listener {
+    fn ereader_changed(&self, state: ConnectionState) {
         self.0.lock().unwrap().push(state);
     }
     fn library_changed(&self) {}
@@ -171,7 +171,11 @@ fn script(path: &Path, text: &str) {
     private(path, 0o755);
 }
 
-fn wait(service: &DeviceService, what: &str, done: impl Fn(&DeviceState) -> bool) -> DeviceState {
+fn wait(
+    service: &EReaderService,
+    what: &str,
+    done: impl Fn(&ConnectionState) -> bool,
+) -> ConnectionState {
     let start = Instant::now();
     loop {
         let state = service.state();
@@ -186,8 +190,10 @@ fn wait(service: &DeviceService, what: &str, done: impl Fn(&DeviceState) -> bool
     }
 }
 
-fn connected(service: &DeviceService) -> DeviceState {
-    wait(service, "connecting", |s| s.phase == DevicePhase::Connected)
+fn connected(service: &EReaderService) -> ConnectionState {
+    wait(service, "connecting", |s| {
+        s.phase == ConnectionPhase::Connected
+    })
 }
 
 fn library(dir: &Path, names: &[&str]) -> (Library, Vec<i64>) {
@@ -225,7 +231,7 @@ fn send_read_and_remove() {
     kindle.allow(&key);
 
     let listener = Arc::new(Listener::default());
-    let service = DeviceService::start_ssh(
+    let service = EReaderService::start_ssh(
         library.clone(),
         kindle.config(),
         kindle.backups(),
@@ -233,7 +239,7 @@ fn send_read_and_remove() {
     );
     let state = connected(&service);
     assert!(state.over_ssh && state.error.is_none());
-    assert_eq!(state.device.unwrap().name, "Kindle");
+    assert_eq!(state.ereader.unwrap().name, "Kindle");
     assert!(state.free_space.unwrap() > 0);
     assert_eq!(state.books.len(), 1, "{:?}", state.books);
     assert_eq!(
@@ -244,7 +250,7 @@ fn send_read_and_remove() {
 
     service.send_books(ids.clone()).unwrap();
     let state = wait(&service, "sending", |s| {
-        s.phase == DevicePhase::Connected && s.books.len() == 3
+        s.phase == ConnectionPhase::Connected && s.books.len() == 3
     });
     assert_eq!(state.error, None);
     for id in &ids {
@@ -261,8 +267,8 @@ fn send_read_and_remove() {
 
     // One is read, with the progress beside the book, and one with it in
     // KOReader's own folder
-    let sidecar = |percent: f64| {
-        format!("return {{ [\"percent_finished\"] = {percent}, [\"summary\"] = {{ [\"status\"] = \"reading\" }}, [\"annotations\"] = {{ [1] = {{ [\"text\"] = \"ایک\", [\"drawer\"] = \"lighten\", [\"pos0\"] = \"/a.0\", [\"pos1\"] = \"/a.3\" }} }} }}")
+    let sidecar = |progress: f64| {
+        format!("return {{ [\"percent_finished\"] = {progress}, [\"summary\"] = {{ [\"status\"] = \"reading\" }}, [\"annotations\"] = {{ [1] = {{ [\"text\"] = \"ایک\", [\"drawer\"] = \"lighten\", [\"pos0\"] = \"/a.0\", [\"pos1\"] = \"/a.3\" }} }} }}")
     };
     let central = format!("us/koreader/docsettings{}", kindle.books().display());
     for (i, folder) in ["us/books", &central].iter().enumerate() {
@@ -275,20 +281,22 @@ fn send_read_and_remove() {
         )
         .unwrap();
     }
-    service.sync_reading().unwrap();
+    service.read_progress().unwrap();
     let state = wait(&service, "syncing", |s| {
-        s.phase == DevicePhase::Connected
-            && s.last_sync.as_ref().is_some_and(|r| !r.updated.is_empty())
+        s.phase == ConnectionPhase::Connected
+            && s.last_progress_report
+                .as_ref()
+                .is_some_and(|r| !r.updated.is_empty())
     });
-    let sync = state.last_sync.unwrap();
+    let report = state.last_progress_report.unwrap();
     assert_eq!(
-        (sync.updated.len(), sync.problems.len()),
+        (report.updated.len(), report.problems.len()),
         (2, 0),
-        "{sync:?}"
+        "{report:?}"
     );
-    for (id, percent) in ids.iter().zip([25.0, 50.0]) {
+    for (id, progress) in ids.iter().zip([25.0, 50.0]) {
         let book = library.book(*id).unwrap();
-        assert_eq!(book.reading.percent, Some(percent));
+        assert_eq!(book.reading.progress, Some(progress));
         assert_eq!(book.reading.status, ReadingStatus::Reading);
         assert_eq!(library.highlights(*id).unwrap().len(), 1);
     }
@@ -298,7 +306,7 @@ fn send_read_and_remove() {
         .delete_books(vec![name.clone(), names[2].into()])
         .unwrap();
     wait(&service, "removing", |s| {
-        s.phase == DevicePhase::Connected && s.books.len() == 1
+        s.phase == ConnectionPhase::Connected && s.books.len() == 1
     });
     assert!(!kindle.books().join(&name).exists() && !odd.exists());
     let progress = kindle.books().join(name.replace(".fb2", ".sdr"));
@@ -311,10 +319,10 @@ fn send_read_and_remove() {
         .delete_books(vec!["../koreader/settings.reader.lua".into()])
         .unwrap();
     wait(&service, "refusing", |s| {
-        s.phase == DevicePhase::Connected && s.error.is_some()
+        s.phase == ConnectionPhase::Connected && s.error.is_some()
     });
     service.eject().unwrap();
-    wait(&service, "ending", |s| s.phase == DevicePhase::Off);
+    wait(&service, "ending", |s| s.phase == ConnectionPhase::Off);
     assert!(kindle.dir.join("us/koreader/settings.reader.lua").exists());
 }
 
@@ -325,7 +333,7 @@ fn an_ereader_that_falls_asleep() {
     };
     let (library, ids) = library(&kindle.dir, &["One - A.fb2", "Two - B.fb2"]);
     kindle.allow(&make_ssh_key(&kindle.config().key).unwrap());
-    let service = DeviceService::start_ssh(
+    let service = EReaderService::start_ssh(
         library.clone(),
         kindle.config(),
         kindle.backups(),
@@ -341,7 +349,7 @@ fn an_ereader_that_falls_asleep() {
     fs::remove_file(kindle.dir.join("slow")).unwrap();
     kindle.start();
     let state = wait(&service, "going on", |s| {
-        s.phase == DevicePhase::Connected && s.books.len() == 2
+        s.phase == ConnectionPhase::Connected && s.books.len() == 2
     });
     assert_eq!(state.error, None);
     assert!(
@@ -361,7 +369,7 @@ fn an_ereader_that_falls_asleep() {
     kindle.start();
     service.delete_books(vec![gone.clone()]).unwrap();
     wait(&service, "removing after a break", |s| {
-        s.phase == DevicePhase::Connected && s.books.len() == 1
+        s.phase == ConnectionPhase::Connected && s.books.len() == 1
     });
     assert!(!kindle.books().join(gone).exists());
 
@@ -381,14 +389,14 @@ fn a_wrong_key_and_another_ereader() {
     let backups = kindle.backups();
     let start = |config| {
         let listener = Arc::new(Listener::default());
-        DeviceService::start_ssh(library.clone(), config, backups.clone(), listener)
+        EReaderService::start_ssh(library.clone(), config, backups.clone(), listener)
     };
     let refused = |config, words: &str| {
         let service = start(config);
         let state = wait(&service, "an error", |s| s.error.is_some());
         let error = state.error.unwrap();
         assert!(error.contains(words), "{error}");
-        assert_eq!(state.phase, DevicePhase::Waiting);
+        assert_eq!(state.phase, ConnectionPhase::Waiting);
     };
     refused(kindle.config(), "does not accept the key");
     kindle.allow(&key);
@@ -467,7 +475,7 @@ fn backups() {
     let (library, _) = library(&kindle.dir, &[]);
     kindle.allow(&make_ssh_key(&kindle.config().key).unwrap());
     let start = || {
-        DeviceService::start_ssh(
+        EReaderService::start_ssh(
             library.clone(),
             kindle.config(),
             kindle.backups(),
@@ -528,7 +536,7 @@ fn backups() {
     fs::write(&database, [b"SQLite format 3\0".as_slice(), &odd].concat()).unwrap();
     service.back_up().unwrap();
     let state = wait(&service, "a second backup", |s| {
-        s.phase == DevicePhase::Connected
+        s.phase == ConnectionPhase::Connected
             && s.last_backup
                 .as_ref()
                 .is_some_and(|b| b.folder != first.folder)
@@ -543,7 +551,7 @@ fn backups() {
     private(&kindle.backups().join("Kindle"), 0o500);
     service.back_up().unwrap();
     let state = wait(&service, "failing", |s| {
-        s.phase == DevicePhase::Connected && s.error.is_some()
+        s.phase == ConnectionPhase::Connected && s.error.is_some()
     });
     private(&kindle.backups().join("Kindle"), 0o700);
     assert!(state
@@ -584,7 +592,7 @@ fn kashkol_data_is_read_too() {
 
     let (library, ids) = library(&kindle.dir, &["A - X.epub", "B - Y.epub"]);
     kindle.allow(&make_ssh_key(&kindle.config().key).unwrap());
-    let service = DeviceService::start_ssh(
+    let service = EReaderService::start_ssh(
         library.clone(),
         kindle.config(),
         kindle.backups(),
@@ -592,9 +600,9 @@ fn kashkol_data_is_read_too() {
     );
     let state = connected(&service);
     assert_eq!(state.error, None);
-    assert_eq!(state.last_sync.unwrap().updated.len(), 2);
-    for (id, percent) in ids.iter().zip([70.0, 40.0]) {
-        assert_eq!(library.book(*id).unwrap().reading.percent, Some(percent));
+    assert_eq!(state.last_progress_report.unwrap().updated.len(), 2);
+    for (id, progress) in ids.iter().zip([70.0, 40.0]) {
+        assert_eq!(library.book(*id).unwrap().reading.progress, Some(progress));
     }
     let files = state.last_backup.unwrap().folder.join("Files");
     assert_eq!(
@@ -613,8 +621,8 @@ fn put_aged(us: &Path, place: &str, contents: &str, age: u64) {
     file.set_modified(then).unwrap();
 }
 
-fn percent_read(percent: u32) -> String {
-    format!(r#"return {{ ["percent_finished"] = 0.{percent} }}"#)
+fn progress_sidecar(progress: u32) -> String {
+    format!(r#"return {{ ["percent_finished"] = 0.{progress} }}"#)
 }
 
 #[test]
@@ -631,24 +639,24 @@ fn the_record_that_koreader_would_open_is_read() {
     let central = format!("koreader/docsettings{}/books", us.display());
     // The newer one, though not beside the book
     let beside = "books/A - X.sdr/metadata.epub.lua";
-    put_aged(&us, beside, &percent_read(20), 1000);
+    put_aged(&us, beside, &progress_sidecar(20), 1000);
     let elsewhere = format!("{central}/A - X.sdr/metadata.epub.lua");
-    put_aged(&us, &elsewhere, &percent_read(70), 10);
+    put_aged(&us, &elsewhere, &progress_sidecar(70), 10);
     // Only by the file's hash, which is the MD5 of "y"
     let by_hash = "koreader/hashdocsettings/41/415290769594460e2e485922904f345d.sdr";
     put_aged(
         &us,
         &format!("{by_hash}/metadata.epub.lua"),
-        &percent_read(40),
+        &progress_sidecar(40),
         10,
     );
     // An empty one is passed over, for the copy kept of an earlier one
     let empty = "books/C - Z.sdr/metadata.epub.lua";
     put_aged(&us, empty, "return {}", 10);
-    put_aged(&us, &format!("{empty}.old"), &percent_read(30), 1000);
+    put_aged(&us, &format!("{empty}.old"), &progress_sidecar(30), 1000);
 
     kindle.allow(&make_ssh_key(&kindle.config().key).unwrap());
-    let service = DeviceService::start_ssh(
+    let service = EReaderService::start_ssh(
         library.clone(),
         kindle.config(),
         kindle.backups(),
@@ -658,13 +666,13 @@ fn the_record_that_koreader_would_open_is_read() {
     assert_eq!(state.error, None);
     let read: Vec<Option<f64>> = ids
         .iter()
-        .map(|id| library.book(*id).unwrap().reading.percent)
+        .map(|id| library.book(*id).unwrap().reading.progress)
         .collect();
     assert_eq!(read, [Some(70.0), Some(40.0), Some(30.0)]);
 }
 
 /// Sends one book and waits until it has gone and the list is read anew
-fn send(service: &DeviceService, listener: &Listener, id: i64) {
+fn send(service: &EReaderService, listener: &Listener, id: i64) {
     let gone = || {
         let states = listener.0.lock().unwrap();
         let finished = states
@@ -675,7 +683,7 @@ fn send(service: &DeviceService, listener: &Listener, id: i64) {
     let before = gone();
     service.send_books(vec![id]).unwrap();
     wait(service, "sending", |s| {
-        s.phase == DevicePhase::Connected && gone() > before
+        s.phase == ConnectionPhase::Connected && gone() > before
     });
 }
 
@@ -689,7 +697,7 @@ fn files_in(folder: &Path) -> Vec<String> {
 }
 
 fn retitle(library: &Library, id: i64, title: &str) -> String {
-    let update = kashkol_library::BookUpdate {
+    let update = kashkol_library::DetailsChange {
         title: Some(title.into()),
         ..Default::default()
     };
@@ -706,7 +714,7 @@ fn a_book_sent_again_replaces_the_copy_sent_before() {
     let (library, ids) = library(&kindle.dir, &["First - Writer.fb2"]);
     kindle.allow(&make_ssh_key(&kindle.config().key).unwrap());
     let listener = Arc::new(Listener::default());
-    let service = DeviceService::start_ssh(
+    let service = EReaderService::start_ssh(
         library.clone(),
         kindle.config(),
         kindle.backups(),

@@ -4,15 +4,16 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ReadingStatus {
+pub enum KoreaderStatus {
     Reading,
     Finished,
-    OnHold,
+    #[serde(rename = "on_hold")]
+    SetAside,
 }
 
 /// A part of a PDF page, in points from its top left corner
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-pub struct PageBox {
+pub struct PdfBox {
     /// From 1
     pub page: u32,
     pub x: f64,
@@ -22,25 +23,26 @@ pub struct PageBox {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct Highlight {
+pub struct SidecarHighlight {
     pub text: String,
     pub note: Option<String>,
     pub chapter: Option<String>,
     pub page: Option<i64>,
-    /// Local time on the device, `YYYY-MM-DD HH:MM:SS`
+    /// Local time on the e-reader, `YYYY-MM-DD HH:MM:SS`
     pub created: Option<String>,
     /// xpointers, only in reflowable books
     pub start: Option<String>,
     pub end: Option<String>,
-    pub boxes: Vec<PageBox>,
+    pub boxes: Vec<PdfBox>,
     pub color: Option<String>,
     pub style: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct ReadingState {
+pub struct Sidecar {
     /// 0 to 100
-    pub percent: Option<f64>,
+    #[serde(rename = "percent")]
+    pub progress: Option<f64>,
     /// xpointer of the top of the screen, only in reflowable books
     pub xpointer: Option<String>,
     /// From 1, only in PDFs and other books with fixed pages
@@ -48,13 +50,13 @@ pub struct ReadingState {
     /// The version of CREngine's DOM all xpointers here were made with. If there
     /// are xpointers but no version, KOReader takes the oldest.
     pub dom_version: Option<u32>,
-    pub status: Option<ReadingStatus>,
+    pub status: Option<KoreaderStatus>,
     /// 1 to 5
     pub rating: Option<u8>,
     pub review: Option<String>,
     /// The day the status was last changed, `YYYY-MM-DD`
     pub status_changed: Option<String>,
-    pub highlights: Vec<Highlight>,
+    pub highlights: Vec<SidecarHighlight>,
     /// Whether there is a list of highlights at all, if an empty one
     #[serde(default)]
     pub lists_highlights: bool,
@@ -88,15 +90,15 @@ fn whole(n: f64) -> Option<u32> {
     (n >= 1.0 && n <= f64::from(u32::MAX)).then_some(n as u32)
 }
 
-fn boxes(highlight: &Lua, page: Option<i64>) -> Vec<PageBox> {
-    let on_page = |table: &Lua, page: Option<u32>| -> Vec<PageBox> {
+fn boxes(highlight: &Lua, page: Option<i64>) -> Vec<PdfBox> {
+    let on_page = |table: &Lua, page: Option<u32>| -> Vec<PdfBox> {
         let (Some(page), Some(list)) = (page, table.get("pboxes")) else {
             return Vec::new();
         };
         list.list()
             .into_iter()
             .filter_map(|b| {
-                Some(PageBox {
+                Some(PdfBox {
                     page,
                     x: b.number("x")?,
                     y: b.number("y")?,
@@ -117,7 +119,7 @@ fn boxes(highlight: &Lua, page: Option<i64>) -> Vec<PageBox> {
 }
 
 /// Positions are xpointers, or tables with a page and coordinates
-fn same_position(a: Option<&Lua>, b: Option<&Lua>) -> bool {
+fn same_place(a: Option<&Lua>, b: Option<&Lua>) -> bool {
     match (a, b) {
         (Some(a @ Lua::Table(_)), Some(b @ Lua::Table(_))) => {
             a.number("x") == b.number("x") && a.number("y") == b.number("y")
@@ -126,7 +128,7 @@ fn same_position(a: Option<&Lua>, b: Option<&Lua>) -> bool {
     }
 }
 
-fn highlights(root: &Lua) -> Vec<Highlight> {
+fn highlights(root: &Lua) -> Vec<SidecarHighlight> {
     if let Some(annotations) = root.get("annotations") {
         return annotations
             .list()
@@ -134,7 +136,7 @@ fn highlights(root: &Lua) -> Vec<Highlight> {
             .filter(|a| a.get("drawer").is_some())
             .map(|a| {
                 let page = page(a, "pageno").or_else(|| page(a, "page"));
-                Highlight {
+                SidecarHighlight {
                     text: text(a, "text").unwrap_or_default(),
                     note: text(a, "note"),
                     chapter: text(a, "chapter"),
@@ -172,13 +174,13 @@ fn highlights(root: &Lua) -> Vec<Highlight> {
             let found = drawn.iter().find(|(page, h)| {
                 own_page.is_none_or(|own| own == *page)
                     && b.get("pos0").is_some()
-                    && same_position(b.get("pos0"), h.get("pos0"))
-                    && same_position(b.get("pos1"), h.get("pos1"))
+                    && same_place(b.get("pos0"), h.get("pos0"))
+                    && same_place(b.get("pos1"), h.get("pos1"))
                     && (h.get("datetime").is_none() || h.get("datetime") == b.get("datetime"))
             });
             let page = own_page.or(found.map(|(page, _)| *page));
             let drawn = found.map_or(&empty, |(_, h)| *h);
-            Highlight {
+            SidecarHighlight {
                 note: text(b, "text").filter(|t| *t != quoted && !t.contains(&quoted)),
                 text: quoted,
                 chapter: text(b, "chapter"),
@@ -196,21 +198,21 @@ fn highlights(root: &Lua) -> Vec<Highlight> {
     ans
 }
 
-pub fn parse_sidecar(contents: &[u8]) -> Result<ReadingState> {
+pub fn parse_sidecar(contents: &[u8]) -> Result<Sidecar> {
     let root = lua::parse(&String::from_utf8_lossy(contents))?;
     let empty = Lua::Nil;
     let summary = root.get("summary").unwrap_or(&empty);
-    Ok(ReadingState {
-        percent: root
+    Ok(Sidecar {
+        progress: root
             .number("percent_finished")
             .map(|p| (p * 100.0).clamp(0.0, 100.0)),
         xpointer: text(&root, "last_xpointer"),
         page: root.number("last_page").and_then(whole),
         dom_version: root.number("cre_dom_version").and_then(whole),
         status: match summary.str("status") {
-            Some("reading") => Some(ReadingStatus::Reading),
-            Some("complete") => Some(ReadingStatus::Finished),
-            Some("abandoned") => Some(ReadingStatus::OnHold),
+            Some("reading") => Some(KoreaderStatus::Reading),
+            Some("complete") => Some(KoreaderStatus::Finished),
+            Some("abandoned") => Some(KoreaderStatus::SetAside),
             _ => None,
         },
         rating: summary
@@ -228,6 +230,17 @@ pub fn parse_sidecar(contents: &[u8]) -> Result<ReadingState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statuses_are_stored_as_before() {
+        for (status, name) in [
+            (KoreaderStatus::Reading, "reading"),
+            (KoreaderStatus::Finished, "finished"),
+            (KoreaderStatus::SetAside, "on_hold"),
+        ] {
+            assert_eq!(serde_json::to_value(status).unwrap(), name);
+        }
+    }
 
     #[test]
     fn paths() {
@@ -254,8 +267,8 @@ mod tests {
             .as_bytes(),
         )
         .unwrap();
-        assert_eq!(s.percent, Some(42.5));
-        assert_eq!(s.status, Some(ReadingStatus::Finished));
+        assert_eq!(s.progress, Some(42.5));
+        assert_eq!(s.status, Some(KoreaderStatus::Finished));
         assert_eq!((s.rating, s.review.as_deref()), (Some(4), Some("good")));
         assert_eq!(s.highlights.len(), 1);
         assert_eq!(s.highlights[0].text, "متن");
@@ -277,10 +290,7 @@ mod tests {
             .map(|h| (h.text.as_str(), h.note.as_deref()))
             .collect();
         assert_eq!(got, [("first", None), ("second", Some("my note"))]);
-        assert_eq!(
-            parse_sidecar(b"return {}").unwrap(),
-            ReadingState::default()
-        );
+        assert_eq!(parse_sidecar(b"return {}").unwrap(), Sidecar::default());
     }
 
     #[test]
@@ -347,7 +357,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!((s.page, s.xpointer), (Some(14), None));
-        let part = |page, x, y, w, h| PageBox { page, x, y, w, h };
+        let part = |page, x, y, w, h| PdfBox { page, x, y, w, h };
         let [one, two, none] = s.highlights.as_slice() else {
             panic!("{:?}", s.highlights)
         };
@@ -410,7 +420,7 @@ mod tests {
         assert_eq!((&h.start, h.style.as_deref()), (&None, Some("lighten")));
         assert_eq!(
             h.boxes,
-            [PageBox {
+            [PdfBox {
                 page: 5,
                 x: 1.0,
                 y: 2.0,

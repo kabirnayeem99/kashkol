@@ -65,7 +65,9 @@ fn bangla(text: &str) -> String {
 
 /// The years of a life, as catalogues write them: "1951-", "1890-1976".
 fn is_years(word: &str) -> bool {
-    word.chars().filter(char::is_ascii_digit).count() >= 3
+    /// A year of the last thousand has at least this many digits.
+    const YEAR_DIGITS: usize = 3;
+    word.chars().filter(char::is_ascii_digit).count() >= YEAR_DIGITS
         && word
             .chars()
             .all(|c| c.is_ascii_digit() || matches!(c, '-' | '–'))
@@ -135,6 +137,11 @@ impl Record {
 }
 
 pub(crate) fn records(db: &Connection) -> rusqlite::Result<Vec<Record>> {
+    // Columns of the query.
+    const LANGUAGE: usize = 3;
+    const SERIES: usize = 4;
+    const MD5: usize = 5;
+    const LAST_OPEN: usize = 6;
     let mut query = db.prepare(
         "SELECT id, ifnull(title, ''), ifnull(authors, ''), ifnull(language, ''),
              ifnull(series, ''), ifnull(md5, ''), ifnull(last_open, 0)
@@ -145,10 +152,10 @@ pub(crate) fn records(db: &Connection) -> rusqlite::Result<Vec<Record>> {
             id: row.get(0)?,
             title: row.get(1)?,
             authors: row.get(2)?,
-            language: row.get(3)?,
-            series: row.get(4)?,
-            md5: row.get(5)?,
-            last_open: row.get(6)?,
+            language: row.get(LANGUAGE)?,
+            series: row.get(SERIES)?,
+            md5: row.get(MD5)?,
+            last_open: row.get(LAST_OPEN)?,
         })
     })?;
     rows.collect()
@@ -192,9 +199,11 @@ fn can_be_one(db: &Connection, group: &[Record]) -> rusqlite::Result<bool> {
 
 /// Two entries of a title that says enough, only one of them with an author.
 fn one_lacks_its_author(titled: &[Record]) -> bool {
+    /// A title of fewer words does not say enough.
+    const TELLING_WORDS: usize = 3;
     matches!(titled, [a, b] if known_author(&a.authors) != known_author(&b.authors)
         && !says_nothing(&a.title)
-        && plain(&a.title).split(' ').count() >= 3)
+        && plain(&a.title).split(' ').count() >= TELLING_WORDS)
 }
 
 fn plan(db: &Connection) -> rusqlite::Result<Plan> {

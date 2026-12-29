@@ -7,8 +7,11 @@
 
 use crate::chapter::star8;
 use crate::geom::{cubic, lobe, pt, Pt};
-use crate::raster::Shape;
+use crate::raster::{Shape, UNITS_PER_PX};
 use crate::Rect;
+
+/// Height for width of a cover as it is laid out.
+const COVER_ASPECT: f64 = 1.5;
 
 /// The five looks of a cover.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +38,33 @@ struct CoverStyle {
     lobed: bool,
 }
 
+/// The greys of one variation, in the order of the fields of `CoverStyle`.
+const fn look(
+    ground: u8,
+    field: u8,
+    corner: u8,
+    line: u8,
+    fine: u8,
+    text: u8,
+    lobed: bool,
+) -> CoverStyle {
+    CoverStyle {
+        ground,
+        field,
+        corner,
+        line,
+        fine,
+        text,
+        lobed,
+    }
+}
+
+const WHITE_LOOK: CoverStyle = look(255, 255, 238, 0, 68, 0, false);
+const GREY_LOOK: CoverStyle = look(221, 255, 255, 17, 68, 0, true);
+const DARK_LOOK: CoverStyle = look(51, 51, 68, 238, 187, 255, false);
+const BLACK_LOOK: CoverStyle = look(0, 0, 0, 221, 153, 255, true);
+const INK_LOOK: CoverStyle = look(255, 255, 17, 0, 68, 0, true);
+
 impl Variation {
     pub const ALL: [Variation; 5] = [
         Variation::White,
@@ -45,21 +75,12 @@ impl Variation {
     ];
 
     fn style(self) -> CoverStyle {
-        let l = |ground, field, corner, line, fine, text, lobed| CoverStyle {
-            ground,
-            field,
-            corner,
-            line,
-            fine,
-            text,
-            lobed,
-        };
         match self {
-            Variation::White => l(255, 255, 238, 0, 68, 0, false),
-            Variation::Grey => l(221, 255, 255, 17, 68, 0, true),
-            Variation::Dark => l(51, 51, 68, 238, 187, 255, false),
-            Variation::Black => l(0, 0, 0, 221, 153, 255, true),
-            Variation::Ink => l(255, 255, 17, 0, 68, 0, true),
+            Variation::White => WHITE_LOOK,
+            Variation::Grey => GREY_LOOK,
+            Variation::Dark => DARK_LOOK,
+            Variation::Black => BLACK_LOOK,
+            Variation::Ink => INK_LOOK,
         }
     }
 
@@ -71,11 +92,13 @@ impl Variation {
 
 /// The same title always gets the same variation (FNV-1a, spread over the five).
 pub fn cover_variation(title: &str) -> Variation {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mut h = FNV_OFFSET_BASIS;
     for &b in title.as_bytes() {
-        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        h = (h ^ u64::from(b)).wrapping_mul(FNV_PRIME);
     }
-    Variation::ALL[((h ^ (h >> 32)) % 5) as usize]
+    Variation::ALL[((h ^ (h >> (u64::BITS / 2))) % Variation::ALL.len() as u64) as usize]
 }
 
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -91,10 +114,13 @@ enum Detail {
 }
 
 fn detail(width: usize) -> Detail {
+    const OUTLINE_FROM_PX: usize = 70;
+    const SIMPLE_FROM_PX: usize = 120;
+    const FULL_FROM_PX: usize = 260;
     match width {
-        0..=69 => Detail::Border,
-        70..=119 => Detail::Outline,
-        120..=259 => Detail::Simple,
+        w if w < OUTLINE_FROM_PX => Detail::Border,
+        w if w < SIMPLE_FROM_PX => Detail::Outline,
+        w if w < FULL_FROM_PX => Detail::Simple,
         _ => Detail::Full,
     }
 }
@@ -108,13 +134,18 @@ struct Frame {
 }
 
 fn frame(width: usize, height: usize) -> Frame {
-    let s = (width as f64).min(height as f64 / 1.5);
+    // Parts of the smaller side: the margin as a share, the rest as divisors.
+    const MARGIN: f64 = 0.035;
+    const PER_OUTER_LINE: f64 = 140.0;
+    const PER_GAP: f64 = 75.0;
+    const PER_INNER_LINE: f64 = 300.0;
+    let s = (width as f64).min(height as f64 / COVER_ASPECT);
     let px = |v: f64| v.round().max(1.0);
     Frame {
-        margin: (s * 0.035).round(),
-        outer: px(s / 140.0),
-        gap: px(s / 75.0),
-        inner: px(s / 300.0),
+        margin: (s * MARGIN).round(),
+        outer: px(s / PER_OUTER_LINE),
+        gap: px(s / PER_GAP),
+        inner: px(s / PER_INNER_LINE),
     }
 }
 
@@ -138,8 +169,10 @@ pub fn text_rect(width: usize, height: usize) -> Rect {
         }
         // By the smaller side, like the medallion, for covers not 2:3.
         _ => {
-            let s = w.min(h / 1.5);
-            (s * 0.60, s * 0.48)
+            const TEXT_WIDTH: f64 = 0.60;
+            const TEXT_HEIGHT: f64 = 0.48;
+            let s = w.min(h / COVER_ASPECT);
+            (s * TEXT_WIDTH, s * TEXT_HEIGHT)
         }
     };
     // Keep the margins equal on both sides.
@@ -171,8 +204,8 @@ struct Quarter {
 impl Quarter {
     fn new(width: usize, height: usize) -> Self {
         Quarter {
-            cx: width as i64 * 128,
-            cy: height as i64 * 128,
+            cx: width as i64 * (UNITS_PER_PX / 2),
+            cy: height as i64 * (UNITS_PER_PX / 2),
             shape: Shape::default(),
         }
     }
@@ -207,9 +240,36 @@ fn closed(quarter: &[Pt], cv: f64) -> Vec<Pt> {
     all.extend(quarter.iter().rev().map(|p| pt(-p.x, p.y)));
     all.extend(quarter.iter().map(|p| pt(-p.x, 2.0 * cv - p.y)));
     all.extend(quarter.iter().rev().map(|p| pt(p.x, 2.0 * cv - p.y)));
-    all.dedup_by(|a, b| (*a - *b).len() < 0.05);
+    const SAME_POINT_PX: f64 = 0.05;
+    all.dedup_by(|a, b| (*a - *b).len() < SAME_POINT_PX);
     all
 }
+
+/// The two controls and the end of one cubic piece, in the units of the caller.
+type Curve = [Pt; CURVE_POINTS];
+const CURVE_POINTS: usize = 3;
+
+fn curve(path: &mut Vec<Pt>, [c1, c2, end]: Curve, place: impl Fn(f64, f64) -> Pt) {
+    let at = |q: Pt| place(q.x, q.y);
+    cubic(path, at(c1), at(c2), at(end));
+}
+
+/// A path from `start` through the pieces, all put where `place` puts them.
+fn curves(start: Pt, pieces: [Curve; 2], place: impl Fn(f64, f64) -> Pt) -> Vec<Pt> {
+    let mut path = vec![place(start.x, start.y)];
+    for piece in pieces {
+        curve(&mut path, piece, &place);
+    }
+    path
+}
+
+// The medallion, in parts of its half width and half height. Its waist is where
+// the side ends and the point begins.
+const WAIST: Pt = pt(0.64, 0.70);
+const PLAIN_SIDE: Curve = [pt(1.0, 0.36), pt(0.88, 0.62), WAIST];
+const LOBED_SHOULDER: Curve = [pt(1.0, 0.18), pt(0.97, 0.32), pt(0.91, 0.43)];
+/// The ogee that draws the medallion out into its point.
+const POINT: Curve = [pt(0.36, 0.79), pt(0.05, 0.82), pt(0.0, 1.0)];
 
 /// The right upper quarter of the medallion, from its side to its tip.
 fn medallion(a: f64, b: f64, lobed: bool) -> Vec<Pt> {
@@ -218,32 +278,47 @@ fn medallion(a: f64, b: f64, lobed: bool) -> Vec<Pt> {
     if lobed {
         let inside = pt(0.0, 0.0);
         let away = |from: Pt, to: Pt| from + to - inside;
-        cubic(&mut path, p(1.0, 0.18), p(0.97, 0.32), p(0.91, 0.43));
-        let (from, to) = (path[path.len() - 1], p(0.64, 0.70));
-        lobe(&mut path, to, 0.10, away(from, to));
+        const BULGE: f64 = 0.10;
+        curve(&mut path, LOBED_SHOULDER, p);
+        let (from, to) = (path[path.len() - 1], p(WAIST.x, WAIST.y));
+        lobe(&mut path, to, BULGE, away(from, to));
     } else {
-        cubic(&mut path, p(1.0, 0.36), p(0.88, 0.62), p(0.64, 0.70));
+        curve(&mut path, PLAIN_SIDE, p);
     }
-    // The ogee that draws the medallion out into its point.
-    cubic(&mut path, p(0.36, 0.79), p(0.05, 0.82), p(0.0, 1.0));
+    curve(&mut path, POINT, p);
     path
 }
 
 /// A small pointed drop centred at height `cv`, as a closed outline.
 fn pendant(a: f64, b: f64, cv: f64) -> Vec<Pt> {
+    /// The side of the drop, in parts of its half width and half height.
+    const SIDE: Curve = [pt(1.0, 0.45), pt(0.08, 0.55), pt(0.0, 1.0)];
     let p = |u: f64, v: f64| pt(u * a, cv + v * b);
     let mut path = vec![p(1.0, 0.0)];
-    cubic(&mut path, p(1.0, 0.45), p(0.08, 0.55), p(0.0, 1.0));
+    curve(&mut path, SIDE, p);
     closed(&path, cv)
 }
 
 /// A pointed leaf from `base` to `tip`, `fat` of its length wide on each side.
 fn leaf(base: Pt, tip: Pt, fat: f64) -> Vec<Pt> {
+    // Where the controls stand along the leaf.
+    const NEAR_BASE: f64 = 0.25;
+    const NEAR_TIP: f64 = 0.6;
     let d = tip - base;
     let n = d.perp() * fat;
     let mut path = vec![base];
-    cubic(&mut path, base + d * 0.25 + n, base + d * 0.6 + n, tip);
-    cubic(&mut path, base + d * 0.6 - n, base + d * 0.25 - n, base);
+    cubic(
+        &mut path,
+        base + d * NEAR_BASE + n,
+        base + d * NEAR_TIP + n,
+        tip,
+    );
+    cubic(
+        &mut path,
+        base + d * NEAR_TIP - n,
+        base + d * NEAR_BASE - n,
+        base,
+    );
     path
 }
 
@@ -253,20 +328,86 @@ fn corner_edge(fu: f64, fv: f64, size: f64, lobed: bool) -> Vec<Pt> {
     let p = |u: f64, v: f64| pt(fu - u * size, fv - v * size);
     let mut path = vec![p(1.0, 0.0)];
     let outer = pt(fu, fv);
+    // Both in parts of `size`, from the corner of the field.
+    const LOBE_ENDS: [Pt; 3] = [pt(0.70, 0.33), pt(0.33, 0.70), pt(0.0, 1.0)];
+    const BULGE: f64 = 0.11;
+    const OGEE: [Curve; 2] = [
+        [pt(0.98, 0.42), pt(0.52, 0.22), pt(0.46, 0.46)],
+        [pt(0.22, 0.52), pt(0.42, 0.98), pt(0.0, 1.0)],
+    ];
     if lobed {
         // Three lobes, symmetric about the diagonal.
-        for to in [p(0.70, 0.33), p(0.33, 0.70), p(0.0, 1.0)] {
+        for to in LOBE_ENDS.map(|q| p(q.x, q.y)) {
             let from = path[path.len() - 1];
             let towards = from + to - outer;
-            lobe(&mut path, to, 0.11, towards);
+            lobe(&mut path, to, BULGE, towards);
         }
     } else {
         // An ogee with a point on the diagonal.
-        cubic(&mut path, p(0.98, 0.42), p(0.52, 0.22), p(0.46, 0.46));
-        cubic(&mut path, p(0.22, 0.52), p(0.42, 0.98), p(0.0, 1.0));
+        for piece in OGEE {
+            curve(&mut path, piece, p);
+        }
     }
     path
 }
+
+// The sizes of a cover, in parts of its smaller side unless said otherwise.
+/// Half the smaller side and half the longer side of a 2:3 cover.
+const HALF_WIDTH: f64 = 0.5;
+const HALF_HEIGHT: f64 = COVER_ASPECT / 2.0;
+/// The medallion, in parts of those halves.
+const MEDALLION_WIDTH: f64 = 0.815;
+const MEDALLION_HEIGHT: f64 = 0.63;
+const MEDALLION_INSET_U: f64 = 0.028;
+const MEDALLION_INSET_V: f64 = 0.040;
+const CORNER_SIZE: f64 = 0.215;
+const CORNER_INSET: f64 = 0.030;
+const PENDANT_HALF_WIDTH: f64 = 0.050;
+const PENDANT_HALF_HEIGHT: f64 = 0.062;
+const PENDANT_GAP: f64 = 0.022;
+/// Room that must stay between a pendant and the border.
+const PENDANT_CLEARANCE: f64 = 0.04;
+const PENDANT_DOT: f64 = 0.009;
+const STAR_RADIUS: f64 = 0.024;
+
+// The corner spray: a leaf on the diagonal and a curling stem, in parts of the
+// corner's size times SPRAY_SCALE.
+const SPRAY_SCALE: f64 = 0.86;
+const SPRAY_LEAF: [Pt; 2] = [pt(0.12, 0.12), pt(0.40, 0.40)];
+const SPRAY_LEAF_FAT: f64 = 0.23;
+const STEM_START: Pt = pt(0.11, 0.11);
+const STEM_END: Pt = pt(0.40, 0.21);
+const STEM: [Curve; 2] = [
+    [pt(0.22, 0.04), pt(0.38, 0.05), pt(0.47, 0.11)],
+    [pt(0.55, 0.17), pt(0.48, 0.27), STEM_END],
+];
+
+// The scroll beside the small star, in star radii from its centre.
+const SCROLL_START: Pt = pt(1.5, 0.0);
+const SCROLL_END: Pt = pt(3.9, 0.6);
+const SCROLL: [Curve; 2] = [
+    [pt(2.5, -0.9), pt(3.8, -0.8), pt(4.6, 0.0)],
+    [pt(5.3, 0.8), pt(4.3, 1.4), SCROLL_END],
+];
+const SCROLL_LEAF: [Pt; 2] = [pt(2.6, -0.62), pt(3.7, 0.25)];
+const SCROLL_LEAF_FAT: f64 = 0.22;
+
+const PER_BOLD_LINE: f64 = 170.0;
+const PER_THIN_LINE: f64 = 340.0;
+const MIN_THIN_PX: f64 = 0.9;
+/// The dot where the stems start, for the bold line's width.
+const START_DOT: f64 = 1.2;
+/// The spray on the black corners of the Ink variation.
+const INK_SPRAY: u8 = 238;
+/// The line of a pendant is never wider than this part of it.
+const WIDTH_PER_LINE: f64 = 3.0;
+/// The white drop inside, in parts of the outer one.
+const INNER_WIDTH: f64 = 0.38;
+const INNER_HEIGHT: f64 = 0.45;
+/// How far the star stands from the text towards the point.
+const STAR_PLACE: f64 = 0.22;
+/// The dot in the star, in star radii.
+const CENTRE_DOT: f64 = 0.24;
 
 /// Draws a cover. `buf` is `width * height` pixels, row by row; if it is
 /// smaller than that, nothing is drawn.
@@ -280,11 +421,11 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
     buf.fill(style.ground);
 
     let (half_w, half_h) = (width as f64 / 2.0, height as f64 / 2.0);
-    let s = (width as f64).min(height as f64 / 1.5);
+    let s = (width as f64).min(height as f64 / COVER_ASPECT);
     let f = frame(width, height);
     // Widths of the curved lines.
-    let bold = (s / 170.0).max(1.0);
-    let thin = (s / 340.0).max(0.9);
+    let bold = (s / PER_BOLD_LINE).max(1.0);
+    let thin = (s / PER_THIN_LINE).max(MIN_THIN_PX);
     let (cx, cy) = (half_w, half_h);
     // From centre coordinates, v upwards, to pixels of the top left quarter.
     let new = || Quarter::new(width, height);
@@ -300,13 +441,13 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
     }
 
     if level > Detail::Border {
-        let a = half_w.min(s * 0.5) * 0.815;
-        let b = half_h.min(s * 0.75) * 0.63;
+        let a = half_w.min(s * HALF_WIDTH) * MEDALLION_WIDTH;
+        let b = half_h.min(s * HALF_HEIGHT) * MEDALLION_HEIGHT;
         let outline = closed(&medallion(a, b, style.lobed), 0.0);
 
         if level >= Detail::Simple {
             // Corner pieces.
-            let size = s * 0.215;
+            let size = s * CORNER_SIZE;
             let edge = corner_edge(fu, fv, size, style.lobed);
             let mut area = edge.clone();
             area.push(pt(fu, fv));
@@ -317,24 +458,24 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
             q.stroke(&edge, bold, false);
             paint(buf, &q, style.line);
             if level == Detail::Full {
-                let inset = corner_edge(fu, fv, size - s * 0.030, style.lobed);
+                let inset = corner_edge(fu, fv, size - s * CORNER_INSET, style.lobed);
                 let mut q = new();
                 q.stroke(&inset, thin, false);
                 // A pointed leaf on the diagonal between two curling stems.
                 // Given for one side of the diagonal and mirrored in it.
-                let at = |u: f64, v: f64| pt(fu - u * size * 0.86, fv - v * size * 0.86);
-                q.fill(&leaf(at(0.12, 0.12), at(0.40, 0.40), 0.23));
+                let at =
+                    |u: f64, v: f64| pt(fu - u * size * SPRAY_SCALE, fv - v * size * SPRAY_SCALE);
+                let [base, tip] = SPRAY_LEAF.map(|q| at(q.x, q.y));
+                q.fill(&leaf(base, tip, SPRAY_LEAF_FAT));
                 for swap in [false, true] {
                     let p = |u: f64, v: f64| if swap { at(v, u) } else { at(u, v) };
-                    let mut stem = vec![p(0.11, 0.11)];
-                    cubic(&mut stem, p(0.22, 0.04), p(0.38, 0.05), p(0.47, 0.11));
-                    cubic(&mut stem, p(0.55, 0.17), p(0.48, 0.27), p(0.40, 0.21));
+                    let stem = curves(STEM_START, STEM, p);
                     q.stroke(&stem, bold, false);
-                    q.dot(p(0.40, 0.21), bold);
+                    q.dot(p(STEM_END.x, STEM_END.y), bold);
                 }
-                q.dot(at(0.11, 0.11), bold * 1.2);
+                q.dot(at(STEM_START.x, STEM_START.y), bold * START_DOT);
                 let dark_fill = variation == Variation::Ink;
-                paint(buf, &q, if dark_fill { 238 } else { style.fine });
+                paint(buf, &q, if dark_fill { INK_SPRAY } else { style.fine });
             }
         }
 
@@ -346,7 +487,8 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
         q.stroke(&outline, bold, true);
         paint(buf, &q, style.line);
         if level == Detail::Full {
-            let inset = closed(&medallion(a - s * 0.028, b - s * 0.040, style.lobed), 0.0);
+            let (du, dv) = (s * MEDALLION_INSET_U, s * MEDALLION_INSET_V);
+            let inset = closed(&medallion(a - du, b - dv, style.lobed), 0.0);
             let mut q = new();
             q.stroke(&inset, thin, true);
             paint(buf, &q, style.fine);
@@ -354,16 +496,16 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
 
         if level >= Detail::Simple {
             // Pendants.
-            let (pa, pb) = (s * 0.050, s * 0.062);
-            let pv = b + s * 0.022 + pb;
-            if pv + pb + s * 0.04 < fv {
+            let (pa, pb) = (s * PENDANT_HALF_WIDTH, s * PENDANT_HALF_HEIGHT);
+            let pv = b + s * PENDANT_GAP + pb;
+            if pv + pb + s * PENDANT_CLEARANCE < fv {
                 let mut q = new();
-                q.stroke(&pendant(pa, pb, pv), bold.min(pa / 3.0), true);
-                q.dot(pt(0.0, pv + pb + s * 0.022), s * 0.009);
+                q.stroke(&pendant(pa, pb, pv), bold.min(pa / WIDTH_PER_LINE), true);
+                q.dot(pt(0.0, pv + pb + s * PENDANT_GAP), s * PENDANT_DOT);
                 paint(buf, &q, style.line);
                 if level == Detail::Full {
                     let mut q = new();
-                    q.fill(&pendant(pa * 0.38, pb * 0.45, pv));
+                    q.fill(&pendant(pa * INNER_WIDTH, pb * INNER_HEIGHT, pv));
                     paint(buf, &q, style.fine);
                 }
             }
@@ -374,18 +516,17 @@ pub fn draw_cover(buf: &mut [u8], width: usize, height: usize, variation: Variat
             // star with a leaf to each side.
             let text = text_rect(width, height);
             let top = text.height as f64 / 2.0;
-            let v = top + (b - top) * 0.22;
-            let r = s * 0.024;
+            let v = top + (b - top) * STAR_PLACE;
+            let r = s * STAR_RADIUS;
             let mut q = new();
             q.stroke(&star8(pt(0.0, v), r), thin, true);
-            q.dot(pt(0.0, v), r * 0.24);
+            q.dot(pt(0.0, v), r * CENTRE_DOT);
             let p = |x: f64, y: f64| pt(x * r, v + y * r);
-            let mut scroll = vec![p(1.5, 0.0)];
-            cubic(&mut scroll, p(2.5, -0.9), p(3.8, -0.8), p(4.6, 0.0));
-            cubic(&mut scroll, p(5.3, 0.8), p(4.3, 1.4), p(3.9, 0.6));
+            let scroll = curves(SCROLL_START, SCROLL, p);
             q.stroke(&scroll, thin, false);
-            q.dot(p(3.9, 0.6), thin);
-            q.fill(&leaf(p(2.6, -0.62), p(3.7, 0.25), 0.22));
+            q.dot(p(SCROLL_END.x, SCROLL_END.y), thin);
+            let [base, tip] = SCROLL_LEAF.map(|at| p(at.x, at.y));
+            q.fill(&leaf(base, tip, SCROLL_LEAF_FAT));
             paint(buf, &q, style.line);
         }
     }

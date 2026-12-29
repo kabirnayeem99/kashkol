@@ -19,12 +19,12 @@ pub fn search<E>(word: &[u8], lookup: &mut Lookup<'_, E>) -> Result<bool, E> {
 }
 
 fn other_case<E>(word: &[u8], lookup: &mut Lookup<'_, E>) -> Result<bool, E> {
-    let forms: [Form; 3] = [
+    const FORMS: [Form; 3] = [
         unicode::lower,
         |word| unicode::upper(word, usize::MAX),
         capitalized,
     ];
-    for form in forms {
+    for form in FORMS {
         let other = form(word);
         if other != word && lookup(&other)? {
             return Ok(true);
@@ -70,6 +70,16 @@ fn is_doubled(stem: &[u8]) -> bool {
 }
 
 fn english_stem<E>(word: &[u8], lookup: &mut Lookup<'_, E>) -> Result<bool, E> {
+    /// The vowel and the two consonants at the end of "stopp".
+    const DOUBLED_BYTES: usize = 3;
+    // A word must be longer than this to lose the ending.
+    const ING_ABOVE: usize = 3;
+    const ED_ABOVE: usize = 3;
+    // How far from the end the two letters before "es" are.
+    const BEFORE_ES: usize = 3;
+    const TWO_BEFORE_ES: usize = 4;
+    /// The comparative endings, and how long a word must be to lose each.
+    const COMPARISONS: [(&str, &str, usize); 2] = [("er", "ER", 2), ("est", "EST", 3)];
     let length = word.len();
     let capital = word.first().is_some_and(u8::is_ascii_uppercase);
     // Whether the word ends in the suffix, and if so whether in capitals.
@@ -103,7 +113,7 @@ fn english_stem<E>(word: &[u8], lookup: &mut Lookup<'_, E>) -> Result<bool, E> {
         };
         let stem = cut(lower.len());
         let capitals = upper || capital;
-        if length > lower.len() + 3
+        if length > lower.len() + DOUBLED_BYTES
             && is_doubled(stem)
             && try_stem(&stem[..stem.len() - 1], capitals, lookup)?
         {
@@ -115,11 +125,11 @@ fn english_stem<E>(word: &[u8], lookup: &mut Lookup<'_, E>) -> Result<bool, E> {
     if let Some((true, _)) = without(("ly", "LY"), 2, lookup)? {
         return Ok(true);
     }
-    if let Some((found, upper)) = without(("ing", "ING"), 3, lookup)? {
+    if let Some((found, upper)) = without(("ing", "ING"), ING_ABOVE, lookup)? {
         if found {
             return Ok(true);
         }
-        let mut stem = cut(3).to_vec();
+        let mut stem = cut("ing".len()).to_vec();
         stem.push(if upper { b'E' } else { b'e' });
         if try_stem(&stem, upper || capital, lookup)? {
             return Ok(true);
@@ -127,31 +137,31 @@ fn english_stem<E>(word: &[u8], lookup: &mut Lookup<'_, E>) -> Result<bool, E> {
     }
 
     // "es" after s, x, o, ch or sh.
-    if length > 3 {
+    if length > BEFORE_ES {
         let upper = word.ends_with(b"ES")
-            && (matches!(word[length - 3], b'S' | b'X' | b'O')
-                || (length > 4
-                    && word[length - 3] == b'H'
-                    && matches!(word[length - 4], b'C' | b'S')));
+            && (matches!(word[length - BEFORE_ES], b'S' | b'X' | b'O')
+                || (length > TWO_BEFORE_ES
+                    && word[length - BEFORE_ES] == b'H'
+                    && matches!(word[length - TWO_BEFORE_ES], b'C' | b'S')));
         let lower = word.ends_with(b"es")
-            && (matches!(word[length - 3], b's' | b'x' | b'o')
-                || (length > 4
-                    && word[length - 3] == b'h'
-                    && matches!(word[length - 4], b'c' | b's')));
+            && (matches!(word[length - BEFORE_ES], b's' | b'x' | b'o')
+                || (length > TWO_BEFORE_ES
+                    && word[length - BEFORE_ES] == b'h'
+                    && matches!(word[length - TWO_BEFORE_ES], b'c' | b's')));
         if (upper || lower) && try_stem(cut(2), upper || capital, lookup)? {
             return Ok(true);
         }
     }
 
-    if let Some((true, _)) = without(("ed", "ED"), 3, lookup)? {
+    if let Some((true, _)) = without(("ed", "ED"), ED_ABOVE, lookup)? {
         return Ok(true);
     }
 
     for (lower, upper) in [("ied", "IED"), ("ies", "IES")] {
-        if length > 3
+        if length > lower.len()
             && let Some(upper) = ends(lower, upper)
         {
-            let mut stem = cut(3).to_vec();
+            let mut stem = cut(lower.len()).to_vec();
             stem.push(if upper { b'Y' } else { b'y' });
             if try_stem(&stem, upper || capital, lookup)? {
                 return Ok(true);
@@ -159,7 +169,7 @@ fn english_stem<E>(word: &[u8], lookup: &mut Lookup<'_, E>) -> Result<bool, E> {
         }
     }
 
-    for (lower, upper, shortest) in [("er", "ER", 2), ("est", "EST", 3)] {
+    for (lower, upper, shortest) in COMPARISONS {
         if length > shortest
             && let Some(upper) = ends(lower, upper)
             && try_stem(cut(lower.len()), upper || capital, lookup)?

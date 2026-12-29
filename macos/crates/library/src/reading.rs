@@ -2,20 +2,21 @@ use crate::deleted;
 use crate::error::{Error, Result};
 use crate::library::{now, Library};
 use crate::model::{
-    date_prefix, Book, Highlight, NewHighlight, Place, Places, ReadingState, ReadingStatus, Source,
+    date_prefix, Book, Highlight, MadeBy, NewHighlight, Place, ReadingStatus, ReadingSummary,
+    SavedPlaces,
 };
 use crate::store;
 
 impl Library {
-    /// What the reader chose on the Mac. A changed status is noted as chosen
+    /// What the person chose on the Mac. A changed status is noted as chosen
     /// today.
-    pub fn set_reading_state(&self, id: i64, state: ReadingState) -> Result<Book> {
-        self.save_reading_state(id, state, true)
+    pub fn set_reading_summary(&self, id: i64, summary: ReadingSummary) -> Result<Book> {
+        self.save_reading_summary(id, summary, true)
     }
 
-    /// What a sync found on the e-reader
-    pub fn set_synced_reading_state(&self, id: i64, state: ReadingState) -> Result<Book> {
-        self.save_reading_state(id, state, false)
+    /// What was found on the e-reader
+    pub fn set_ereader_reading_summary(&self, id: i64, summary: ReadingSummary) -> Result<Book> {
+        self.save_reading_summary(id, summary, false)
     }
 
     /// The day the reading status was last chosen on the Mac, `YYYY-MM-DD`
@@ -23,14 +24,20 @@ impl Library {
         store::status_chosen(&self.db(), id)
     }
 
-    fn save_reading_state(&self, id: i64, state: ReadingState, chosen: bool) -> Result<Book> {
-        if state.percent.is_some_and(|p| !(0.0..=100.0).contains(&p)) {
+    fn save_reading_summary(&self, id: i64, summary: ReadingSummary, chosen: bool) -> Result<Book> {
+        if summary
+            .progress
+            .is_some_and(|p| !(0.0..=100.0).contains(&p))
+        {
             return Err(Error::invalid("percent", "must be from 0 to 100"));
         }
-        if state.rating.is_some_and(|r| !(1..=5).contains(&r)) {
+        if summary
+            .koreader_stars
+            .is_some_and(|r| !(1..=5).contains(&r))
+        {
             return Err(Error::invalid("reading rating", "must be from 1 to 5"));
         }
-        if let Some(date) = &state.last_read {
+        if let Some(date) = &summary.last_read {
             if date_prefix(date).is_none() {
                 return Err(Error::invalid("last read", "must be a date, YYYY-MM-DD"));
             }
@@ -39,8 +46,8 @@ impl Library {
         self.write(|tx| {
             let now = now();
             store::touch(tx, id, now)?;
-            let changed = store::read_reading(tx, id)?.status != state.status;
-            store::write_reading(tx, id, &state)?;
+            let changed = store::read_reading(tx, id)?.status != summary.status;
+            store::write_reading(tx, id, &summary)?;
             if chosen && changed {
                 store::set_status_chosen(tx, id, &today(tx, now)?)?;
             }
@@ -49,9 +56,9 @@ impl Library {
         self.book(id)
     }
 
-    pub fn places(&self, book_id: i64, format: String) -> Result<Places> {
+    pub fn places(&self, book_id: i64, format: String) -> Result<SavedPlaces> {
         let db = self.db();
-        store::read_metadata(&db, book_id)?;
+        store::read_details(&db, book_id)?;
         let mut all = store::all_places(&db, book_id)?;
         Ok(all.remove(&format.to_lowercase()).unwrap_or_default())
     }
@@ -62,17 +69,17 @@ impl Library {
     }
 
     pub fn save_place(&self, book_id: i64, format: String, place: Place) -> Result<Book> {
-        if place.place.is_none() && place.page.is_none() {
+        if place.xpointer.is_none() && place.page.is_none() {
             return Err(Error::invalid("place", "needs an xpointer or a page"));
         }
         let (format, mut place) = check_place(&format, place)?;
         place.updated_at = now();
         let _lock = self.lock()?;
         self.write(|tx| {
-            store::read_metadata(tx, book_id)?;
-            store::write_place(tx, book_id, &format, Source::Mac, &place)?;
+            store::read_details(tx, book_id)?;
+            store::write_place(tx, book_id, &format, MadeBy::Mac, &place)?;
             let mut state = store::read_reading(tx, book_id)?;
-            state.percent = Some(place.percent);
+            state.progress = Some(place.progress);
             state.last_read = Some(today(tx, place.updated_at)?);
             if state.status == ReadingStatus::Unread {
                 state.status = ReadingStatus::Reading;
@@ -82,15 +89,15 @@ impl Library {
         self.book(book_id)
     }
 
-    pub fn save_device_place(&self, book_id: i64, format: String, place: Place) -> Result<bool> {
-        self.save_reader_places(book_id, format, Some(place), None, false)
+    pub fn save_koreader_place(&self, book_id: i64, format: String, place: Place) -> Result<bool> {
+        self.save_ereader_places(book_id, format, Some(place), None, false)
     }
 
     /// The places KOReader and Kashkol have on the e-reader. That of the one
     /// read last, Kashkol if `kashkol_last`, counts as found the latest. True
     /// if either moved. A place at the very beginning does not replace one
     /// further on.
-    pub fn save_reader_places(
+    pub fn save_ereader_places(
         &self,
         book_id: i64,
         format: String,
@@ -103,53 +110,53 @@ impl Library {
         let format = format.to_lowercase();
         let _lock = self.lock()?;
         self.write(|tx| {
-            store::read_metadata(tx, book_id)?;
+            store::read_details(tx, book_id)?;
             let mut moved = false;
             let mut found = [None, None];
-            // Which were told of in this sync, and which of those moved
+            // Which were told of this time, and which of those moved
             let told = [koreader.is_some(), kashkol.is_some()];
-            let mut new_spot = [false; 2];
+            let mut new_place = [false; 2];
             let both = [
-                (Source::Device, koreader.clone()),
-                (Source::Kashkol, kashkol.clone()),
+                (MadeBy::Koreader, koreader.clone()),
+                (MadeBy::Kashkol, kashkol.clone()),
             ];
             for (i, (source, place)) in both.into_iter().enumerate() {
                 let old = store::place(tx, book_id, &format, source)?;
                 let new = place
                     .map(|(_, p)| p)
-                    .filter(|p| p.percent > 0.0 || old.as_ref().is_none_or(|o| o.percent == 0.0));
+                    .filter(|p| p.progress > 0.0 || old.as_ref().is_none_or(|o| o.progress == 0.0));
                 found[i] = match new {
                     Some(mut place) => {
-                        let same = old.as_ref().filter(|old| old.is_same_spot(&place));
-                        new_spot[i] = same.is_none();
-                        moved |= new_spot[i];
+                        let same = old.as_ref().filter(|old| old.is_same_place(&place));
+                        new_place[i] = same.is_none();
+                        moved |= new_place[i];
                         place.updated_at = same.map_or_else(now, |old| old.updated_at);
                         Some((source, place, old))
                     }
                     None => old.clone().map(|o| (source, o.clone(), Some(o))),
                 };
             }
-            let [mut device, mut own] = found;
+            let [mut koreader, mut own] = found;
             // Which of two that differ was read last is told by the e-reader,
             // not by when the Mac found them
-            if let (Some(device), Some(own)) = (&mut device, &mut own) {
+            if let (Some(koreader), Some(own)) = (&mut koreader, &mut own) {
                 let kashkol_is_last = match told {
                     [true, true] => Some(kashkol_last),
-                    _ if new_spot[0] != new_spot[1] => Some(new_spot[1]),
+                    _ if new_place[0] != new_place[1] => Some(new_place[1]),
                     _ => None,
                 };
                 if let Some(kashkol_is_last) = kashkol_is_last {
-                    if !device.1.is_same_spot(&own.1) {
+                    if !koreader.1.is_same_place(&own.1) {
                         let (last, first) = if kashkol_is_last {
-                            (own, device)
+                            (own, koreader)
                         } else {
-                            (device, own)
+                            (koreader, own)
                         };
                         last.1.updated_at = last.1.updated_at.max(first.1.updated_at + 1);
                     }
                 }
             }
-            for (source, place, old) in [device, own].into_iter().flatten() {
+            for (source, place, old) in [koreader, own].into_iter().flatten() {
                 if old.as_ref() != Some(&place) {
                     store::write_place(tx, book_id, &format, source, &place)?;
                 }
@@ -160,18 +167,18 @@ impl Library {
 
     pub fn highlights(&self, book_id: i64) -> Result<Vec<Highlight>> {
         let db = self.db();
-        store::read_metadata(&db, book_id)?;
+        store::read_details(&db, book_id)?;
         store::read_highlights(&db, book_id)
     }
 
     pub fn set_highlights(&self, book_id: i64, highlights: Vec<Highlight>) -> Result<bool> {
-        self.set_reader_highlights(book_id, Some(highlights), None, None)
+        self.take_ereader_highlights(book_id, Some(highlights), None, None)
     }
 
-    /// Takes over the highlights of the e-reader, each reader's where they are
+    /// Takes over the highlights of the e-reader, each reading app's where they are
     /// given: KOReader's, Kashkol's, and those that were deleted in Kashkol.
     /// Those of the Mac stay. True if the highlights changed.
-    pub fn set_reader_highlights(
+    pub fn take_ereader_highlights(
         &self,
         book_id: i64,
         koreader: Option<Vec<Highlight>>,
@@ -180,43 +187,43 @@ impl Library {
     ) -> Result<bool> {
         let _lock = self.lock()?;
         self.write(|tx| {
-            store::read_metadata(tx, book_id)?;
+            store::read_details(tx, book_id)?;
             let mut old = store::read_highlights(tx, book_id)?;
             let mac: Vec<Highlight> = old
                 .iter()
-                .filter(|h| h.source == Source::Mac)
+                .filter(|h| h.source == MadeBy::Mac)
                 .cloned()
                 .collect();
-            old.retain(|h| h.source != Source::Mac);
+            old.retain(|h| h.source != MadeBy::Mac);
             let of = |source| old.iter().filter(move |h| h.source == source).cloned();
             let gone = match &deleted {
                 Some(gone) => gone.clone(),
                 None => store::read_deleted(tx, book_id)?,
             };
             let none_of =
-                |list: &[Highlight], h: &Highlight| !list.iter().any(|o| o.is_same_spot(h));
+                |list: &[Highlight], h: &Highlight| !list.iter().any(|o| o.is_same_place(h));
             let here = deleted::read(tx, book_id)?;
             let marked = |source| move |h| Highlight { source, ..h };
             let own: Vec<Highlight> = kashkol
-                .unwrap_or_else(|| of(Source::Kashkol).collect())
+                .unwrap_or_else(|| of(MadeBy::Kashkol).collect())
                 .into_iter()
                 .filter(|h| none_of(&mac, h) && !here.holds_back(h))
-                .map(marked(Source::Kashkol))
+                .map(marked(MadeBy::Kashkol))
                 .collect();
             let mut new: Vec<Highlight> = koreader
-                .unwrap_or_else(|| of(Source::Device).collect())
+                .unwrap_or_else(|| of(MadeBy::Koreader).collect())
                 .into_iter()
                 .filter(|h| none_of(&mac, h) && none_of(&own, h) && none_of(&gone, h))
                 .filter(|h| !here.holds_back(h))
-                .map(marked(Source::Device))
+                .map(marked(MadeBy::Koreader))
                 .collect();
             new.extend(own);
             if deleted.is_some() {
                 store::write_deleted(tx, book_id, &gone)?;
             }
-            // In the order they are read back: by reader, then as they came
-            new.sort_by_key(|h| h.source == Source::Kashkol);
-            old.sort_by_key(|h| h.source == Source::Kashkol);
+            // In the order they are read back: by reading app, then as they came
+            new.sort_by_key(|h| h.source == MadeBy::Kashkol);
+            old.sort_by_key(|h| h.source == MadeBy::Kashkol);
             let same = |(old, new): (&Highlight, &Highlight)| {
                 *old == Highlight {
                     id: old.id,
@@ -240,7 +247,7 @@ impl Library {
     pub fn add_highlight(&self, book_id: i64, new: NewHighlight) -> Result<Highlight> {
         let mut highlight = Highlight {
             id: 0,
-            source: Source::Mac,
+            source: MadeBy::Mac,
             text: new.text,
             note: filled(new.note),
             chapter: filled(new.chapter),
@@ -295,7 +302,7 @@ impl Library {
                 after.color = filled(color);
             }
             if after != before {
-                after.source = Source::Mac;
+                after.source = MadeBy::Mac;
                 store::update_highlight(tx, &after)?;
                 store::touch(tx, book_id, now())?;
             }
@@ -330,7 +337,7 @@ fn check_place(format: &str, place: Place) -> Result<(String, Place)> {
     if format.is_empty() {
         return Err(Error::invalid("format", "can't be empty"));
     }
-    if !(0.0..=100.0).contains(&place.percent) {
+    if !(0.0..=100.0).contains(&place.progress) {
         return Err(Error::invalid("percent", "must be from 0 to 100"));
     }
     if place.page == Some(0) {

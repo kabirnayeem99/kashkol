@@ -43,46 +43,46 @@ extension EReader {
 }
 
 extension AppModel {
-    func send(_ ids: [Int64], to reader: EReader) {
-        send(books.filter { ids.contains($0.id) }, to: reader)
+    func send(_ ids: [Int64], to ereader: EReader) {
+        send(books.filter { ids.contains($0.id) }, to: ereader)
     }
 
     /// Takes the books themselves, as those of a reader window need not be among those listed
-    func send(_ chosen: [Book], to reader: EReader) {
+    func send(_ chosen: [Book], to ereader: EReader) {
         guard !chosen.isEmpty else { return }
         let stop = StopFlag()
-        let isFree = job == nil
+        let isFree = task == nil
         let count = Double(chosen.count)
-        let voyage = Voyage(title: "Sending to \(reader.name)", total: chosen.count, canStop: true)
+        let boat = ProgressBoat(title: "Sending to \(ereader.name)", total: chosen.count, canStop: true)
         let tell = { @Sendable (news: @escaping @MainActor () -> Void) in
             DispatchQueue.main.async { MainActor.assumeIsolated(news) }
         }
-        run("Sending to \(reader.name)", chosen, title: \.title, reportAlways: false) { [weak self] _, book in
+        run("Sending to \(ereader.name)", chosen, title: \.title, reportAlways: false) { [weak self] _, book in
             var shown = 0.0
-            let progress = { (part: Double) in
-                guard part - shown >= 0.01 || part >= 1 else { return }
-                shown = part
+            let progress = { (bookProgress: Double) in
+                guard bookProgress - shown >= 0.01 || bookProgress >= 1 else { return }
+                shown = bookProgress
                 tell {
-                    voyage.copied(part)
-                    if let job = self?.job { job.fraction = (Double(job.done) + part) / count }
+                    boat.copied(bookProgress)
+                    if let task = self?.task { task.fraction = (Double(task.done) + bookProgress) / count }
                 }
             }
-            defer { Task { @MainActor in await self?.ereaders.refresh(reader) } }
-            tell { voyage.begin(book.title, cover: book.cover) }
+            defer { Task { @MainActor in await self?.ereaders.refresh(ereader) } }
+            tell { boat.begin(book.title, cover: book.cover) }
             do {
-                let outcome = try reader.put(book, cancelled: { stop.isSet }, progress: progress)
-                tell { voyage.land() }
+                let outcome = try ereader.put(book, cancelled: { stop.isSet }, progress: progress)
+                tell { boat.land() }
                 return outcome
             } catch is CancellationError {
                 throw KashkolError.Cancelled
             } catch {
-                tell { voyage.fail() }
+                tell { boat.fail() }
                 throw error
             }
         }
         if isFree {
-            job?.onCancel = { stop.set() }
-            job?.voyage = voyage
+            task?.onCancel = { stop.set() }
+            task?.boat = boat
         }
     }
 
@@ -96,13 +96,13 @@ extension AppModel {
         }
     }
 
-    func eject(_ reader: EReader) {
+    func eject(_ ereader: EReader) {
         Task {
             do {
-                try await ereaders.eject(reader)
-                if filter == .ereader(reader.root) { filter = .all }
+                try await ereaders.eject(ereader)
+                if filter == .ereader(ereader.root) { filter = .all }
             } catch {
-                show(error, "\(reader.name) could not be ejected")
+                show(error, "\(ereader.name) could not be ejected")
             }
         }
     }

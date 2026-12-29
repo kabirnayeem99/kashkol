@@ -1,15 +1,15 @@
 //! Reaches KOReader through its SSH server, with the `ssh` that macOS has.
 //!
-//! One connection is kept open, and every command goes through it. The device
+//! One connection is kept open, and every command goes through it. The e-reader
 //! only needs `sh`, `find`, `ls`, `cat`, `wc`, `mv`, `rm` and `df`, as `scp`
 //! is missing on some e-readers. KOReader's own files are only read.
 
-use crate::device::{check_path, DeviceBook, DeviceInfo, SPARE_SPACE};
-use crate::kashkol::{self, KashkolBook};
-use crate::link::{DeviceFile, Link};
+use crate::device::{check_path, DeviceInfo, EReaderBook, SPARE_SPACE};
+use crate::kashkol::{self, KashkolRecord};
+use crate::link::{EReaderConnection, KoreaderFile};
 use crate::lua;
 use crate::records::FORMATS;
-use crate::sidecar::{parse_sidecar, sidecar_path, ReadingState};
+use crate::sidecar::{parse_sidecar, sidecar_path, Sidecar};
 use crate::{BookToSend, Error, Result};
 use std::fs::{DirBuilder, File};
 use std::io::{Read, Write};
@@ -20,7 +20,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+mod key;
 mod reading;
+
+pub use key::make_key;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const CHUNK: usize = 64 * 1024;
@@ -53,7 +56,7 @@ pub struct SshConfig {
     pub key: PathBuf,
     /// Remembers which e-reader this is
     pub known_hosts: PathBuf,
-    /// Where books are on the device. Found out if None.
+    /// Where books are on the e-reader. Found out if None.
     pub folder: Option<String>,
 }
 
@@ -118,12 +121,12 @@ pub struct SshDevice {
     folder: String,
 }
 
-/// For the shell of the device
+/// For the shell of the e-reader
 fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-fn check(config: &SshConfig) -> Result<()> {
+fn check_ssh_settings(config: &SshConfig) -> Result<()> {
     let is_plain = |text: &str, also: &str| {
         !text.is_empty()
             && !text.starts_with('-')
@@ -175,7 +178,7 @@ fn connect_error(message: &str) -> Error {
 
 impl SshDevice {
     pub fn connect(config: SshConfig, stopper: SshStopper) -> Result<Self> {
-        check(&config)?;
+        check_ssh_settings(&config)?;
         let socket = open(&config, &stopper)?;
         let mut device = Self {
             info: DeviceInfo {
@@ -345,7 +348,7 @@ impl SshDevice {
         size: u64,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<()> {
-        let path = &book.path_on_device;
+        let path = &book.path_on_ereader;
         let folder = path.rsplit_once('/').map_or(".", |(folder, _)| folder);
         let part = format!("{folder}/{PART}{}.part", crate::device::random_id()?);
         let (part, folder) = (quote(&part), quote(folder));
@@ -478,7 +481,7 @@ impl Drop for SshDevice {
     }
 }
 
-impl Link for SshDevice {
+impl EReaderConnection for SshDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
     }
@@ -489,7 +492,7 @@ impl Link for SshDevice {
             .ok_or_else(|| Error::Protocol("no free space in the answer".into()))
     }
 
-    fn books(&mut self) -> Result<Vec<DeviceBook>> {
+    fn books(&mut self) -> Result<Vec<EReaderBook>> {
         let list = self.list()?;
         let known = self.calibre_list()?;
         let mut books = Vec::new();
@@ -504,7 +507,7 @@ impl Link for SshDevice {
             let name = path.rsplit('/').next().unwrap_or(path);
             let entry = known.get(path);
             let text = |key: &str| Some(entry?.get(key)?.as_str()?.to_owned());
-            books.push(DeviceBook {
+            books.push(EReaderBook {
                 uuid: text("uuid"),
                 title: text("title")
                     .unwrap_or_else(|| name.rsplit_once('.').map_or(name, |(n, _)| n).to_owned()),
@@ -524,10 +527,10 @@ impl Link for SshDevice {
 
     fn send_book(&mut self, book: &BookToSend, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
         let invalid = |reason: &str| Error::InvalidBook {
-            path: book.path_on_device.clone(),
+            path: book.path_on_ereader.clone(),
             reason: reason.into(),
         };
-        check_path(&book.path_on_device, &self.info.accepted_extensions).map_err(invalid)?;
+        check_path(&book.path_on_ereader, &self.info.accepted_extensions).map_err(invalid)?;
         let mut file = File::open(&book.file)?;
         let size = file.metadata()?.len();
         if size == 0 {
@@ -569,11 +572,11 @@ impl Link for SshDevice {
         .map(|_| ())
     }
 
-    fn reading_states(&mut self, paths: &[&str]) -> Result<Vec<Result<Option<ReadingState>>>> {
+    fn sidecars(&mut self, paths: &[&str]) -> Result<Vec<Result<Option<Sidecar>>>> {
         let records = self.records(paths)?;
         Ok(records
             .into_iter()
-            .map(|record| record.map(|r| r.map(|r| r.state)))
+            .map(|record| record.map(|r| r.map(|r| r.sidecar)))
             .collect())
     }
 
@@ -585,7 +588,7 @@ impl Link for SshDevice {
         self.hashes(&books)
     }
 
-    fn kashkol_books(&mut self, paths: &[&str]) -> Result<Vec<Option<KashkolBook>>> {
+    fn kashkol_records(&mut self, paths: &[&str]) -> Result<Vec<Option<KashkolRecord>>> {
         let none = vec![None; paths.len()];
         // Kashkol runs on Kindles only
         if self.info.name != "Kindle" || self.koreader.is_empty() {
@@ -602,7 +605,7 @@ impl Link for SshDevice {
                 let full = format!("{}/{path}", self.folder);
                 format!(
                     "{store}/docsettings{}",
-                    sidecar_path(&kashkol::canonical(&full))
+                    sidecar_path(&kashkol::one_path_for_kindle_disk(&full))
                 )
             })
             .collect();
@@ -629,25 +632,28 @@ impl Link for SshDevice {
         );
         let mut contents = self.read_files(&wanted)?.into_iter();
         let mut next = || contents.next().flatten().unwrap_or_default();
-        if !kashkol::is_done(&next()) {
+        if !kashkol::is_store_ready(&next()) {
             return Ok(none);
         }
-        let (history, theirs) = (kashkol::history(&next()), kashkol::history(&next()));
+        let (history, theirs) = (
+            kashkol::last_opened_times(&next()),
+            kashkol::last_opened_times(&next()),
+        );
         Ok(paths
             .iter()
             .enumerate()
             .map(|(i, path)| {
                 let modified = times[i + 1]?;
                 // A file that is damaged or half written says nothing
-                let state = parse_sidecar(&next()).ok()?;
+                let sidecar = parse_sidecar(&next()).ok()?;
                 let full = format!("{}/{path}", self.folder);
-                let full = kashkol::canonical(&full);
+                let full = kashkol::one_path_for_kindle_disk(&full);
                 let newer = kashkol::is_newer(
                     (history.get(full.as_ref()).copied(), modified),
                     (theirs.get(full.as_ref()).copied(), other_times[i]),
                 );
-                Some(KashkolBook {
-                    state,
+                Some(KashkolRecord {
+                    sidecar,
                     newer,
                     imported,
                 })
@@ -655,7 +661,7 @@ impl Link for SshDevice {
             .collect())
     }
 
-    fn files_to_back_up(&mut self) -> Result<Vec<DeviceFile>> {
+    fn files_to_back_up(&mut self) -> Result<Vec<KoreaderFile>> {
         if self.koreader.is_empty() {
             return Err(Error::Protocol("KOReader was not found there".into()));
         }
@@ -673,13 +679,13 @@ impl Link for SshDevice {
             ),
             &[],
         )?;
-        let mut files: Vec<DeviceFile> = ans
+        let mut files: Vec<KoreaderFile> = ans
             .split(|b| *b == b'\n')
             .filter_map(|line| std::str::from_utf8(line).ok())
             .filter_map(|path| {
                 // `find` keeps the / that its folder ended with
                 let place = path.strip_prefix(disk)?.trim_start_matches('/');
-                Some(DeviceFile {
+                Some(KoreaderFile {
                     path: path.to_owned(),
                     place: place.to_owned(),
                 })
@@ -736,33 +742,6 @@ fn free_from_df(text: &str) -> Option<u64> {
     Some(kilobytes * 1024)
 }
 
-/// Makes a key for Kashkol alone, unless there is one, and returns its public half
-pub fn make_key(path: &Path) -> Result<String> {
-    let public = path.with_extension("pub");
-    if !path.exists() {
-        if let Some(folder) = path.parent() {
-            DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(folder)?;
-        }
-        // The kind that every version of KOReader's SSH server knows
-        let output = Command::new("/usr/bin/ssh-keygen")
-            .args(["-q", "-t", "ecdsa", "-N", "", "-C", "Kashkol", "-f"])
-            .arg(path)
-            .stdin(Stdio::null())
-            .output()?;
-        if !output.status.success() {
-            let message = String::from_utf8_lossy(&output.stderr);
-            return Err(Error::Setup(format!(
-                "no key could be made: {}",
-                message.trim()
-            )));
-        }
-    }
-    Ok(std::fs::read_to_string(public)?.trim().to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -815,7 +794,7 @@ mod tests {
             key: "/bin/sh".into(),
             ..SshConfig::default()
         };
-        assert!(check(&good).is_ok());
+        assert!(check_ssh_settings(&good).is_ok());
         for bad in ["", "-oProxyCommand=x", "a b", "a;b"] {
             let host = SshConfig {
                 host: bad.into(),
@@ -825,9 +804,12 @@ mod tests {
                 user: bad.into(),
                 ..good.clone()
             };
-            assert!(check(&host).is_err() && check(&user).is_err(), "{bad}");
+            assert!(
+                check_ssh_settings(&host).is_err() && check_ssh_settings(&user).is_err(),
+                "{bad}"
+            );
         }
         let folder = Some("books".into());
-        assert!(check(&SshConfig { folder, ..good }).is_err());
+        assert!(check_ssh_settings(&SshConfig { folder, ..good }).is_err());
     }
 }

@@ -1,20 +1,22 @@
 mod hardcover;
 mod reader;
 mod search;
+mod suggestion;
 mod types;
 mod web;
 
 pub use hardcover::*;
-use kashkol_core::book_tools::{find_k2pdfopt, Cancel, ResizeOptions};
-use kashkol_core::epub::ModifyOptions;
+use kashkol_core::book_tools::{find_k2pdfopt, Cancel, CoverSizeOptions};
+use kashkol_core::epub::CleanUpOptions;
 use kashkol_core::library::{Library, SearchQuery, BOOK_FORMATS};
 use kashkol_core::{
-    write_problem, DeviceListener, DeviceService, DeviceSettings, Proposals, Tools,
+    write_problem, BookTools, EReaderListener, EReaderService, Suggestions, WirelessSettings,
 };
 pub use reader::*;
 pub use search::*;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+pub use suggestion::{FieldChange, Suggestion};
 pub use types::*;
 pub use web::WebState;
 
@@ -54,16 +56,16 @@ impl From<kashkol_core::library::Error> for KashkolError {
 }
 
 #[uniffi::export(with_foreign)]
-pub trait DeviceObserver: Send + Sync {
-    fn device_changed(&self, state: DeviceState);
+pub trait EReaderObserver: Send + Sync {
+    fn ereader_changed(&self, state: ConnectionState);
     fn library_changed(&self);
 }
 
-struct Listener(Arc<dyn DeviceObserver>);
+struct EReaderForwarder(Arc<dyn EReaderObserver>);
 
-impl DeviceListener for Listener {
-    fn device_changed(&self, state: kashkol_core::DeviceState) {
-        self.0.device_changed(state.into());
+impl EReaderListener for EReaderForwarder {
+    fn ereader_changed(&self, state: kashkol_core::ConnectionState) {
+        self.0.ereader_changed(state.into());
     }
 
     fn library_changed(&self) {
@@ -92,31 +94,31 @@ impl CancelToken {
 }
 
 #[derive(uniffi::Object)]
-pub struct Kashkol {
+pub struct LibraryCore {
     library: Library,
-    tools: Tools,
-    proposals: Proposals,
-    device: Mutex<Option<DeviceService>>,
+    tools: BookTools,
+    suggestions: Suggestions,
+    ereader: Mutex<Option<EReaderService>>,
     web: Mutex<Option<kashkol_web::WebServer>>,
 }
 
-impl Kashkol {
-    fn device(&self) -> MutexGuard<'_, Option<DeviceService>> {
-        self.device.lock().unwrap_or_else(PoisonError::into_inner)
+impl LibraryCore {
+    fn ereader(&self) -> MutexGuard<'_, Option<EReaderService>> {
+        self.ereader.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn with_device(
+    fn with_ereader(
         &self,
-        f: impl FnOnce(&DeviceService) -> kashkol_core::Result<()>,
+        f: impl FnOnce(&EReaderService) -> kashkol_core::Result<()>,
     ) -> Result<()> {
-        let device = self.device();
-        let service = device.as_ref().ok_or(kashkol_core::Error::NotConnected)?;
+        let ereader = self.ereader();
+        let service = ereader.as_ref().ok_or(kashkol_core::Error::NotConnected)?;
         Ok(f(service)?)
     }
 }
 
 #[uniffi::export]
-impl Kashkol {
+impl LibraryCore {
     #[uniffi::constructor]
     pub fn open(folder: String) -> Result<Self> {
         let folder = PathBuf::from(folder);
@@ -126,15 +128,15 @@ impl Kashkol {
             Library::create(folder)?
         };
         Ok(Self {
-            tools: Tools::new(library.clone()),
-            proposals: Proposals::new(library.clone()),
+            tools: BookTools::new(library.clone()),
+            suggestions: Suggestions::new(library.clone()),
             library,
-            device: Mutex::default(),
+            ereader: Mutex::default(),
             web: Mutex::default(),
         })
     }
 
-    pub fn search(&self, text: String, sort: SortField, descending: bool) -> Result<Vec<Book>> {
+    pub fn search(&self, text: String, sort: SortBy, descending: bool) -> Result<Vec<Book>> {
         let page = self.library.search(SearchQuery {
             text,
             sort: sort.into(),
@@ -149,9 +151,9 @@ impl Kashkol {
         Ok(self.library.book(id)?.into())
     }
 
-    pub fn facet(&self, facet: Facet) -> Result<Vec<FacetCount>> {
-        let counts = self.library.facet(facet.into())?;
-        Ok(counts.into_iter().map(FacetCount::from).collect())
+    pub fn groups(&self, group: BookGroup) -> Result<Vec<BookGroupCount>> {
+        let counts = self.library.groups(group.into())?;
+        Ok(counts.into_iter().map(BookGroupCount::from).collect())
     }
 
     pub fn highlights(&self, book_id: i64) -> Result<Vec<Highlight>> {
@@ -159,7 +161,7 @@ impl Kashkol {
         Ok(highlights.into_iter().map(Highlight::from).collect())
     }
 
-    pub fn places(&self, book_id: i64, format: String) -> Result<Places> {
+    pub fn places(&self, book_id: i64, format: String) -> Result<SavedPlaces> {
         Ok(self.library.places(book_id, format)?.into())
     }
 
@@ -190,10 +192,10 @@ impl Kashkol {
         Ok(self.library.delete_highlight(id)?)
     }
 
-    pub fn custom_fields(&self, book_id: i64) -> Result<Vec<CustomField>> {
+    pub fn custom_column_values(&self, book_id: i64) -> Result<Vec<CustomColumnValue>> {
         let book = self.library.book(book_id)?;
         let columns = self.library.custom_columns()?;
-        Ok(custom_fields(&book, &columns))
+        Ok(custom_column_values(&book, &columns))
     }
 
     pub fn add(&self, file: String) -> Result<AddResult> {
@@ -207,18 +209,18 @@ impl Kashkol {
             .into())
     }
 
-    pub fn rescan(&self) -> Result<RescanSummary> {
-        Ok(self.library.rescan()?.into())
+    pub fn scan(&self) -> Result<ScanReport> {
+        Ok(self.library.scan()?.into())
     }
 
-    pub fn update(&self, id: i64, update: BookUpdate) -> Result<Book> {
+    pub fn update(&self, id: i64, update: DetailsChange) -> Result<Book> {
         Ok(self.library.update(id, update.into())?.into())
     }
 
-    pub fn set_reading(&self, id: i64, status: ReadingStatus) -> Result<Book> {
+    pub fn set_reading_status(&self, id: i64, status: ReadingStatus) -> Result<Book> {
         let mut state = self.library.book(id)?.reading;
         state.status = status.into();
-        Ok(self.library.set_reading_state(id, state)?.into())
+        Ok(self.library.set_reading_summary(id, state)?.into())
     }
 
     pub fn set_cover(&self, id: i64, image: Option<Vec<u8>>) -> Result<Book> {
@@ -237,7 +239,7 @@ impl Kashkol {
         &self,
         folder: String,
         observer: Arc<dyn ImportObserver>,
-    ) -> Result<ImportSummary> {
+    ) -> Result<ImportReport> {
         let report = self.library.import_calibre(
             PathBuf::from(folder),
             Default::default(),
@@ -246,9 +248,9 @@ impl Kashkol {
         Ok(report.into())
     }
 
-    pub fn modify_epub(&self, book_id: i64, enabled: Vec<String>) -> Result<ModifySummary> {
-        let options = modify_options(&enabled)?;
-        Ok(self.tools.modify_epub(book_id, options)?.into())
+    pub fn clean_up_epub(&self, book_id: i64, enabled: Vec<String>) -> Result<CleanUpReport> {
+        let options = clean_up_options(&enabled)?;
+        Ok(self.tools.clean_up_epub(book_id, options)?.into())
     }
 
     pub fn restore_originals(&self, book_id: i64) -> Result<u32> {
@@ -258,12 +260,12 @@ impl Kashkol {
     /// Writes the library's cover and details into the book's EPUB, keeping
     /// the first original. Nothing for a book without one. An error says in
     /// plain words why the file was left.
-    pub fn write_into_epub(&self, book_id: i64) -> Result<Option<ModifySummary>> {
+    pub fn write_details_into_epub(&self, book_id: i64) -> Result<Option<CleanUpReport>> {
         let done = self
             .tools
-            .embed_details(book_id, true)
+            .write_details_into_book(book_id, true)
             .map_err(|e| failed(write_problem(&e).0))?;
-        Ok(done.map(|done| ModifySummary {
+        Ok(done.map(|done| CleanUpReport {
             changed: !done.changes.is_empty(),
             changes: done.changes,
             warnings: done.warnings,
@@ -271,10 +273,10 @@ impl Kashkol {
     }
 
     /// What `write_into_epub` would do
-    pub fn preview_epub(&self, book_id: i64) -> Result<Option<EpubPreview>> {
+    pub fn preview_clean_up(&self, book_id: i64) -> Result<Option<EpubPreview>> {
         let done = self
             .tools
-            .embed_details(book_id, false)
+            .write_details_into_book(book_id, false)
             .map_err(|e| failed(write_problem(&e).0))?;
         Ok(done.map(|done| EpubPreview {
             changes: !done.changes.is_empty(),
@@ -297,7 +299,7 @@ impl Kashkol {
             .collect()
     }
 
-    pub fn check(&self, book_id: i64) -> Result<Vec<Finding>> {
+    pub fn check_book(&self, book_id: i64) -> Result<Vec<Finding>> {
         let findings = self.tools.check(book_id)?;
         Ok(findings.into_iter().map(Finding::from).collect())
     }
@@ -314,7 +316,7 @@ impl Kashkol {
         keep_aspect_ratio: bool,
         only_shrink: bool,
     ) -> Result<bool> {
-        let options = ResizeOptions {
+        let options = CoverSizeOptions {
             width,
             height,
             keep_aspect_ratio,
@@ -331,7 +333,7 @@ impl Kashkol {
         &self,
         book_id: i64,
         program: String,
-        options: K2Options,
+        options: ReflowOptions,
         cancel: Arc<CancelToken>,
     ) -> Result<Book> {
         let program = if program.is_empty() {
@@ -346,88 +348,88 @@ impl Kashkol {
         Ok(book.into())
     }
 
-    pub fn proposals(&self) -> Result<Vec<Proposal>> {
+    pub fn suggestions(&self) -> Result<Vec<Suggestion>> {
         let mut ans = Vec::new();
-        for proposal in self.proposals.list()? {
-            let book = self.library.book_by_uuid(proposal.book_uuid.clone())?;
-            ans.push(types::proposal(proposal, book));
+        for suggested in self.suggestions.list()? {
+            let book = self.library.book_by_uuid(suggested.book_uuid.clone())?;
+            ans.push(suggestion::suggestion(suggested, book));
         }
         Ok(ans)
     }
 
-    pub fn accept_proposal(&self, id: String) -> Result<()> {
-        self.proposals.accept(&id)?;
+    pub fn accept_suggestion(&self, id: String) -> Result<()> {
+        self.suggestions.accept(&id)?;
         Ok(())
     }
 
-    pub fn reject_proposal(&self, id: String) -> Result<()> {
-        Ok(self.proposals.reject(&id)?)
+    pub fn reject_suggestion(&self, id: String) -> Result<()> {
+        Ok(self.suggestions.reject(&id)?)
     }
 
-    pub fn start_device(
+    pub fn start_wireless(
         &self,
         port: Option<u16>,
         password: String,
-        observer: Arc<dyn DeviceObserver>,
+        observer: Arc<dyn EReaderObserver>,
     ) -> Result<()> {
-        let mut device = self.device();
-        *device = None;
-        *device = Some(DeviceService::start(
+        let mut ereader = self.ereader();
+        *ereader = None;
+        *ereader = Some(EReaderService::start(
             self.library.clone(),
-            DeviceSettings { port, password },
-            Arc::new(Listener(observer)),
+            WirelessSettings { port, password },
+            Arc::new(EReaderForwarder(observer)),
         )?);
         Ok(())
     }
 
-    /// Instead of the wireless connection, as there is one device at a time
-    pub fn start_ssh(&self, settings: SshSettings, observer: Arc<dyn DeviceObserver>) {
-        let mut device = self.device();
-        *device = None;
+    /// Instead of the wireless connection, as there is one e-reader at a time
+    pub fn start_ssh(&self, settings: SshSettings, observer: Arc<dyn EReaderObserver>) {
+        let mut ereader = self.ereader();
+        *ereader = None;
         let backups = settings.backups.clone().into();
-        *device = Some(DeviceService::start_ssh(
+        *ereader = Some(EReaderService::start_ssh(
             self.library.clone(),
             settings.into(),
             backups,
-            Arc::new(Listener(observer)),
+            Arc::new(EReaderForwarder(observer)),
         ));
     }
 
-    pub fn stop_device(&self) {
-        *self.device() = None;
+    pub fn stop_ereader(&self) {
+        *self.ereader() = None;
     }
 
-    pub fn send_to_device(&self, book_ids: Vec<i64>) -> Result<()> {
-        self.with_device(|d| d.send_books(book_ids))
+    pub fn send_to_ereader(&self, book_ids: Vec<i64>) -> Result<()> {
+        self.with_ereader(|d| d.send_books(book_ids))
     }
 
-    pub fn delete_from_device(&self, paths: Vec<String>) -> Result<()> {
-        self.with_device(|d| d.delete_books(paths))
+    pub fn remove_from_ereader(&self, paths: Vec<String>) -> Result<()> {
+        self.with_ereader(|d| d.delete_books(paths))
     }
 
     /// Takes over what Kashkol and KOReader noted about books on a Kindle that
     /// is a disk at `root`. Nothing on it is changed.
-    pub fn sync_ereader(&self, root: String) -> Result<SyncSummary> {
+    pub fn read_progress_from_usb(&self, root: String) -> Result<ProgressReport> {
         let root = PathBuf::from(root);
-        Ok(kashkol_core::sync_disk(&self.library, &root)?.into())
+        Ok(kashkol_core::read_progress_from_usb(&self.library, &root)?.into())
     }
 
-    pub fn sync_reading(&self) -> Result<()> {
-        self.with_device(DeviceService::sync_reading)
+    pub fn read_progress(&self) -> Result<()> {
+        self.with_ereader(EReaderService::read_progress)
     }
 
     /// Only over SSH
-    pub fn back_up_device(&self) -> Result<()> {
-        self.with_device(DeviceService::back_up)
+    pub fn back_up_ereader(&self) -> Result<()> {
+        self.with_ereader(EReaderService::back_up)
     }
 
-    pub fn eject_device(&self) -> Result<()> {
-        self.with_device(DeviceService::eject)
+    pub fn eject_ereader(&self) -> Result<()> {
+        self.with_ereader(EReaderService::eject)
     }
 }
 
-fn modify_options(enabled: &[String]) -> Result<ModifyOptions> {
-    let known = modify_actions();
+fn clean_up_options(enabled: &[String]) -> Result<CleanUpOptions> {
+    let known = clean_up_actions();
     if let Some(key) = enabled.iter().find(|k| !known.iter().any(|a| a.key == **k)) {
         return Err(failed(format!("there is no action named {key}")));
     }
@@ -442,10 +444,10 @@ fn modify_options(enabled: &[String]) -> Result<ModifyOptions> {
 }
 
 #[uniffi::export]
-pub fn modify_actions() -> Vec<ModifyAction> {
-    MODIFY_ACTIONS
+pub fn clean_up_actions() -> Vec<CleanUpAction> {
+    CLEAN_UP_ACTIONS
         .iter()
-        .map(|(key, title, group)| ModifyAction {
+        .map(|(key, title, group)| CleanUpAction {
             key: (*key).into(),
             title: (*title).into(),
             group: (*group).into(),
@@ -475,19 +477,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_modify_action_has_a_switch() {
-        let all: Vec<String> = modify_actions().into_iter().map(|a| a.key).collect();
+    fn every_clean_up_action_has_a_switch() {
+        let all: Vec<String> = clean_up_actions().into_iter().map(|a| a.key).collect();
         assert_eq!(all.len(), 22);
-        assert_eq!(modify_options(&all).unwrap(), ModifyOptions::default());
-        assert_eq!(modify_options(&[]).unwrap(), ModifyOptions::none());
-        let one = modify_options(&["strip_kobo".into()]).unwrap();
+        assert_eq!(clean_up_options(&all).unwrap(), CleanUpOptions::default());
+        assert_eq!(clean_up_options(&[]).unwrap(), CleanUpOptions::none());
+        let one = clean_up_options(&["strip_kobo".into()]).unwrap();
         assert_eq!(
             one,
-            ModifyOptions {
+            CleanUpOptions {
                 strip_kobo: true,
-                ..ModifyOptions::none()
+                ..CleanUpOptions::none()
             }
         );
-        assert!(modify_options(&["nonsense".into()]).is_err());
+        assert!(clean_up_options(&["nonsense".into()]).is_err());
     }
 }

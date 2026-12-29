@@ -166,20 +166,20 @@ impl<S: TokenStore> Hardcover<S> {
     }
 
     /// Books that may be one of several at Hardcover, for the user to choose
-    pub fn unclear(&self) -> Result<Vec<Unclear>> {
-        send::unclear(&self.library)
+    pub fn books_to_choose(&self) -> Result<Vec<Unclear>> {
+        send::books_to_choose(&self.library)
     }
 
     /// Links a book to the chosen one, or with `None` to none of them
     pub fn choose(&self, book_id: i64, choice: Option<(i64, Option<i64>)>) -> Result<()> {
-        link(&self.library, book_id, choice)
+        link_book(&self.library, book_id, choice)
     }
 
     pub fn leave_out(&self, book_id: i64) -> Result<()> {
-        let mut row = self.library.hardcover_row(book_id)?.unwrap_or_default();
+        let mut row = self.library.hardcover_link(book_id)?.unwrap_or_default();
         row.left_out = true;
         row.candidates = None;
-        Ok(self.library.set_hardcover_row(book_id, &row)?)
+        Ok(self.library.set_hardcover_link(book_id, &row)?)
     }
 
     /// Sends what changed since the last time. It asks and sends nothing while
@@ -221,17 +221,17 @@ pub fn status(library: &Library) -> Result<Status> {
         connected: library.hardcover_connected()?,
         ..Status::default()
     };
-    for entry in library.hardcover_entries()? {
-        let row = entry.row.clone().unwrap_or_default();
-        if row.left_out {
+    for entry in library.hardcover_books()? {
+        let link = entry.link.clone().unwrap_or_default();
+        if link.left_out {
             continue;
         }
-        if row.book.is_some() {
+        if link.book.is_some() {
             status.linked += 1;
         }
-        if row.candidates.as_deref().is_some_and(|c| c != "[]") && row.book.is_none() {
+        if link.candidates.as_deref().is_some_and(|c| c != "[]") && link.book.is_none() {
             status.unclear += 1;
-        } else if send::is_due(&entry, &since, backfill) && row.candidates.is_none() {
+        } else if send::is_due(&entry, &since, backfill) && link.candidates.is_none() {
             status.waiting += 1;
         }
         status.finished_before += u32::from(send::finished_before(&entry, &since));
@@ -240,13 +240,17 @@ pub fn status(library: &Library) -> Result<Status> {
 }
 
 /// The books that wait for the user's choice, from the library alone
-pub fn unclear(library: &Library) -> Result<Vec<Unclear>> {
-    send::unclear(library)
+pub fn books_to_choose(library: &Library) -> Result<Vec<Unclear>> {
+    send::books_to_choose(library)
 }
 
 /// Links a book to one at Hardcover, or with `None` to none
-pub fn link(library: &Library, book_id: i64, choice: Option<(i64, Option<i64>)>) -> Result<()> {
-    let mut row = library.hardcover_row(book_id)?.unwrap_or_default();
+pub fn link_book(
+    library: &Library,
+    book_id: i64,
+    choice: Option<(i64, Option<i64>)>,
+) -> Result<()> {
+    let mut row = library.hardcover_link(book_id)?.unwrap_or_default();
     match choice {
         Some((book, edition)) => {
             (row.book, row.edition) = (Some(book), edition);
@@ -256,7 +260,7 @@ pub fn link(library: &Library, book_id: i64, choice: Option<(i64, Option<i64>)>)
         // Not asked for again
         None => row.candidates = Some("[]".into()),
     }
-    Ok(library.set_hardcover_row(book_id, &row)?)
+    Ok(library.set_hardcover_link(book_id, &row)?)
 }
 
 /// The status as it is named at Hardcover

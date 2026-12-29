@@ -1,9 +1,9 @@
 //! Copies what KOReader and Kashkol keep about their owner to this Mac:
-//! settings, reading progress, highlights and statistics. Nothing on the device
+//! settings, reading progress, highlights and statistics. Nothing on the e-reader
 //! is changed.
 
 use crate::{Error, Result};
-use kashkol_koreader::{DeviceFile, Link};
+use kashkol_koreader::{EReaderConnection, KoreaderFile};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, DirBuilder};
 use std::io::{self, Write};
@@ -62,9 +62,9 @@ fn make_folder(path: &Path) -> Result<()> {
         .map_err(io_error(path))
 }
 
-/// The newest finished one of a device
-pub fn latest(backups: &Path, device: &str) -> Option<Backup> {
-    fs::read_dir(backups.join(device))
+/// The newest finished one of an e-reader
+pub fn latest(backups: &Path, ereader: &str) -> Option<Backup> {
+    fs::read_dir(backups.join(ereader))
         .ok()?
         .flatten()
         .filter(|f| !f.file_name().to_string_lossy().starts_with('.') && f.path().is_dir())
@@ -89,11 +89,11 @@ pub fn is_due(latest: Option<&Backup>) -> bool {
 
 /// Older ones are never removed: after a reset, a new one has less in it
 pub fn back_up(
-    device: &mut dyn Link,
+    ereader: &mut dyn EReaderConnection,
     backups: &Path,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<Backup> {
-    let folder = backups.join(&device.info().name);
+    let folder = backups.join(&ereader.info().name);
     make_folder(&folder)?;
     for left in fs::read_dir(&folder).map_err(io_error(&folder))?.flatten() {
         if left.file_name().to_string_lossy().starts_with(UNFINISHED) {
@@ -102,12 +102,12 @@ pub fn back_up(
     }
     let name = kashkol_library::local_time()?;
     let unfinished = folder.join(format!("{UNFINISHED}{name}"));
-    let ans = fill(device, &unfinished, progress).and_then(|problems| {
+    let ans = fill(ereader, &unfinished, progress).and_then(|problems| {
         let done = folder.join(&name);
         fs::rename(&unfinished, &done).map_err(io_error(&done))?;
         Ok(Backup {
             problems,
-            ..latest(backups, &device.info().name).unwrap_or_default()
+            ..latest(backups, &ereader.info().name).unwrap_or_default()
         })
     });
     if ans.is_err() {
@@ -117,11 +117,11 @@ pub fn back_up(
 }
 
 fn fill(
-    device: &mut dyn Link,
+    ereader: &mut dyn EReaderConnection,
     folder: &Path,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<Vec<String>> {
-    let files: Vec<DeviceFile> = device
+    let files: Vec<KoreaderFile> = ereader
         .files_to_back_up()?
         .into_iter()
         .filter(|f| is_inside(&f.place))
@@ -131,12 +131,12 @@ fn fill(
     let mut problems = Vec::new();
     for (i, some) in files.chunks(TOGETHER).enumerate() {
         progress(i * TOGETHER, files.len());
-        problems.extend(copy(device, some, &into)?);
+        problems.extend(copy(ereader, some, &into)?);
     }
     progress(files.len(), files.len());
     for database in files.iter().filter(|f| is_database(&f.place)) {
         // With its journal, which belongs to it
-        let parts: Vec<DeviceFile> = files
+        let parts: Vec<KoreaderFile> = files
             .iter()
             .filter(|f| {
                 f.place
@@ -157,7 +157,7 @@ fn fill(
             for part in &parts {
                 let _ = fs::remove_file(into.join(&part.place));
             }
-            copy(device, &parts, &into)?;
+            copy(ereader, &parts, &into)?;
         }
     }
     let note = folder.join("How to restore.txt");
@@ -165,10 +165,14 @@ fn fill(
     Ok(problems)
 }
 
-fn copy(device: &mut dyn Link, files: &[DeviceFile], into: &Path) -> Result<Vec<String>> {
+fn copy(
+    ereader: &mut dyn EReaderConnection,
+    files: &[KoreaderFile],
+    into: &Path,
+) -> Result<Vec<String>> {
     let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
     let mut problems = Vec::new();
-    for (file, contents) in files.iter().zip(device.read_files(&paths)?) {
+    for (file, contents) in files.iter().zip(ereader.read_files(&paths)?) {
         let Some(contents) = contents else {
             problems.push(format!("{}: could not be read", file.place));
             continue;
@@ -194,7 +198,7 @@ fn copy(device: &mut dyn Link, files: &[DeviceFile], into: &Path) -> Result<Vec<
     Ok(problems)
 }
 
-/// The device says where files go, and must not reach other places
+/// The e-reader says where files go, and must not reach other places
 fn is_inside(place: &str) -> bool {
     !place.is_empty()
         && Path::new(place)

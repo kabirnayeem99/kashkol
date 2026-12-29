@@ -20,9 +20,9 @@ final class TurnSpeedTests: XCTestCase {
         await model.open(folder, remember: false)
         let id = try XCTUnwrap(model.core).add(file: book).bookId
         await model.reload()
-        let session = ReaderSession(id, model: model)
-        await session.open()
-        let pages = try XCTUnwrap(session.pages as? EpubPages)
+        let openBook = OpenBook(id, model: model)
+        await openBook.open()
+        let pages = try XCTUnwrap(openBook.pages as? EpubPages)
         let turner = pages.view.turner
         (turner.isSeen, turner.isReduced) = ({ _ in true }, { false })
         if ProcessInfo.processInfo.environment["TURN_NONE"] != nil { pages.appearance.pageTurn = .none }
@@ -46,7 +46,7 @@ final class TurnSpeedTests: XCTestCase {
         func turns(_ count: Int, pause: Int) async throws -> (call: Double, shown: Double, slowest: Double) {
             var call = 0.0, shown = 0.0, slowest = 0.0
             for _ in 0..<count {
-                let old = pages.place.place
+                let old = pages.place.xpointer
                 // For the slow ones, the pages drawn ahead must be there
                 if pause > 0 { await turner.finishDrawingAhead() }
                 let start = CACurrentMediaTime()
@@ -55,7 +55,7 @@ final class TurnSpeedTests: XCTestCase {
                 window.displayIfNeeded()
                 CATransaction.flush()
                 let called = CACurrentMediaTime() - start
-                while pages.place.place == old { try await Task.sleep(for: .microseconds(500)) }
+                while pages.place.xpointer == old { try await Task.sleep(for: .microseconds(500)) }
                 let all = CACurrentMediaTime() - start
                 call += called
                 shown += all
@@ -71,7 +71,7 @@ final class TurnSpeedTests: XCTestCase {
             print("TURN slow: call ms", slow.call, "shown ms", slow.shown, "slowest call ms", slow.slowest, "memory", memory())
         }
         print("TURN curled", curled, "of 24 slow turns, pictures kept", turner.pagesKept)
-        session.close()
+        openBook.close()
         try await Task.sleep(for: .seconds(1))
         print("TURN closed memory", memory())
     }

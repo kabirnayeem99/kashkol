@@ -43,7 +43,7 @@ struct InsideView: View {
     private var subtitle: String {
         let count = model.inside.results.count
         if wanted.isEmpty || count == 0 { return "" }
-        return count >= InsideSearch.books ? "The first \(count) books" : amount(count)
+        return count >= SearchInsideBooks.books ? "The first \(count) books" : amount(count)
     }
 
     @ViewBuilder private var content: some View {
@@ -83,14 +83,14 @@ struct InsideView: View {
 
 private struct InsideBookResult: View {
     @Environment(AppModel.self) private var model
-    let found: InsideSearch.Found
+    let found: SearchInsideBooks.Found
     let start: Int
     let select: (String) -> Void
 
     private struct Row: Identifiable {
         let id: String
         let order: Int
-        let hit: InsideHit
+        let hit: InsideMatch
     }
 
     var body: some View {
@@ -115,8 +115,8 @@ private struct InsideBookResult: View {
                 .modifier(RiseIn(order: row.order, since: arrival.at))
         }
         if model.inside.expanded.contains(book.id) {
-            if found.count > InsideSearch.all {
-                Text("Only the first \(InsideSearch.all) are shown.").font(.caption).foregroundStyle(.secondary).selectionDisabled()
+            if found.count > SearchInsideBooks.all {
+                Text("Only the first \(SearchInsideBooks.all) are shown.").font(.caption).foregroundStyle(.secondary).selectionDisabled()
             }
             Button("Show Fewer") { model.inside.showFewer(book.id) }.buttonStyle(.link).padding(.leading, 52).selectionDisabled()
         } else if found.count > found.hits.count {
@@ -129,13 +129,13 @@ private struct InsideBookResult: View {
 }
 
 private struct InsideHitRow: View {
-    let hit: InsideHit
+    let hit: InsideMatch
     let open: () -> Void
 
     private var place: String {
         if let page = hit.page { return "Page \(page)" }
         if !hit.chapter.isEmpty { return hit.chapter }
-        return Int(hit.percent) == 0 ? "At the start" : "\(Int(hit.percent))%"
+        return Int(hit.progress) == 0 ? "At the start" : "\(Int(hit.progress))%"
     }
 
     var body: some View {

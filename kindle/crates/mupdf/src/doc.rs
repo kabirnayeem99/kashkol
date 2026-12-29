@@ -49,12 +49,20 @@ pub enum Failure {
     Stopped,
 }
 
+/// The left, top, right and bottom of a page.
+const BOX_SIDES: usize = 4;
+
 fn check(status: i32) -> Result<(), Failure> {
+    // As in kk_doc.h.
+    const KK_OK: i32 = 0;
+    const KK_PASSWORD: i32 = 2;
+    const KK_TOO_LARGE: i32 = 3;
+    const KK_STOPPED: i32 = 4;
     match status {
-        0 => Ok(()),
-        2 => Err(Failure::Password),
-        3 => Err(Failure::TooLarge),
-        4 => Err(Failure::Stopped),
+        KK_OK => Ok(()),
+        KK_PASSWORD => Err(Failure::Password),
+        KK_TOO_LARGE => Err(Failure::TooLarge),
+        KK_STOPPED => Err(Failure::Stopped),
         _ => Err(Failure::Damaged),
     }
 }
@@ -146,9 +154,9 @@ impl Doc {
     }
 
     /// The page's left, top, right and bottom in points.
-    pub fn bounds(&mut self, page: u32, stop: &Stop) -> Result<[f32; 4], Failure> {
+    pub fn bounds(&mut self, page: u32, stop: &Stop) -> Result<[f32; BOX_SIDES], Failure> {
         let page = i32::try_from(page).map_err(|_| Failure::Damaged)?;
-        let mut out = [0.0; 4];
+        let mut out = [0.0; BOX_SIDES];
         // SAFETY: the book is open and out has room for four.
         check(unsafe { kk_doc_box(self.raw.as_ptr(), page, &mut out, stop.raw()) })?;
         Ok(out)
@@ -206,7 +214,9 @@ impl Doc {
 
 fn parse(mut rest: &[u8]) -> Vec<ContentsEntry> {
     let mut entries = Vec::new();
-    while let Some((&[depth, a, b, c, d], tail)) = rest.split_first_chunk::<5>() {
+    /// Before each title: its depth and its page number.
+    const ENTRY_HEAD_BYTES: usize = 5;
+    while let Some((&[depth, a, b, c, d], tail)) = rest.split_first_chunk::<ENTRY_HEAD_BYTES>() {
         let Some(end) = tail.iter().position(|&v| v == 0) else {
             break;
         };

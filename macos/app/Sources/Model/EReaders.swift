@@ -25,7 +25,7 @@ enum EReaderKind {
         ["koreader", ".adds/koreader", "applications/koreader"].contains { isFolder(root, $0) }
     }
 
-    /// The formats the reader can open, the best first
+    /// The formats the e-reader can open, the best first
     func formats(koreader: Bool) -> [String] {
         switch self {
         case .kindle:
@@ -67,7 +67,7 @@ struct VolumeTraits: Equatable {
            let description = DADiskCopyDescription(disk) as? [String: Any] {
             traits.isDiskImage = description[kDADiskDescriptionDeviceProtocolKey as String] as? String == "Virtual Interface"
         }
-        // Only now look at what is on it, and only if it could be a reader at all
+        // Only now look at what is on it, and only if it could be an e-reader at all
         if traits.mayBeEReader {
             traits.isTimeMachine = ["Backups.backupdb", "backup_manifest.plist"].contains {
                 FileManager.default.fileExists(atPath: volume.appending(path: $0).path)
@@ -105,24 +105,24 @@ struct EReader: Identifiable, Equatable, Sendable {
     /// Reads the disk, so not for the main thread
     static func read(_ root: URL, name: String, kind: EReaderKind) -> EReader? {
         guard let device = EReaderCopy.deviceID(root) else { return nil }
-        var reader = EReader(root: root, name: name, kind: kind, device: device)
-        reader.hasKOReader = EReaderKind.hasKOReader(root)
-        reader.hasKashkol = kind == .kindle && isFolder(root, "kashkol/data/store")
+        var ereader = EReader(root: root, name: name, kind: kind, device: device)
+        ereader.hasKOReader = EReaderKind.hasKOReader(root)
+        ereader.hasKashkol = kind == .kindle && isFolder(root, "kashkol/data/store")
         var system = statfs()
-        if statfs(root.path, &system) == 0 { reader.freeSpace = Int64(system.f_bavail) * Int64(system.f_bsize) }
+        if statfs(root.path, &system) == 0 { ereader.freeSpace = Int64(system.f_bavail) * Int64(system.f_bsize) }
         let formats = Set(bookFormats())
         let files = FileManager.default.enumerator(
-            at: reader.booksFolder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+            at: ereader.booksFolder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants])
-        while let url = files?.nextObject() as? URL, reader.books.count < 5000 {
+        while let url = files?.nextObject() as? URL, ereader.books.count < 5000 {
             // Kindles keep notes about each book in a .sdr folder
             if url.pathExtension == "sdr" { files?.skipDescendants() }
             guard formats.contains(url.pathExtension.lowercased()),
                   let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), values.isRegularFile == true else { continue }
-            reader.books.append(EReaderBook(url: url, size: Int64(values.fileSize ?? 0)))
+            ereader.books.append(EReaderBook(url: url, size: Int64(values.fileSize ?? 0)))
         }
-        reader.books.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        return reader
+        ereader.books.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        return ereader
     }
 }
 
@@ -162,7 +162,7 @@ final class EReaders {
             guard VolumeTraits.of(volume).mayBeEReader, let kind = EReaderKind.of(volume) else { return nil }
             return EReader.read(volume, name: volumeName(volume), kind: kind)
         }
-        if let reader = found { appeared(reader) }
+        if let ereader = found { appeared(ereader) }
     }
 
     /// A disk the user says is an e-reader. False if it cannot be one.
@@ -172,35 +172,35 @@ final class EReaders {
                   VolumeTraits.of(volume).mayBeEReader else { return nil }
             return EReader.read(volume, name: volumeName(volume), kind: EReaderKind.of(volume) ?? .other)
         }
-        guard let reader = found else { return false }
-        appeared(reader)
+        guard let ereader = found else { return false }
+        appeared(ereader)
         return true
     }
 
-    private func appeared(_ reader: EReader) {
-        let isNew = !list.contains { $0.root.path == reader.root.path }
-        put(reader)
-        if isNew, reader.hasReadingData { foundReadingData?(reader) }
+    private func appeared(_ ereader: EReader) {
+        let isNew = !list.contains { $0.root.path == ereader.root.path }
+        put(ereader)
+        if isNew, ereader.hasReadingData { foundReadingData?(ereader) }
     }
 
-    func put(_ reader: EReader) {
-        if let index = list.firstIndex(where: { $0.root.path == reader.root.path }) {
-            list[index] = reader
+    func put(_ ereader: EReader) {
+        if let index = list.firstIndex(where: { $0.root.path == ereader.root.path }) {
+            list[index] = ereader
         } else {
-            list.append(reader)
+            list.append(ereader)
         }
     }
 
     func remove(_ root: URL) { list.removeAll { $0.root.path == root.path } }
 
-    func refresh(_ reader: EReader) async {
-        let found = try? await offMain { EReader.read(reader.root, name: reader.name, kind: reader.kind) }
-        guard list.contains(where: { $0.root == reader.root }) else { return }
-        if let new = found, new.device == reader.device { put(new) }
+    func refresh(_ ereader: EReader) async {
+        let found = try? await offMain { EReader.read(ereader.root, name: ereader.name, kind: ereader.kind) }
+        guard list.contains(where: { $0.root == ereader.root }) else { return }
+        if let new = found, new.device == ereader.device { put(new) }
     }
 
-    func eject(_ reader: EReader) async throws {
-        let root = reader.root
+    func eject(_ ereader: EReader) async throws {
+        let root = ereader.root
         try await offMain { try NSWorkspace.shared.unmountAndEjectDevice(at: root) }
         remove(root)
     }

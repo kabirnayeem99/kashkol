@@ -2,23 +2,40 @@
 
 Run the commands in the repository's root.
 
-The words the code and the screens use are listed in [the word list](../kindle/glossary.md).
+The words the code and the screens use are listed in [the word list](glossary.md).
 
 ## Check the code
 
     ./check.sh
 
-It runs the format, lint, type, size, licence, advisory and unused-dependency checks, but no tests. It names a missing tool and how to install it. Run `./check.sh --help` to pick single checks.
+It runs the format, lint, type, size, word, licence, advisory and unused-dependency checks, but no tests. It names a missing tool and how to install it. Run `./check.sh --help` to pick single checks.
 
     ./check.sh --format
 
-formats all Rust (`cargo fmt`), shell scripts (`shfmt`) and Python (`ruff format`).
+formats all Rust (`cargo fmt`), shell scripts (`shfmt`) and Python (`ruff format`), and writes the JavaScript made from TypeScript anew if `tsc` is there.
 
 It takes the shell scripts and Python files from git's list, by ending or first line: a new file is checked without being named anywhere. Vendored code is left alone.
 
 `shellcheck` and `shfmt` check the shell scripts (`brew install shellcheck shfmt`), with the settings in `.shellcheckrc` and `.editorconfig`. The scripts that run on the Kindle are also read by `dash -n`, or `busybox ash -n`.
 
+Clippy checks both workspaces and refuses every warning. The limits on the size of functions are for the Kindle's only.
+
 `quality/` holds the functions and files that are over the limits today. When you make one smaller, `./check.sh --shrink files clippy` records it. The lists only shrink: split new code instead of adding to them.
+
+`quality/numbers.txt` counts the unnamed numbers in each Rust file of the two workspaces and each Swift file of the Mac app. Name a new number as a constant, or use the shared size and spacing constants. When a file has fewer, `./check.sh --shrink numbers` records it. To write the list for the first time, or anew after branches are joined, delete it and count again; the command does not overwrite a list:
+
+    rm quality/numbers.txt
+    python3 quality/limits.py numbers --new
+
+A number is named where it stands in a `const` or `static` (Rust), or in a `static let` or a `let` at the top of a file or a type (Swift). Also not counted: 0, 1 and 2; an index (`a[3]`, `a.3`); enum values; attributes; strings and comments; `#[cfg(test)]` and `#[test]` items; `tests/`, `examples/`, `*tests.rs` and `build.rs`; files that say "do not edit" in their first three lines; `extern` blocks and `#[repr(C)]` items. There is no way to except a single line.
+
+    (cd quality && python3 -m unittest discover)
+
+tests the counter and the check of the words.
+
+The `words` check refuses the words that [the word list](glossary.md) has replaced, in the names of Rust, Swift, TypeScript, Python and shell code and its files. It reads them from the list's table "Replaced words": add a row there to replace one more. Where a word is still right, such as `device` in calibre's protocol, `quality/words.txt` names the word, the file or folder, the name and the reason. `./check.sh --shrink words` removes the lines that nothing needs any more. Do not add a line for a name you can choose.
+
+The browser scripts of the web library are written in TypeScript, in `macos/crates/web/scripts`. The JavaScript in `src/assets` is made from them and committed, so building the app needs neither `tsc` nor Node: change the `.ts` file, then run `./check.sh --format`. The `typescript` check (`brew install typescript`) checks the types with the strict settings in `scripts/tsconfig.json`, that the committed JavaScript is byte for byte what a fresh compile gives, and, with `quality/typescript_rules.js`, that there is no `any`, cast, non-null `!` or `@ts-` comment. The JavaScript was made with TypeScript 5.9.3 (`TSC_VERSION` in `check.sh`). Another version passes as long as it gives the same files; if it does not, the check says so, and after `./check.sh --format` the version there is raised.
 
 The Python here is helper tools for a computer. `ruff`, `mypy --strict` and `pyright` in strict mode check it as Python 3.9, with the settings in `pyproject.toml` (`brew install ruff mypy pyright`). Pillow, fontTools, freetype-py and skia-pathops need not be installed for this: `typings/` describes what the tools use of them. If a tool uses more, add it there.
 

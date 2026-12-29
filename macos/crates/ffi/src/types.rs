@@ -31,7 +31,7 @@ macro_rules! mirror {
 }
 
 mirror!(
-    SortField = lib::SortField {
+    SortBy = lib::SortBy {
         Title,
         Author,
         Series,
@@ -40,12 +40,12 @@ mirror!(
         Pubdate,
         Rating,
         LastRead,
-        Percent,
+        Progress,
         Pages,
     }
 );
 mirror!(
-    Facet = lib::Facet {
+    BookGroup = lib::BookGroup {
         Author,
         Tag,
         Series,
@@ -57,7 +57,7 @@ mirror!(
         Unread,
         Reading,
         Finished,
-        OnHold
+        SetAside
     }
 );
 mirror!(
@@ -76,7 +76,7 @@ mirror!(
     }
 );
 mirror!(
-    DevicePhase = core::DevicePhase {
+    ConnectionPhase = core::ConnectionPhase {
         Off,
         Waiting,
         Connected,
@@ -84,7 +84,7 @@ mirror!(
     }
 );
 mirror!(
-    K2Mode = tools::K2Mode {
+    ReflowMode = tools::ReflowMode {
         Reflow,
         FitPage,
         FitWidth,
@@ -115,7 +115,7 @@ pub struct Book {
     pub series: Option<String>,
     pub series_index: Option<f64>,
     /// In half stars
-    pub rating: Option<u8>,
+    pub rating_half_stars: Option<u8>,
     pub publisher: Option<String>,
     pub pubdate: Option<String>,
     pub languages: Vec<String>,
@@ -127,9 +127,9 @@ pub struct Book {
     pub words: Option<u64>,
     pub added_at: i64,
     pub modified_at: i64,
-    pub percent: Option<f64>,
+    pub progress: Option<f64>,
     pub status: ReadingStatus,
-    pub device_rating: Option<u8>,
+    pub koreader_stars: Option<u8>,
     pub review: Option<String>,
     pub last_read: Option<String>,
     pub highlight_count: u32,
@@ -145,7 +145,7 @@ impl From<lib::Book> for Book {
             tags: b.tags,
             series: b.series,
             series_index: b.series_index,
-            rating: b.rating,
+            rating_half_stars: b.rating_half_stars,
             publisher: b.publisher,
             pubdate: b.pubdate,
             languages: b.languages,
@@ -169,9 +169,9 @@ impl From<lib::Book> for Book {
             words: b.words,
             added_at: b.added_at,
             modified_at: b.modified_at,
-            percent: b.reading.percent,
+            progress: b.reading.progress,
             status: b.reading.status.into(),
-            device_rating: b.reading.rating,
+            koreader_stars: b.reading.koreader_stars,
             review: b.reading.review,
             last_read: b.reading.last_read,
             highlight_count: b.highlight_count,
@@ -180,7 +180,7 @@ impl From<lib::Book> for Book {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct BookUpdate {
+pub struct DetailsChange {
     #[uniffi(default)]
     pub title: Option<String>,
     #[uniffi(default)]
@@ -192,7 +192,7 @@ pub struct BookUpdate {
     #[uniffi(default)]
     pub series_index: Option<f64>,
     #[uniffi(default)]
-    pub rating: Option<u8>,
+    pub rating_half_stars: Option<u8>,
     #[uniffi(default)]
     pub publisher: Option<String>,
     #[uniffi(default)]
@@ -205,15 +205,15 @@ pub struct BookUpdate {
     pub identifiers: Option<HashMap<String, String>>,
 }
 
-impl From<BookUpdate> for lib::BookUpdate {
-    fn from(u: BookUpdate) -> Self {
+impl From<DetailsChange> for lib::DetailsChange {
+    fn from(u: DetailsChange) -> Self {
         Self {
             title: u.title,
             authors: u.authors,
             tags: u.tags,
             series: u.series,
             series_index: u.series_index,
-            rating: u.rating,
+            rating_half_stars: u.rating_half_stars,
             publisher: u.publisher,
             pubdate: u.pubdate,
             languages: u.languages,
@@ -226,13 +226,13 @@ impl From<BookUpdate> for lib::BookUpdate {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct FacetCount {
+pub struct BookGroupCount {
     pub value: String,
     pub books: u32,
 }
 
-impl From<lib::FacetCount> for FacetCount {
-    fn from(f: lib::FacetCount) -> Self {
+impl From<lib::BookGroupCount> for BookGroupCount {
+    fn from(f: lib::BookGroupCount) -> Self {
         Self {
             value: f.value,
             books: f.books,
@@ -243,24 +243,24 @@ impl From<lib::FacetCount> for FacetCount {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Place {
     /// xpointer, for reflowable books
-    pub place: Option<String>,
+    pub xpointer: Option<String>,
     /// From 1, for PDFs
     pub page: Option<u32>,
     /// 0 to 100
-    pub percent: f64,
+    pub progress: f64,
     /// The CREngine DOM version the xpointer was made with
     pub dom_version: Option<u32>,
-    /// Unix seconds, ignored when saving. For the device the time of the first
-    /// sync that found it at this place.
+    /// Unix seconds, ignored when saving. For an e-reader the time of the first
+    /// reading that found it at this place.
     pub updated_at: i64,
 }
 
 impl From<lib::Place> for Place {
     fn from(p: lib::Place) -> Self {
         Self {
-            place: p.place,
+            xpointer: p.xpointer,
             page: p.page,
-            percent: p.percent,
+            progress: p.progress,
             dom_version: p.dom_version,
             updated_at: p.updated_at,
         }
@@ -270,9 +270,9 @@ impl From<lib::Place> for Place {
 impl From<Place> for lib::Place {
     fn from(p: Place) -> Self {
         Self {
-            place: p.place,
+            xpointer: p.xpointer,
             page: p.page,
-            percent: p.percent,
+            progress: p.progress,
             dom_version: p.dom_version,
             updated_at: p.updated_at,
         }
@@ -280,16 +280,16 @@ impl From<Place> for lib::Place {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct Places {
+pub struct SavedPlaces {
     pub mac: Option<Place>,
-    pub device: Option<Place>,
+    pub koreader: Option<Place>,
 }
 
-impl From<lib::Places> for Places {
-    fn from(p: lib::Places) -> Self {
-        let device = p.latest_on_device().cloned().map(Place::from);
+impl From<lib::SavedPlaces> for SavedPlaces {
+    fn from(p: lib::SavedPlaces) -> Self {
+        let koreader = p.latest_on_ereader().cloned().map(Place::from);
         Self {
-            device,
+            koreader,
             mac: p.mac.map(Place::from),
         }
     }
@@ -299,7 +299,7 @@ impl From<lib::Places> for Places {
 pub struct Highlight {
     pub id: i64,
     /// Made in KOReader
-    pub from_device: bool,
+    pub from_koreader: bool,
     /// Made in Kashkol on an e-reader
     pub from_kashkol: bool,
     pub text: String,
@@ -320,8 +320,8 @@ impl From<lib::Highlight> for Highlight {
     fn from(h: lib::Highlight) -> Self {
         Self {
             id: h.id,
-            from_device: h.source == lib::Source::Device,
-            from_kashkol: h.source == lib::Source::Kashkol,
+            from_koreader: h.source == lib::MadeBy::Koreader,
+            from_kashkol: h.source == lib::MadeBy::Kashkol,
             text: h.text,
             note: h.note,
             chapter: h.chapter,
@@ -363,12 +363,15 @@ impl From<NewHighlight> for lib::NewHighlight {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct CustomField {
+pub struct CustomColumnValue {
     pub name: String,
     pub value: String,
 }
 
-pub(crate) fn custom_fields(book: &lib::Book, columns: &[lib::CustomColumn]) -> Vec<CustomField> {
+pub(crate) fn custom_column_values(
+    book: &lib::Book,
+    columns: &[lib::CustomColumn],
+) -> Vec<CustomColumnValue> {
     use lib::CustomValue as V;
     columns
         .iter()
@@ -385,7 +388,7 @@ pub(crate) fn custom_fields(book: &lib::Book, columns: &[lib::CustomColumn]) -> 
                     None => name.clone(),
                 },
             };
-            Some(CustomField {
+            Some(CustomColumnValue {
                 name: column.name.clone(),
                 value,
             })
@@ -401,8 +404,8 @@ pub struct AddResult {
     pub warning: Option<String>,
 }
 
-impl From<lib::AddOutcome> for AddResult {
-    fn from(a: lib::AddOutcome) -> Self {
+impl From<lib::AddResult> for AddResult {
+    fn from(a: lib::AddResult) -> Self {
         Self {
             book_id: a.book_id,
             kind: a.kind.into(),
@@ -413,7 +416,7 @@ impl From<lib::AddOutcome> for AddResult {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct RescanSummary {
+pub struct ScanReport {
     pub added: u32,
     pub renamed: u32,
     pub changed: u32,
@@ -422,8 +425,8 @@ pub struct RescanSummary {
     pub problems: Vec<String>,
 }
 
-impl From<lib::RescanReport> for RescanSummary {
-    fn from(r: lib::RescanReport) -> Self {
+impl From<lib::ScanReport> for ScanReport {
+    fn from(r: lib::ScanReport) -> Self {
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         Self {
             added: count(r.adopted.len()),
@@ -441,7 +444,7 @@ impl From<lib::RescanReport> for RescanSummary {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct ImportSummary {
+pub struct ImportReport {
     pub books_found: u32,
     pub books_imported: u32,
     pub books_already_imported: u32,
@@ -451,7 +454,7 @@ pub struct ImportSummary {
     pub problems: Vec<String>,
 }
 
-impl From<lib::ImportReport> for ImportSummary {
+impl From<lib::ImportReport> for ImportReport {
     fn from(r: lib::ImportReport) -> Self {
         use lib::SkipKind as K;
         Self {
@@ -480,7 +483,7 @@ impl From<lib::ImportReport> for ImportSummary {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct ModifyAction {
+pub struct CleanUpAction {
     pub key: String,
     pub title: String,
     pub group: String,
@@ -491,7 +494,7 @@ const TEXT: &str = "Text and style";
 const STRUCTURE: &str = "Structure";
 const ADOBE: &str = "Adobe and Google leftovers";
 
-pub(crate) const MODIFY_ACTIONS: [(&str, &str, &str); 22] = [
+pub(crate) const CLEAN_UP_ACTIONS: [(&str, &str, &str); 22] = [
     ("remove_itunes_files", "Remove iTunes files", FILES),
     (
         "remove_calibre_bookmarks",
@@ -574,14 +577,14 @@ pub struct WriteProblem {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct ModifySummary {
+pub struct CleanUpReport {
     pub changed: bool,
     pub changes: Vec<String>,
     pub warnings: Vec<String>,
 }
 
-impl From<epub::ModifyReport> for ModifySummary {
-    fn from(r: epub::ModifyReport) -> Self {
+impl From<epub::CleanUpReport> for CleanUpReport {
+    fn from(r: epub::CleanUpReport) -> Self {
         Self {
             changed: r.changed,
             changes: r
@@ -617,8 +620,8 @@ impl From<epub::Finding> for Finding {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct K2Options {
-    pub mode: K2Mode,
+pub struct ReflowOptions {
+    pub mode: ReflowMode,
     pub right_to_left: bool,
     pub max_columns: u8,
     pub landscape: bool,
@@ -627,8 +630,8 @@ pub struct K2Options {
     pub pages: String,
 }
 
-impl From<K2Options> for tools::K2Options {
-    fn from(o: K2Options) -> Self {
+impl From<ReflowOptions> for tools::ReflowOptions {
+    fn from(o: ReflowOptions) -> Self {
         Self {
             mode: o.mode.into(),
             right_to_left: o.right_to_left,
@@ -643,108 +646,7 @@ impl From<K2Options> for tools::K2Options {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct FieldChange {
-    pub field: String,
-    pub before: String,
-    pub after: String,
-}
-
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct Proposal {
-    pub id: String,
-    pub created_at: u64,
-    pub book_id: Option<i64>,
-    pub book_title: String,
-    pub book_exists: bool,
-    pub reason: String,
-    pub changes: Vec<FieldChange>,
-    /// For a suggested book of hardcover.app, its page there
-    pub hardcover_url: Option<String>,
-}
-
-pub(crate) fn proposal(p: core::Proposal, book: Option<lib::Book>) -> Proposal {
-    fn pairs(map: &BTreeMap<String, String>) -> String {
-        let items: Vec<_> = map.iter().map(|(k, v)| format!("{k}:{v}")).collect();
-        items.join(", ")
-    }
-    fn number(n: Option<impl ToString>) -> String {
-        n.map(|n| n.to_string()).unwrap_or_default()
-    }
-    fn stars(n: Option<u8>) -> String {
-        number(n.map(|n| f32::from(n) / 2.0))
-    }
-    let old = book.as_ref();
-    let u = p.update;
-    let link = p
-        .hardcover
-        .map(|h| format!("https://hardcover.app/id/book/{}", h.book));
-    let mut changes = Vec::new();
-    let mut add = |field: &str, before: Option<String>, after: Option<String>| {
-        if let Some(after) = after {
-            changes.push(FieldChange {
-                field: field.into(),
-                before: before.unwrap_or_default(),
-                after,
-            });
-        }
-    };
-    add("Title", old.map(|b| b.title.clone()), u.title);
-    add(
-        "Authors",
-        old.map(|b| b.authors.join(", ")),
-        u.authors.map(|l| l.join(", ")),
-    );
-    add(
-        "Tags",
-        old.map(|b| b.tags.join(", ")),
-        u.tags.map(|l| l.join(", ")),
-    );
-    add("Series", old.and_then(|b| b.series.clone()), u.series);
-    add(
-        "Number in series",
-        old.map(|b| number(b.series_index)),
-        u.series_index.map(|n| n.to_string()),
-    );
-    add(
-        "Stars",
-        old.map(|b| stars(b.rating)),
-        u.rating.map(|n| stars(Some(n))),
-    );
-    add(
-        "Publisher",
-        old.and_then(|b| b.publisher.clone()),
-        u.publisher,
-    );
-    add("Published", old.and_then(|b| b.pubdate.clone()), u.pubdate);
-    add(
-        "Languages",
-        old.map(|b| b.languages.join(", ")),
-        u.languages.map(|l| l.join(", ")),
-    );
-    add(
-        "Description",
-        old.and_then(|b| b.description.clone()),
-        u.description,
-    );
-    add(
-        "Identifiers",
-        old.map(|b| pairs(&b.identifiers)),
-        u.identifiers.as_ref().map(pairs),
-    );
-    Proposal {
-        id: p.id,
-        created_at: p.created_at,
-        book_id: book.as_ref().map(|b| b.id),
-        book_title: book.as_ref().map_or(p.book_title, |b| b.title.clone()),
-        book_exists: book.is_some(),
-        reason: p.reason,
-        changes,
-        hardcover_url: link,
-    }
-}
-
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct DeviceBook {
+pub struct EReaderListing {
     pub path: String,
     pub title: String,
     pub authors: Vec<String>,
@@ -754,7 +656,7 @@ pub struct DeviceBook {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct SyncSummary {
+pub struct ProgressReport {
     pub updated: Vec<String>,
     pub unchanged: u32,
     pub without_progress: u32,
@@ -762,8 +664,8 @@ pub struct SyncSummary {
     pub problems: Vec<String>,
 }
 
-impl From<core::SyncReport> for SyncSummary {
-    fn from(r: core::SyncReport) -> Self {
+impl From<core::ProgressReport> for ProgressReport {
+    fn from(r: core::ProgressReport) -> Self {
         Self {
             updated: r.updated,
             unchanged: r.unchanged,
@@ -785,12 +687,12 @@ pub struct Sending {
     pub total: u32,
     pub sent: u32,
     pub failed: u32,
-    pub part: f64,
+    pub progress: f64,
     pub finished: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct BackupSummary {
+pub struct BackupReport {
     pub folder: String,
     /// Unix seconds
     pub made_at: i64,
@@ -798,37 +700,37 @@ pub struct BackupSummary {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
-pub struct DeviceState {
-    pub phase: DevicePhase,
+pub struct ConnectionState {
+    pub phase: ConnectionPhase,
     pub port: Option<u16>,
     pub over_ssh: bool,
     pub other_program: bool,
     pub name: Option<String>,
     pub address: Option<String>,
     pub free_space: Option<u64>,
-    pub books: Vec<DeviceBook>,
+    pub books: Vec<EReaderListing>,
     pub activity: String,
     pub progress: Option<f64>,
     pub sending: Option<Sending>,
-    pub last_sync: Option<SyncSummary>,
-    pub last_backup: Option<BackupSummary>,
+    pub last_progress_report: Option<ProgressReport>,
+    pub last_backup: Option<BackupReport>,
     pub error: Option<String>,
 }
 
-impl From<core::DeviceState> for DeviceState {
-    fn from(s: core::DeviceState) -> Self {
+impl From<core::ConnectionState> for ConnectionState {
+    fn from(s: core::ConnectionState) -> Self {
         Self {
             phase: s.phase.into(),
             port: s.port,
             over_ssh: s.over_ssh,
             other_program: s.other_program,
-            address: s.device.as_ref().map(|d| d.address.clone()),
-            name: s.device.map(|d| d.name),
+            address: s.ereader.as_ref().map(|d| d.address.clone()),
+            name: s.ereader.map(|d| d.name),
             free_space: s.free_space,
             books: s
                 .books
                 .into_iter()
-                .map(|b| DeviceBook {
+                .map(|b| EReaderListing {
                     path: b.path,
                     title: b.title,
                     authors: b.authors,
@@ -845,11 +747,11 @@ impl From<core::DeviceState> for DeviceState {
                 total: b.total,
                 sent: b.sent,
                 failed: b.failed,
-                part: b.part,
+                progress: b.progress,
                 finished: b.finished,
             }),
-            last_sync: s.last_sync.map(SyncSummary::from),
-            last_backup: s.last_backup.map(|b| BackupSummary {
+            last_progress_report: s.last_progress_report.map(ProgressReport::from),
+            last_backup: s.last_backup.map(|b| BackupReport {
                 folder: path_string(&b.folder),
                 made_at: b.made_at,
                 problems: b.problems,
@@ -866,7 +768,7 @@ pub struct SshSettings {
     pub user: String,
     pub key: String,
     pub known_hosts: String,
-    /// Where books are on the device, found out if empty
+    /// Where books are on the e-reader, found out if empty
     pub folder: String,
     /// Where backups of KOReader go on this Mac
     pub backups: String,

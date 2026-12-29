@@ -41,8 +41,10 @@ extern "C" {
 }
 
 fn buffer(width: u32, height: u32) -> Option<Vec<u8>> {
-    let fits = (1..=4000).contains(&width) && (1..=8000).contains(&height);
-    fits.then(|| vec![255; width as usize * height as usize])
+    const MAX_WIDTH: u32 = 4000;
+    const MAX_HEIGHT: u32 = 8000;
+    let fits = (1..=MAX_WIDTH).contains(&width) && (1..=MAX_HEIGHT).contains(&height);
+    fits.then(|| vec![u8::MAX; width as usize * height as usize])
 }
 
 /// The picture filling width x height, cropped from the centre, one byte a pixel

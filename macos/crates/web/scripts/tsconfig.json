@@ -1,0 +1,33 @@
+// The web library's browser scripts. ./check.sh typescript compiles them, and
+// ./check.sh --format writes the JavaScript into ../src/assets. Docs: docs/build.md
+{
+  "compilerOptions": {
+    // The oldest browsers that run the pages: they know `?.` and `catch {}`
+    "target": "es2020",
+    "lib": ["es2020", "dom", "dom.iterable"],
+    "types": [],
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "useUnknownInCatchVariables": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "isolatedModules": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+
+    "noEmitOnError": true,
+    "noEmitHelpers": true,
+    "newLine": "lf",
+    "rootDir": ".",
+    "outDir": "../src/assets"
+  },
+  "include": ["*.ts"]
+}

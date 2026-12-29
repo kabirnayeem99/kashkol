@@ -1,6 +1,6 @@
 //! The library in a browser
 
-use crate::{failed, Kashkol, Result};
+use crate::{failed, LibraryCore, Result};
 use kashkol_web::{Settings, WebServer, DEFAULT_PORT};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::PoisonError;
@@ -13,7 +13,7 @@ pub struct WebState {
 }
 
 #[uniffi::export]
-impl Kashkol {
+impl LibraryCore {
     /// On all addresses of this Mac, or for tests on this Mac only. A port that
     /// is taken is an error, never swapped for another one.
     pub fn start_web(

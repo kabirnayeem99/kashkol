@@ -1,0 +1,32 @@
+# Where a replaced word of docs/glossary.md is still right, read by words.py. It may only shrink.
+# word  file-or-folder/  name-or-*  reason
+category macos/app/ generalCategory Unicode's general category, a name of Swift's
+device kindle/crates/ Device the Kindle's hardware (screen, touch, power), and the key of its model
+device kindle/crates/ device the Kindle's hardware, and the number of a disk device
+device kindle/crates/kashkol/tests/ DEVICE the model name of the hardware in the tests
+device kindle/crates/kashkol/src/app/ device.rs holds the trait of the Kindle's hardware
+device kindle/crates/ui/src/screens/ device.rs left over: it holds the settings screens
+device kindle/crates/ GET_DEVICE_INFORMATION calibre's protocol
+device kindle/crates/ SET_CALIBRE_DEVICE_INFO calibre's protocol
+device kindle/crates/ SET_CALIBRE_DEVICE_NAME calibre's protocol
+device kindle/crates/ device_information calibre's protocol
+device kindle/crates/ device_model calibre's protocol
+device kindle/install.py device a USB or disk device, hardware of the computer
+device kindle/tests/test_install.py device a USB device, hardware of the computer
+device macos/crates/koreader/ * calibre's smart device protocol, which KOReader speaks
+device macos/crates/core/ DeviceInfo what calibre's protocol tells, a type of the koreader crate
+device macos/crates/core/ SshDevice a connection type of the koreader crate
+device macos/crates/tools/src/k2pdfopt.rs device k2pdfopt's device profile
+device macos/app/ device the GPU, or a disk's device number
+device macos/app/ deviceID a disk's device number
+device macos/app/ deviceRGB a colour space of AppKit
+device macos/app/ CGColorSpaceCreateDeviceGray a name of Core Graphics
+device macos/app/ CGColorSpaceCreateDeviceRGB a name of Core Graphics
+device macos/app/ MTLDevice a name of Metal
+device macos/app/ MTLCreateSystemDefaultDevice a name of Metal
+device macos/app/ isDirectionInvertedFromDevice a name of AppKit
+device macos/app/ kDADiskDescriptionDeviceProtocolKey a name of Disk Arbitration
+device macos/app/ unmountAndEjectDevice a name of AppKit
+proposal macos/app/Sources/Views/BookFacts.swift proposal a name of SwiftUI's Layout protocol
+shelf macos/app/ * the Mac app's grid of covers, and what is on it
+shelf kindle/crates/kashkol/tests/reading.rs shelf left over: a folder of books in a test

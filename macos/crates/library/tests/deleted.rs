@@ -1,6 +1,6 @@
-//! A highlight deleted on the Mac stays deleted when the e-reader is synced
+//! A highlight deleted on the Mac stays deleted when the e-reader is read
 
-use kashkol_library::{Highlight, Library, NewHighlight, Source};
+use kashkol_library::{Highlight, Library, MadeBy, NewHighlight};
 use tempfile::TempDir;
 
 fn setup() -> (TempDir, Library, i64) {
@@ -14,7 +14,7 @@ fn setup() -> (TempDir, Library, i64) {
 
 fn marked(created: &str) -> Highlight {
     Highlight {
-        source: Source::Device,
+        source: MadeBy::Koreader,
         text: "words".into(),
         start: Some("/a.0".into()),
         end: Some("/a.5".into()),
@@ -39,17 +39,17 @@ fn a_deleted_highlight_does_not_come_back() {
     assert_eq!(library.highlights(id).unwrap(), []);
 
     let from_kashkol = vec![Highlight {
-        source: Source::Kashkol,
+        source: MadeBy::Kashkol,
         ..marked("2020-01-01 10:00:00")
     }];
     library
-        .set_reader_highlights(id, None, Some(from_kashkol), None)
+        .take_ereader_highlights(id, None, Some(from_kashkol), None)
         .unwrap();
     assert_eq!(library.highlights(id).unwrap(), []);
 }
 
 #[test]
-fn one_made_anew_on_the_device_comes() {
+fn one_made_anew_on_the_ereader_comes() {
     let (_dir, library, id) = setup();
     library
         .set_highlights(id, vec![marked("2020-01-01 10:00:00")])

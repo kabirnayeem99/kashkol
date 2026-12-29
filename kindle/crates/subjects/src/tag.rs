@@ -42,17 +42,21 @@ fn is_empty_word(key: &str) -> bool {
 
 /// `FIC050000`, a code of the book trade
 fn is_trade_code(word: &str) -> bool {
-    word.len() == 9
-        && word.bytes().take(3).all(|c| c.is_ascii_uppercase())
-        && word.bytes().skip(3).all(|c| c.is_ascii_digit())
+    // Three letters of the subject, then six digits.
+    const CODE_BYTES: usize = 9;
+    const LETTERS: usize = 3;
+    word.len() == CODE_BYTES
+        && word.bytes().take(LETTERS).all(|c| c.is_ascii_uppercase())
+        && word.bytes().skip(LETTERS).all(|c| c.is_ascii_digit())
 }
 
 /// A doubled Bangla consonant and two more, none with a vowel sign, starts no
 /// word: it is a code or a broken encoding
 fn is_unreadable(name: &str) -> bool {
+    const LOOKED_AT: usize = 4;
     let mut start = name.chars();
-    let first: Vec<char> = start.by_ref().take(4).collect();
-    first.len() == 4
+    let first: Vec<char> = start.by_ref().take(LOOKED_AT).collect();
+    first.len() == LOOKED_AT
         && first[0] == first[1]
         && first.iter().all(|c| ('\u{995}'..='\u{9B9}').contains(c))
 }
@@ -80,12 +84,14 @@ fn is_junk(name: &str, key: &str) -> bool {
     let words: Vec<&str> = key.split(' ').collect();
     let letters = name.chars().filter(|c| c.is_alphabetic()).count();
     // "26abc" or "sort4", but not "20th"
+    /// A word of fewer letters before a number is no sign of a code.
+    const WORD_BYTES: usize = 4;
     let code = words.len() == 1 && {
         let after = key.trim_start_matches(|c: char| c.is_ascii_digit());
         let before = key.trim_end_matches(|c: char| c.is_ascii_digit());
         (after.len() < key.len() && !["", "st", "nd", "rd", "th", "s"].contains(&after))
             || (before.len() < key.len()
-                && before.len() >= 4
+                && before.len() >= WORD_BYTES
                 && before.bytes().all(|c| c.is_ascii_alphabetic()))
     };
     // "DLI Books": a collection, named by its initials

@@ -15,10 +15,13 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
+        const MAX_BYTES: usize = 4 << 20;
+        const MAX_DEPTH: u32 = 32;
+        const MAX_VALUES: u32 = 200_000;
         Limits {
-            max_bytes: 4 << 20,
-            max_depth: 32,
-            max_values: 200_000,
+            max_bytes: MAX_BYTES,
+            max_depth: MAX_DEPTH,
+            max_values: MAX_VALUES,
         }
     }
 }
@@ -334,26 +337,32 @@ impl<'a> Parser<'a> {
     }
 
     fn escape(&mut self) -> Result<u8, Error> {
+        // ASCII control characters, and the base of a numbered escape.
+        const BEL: u8 = 7;
+        const BS: u8 = 8;
+        const FF: u8 = 12;
+        const VT: u8 = 11;
+        const DECIMAL: u32 = 10;
         let Some(byte) = self.peek() else {
             return self.fail("unterminated string");
         };
         self.at += 1;
         Ok(match byte {
             b'\\' | b'"' | b'\'' | b'\n' => byte,
-            b'a' => 7,
-            b'b' => 8,
-            b'f' => 12,
+            b'a' => BEL,
+            b'b' => BS,
+            b'f' => FF,
             b'n' => b'\n',
             b'r' => b'\r',
             b't' => b'\t',
-            b'v' => 11,
+            b'v' => VT,
             b'0'..=b'9' => {
                 let mut code = u32::from(byte - b'0');
                 for _ in 0..2 {
                     let Some(digit @ b'0'..=b'9') = self.peek() else {
                         break;
                     };
-                    code = code * 10 + u32::from(digit - b'0');
+                    code = code * DECIMAL + u32::from(digit - b'0');
                     self.at += 1;
                 }
                 u8::try_from(code).or_else(|_| self.fail("escape out of range"))?

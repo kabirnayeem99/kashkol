@@ -91,10 +91,13 @@ impl FileSystem for Disk {
 
 /// Repeats a request that a signal interrupted, a bounded number of times.
 pub(crate) fn retry<T>(mut request: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    const MAX_RETRIES: u32 = 16;
     let mut attempts = 0;
     loop {
         match request() {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted && attempts < 16 => attempts += 1,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted && attempts < MAX_RETRIES => {
+                attempts += 1
+            }
             result => return result,
         }
     }

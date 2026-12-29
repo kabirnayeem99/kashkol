@@ -50,7 +50,8 @@ fn name(part: &str, is_file: bool) -> Option<String> {
 /// The relative path to use for calibre's `lpath`. `None` for one that leaves
 /// the folder or is not a book's.
 pub(crate) fn safe(lpath: &str, extensions: &[String]) -> Option<String> {
-    if lpath.starts_with('/') || lpath.len() > 2048 {
+    const MAX_PATH_BYTES: usize = 2048;
+    if lpath.starts_with('/') || lpath.len() > MAX_PATH_BYTES {
         return None;
     }
     let parts: Vec<&str> = lpath.split('/').collect();

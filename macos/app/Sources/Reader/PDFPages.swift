@@ -26,7 +26,7 @@ final class PDFPages: ReaderPages {
         guard let page = document.page(at: index) else { return [] }
         return marks.filter { $0.page == page }.map { PageMark(box: $0.annotation.bounds, color: $0.annotation.color.cgColor) }
     }
-    @ObservationIgnored private var located: [Int64: [PDFRect]] = [:]
+    @ObservationIgnored private var located: [Int64: [PdfBox]] = [:]
     @ObservationIgnored private var locating: Task<Void, Never>?
     @ObservationIgnored private var selecting: Task<Void, Never>?
     @ObservationIgnored private var lastBounds = CGRect.zero
@@ -126,8 +126,8 @@ final class PDFPages: ReaderPages {
         view.pdf.document = nil
     }
 
-    var percent: Double { Double(page) / Double(pageCount) * 100 }
-    var place: Place { Place(place: nil, page: UInt32(page), percent: percent, domVersion: nil, updatedAt: 0) }
+    var progress: Double { Double(page) / Double(pageCount) * 100 }
+    var place: Place { Place(xpointer: nil, page: UInt32(page), progress: progress, domVersion: nil, updatedAt: 0) }
     var scrolls: Bool { appearance.continuous }
 
     private func pageChanged() {
@@ -148,7 +148,7 @@ final class PDFPages: ReaderPages {
     func go(toPage number: Int) { go(index: number - 1) }
 
     func go(to place: Place) {
-        go(index: place.page.map { Int($0) - 1 } ?? Int((place.percent / 100 * Double(pageCount)).rounded()) - 1)
+        go(index: place.page.map { Int($0) - 1 } ?? Int((place.progress / 100 * Double(pageCount)).rounded()) - 1)
     }
 
     func go(to entry: ContentsEntry) {
@@ -168,8 +168,8 @@ final class PDFPages: ReaderPages {
 
     func clearSearch() { view.pdf.highlightedSelections = nil }
 
-    func jump(to passage: InsideHit) async {
-        let number = passage.page.map { Int($0) } ?? Int(passage.percent / 100 * Double(pageCount)) + 1
+    func jump(to passage: InsideMatch) async {
+        let number = passage.page.map { Int($0) } ?? Int(passage.progress / 100 * Double(pageCount)) + 1
         let index = min(max(number - 1, 0), pageCount - 1)
         for needle in passage.needles {
             let hits = await text.hits(needle, page: index, firstID: 0)
@@ -285,16 +285,16 @@ final class PDFPages: ReaderPages {
         let chapter = contents.last { ($0.page ?? .max) <= first.page }?.title
         return NewHighlight(
             text: text, note: note, chapter: chapter, page: Int64(first.page),
-            start: nil, end: nil, rects: PDFRect.json(rects), color: color
+            start: nil, end: nil, rects: PdfBox.json(rects), color: color
         )
     }
 
-    func rects(of selection: PDFSelection) -> [PDFRect] {
+    func rects(of selection: PDFSelection) -> [PdfBox] {
         selection.selectionsByLine().flatMap { line in
             line.pages.compactMap { page in
                 let box = line.bounds(for: page)
                 guard box.width > 0.5, box.height > 0.5 else { return nil }
-                return PDFRect(box, page: document.index(for: page) + 1, crop: page.bounds(for: .cropBox))
+                return PdfBox(box, page: document.index(for: page) + 1, crop: page.bounds(for: .cropBox))
             }
         }
     }
@@ -307,8 +307,8 @@ final class PDFPages: ReaderPages {
         clickedHighlight = nil
     }
 
-    private func rects(of highlight: Highlight) -> [PDFRect] {
-        let saved = PDFRect.list(highlight.rects).filter { $0.page <= pageCount }
+    private func rects(of highlight: Highlight) -> [PdfBox] {
+        let saved = PdfBox.list(highlight.rects).filter { $0.page <= pageCount }
         return saved.isEmpty ? located[highlight.id] ?? [] : saved
     }
 

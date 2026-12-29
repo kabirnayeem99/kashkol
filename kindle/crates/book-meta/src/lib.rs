@@ -183,11 +183,14 @@ fn find<R: Read + Seek>(archive: &Archive<R>, path: &str) -> Result<Option<usize
 
 fn check_mimetype<R: Read + Seek>(archive: &mut Archive<R>) -> Result<(), NotSure> {
     let index = archive.find("mimetype").ok_or(NotSure::NotEpub)?;
-    if !(5..100).contains(&archive.entries()[index].size) {
+    /// The sizes crengine takes a `mimetype` entry to have.
+    const MIMETYPE_BYTES: std::ops::Range<u64> = 5..100;
+    const PRINTABLE_ASCII: std::ops::Range<u8> = 32..128;
+    if !MIMETYPE_BYTES.contains(&archive.entries()[index].size) {
         return Err(NotSure::NotEpub);
     }
-    let data = archive.read(index, 100, "mimetype")?;
-    let printable = data.split(|b| !(32..128).contains(b)).next();
+    let data = archive.read(index, MIMETYPE_BYTES.end, "mimetype")?;
+    let printable = data.split(|b| !PRINTABLE_ASCII.contains(b)).next();
     if printable != Some(b"application/epub+zip") {
         return Err(NotSure::NotEpub);
     }

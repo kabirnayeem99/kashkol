@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use std::fs::{self, File};
 use std::io::{BufReader, ErrorKind, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -28,6 +28,14 @@ const SPARE_SPACE: u64 = 4 << 20;
 /// The largest file FAT can hold
 const MAX_BOOK: u64 = u32::MAX as u64;
 const MAX_COVER: usize = 1 << 20;
+/// A cover with a longer side than this is not taken.
+const MAX_COVER_SIDE: u32 = 4096;
+/// How a JPEG file starts.
+const JPEG_START: [u8; 2] = [0xFF, 0xD8];
+/// How often a search for calibre looks whether it was cancelled.
+const SEARCH_POLL: Duration = Duration::from_millis(100);
+/// Calibre's answer to the search is shorter than this.
+const REPLY_BYTES: usize = 512;
 /// Where a book is put while it arrives; there is one at a time
 const PART_FILE: &str = ".kashkol-transfer.part";
 
@@ -172,7 +180,7 @@ fn reply_port(reply: &[u8]) -> Option<u16> {
 
 /// Asks the local network for calibre
 pub fn find(cancel: &Cancel) -> Result<SocketAddr> {
-    let targets = BROADCAST_PORTS.map(|port| SocketAddr::from(([255, 255, 255, 255], port)));
+    let targets = BROADCAST_PORTS.map(|port| SocketAddr::from((Ipv4Addr::BROADCAST, port)));
     find_at(&targets, cancel)
 }
 
@@ -180,14 +188,14 @@ pub(crate) fn find_at(targets: &[SocketAddr], cancel: &Cancel) -> Result<SocketA
     let socket = UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT))
         .or_else(|_| UdpSocket::bind(("0.0.0.0", 0)))?;
     socket.set_broadcast(true)?;
-    socket.set_read_timeout(Some(Duration::from_millis(100)))?;
+    socket.set_read_timeout(Some(SEARCH_POLL))?;
     for target in targets {
         // Fails without a network
         if socket.send_to(b"hello", target).is_err() {
             continue;
         }
         let until = Instant::now() + Duration::from_secs(1);
-        let mut buffer = [0; 512];
+        let mut buffer = [0; REPLY_BYTES];
         while Instant::now() < until {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -382,8 +390,11 @@ impl Session<'_> {
         };
         let extensions = &self.config.extensions;
         // Calibre's limit on path lengths, the number KOReader gives
-        let lengths: Map<String, Value> =
-            extensions.iter().map(|e| (e.clone(), 37.into())).collect();
+        const PATH_LENGTH_LIMIT: u64 = 37;
+        let lengths: Map<String, Value> = extensions
+            .iter()
+            .map(|e| (e.clone(), PATH_LENGTH_LIMIT.into()))
+            .collect();
         self.ok(json!({
             "appName": "Kashkol",
             "acceptedExtensions": extensions,
@@ -474,7 +485,9 @@ impl Session<'_> {
         // Never over a file that is not in the list, and a changed name never
         // over another book
         let original = safe.clone();
-        for copy in 2..100 {
+        /// The numbered names tried stop before this one.
+        const COPIES_END: u32 = 100;
+        for copy in 2..COPIES_END {
             let listed = self.books.same_file(&safe);
             let ours = listed
                 .as_ref()
@@ -604,13 +617,13 @@ impl Session<'_> {
         let size = |v: &Value| {
             v.as_u64()
                 .and_then(|n| u32::try_from(n).ok())
-                .filter(|n| *n <= 4096)
+                .filter(|n| *n <= MAX_COVER_SIDE)
         };
         let jpeg = data
             .as_str()
             .filter(|d| d.len() <= MAX_COVER)
             .and_then(proto::base64)
-            .filter(|d| d.starts_with(&[0xFF, 0xD8]));
+            .filter(|d| d.starts_with(&JPEG_START));
         if let (Some(width), Some(height), Some(jpeg)) = (size(width), size(height), jpeg) {
             (self.events)(Event::Cover {
                 lpath,

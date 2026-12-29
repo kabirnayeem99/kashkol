@@ -1,7 +1,7 @@
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
-use kashkol_epub::{modify_epub, ModifyOptions, ModifyReport};
+use kashkol_epub::{clean_up_book, CleanUpOptions, CleanUpReport};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -217,7 +217,7 @@ pub fn read_zip(path: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 pub struct Cleaned {
-    pub report: ModifyReport,
+    pub report: CleanUpReport,
     pub files: Vec<(String, Vec<u8>)>,
 }
 
@@ -237,12 +237,12 @@ impl Cleaned {
     }
 }
 
-pub fn clean(book: &Epub, options: ModifyOptions) -> Cleaned {
+pub fn clean(book: &Epub, options: CleanUpOptions) -> Cleaned {
     let directory = tempfile::tempdir().unwrap();
     let input = book.write_to(directory.path());
     let output = directory.path().join("out.epub");
     let before = std::fs::read(&input).unwrap();
-    let report = modify_epub(input.clone(), output.clone(), options).unwrap();
+    let report = clean_up_book(input.clone(), output.clone(), options).unwrap();
     assert_eq!(std::fs::read(&input).unwrap(), before, "input was changed");
     let left: Vec<_> = std::fs::read_dir(directory.path()).unwrap().collect();
     assert_eq!(left.len(), 2, "temporary file left behind");

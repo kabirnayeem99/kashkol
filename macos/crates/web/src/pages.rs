@@ -2,14 +2,21 @@
 
 use crate::http::{Request, Response};
 use crate::routes::{
-    facet_kind, is_present, page_number, sort_order, Answer, Failure, Shelf, Site,
+    group_from_word, is_present, list_page, sort_order, Answer, Failure, Listing, Site,
 };
 use crate::text::{self, encode, escape};
 use kashkol_epub::{safe_html, EpubError};
-use kashkol_library::{fold, Book, BookFile, Facet, SearchPage};
+use kashkol_library::{for_search, Book, BookFile, BookGroup, SearchResults};
 
 const PER_PAGE: u32 = 48;
 const NAMES_PER_PAGE: usize = 200;
+
+/// The cookie with the sorting of book lists
+const SORT_COOKIE: &str = "kashkol_sort";
+/// Apart, as series have an order of their own
+const SERIES_SORT_COOKIE: &str = "kashkol_series_sort";
+/// One year
+const SORT_KEPT_SECONDS: u32 = 365 * 24 * 60 * 60;
 
 const SORTS: &[(&str, &str)] = &[
     ("title", "Title"),
@@ -85,7 +92,7 @@ fn authors(book: &Book) -> String {
     book.authors.join(" & ")
 }
 
-fn grid(books: &SearchPage) -> String {
+fn grid(books: &SearchResults) -> String {
     let mut out = String::from("<ul class=\"grid\">");
     for book in &books.books {
         let title = escape(&book.title);
@@ -123,21 +130,45 @@ fn book_count(n: u32) -> String {
     }
 }
 
-fn chosen_sort(request: &Request, otherwise: &str) -> String {
-    let sort = request.query("sort").unwrap_or_default();
-    match SORTS.iter().find(|(value, _)| *value == sort) {
-        Some((value, _)) => (*value).to_owned(),
-        None => otherwise.to_owned(),
-    }
+/// The sorting of this name, if there is one
+fn known_sort(word: &str) -> Option<&'static str> {
+    SORTS
+        .iter()
+        .map(|(value, _)| *value)
+        .find(|value| *value == word)
+}
+
+fn asked_sort(request: &Request) -> Option<&'static str> {
+    request.query("sort").and_then(|word| known_sort(&word))
+}
+
+/// What the address asks for, or else what was last chosen in this browser
+fn chosen_sort(request: &Request, cookie: &str, otherwise: &'static str) -> &'static str {
+    asked_sort(request)
+        .or_else(|| request.cookies(cookie).find_map(known_sort))
+        .unwrap_or(otherwise)
+}
+
+/// Has the browser keep a sorting that the address asks for. The page differs
+/// with the cookie, so it is not stored: going back would show the old order.
+fn keeping_sort(response: Response, request: &Request, cookie: &str) -> Response {
+    let response = response.with("Cache-Control", "private, no-store");
+    let Some(sort) = asked_sort(request) else {
+        return response;
+    };
+    response.with(
+        "Set-Cookie",
+        format!("{cookie}={sort}; Path=/; Max-Age={SORT_KEPT_SECONDS}; SameSite=Lax; HttpOnly"),
+    )
 }
 
 pub(crate) fn library(site: &Site, request: &Request) -> Answer {
     let text = request.query("q").unwrap_or_default();
-    let sort = chosen_sort(request, "title");
-    let number = page_number(request);
+    let sort = chosen_sort(request, SORT_COOKIE, "title");
+    let number = list_page(request);
     let found = site.list(
-        &Shelf::All(text.clone()),
-        sort_order(&sort),
+        &Listing::All(text.clone()),
+        sort_order(sort),
         number,
         PER_PAGE,
     )?;
@@ -146,44 +177,48 @@ pub(crate) fn library(site: &Site, request: &Request) -> Answer {
          <input type=\"search\" name=\"q\" value=\"{}\" placeholder=\"Search\" aria-label=\"Search\" dir=\"auto\">\
          {}<button>Go</button></form><p class=\"count\">{}</p>",
         escape(&text),
-        sort_menu(&sort),
+        sort_menu(sort),
         book_count(found.total)
     );
     out += &grid(&found);
     let address = format!("/?q={}&sort={sort}&", encode(&text));
     out += &pager(&address, number, found.total.div_ceil(PER_PAGE));
-    Ok(page("Kashkol", "Books", &out))
+    Ok(keeping_sort(
+        page("Kashkol", "Books", &out),
+        request,
+        SORT_COOKIE,
+    ))
 }
 
-fn facet_title(facet: Facet) -> (&'static str, &'static str) {
-    match facet {
-        Facet::Author => ("Authors", "author"),
-        Facet::Series => ("Series", "series"),
-        Facet::Tag => ("Tags", "tag"),
-        Facet::Language => ("Languages", "language"),
+fn group_title(group: BookGroup) -> (&'static str, &'static str) {
+    match group {
+        BookGroup::Author => ("Authors", "author"),
+        BookGroup::Series => ("Series", "series"),
+        BookGroup::Tag => ("Tags", "tag"),
+        BookGroup::Language => ("Languages", "language"),
     }
 }
 
-fn shelf_address(facet: Facet, value: &str) -> String {
-    format!("/by/{}?v={}", facet_title(facet).1, encode(value))
+fn listing_address(group: BookGroup, value: &str) -> String {
+    format!("/by/{}?v={}", group_title(group).1, encode(value))
 }
 
-fn shown_name(facet: Facet, value: &str) -> &str {
-    match facet {
-        Facet::Language => text::language(value),
+fn shown_name(group: BookGroup, value: &str) -> &str {
+    match group {
+        BookGroup::Language => text::language(value),
         _ => value,
     }
 }
 
-pub(crate) fn facets(site: &Site, request: &Request, kind: &str) -> Answer {
-    let facet = facet_kind(kind).ok_or(Failure::NotFound)?;
-    let (title, _) = facet_title(facet);
+pub(crate) fn groups_page(site: &Site, request: &Request, kind: &str) -> Answer {
+    let group = group_from_word(kind).ok_or(Failure::NotFound)?;
+    let (title, _) = group_title(group);
     let typed = request.query("q").unwrap_or_default();
-    let wanted = fold(&typed);
-    let mut names = site.library.facet(facet)?;
-    names.retain(|n| fold(shown_name(facet, &n.value)).contains(&wanted));
+    let wanted = for_search(&typed);
+    let mut names = site.library.groups(group)?;
+    names.retain(|n| for_search(shown_name(group, &n.value)).contains(&wanted));
     let pages = names.len().div_ceil(NAMES_PER_PAGE).max(1) as u32;
-    let number = page_number(request).min(pages);
+    let number = list_page(request).min(pages);
     let mut out = format!(
         "<form class=\"find\" action=\"/{kind}\" role=\"search\">\
          <input type=\"search\" name=\"q\" value=\"{}\" placeholder=\"Search {}\" aria-label=\"Search\" dir=\"auto\">\
@@ -198,8 +233,8 @@ pub(crate) fn facets(site: &Site, request: &Request, kind: &str) -> Answer {
     {
         out += &format!(
             "<li><a href=\"{}\"><span dir=\"auto\">{}</span><small>{}</small></a></li>",
-            escape(&shelf_address(facet, &name.value)),
-            escape(shown_name(facet, &name.value)),
+            escape(&listing_address(group, &name.value)),
+            escape(shown_name(group, &name.value)),
             name.books
         );
     }
@@ -211,52 +246,50 @@ pub(crate) fn facets(site: &Site, request: &Request, kind: &str) -> Answer {
     Ok(page(title, title, &out))
 }
 
-pub(crate) fn shelf(site: &Site, request: &Request, kind: &str) -> Answer {
-    let facet = facet_kind(kind).ok_or(Failure::NotFound)?;
+pub(crate) fn listing_page(site: &Site, request: &Request, kind: &str) -> Answer {
+    let group = group_from_word(kind).ok_or(Failure::NotFound)?;
     let value = request.query("v").ok_or(Failure::NotFound)?;
-    let sort = chosen_sort(
-        request,
-        if facet == Facet::Series {
-            "series"
-        } else {
-            "title"
-        },
-    );
-    let number = page_number(request);
+    let (cookie, otherwise) = if group == BookGroup::Series {
+        (SERIES_SORT_COOKIE, "series")
+    } else {
+        (SORT_COOKIE, "title")
+    };
+    let sort = chosen_sort(request, cookie, otherwise);
+    let number = list_page(request);
     let found = site.list(
-        &Shelf::By(facet, value.clone()),
-        sort_order(&sort),
+        &Listing::By(group, value.clone()),
+        sort_order(sort),
         number,
         PER_PAGE,
     )?;
-    let name = shown_name(facet, &value);
-    let (title, kind) = facet_title(facet);
+    let name = shown_name(group, &value);
+    let (title, kind) = group_title(group);
     let mut out = format!(
         "<h1 dir=\"auto\">{}</h1><form class=\"find\" action=\"/by/{kind}\">\
          <input type=\"hidden\" name=\"v\" value=\"{}\"><p class=\"count\">{}</p>{}<button>Sort</button></form>",
         escape(name),
         escape(&value),
         book_count(found.total),
-        sort_menu(&sort)
+        sort_menu(sort)
     );
     out += &grid(&found);
-    let address = format!("{}&sort={sort}&", shelf_address(facet, &value));
+    let address = format!("{}&sort={sort}&", listing_address(group, &value));
     out += &pager(&address, number, found.total.div_ceil(PER_PAGE));
-    Ok(page(name, title, &out))
+    Ok(keeping_sort(page(name, title, &out), request, cookie))
 }
 
 fn can_read(file: &BookFile) -> bool {
     matches!(file.format.as_str(), "epub" | "kepub")
 }
 
-fn links(facet: Facet, values: &[String]) -> String {
+fn links(group: BookGroup, values: &[String]) -> String {
     let links: Vec<String> = values
         .iter()
         .map(|v| {
             format!(
                 "<a href=\"{}\" dir=\"auto\">{}</a>",
-                escape(&shelf_address(facet, v)),
-                escape(shown_name(facet, v))
+                escape(&listing_address(group, v)),
+                escape(shown_name(group, v))
             )
         })
         .collect();
@@ -301,7 +334,7 @@ pub(crate) fn book(site: &Site, id: i64) -> Answer {
     if !book.authors.is_empty() {
         out += &format!(
             "<p class=\"by\" dir=\"auto\">{}</p>",
-            links(Facet::Author, &book.authors)
+            links(BookGroup::Author, &book.authors)
         );
     }
     out += &actions(&book);
@@ -317,12 +350,12 @@ pub(crate) fn book(site: &Site, id: i64) -> Answer {
             .map_or(String::new(), |i| format!(" <span>({i})</span>"));
         row(
             "Series",
-            links(Facet::Series, std::slice::from_ref(series)) + &index,
+            links(BookGroup::Series, std::slice::from_ref(series)) + &index,
         );
     }
-    row("Tags", links(Facet::Tag, &book.tags));
-    row("Language", links(Facet::Language, &book.languages));
-    let stars = book.rating.map_or(String::new(), |r| {
+    row("Tags", links(BookGroup::Tag, &book.tags));
+    row("Language", links(BookGroup::Language, &book.languages));
+    let stars = book.rating_half_stars.map_or(String::new(), |r| {
         "★".repeat(usize::from(r / 2)) + if r % 2 == 1 { "½" } else { "" }
     });
     row("Rating", stars);

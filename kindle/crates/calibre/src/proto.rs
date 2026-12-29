@@ -50,7 +50,8 @@ pub(crate) fn read(from: &mut impl Read) -> Result<(u64, Value)> {
         from.read_exact(&mut byte).map_err(network)?;
         match byte[0] {
             digit @ b'0'..=b'9' => {
-                length = length * 10 + usize::from(digit - b'0');
+                const DECIMAL: usize = 10;
+                length = length * DECIMAL + usize::from(digit - b'0');
                 if length > MAX_MESSAGE {
                     return Err(Error::Protocol);
                 }
@@ -67,22 +68,31 @@ pub(crate) fn read(from: &mut impl Read) -> Result<(u64, Value)> {
 
 /// For covers. `None` if it is not base64.
 pub(crate) fn base64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    // As in RFC 4648: four characters of six bits are three bytes, and where
+    // in the alphabet each run starts.
+    const GROUP_CHARS: usize = 4;
+    const GROUP_BYTES: usize = 3;
+    const CHAR_BITS: u32 = 6;
+    const SMALL_LETTERS: u8 = 26;
+    const DIGITS: u8 = 52;
+    const PLUS: u8 = 62;
+    const SLASH: u8 = 63;
+    let mut out = Vec::with_capacity(text.len() / GROUP_CHARS * GROUP_BYTES);
     let (mut bits, mut count) = (0u32, 0);
     for c in text.bytes() {
         let value = match c {
             b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
+            b'a'..=b'z' => c - b'a' + SMALL_LETTERS,
+            b'0'..=b'9' => c - b'0' + DIGITS,
+            b'+' => PLUS,
+            b'/' => SLASH,
             b'=' | b'\r' | b'\n' => continue,
             _ => return None,
         };
-        bits = (bits << 6) | u32::from(value);
-        count += 6;
-        if count >= 8 {
-            count -= 8;
+        bits = (bits << CHAR_BITS) | u32::from(value);
+        count += CHAR_BITS;
+        if count >= u8::BITS {
+            count -= u8::BITS;
             out.push((bits >> count) as u8);
             bits &= (1 << count) - 1;
         }

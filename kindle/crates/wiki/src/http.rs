@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 const MAX_HEADER_BYTES: u64 = 32 << 10;
+// Status codes of HTTP.
+pub(crate) const STATUS_OK: u16 = 200;
+const STATUS_NOT_FOUND: u16 = 404;
 
 /// Lets the waiting side close the connection of a request it gives up on
 #[derive(Default)]
@@ -150,20 +153,23 @@ fn response(from: &mut impl BufRead, max: usize) -> Result<Vec<u8>> {
         }
     }
     match status {
-        200 => {}
-        404 => return Err(Error::NotFound),
+        STATUS_OK => {}
+        STATUS_NOT_FOUND => return Err(Error::NotFound),
         other => return Err(Error::Server(other)),
     }
 
     let mut body = Vec::new();
     if chunked {
+        /// The least that a chunk's size line or end may take.
+        const MIN_LINE_BUDGET: u64 = 1024;
+        const HEX: u32 = 16;
         let mut budget = MAX_HEADER_BYTES;
         loop {
             // Each size line gets a fresh budget
-            budget = budget.max(1024);
+            budget = budget.max(MIN_LINE_BUDGET);
             let size = line(from, &mut budget)?;
             let size = size.split(';').next().unwrap_or_default().trim();
-            let size = usize::from_str_radix(size, 16).map_err(|_| Error::BadAnswer)?;
+            let size = usize::from_str_radix(size, HEX).map_err(|_| Error::BadAnswer)?;
             if size == 0 {
                 break;
             }

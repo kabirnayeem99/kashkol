@@ -27,7 +27,7 @@ pub(crate) fn key(name: &str) -> String {
         .collect()
 }
 
-pub(crate) fn stem_key(name: &str) -> String {
+pub(crate) fn file_name_key(name: &str) -> String {
     key(split_ext(name).0)
 }
 
@@ -60,7 +60,7 @@ fn cut(text: &str, max: usize) -> &str {
     trim(&text[..end])
 }
 
-pub(crate) fn book_stem(title: &str, authors: &[String], ext: &str, copy: u32) -> String {
+pub(crate) fn file_name_for(title: &str, authors: &[String], ext: &str, copy: u32) -> String {
     let suffix = if copy > 1 {
         format!(" ({copy})")
     } else {
@@ -113,7 +113,7 @@ mod tests {
     use super::*;
 
     fn stem(title: &str, author: &str) -> String {
-        book_stem(title, &[author.to_owned()], "epub", 1)
+        file_name_for(title, &[author.to_owned()], "epub", 1)
     }
 
     #[test]
@@ -131,7 +131,7 @@ mod tests {
         );
         assert_eq!(stem("...hidden", "King Jr."), "hidden - King Jr");
         assert_eq!(stem("???", "A"), "Untitled - A");
-        assert_eq!(book_stem("Alone", &[], "epub", 1), "Alone");
+        assert_eq!(file_name_for("Alone", &[], "epub", 1), "Alone");
         assert_eq!(stem("\u{202E}evil", "A"), "evil - A");
     }
 
@@ -144,7 +144,8 @@ mod tests {
             ("a".to_owned() + &"😀".repeat(100), "b".to_owned()),
         ] {
             for copy in [1, 2, 10] {
-                let name = book_stem(&title, std::slice::from_ref(&author), "epub", copy) + ".epub";
+                let name =
+                    file_name_for(&title, std::slice::from_ref(&author), "epub", copy) + ".epub";
                 assert!(name.len() <= 255, "{}", name.len());
                 assert!(name.len() >= 245, "wasted space: {}", name.len());
                 assert!(name.contains(" - "));
@@ -163,7 +164,7 @@ mod tests {
     fn parsing_reverses_naming() {
         let authors = vec!["A".to_owned(), "B".to_owned()];
         assert_eq!(
-            parse_stem(&book_stem("One - Two", &authors, "pdf", 3)),
+            parse_stem(&file_name_for("One - Two", &authors, "pdf", 3)),
             ("One - Two".to_owned(), authors)
         );
         assert_eq!(

@@ -118,7 +118,9 @@ impl Painter {
         }
         let longest = whole.width().max(whole.height() / 2.0).max(1.0);
         let scale = THUMBNAIL / longest;
-        let side = |v: f32| ((v * scale).round() as u32).clamp(1, 4000);
+        /// The widest and highest a thumbnail is drawn.
+        const MAX_SIDE: u32 = 4000;
+        let side = |v: f32| ((v * scale).round() as u32).clamp(1, MAX_SIDE);
         let (w, h) = (side(whole.width()), side(whole.height()));
         let mut small = vec![0; w as usize * h as usize];
         let from = (whole.left, whole.top);
@@ -159,7 +161,7 @@ impl Painter {
         let Some(view) = views.get(step as usize) else {
             return (0, 1, Err(Failure::Damaged));
         };
-        let mut inner = vec![255; width as usize * height as usize];
+        let mut inner = vec![u8::MAX; width as usize * height as usize];
         let drawn = self
             .doc
             .draw(page, view.scale, view.from, &mut inner, width, height, stop);
@@ -168,7 +170,7 @@ impl Painter {
                 return inner;
             }
             let across = self.width as usize;
-            let mut pixels = vec![255; across * self.height as usize];
+            let mut pixels = vec![u8::MAX; across * self.height as usize];
             let rows = pixels.chunks_exact_mut(across).skip(top as usize);
             for (row, drawn) in rows.zip(inner.chunks_exact(width as usize)) {
                 row[left as usize..][..drawn.len()].copy_from_slice(drawn);
@@ -217,7 +219,8 @@ impl Painter {
                 picture,
             });
             // Nobody has room for more than these.
-            if state.done.len() > 3 {
+            const MAX_DRAWN: usize = 3;
+            if state.done.len() > MAX_DRAWN {
                 state.done.remove(0);
             }
             drop(state);
@@ -238,6 +241,9 @@ impl Viewer {
         finish: Finish,
         notify: impl Fn() + Send + 'static,
     ) -> Result<Viewer, Failure> {
+        /// A margin takes at most one part in this many of a side.
+        const MARGIN_DIVISOR: u32 = 4;
+        const STACK_BYTES: usize = 8 << 20;
         let mut doc = Doc::open(path)?;
         let pages = doc.pages();
         let contents = doc.contents();
@@ -251,14 +257,16 @@ impl Viewer {
             doc,
             width,
             height,
-            margin: margin.min(width / 4).min(height / 4),
+            margin: margin
+                .min(width / MARGIN_DIVISOR)
+                .min(height / MARGIN_DIVISOR),
             printed: HashMap::new(),
             finish,
         };
         let theirs = shared.clone();
         let thread = thread::Builder::new()
             .name("pages".into())
-            .stack_size(8 << 20)
+            .stack_size(STACK_BYTES)
             .spawn(move || painter.run(&theirs, &notify))
             .map_err(|_| Failure::TooLarge)?;
         Ok(Viewer {

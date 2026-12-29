@@ -2,7 +2,7 @@
 
 use crate::http::{Body, Request, Response};
 use kashkol_library::Book;
-use kashkol_tools::{resize_cover, ResizeOptions};
+use kashkol_tools::{resize_cover, CoverSizeOptions};
 use std::collections::HashMap;
 use std::fs;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -12,14 +12,14 @@ const MAX_SOURCE: u64 = 20 << 20;
 const MAX_KEPT: usize = 48 << 20;
 
 #[derive(Default)]
-struct Kept {
+struct CoverMemory {
     images: HashMap<(i64, String), Arc<Vec<u8>>>,
     bytes: usize,
 }
 
 #[derive(Default)]
 pub(crate) struct Covers {
-    kept: Mutex<Kept>,
+    kept: Mutex<CoverMemory>,
     /// Big pictures take much memory to decode, so only a few at once
     making: [Mutex<()>; 3],
 }
@@ -79,11 +79,11 @@ impl Covers {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let original = read()?;
-        let options = ResizeOptions {
+        let options = CoverSizeOptions {
             width: 300,
             height: 450,
             only_shrink: true,
-            ..ResizeOptions::default()
+            ..CoverSizeOptions::default()
         };
         let small = match resize_cover(&original, &options) {
             Ok(Some(small)) => small,
@@ -93,7 +93,7 @@ impl Covers {
         let small = Arc::new(small);
         let mut kept = kept();
         if kept.bytes + small.len() > MAX_KEPT {
-            *kept = Kept::default();
+            *kept = CoverMemory::default();
         }
         kept.bytes += small.len();
         kept.images.insert(key, small.clone());

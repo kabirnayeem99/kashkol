@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use kashkol_epub::{write_details, Details, DetailsReport, EpubError, NewCover};
+use kashkol_epub::{write_details, DetailsReport, EpubDetails, EpubError, NewCover};
 
 use crate::builder::{page, read_zip, Epub};
 
@@ -26,8 +26,8 @@ fn cover(picture: &[u8]) -> NewCover<'_> {
     }
 }
 
-fn everything() -> Details {
-    Details {
+fn everything() -> EpubDetails {
+    EpubDetails {
         title: "A Made Title".into(),
         authors: vec!["First Writer".into(), "Second Writer".into()],
         series: Some("Lamps".into()),
@@ -59,7 +59,7 @@ impl Written {
 /// Writes the details, and checks what holds for every book: the input stays,
 /// the package file parses, everything but it and pictures is byte for byte as
 /// before, the identifier stays and a second run finds nothing to do.
-fn write(book: &Epub, details: &Details, cover: Option<&NewCover<'_>>) -> Written {
+fn write(book: &Epub, details: &EpubDetails, cover: Option<&NewCover<'_>>) -> Written {
     let directory = tempfile::tempdir().unwrap();
     let input = book.write_to(directory.path());
     let output = directory.path().join("out.epub");
@@ -161,7 +161,7 @@ fn what_the_book_says_already_is_not_written() {
         .metadata("<dc:description><![CDATA[<b>Bold</b>]]></dc:description>")
         .metadata("<meta name=\"calibre:series\" content=\"Lamps\"/>")
         .metadata("<meta name=\"calibre:series_index\" content=\"2.0\"/>");
-    let details = Details {
+    let details = EpubDetails {
         title: "T".into(),
         authors: vec!["First Writer".into()],
         series: Some("Lamps".into()),
@@ -169,23 +169,26 @@ fn what_the_book_says_already_is_not_written() {
         description: Some("<b>Bold</b>".into()),
         languages: vec!["eng".into()],
         date: Some("2001-02-03".into()),
-        ..Details::default()
+        ..EpubDetails::default()
     };
     let written = write(&book, &details, Some(&cover(OLD)));
     assert_eq!(written.report.changes, []);
     // Empty fields take nothing away
-    assert_eq!(write(&book, &Details::default(), None).report.changes, []);
+    assert_eq!(
+        write(&book, &EpubDetails::default(), None).report.changes,
+        []
+    );
 }
 
 #[test]
 fn bangla_and_urdu() {
-    let details = Details {
+    let details = EpubDetails {
         title: "নদীর ধারের বাড়ি".into(),
         authors: vec!["دریا کنارے".into()],
         series: Some("গল্প".into()),
         tags: vec!["کہانی".into()],
         languages: vec!["urd".into()],
-        ..Details::default()
+        ..EpubDetails::default()
     };
     let written = write(&Epub::new(), &details, None);
     has(
@@ -196,7 +199,7 @@ fn bangla_and_urdu() {
 
 #[test]
 fn a_cover_is_replaced_where_it_is() {
-    let written = write(&Epub::new(), &Details::default(), Some(&cover(NEW)));
+    let written = write(&Epub::new(), &EpubDetails::default(), Some(&cover(NEW)));
     assert_eq!(written.file("OEBPS/cover.jpg"), Some(NEW));
     // A book that names it already is not touched otherwise.
     assert!(written
@@ -205,7 +208,7 @@ fn a_cover_is_replaced_where_it_is() {
 
     let mut book = Epub::new();
     book.version3();
-    let written = write(&book, &Details::default(), Some(&cover(NEW)));
+    let written = write(&book, &EpubDetails::default(), Some(&cover(NEW)));
     has(written.opf(), &["properties=\"cover-image\""]);
 }
 
@@ -218,7 +221,7 @@ fn another_kind_of_picture_is_converted() {
         convert: &convert,
         keep: &no_match,
     };
-    let written = write(&Epub::new(), &Details::default(), Some(&cover));
+    let written = write(&Epub::new(), &EpubDetails::default(), Some(&cover));
     assert_eq!(
         written.file("OEBPS/cover.jpg"),
         Some(&b"\xff\xd8\xff converted"[..])
@@ -235,7 +238,7 @@ fn a_picture_the_book_keeps_is_only_declared() {
     };
     let mut book = Epub::new();
     book.no_cover_meta().version3();
-    let written = write(&book, &Details::default(), Some(&cover));
+    let written = write(&book, &EpubDetails::default(), Some(&cover));
     assert_eq!(written.file("OEBPS/cover.jpg"), Some(OLD));
     has(written.opf(), &["properties=\"cover-image\""]);
 }
@@ -245,7 +248,7 @@ fn a_picture_the_text_shows_stays() {
     let mut book = Epub::new();
     let chapter = format!("<p>{}</p><img src=\"cover.jpg\"/>", "word ".repeat(100));
     book.file("OEBPS/two.xhtml", page("", &chapter));
-    let written = write(&book, &Details::default(), Some(&cover(NEW)));
+    let written = write(&book, &EpubDetails::default(), Some(&cover(NEW)));
     assert_eq!(written.file("OEBPS/cover.jpg"), Some(OLD));
     assert_eq!(written.file("OEBPS/kashkol-cover.jpg"), Some(NEW));
     has(written.opf(), &["href=\"kashkol-cover.jpg\""]);
@@ -256,7 +259,7 @@ fn a_picture_the_text_shows_stays() {
 fn a_cover_page_shows_the_new_picture() {
     let mut book = Epub::new();
     book.file("OEBPS/one.xhtml", page("", "<img src=\"cover.jpg\"/>"));
-    let written = write(&book, &Details::default(), Some(&cover(NEW)));
+    let written = write(&book, &EpubDetails::default(), Some(&cover(NEW)));
     assert_eq!(written.file("OEBPS/cover.jpg"), Some(NEW));
     assert_eq!(written.file("OEBPS/kashkol-cover.jpg"), None);
 }
@@ -265,7 +268,7 @@ fn a_cover_page_shows_the_new_picture() {
 fn a_book_without_a_cover_gets_one_but_no_page() {
     let mut book = Epub::new();
     book.no_cover_meta().version3().remove_item("img");
-    let written = write(&book, &Details::default(), Some(&cover(NEW)));
+    let written = write(&book, &EpubDetails::default(), Some(&cover(NEW)));
     assert_eq!(written.file("OEBPS/kashkol-cover.jpg"), Some(NEW));
     let opf = written.opf();
     has(opf, &["properties=\"cover-image\"", "name=\"cover\""]);
@@ -282,7 +285,7 @@ fn of_two_covers_one_is_left_named() {
         "media-type=\"image/jpeg\" properties=\"cover-image\"",
     )
     .file("OEBPS/other-cover.jpg", b"another picture");
-    let written = write(&book, &Details::default(), Some(&cover(NEW)));
+    let written = write(&book, &EpubDetails::default(), Some(&cover(NEW)));
     // The one that EPUB 3 names is the cover, as the library reads it
     assert_eq!(written.file("OEBPS/other-cover.jpg"), Some(NEW));
     assert_eq!(written.file("OEBPS/cover.jpg"), Some(OLD));

@@ -18,9 +18,12 @@ pub(crate) trait Handler {
 
 /// Turns the bytes of a document into text, or says that crengine would have to guess.
 pub(crate) fn decode(data: &[u8]) -> Result<String, NotSure> {
+    // The two bytes of the byte order mark, U+FEFF, which come in either order.
+    const BOM_LOW: u8 = 0xff;
+    const BOM_HIGH: u8 = 0xfe;
     let utf16 = match data {
-        [0xff, 0xfe, rest @ ..] => Some((rest, u16::from_le_bytes as fn([u8; 2]) -> u16)),
-        [0xfe, 0xff, rest @ ..] => Some((rest, u16::from_be_bytes as fn([u8; 2]) -> u16)),
+        [BOM_LOW, BOM_HIGH, rest @ ..] => Some((rest, u16::from_le_bytes as fn([u8; 2]) -> u16)),
+        [BOM_HIGH, BOM_LOW, rest @ ..] => Some((rest, u16::from_be_bytes as fn([u8; 2]) -> u16)),
         _ => None,
     };
     let text = match utf16 {
@@ -46,9 +49,13 @@ pub(crate) fn decode(data: &[u8]) -> Result<String, NotSure> {
         return Err(NotSure::Damaged("zero bytes in XML"));
     }
     // A declared 8-bit encoding takes over after the first 4096 characters.
+    const CHARS_BEFORE_SWITCH: usize = 4096;
     let switches = declared_encoding(&text)
         .is_some_and(|name| !name.to_ascii_lowercase().starts_with("utf"))
-        && text.chars().skip(4096).any(|c| !c.is_ascii());
+        && text
+            .chars()
+            .skip(CHARS_BEFORE_SWITCH)
+            .any(|c| !c.is_ascii());
     if switches {
         return Err(NotSure::Encoding);
     }
@@ -69,15 +76,25 @@ fn declared_encoding(text: &str) -> Option<&str> {
 
 /// crengine's test for "is this XML at all", applied to the start of the document.
 pub(crate) fn looks_like_xml(text: &str) -> bool {
+    /// How much of the start is looked at.
+    const HEAD_CHARS: usize = 4095;
+    /// A document of this many characters or fewer is too short to be XML.
+    const TOO_SHORT_CHARS: usize = 30;
+    /// `version=` counts only from this byte on.
+    const FIRST_VERSION_AT: usize = 6;
     let end = text
         .char_indices()
-        .nth(4095)
+        .nth(HEAD_CHARS)
         .map_or(text.len(), |(at, _)| at);
     let head = &text[..end];
-    if head.chars().nth(30).is_none() {
+    if head.chars().nth(TOO_SHORT_CHARS).is_none() {
         return false;
     }
-    if head.contains("<?xml") && head.find("version=").is_some_and(|at| at >= 6) {
+    if head.contains("<?xml")
+        && head
+            .find("version=")
+            .is_some_and(|at| at >= FIRST_VERSION_AT)
+    {
         return true;
     }
     if head.contains("<html xmlns=\"http://www.w3.org/1999/xhtml\"") {
@@ -365,9 +382,9 @@ pub(crate) fn unescape_into(out: &mut String, text: &str, mode: Mode) {
                 State::Plain
             }
             State::Hash if c == 'x' => State::Hex(0),
-            State::Hash if c.is_ascii_digit() => State::Decimal(digit(0, 10, c)),
-            State::Decimal(value) if c.is_ascii_digit() => State::Decimal(digit(value, 10, c)),
-            State::Hex(value) if c.is_ascii_hexdigit() => State::Hex(digit(value, 16, c)),
+            State::Hash if c.is_ascii_digit() => State::Decimal(digit(0, DECIMAL, c)),
+            State::Decimal(value) if c.is_ascii_digit() => State::Decimal(digit(value, DECIMAL, c)),
+            State::Hex(value) if c.is_ascii_hexdigit() => State::Hex(digit(value, HEX, c)),
             State::Hash | State::Decimal(_) | State::Hex(_) if c == ';' => {
                 let value = match state {
                     State::Decimal(value) | State::Hex(value) => value,
@@ -385,6 +402,10 @@ pub(crate) fn unescape_into(out: &mut String, text: &str, mode: Mode) {
     }
 }
 
+// The bases of numbered character references.
+const DECIMAL: u32 = 10;
+const HEX: u32 = 16;
+
 fn digit(value: u32, base: u32, c: char) -> u32 {
     value
         .wrapping_mul(base)
@@ -393,7 +414,12 @@ fn digit(value: u32, base: u32, c: char) -> u32 {
 
 /// Looks up the name at the start of `text`; returns its length and code points.
 fn named_entity(text: &str) -> Option<(usize, u32, u32)> {
-    let end = text.bytes().take(32).position(|b| b == b';' || b == b' ')?;
+    /// How far the end of a name is looked for.
+    const NAME_SEARCH_BYTES: usize = 32;
+    let end = text
+        .bytes()
+        .take(NAME_SEARCH_BYTES)
+        .position(|b| b == b';' || b == b' ')?;
     let name = &text[..end];
     let index = ENTITIES
         .binary_search_by_key(&name, |&(name, ..)| name)
@@ -405,8 +431,10 @@ fn named_entity(text: &str) -> Option<(usize, u32, u32)> {
 /// Numbers 128 to 159 mean Windows-1252 characters, as in HTML.
 fn numbered_character(value: u32) -> char {
     const WINDOWS_1252: &str = "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8d}Ž\u{8f}\u{90}‘’“”•–—˜™š›œ\u{9d}žŸ";
+    /// The reference number that the first character above stands for.
+    const FIRST_WINDOWS_1252: u32 = 128;
     value
-        .checked_sub(128)
+        .checked_sub(FIRST_WINDOWS_1252)
         .and_then(|at| WINDOWS_1252.chars().nth(at as usize))
         .or_else(|| char::from_u32(value))
         .unwrap_or(char::REPLACEMENT_CHARACTER)

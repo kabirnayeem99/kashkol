@@ -35,7 +35,7 @@ fn main() {
     set_up(&std::env::temp_dir().join("kashkol-look"), &root, &fonts);
     println!("{:?} set up, fonts: {:?}", t.elapsed(), font_names());
     let dark = a.get(6).is_some();
-    let look = Look {
+    let appearance = Appearance {
         font: a[3].clone(),
         fallback_fonts: [
             "Iowan Old Style",
@@ -60,7 +60,7 @@ fn main() {
         ink: if dark { 0xd8d8d8 } else { 0 },
     };
     let t = Instant::now();
-    let doc = Document::open(Path::new(&a[1]), &look, &a[4], None).unwrap();
+    let doc = Document::open(Path::new(&a[1]), &appearance, &a[4], None).unwrap();
     println!(
         "{:?} open, {} pages, language {:?}, dom {}",
         t.elapsed(),
@@ -70,14 +70,14 @@ fn main() {
     );
     let page = a[5]
         .parse()
-        .unwrap_or_else(|_| doc.page_of_place(&a[5]).expect("place"));
+        .unwrap_or_else(|_| doc.page_of_xpointer(&a[5]).expect("place"));
     let t = Instant::now();
     let px = doc.draw(page).pixels;
     println!(
         "{:?} draw page {} at {}",
         t.elapsed(),
         page,
-        doc.place(page)
+        doc.xpointer_at_page(page)
     );
     println!("{:?}", doc.contents().iter().take(4).collect::<Vec<_>>());
     if let Some(s) = doc.select(page, (300, 500), (700, 640), true) {
@@ -96,7 +96,7 @@ fn main() {
             m.first()
         );
     }
-    let mut out = format!("P6 {} {} 255\n", look.width, look.height).into_bytes();
+    let mut out = format!("P6 {} {} 255\n", appearance.width, appearance.height).into_bytes();
     for p in px.chunks(4) {
         out.extend([p[2], p[1], p[0]]);
     }

@@ -6,10 +6,10 @@ struct EReaderView: View {
 
     var body: some View {
         Group {
-            if let reader = model.ereaders.list.first(where: { $0.root == root }) {
-                connected(reader)
-                    .navigationTitle(reader.name)
-                    .navigationSubtitle(reader.freeSpace.map { "\($0.formatted(.byteCount(style: .file))) free" } ?? "")
+            if let ereader = model.ereaders.list.first(where: { $0.root == root }) {
+                connected(ereader)
+                    .navigationTitle(ereader.name)
+                    .navigationSubtitle(ereader.freeSpace.map { "\($0.formatted(.byteCount(style: .file))) free" } ?? "")
             } else {
                 ContentUnavailableView("Not Connected", systemImage: "externaldrive.badge.xmark", description: Text("Plug the e-reader in again."))
                     .navigationTitle("E-reader")
@@ -18,26 +18,26 @@ struct EReaderView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func connected(_ reader: EReader) -> some View {
+    private func connected(_ ereader: EReader) -> some View {
         // The same size and format as a file of the library is as good as the same file
         let library = Set(model.books.flatMap(\.files).map { "\($0.format) \($0.size)" })
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text(reader.books.isEmpty ? "No books yet" : "\(amount(reader.books.count)) on \(reader.name)").lineLimit(1)
-                if let count = model.takenOver[reader.root], count > 0 {
+                Text(ereader.books.isEmpty ? "No books yet" : "\(amount(ereader.books.count)) on \(ereader.name)").lineLimit(1)
+                if let count = model.takenOver[ereader.root], count > 0 {
                     Text("Reading progress of \(amount(count)) updated").foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
-                Button("Show in Finder") { NSWorkspace.shared.open(reader.booksFolder) }
-                Button("Eject", systemImage: "eject") { model.eject(reader) }.disabled(model.job != nil)
+                Button("Show in Finder") { NSWorkspace.shared.open(ereader.booksFolder) }
+                Button("Eject", systemImage: "eject") { model.eject(ereader) }.disabled(model.task != nil)
             }
             .padding(12)
             Divider()
             Group {
-                if reader.books.isEmpty {
-                    ContentUnavailableView("Drag Books Here", systemImage: "books.vertical", description: Text("Or choose Send to \(reader.name) in the Book menu."))
+                if ereader.books.isEmpty {
+                    ContentUnavailableView("Drag Books Here", systemImage: "books.vertical", description: Text("Or choose Send to \(ereader.name) in the Book menu."))
                 } else {
-                    Table(reader.books) {
+                    Table(ereader.books) {
                         TableColumn("Title") { Text($0.title).help($0.url.lastPathComponent) }
                         TableColumn("Format") { Text($0.format.uppercased()) }.width(70)
                         TableColumn("Size") { Text($0.size.formatted(.byteCount(style: .file))) }.width(80)
@@ -47,7 +47,7 @@ struct EReaderView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .dropDestination(for: BookID.self) { dropped, _ in
-                model.send(dropped.map(\.id), to: reader)
+                model.send(dropped.map(\.id), to: ereader)
                 return true
             }
         }
@@ -58,15 +58,15 @@ struct EReaderRows: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ForEach(model.ereaders.list) { reader in
-            Label(reader.name, systemImage: "externaldrive")
-                .badge(reader.books.count)
-                .tag(BrowseFilter.ereader(reader.root))
+        ForEach(model.ereaders.list) { ereader in
+            Label(ereader.name, systemImage: "externaldrive")
+                .badge(ereader.books.count)
+                .tag(LibraryFilter.ereader(ereader.root))
                 .dropDestination(for: BookID.self) { dropped, _ in
-                    model.send(dropped.map(\.id), to: reader)
+                    model.send(dropped.map(\.id), to: ereader)
                     return true
                 }
-                .contextMenu { Button("Eject") { model.eject(reader) }.disabled(model.job != nil) }
+                .contextMenu { Button("Eject") { model.eject(ereader) }.disabled(model.task != nil) }
         }
     }
 }

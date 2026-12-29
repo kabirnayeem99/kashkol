@@ -1,6 +1,6 @@
 use super::{SkipKind, SkippedItem};
 use crate::error::{Error, Result};
-use crate::model::{CustomColumn, CustomValue, Metadata};
+use crate::model::{BookDetails, CustomColumn, CustomValue};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Row};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -13,7 +13,7 @@ pub(super) struct CalibreBook {
     pub has_cover: bool,
     /// Unix seconds
     pub added_at: Option<i64>,
-    pub meta: Metadata,
+    pub details: BookDetails,
     pub formats: Vec<CalibreFormat>,
     pub custom: Vec<(String, CustomValue)>,
 }
@@ -98,7 +98,7 @@ fn read_all(conn: &Connection, skipped: &mut Vec<SkippedItem>) -> rusqlite::Resu
                 uuid = format!("{uuid}/{library_id}/{id}");
             }
             let series = first(&mut series);
-            let mut meta = Metadata {
+            let mut details = BookDetails {
                 title: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
                 // calibre stores a comma in a name as a bar
                 authors: take(&mut authors, id)
@@ -108,7 +108,7 @@ fn read_all(conn: &Connection, skipped: &mut Vec<SkippedItem>) -> rusqlite::Resu
                 tags: take(&mut tags, id),
                 series_index: series.is_some().then(|| r.get(5)).transpose()?,
                 series,
-                rating: first(&mut ratings)
+                rating_half_stars: first(&mut ratings)
                     .and_then(|r| r.parse().ok())
                     .filter(|r| *r <= 10),
                 publisher: first(&mut publishers),
@@ -117,10 +117,10 @@ fn read_all(conn: &Connection, skipped: &mut Vec<SkippedItem>) -> rusqlite::Resu
                 description: first(&mut comments),
                 identifiers: take(&mut identifiers, id).into_iter().collect(),
             };
-            meta.languages.retain(|l| l != "und");
-            meta.tidy();
-            if meta.title.is_empty() {
-                meta.title = "Untitled".to_owned();
+            details.languages.retain(|l| l != "und");
+            details.tidy();
+            if details.title.is_empty() {
+                details.title = "Untitled".to_owned();
             }
             Ok(CalibreBook {
                 id,
@@ -128,7 +128,7 @@ fn read_all(conn: &Connection, skipped: &mut Vec<SkippedItem>) -> rusqlite::Resu
                 folder: PathBuf::from(r.get::<_, String>(3)?),
                 has_cover: r.get(4)?,
                 added_at: r.get(6)?,
-                meta,
+                details,
                 formats: take(&mut formats, id),
                 custom: take(&mut custom, id),
             })
@@ -160,7 +160,7 @@ fn by_book<T>(
     Ok(map)
 }
 
-struct Column {
+struct CalibreColumn {
     id: i64,
     normalized: bool,
     /// calibre stores a comma in a name as a bar
@@ -174,7 +174,7 @@ fn custom_columns(
     conn: &Connection,
     skipped: &mut Vec<SkippedItem>,
 ) -> rusqlite::Result<(Vec<CustomColumn>, CustomValues)> {
-    let columns: Vec<Column> = conn
+    let columns: Vec<CalibreColumn> = conn
         .prepare(
             "SELECT id, label, name, datatype, is_multiple, display, normalized
              FROM custom_columns WHERE NOT mark_for_delete ORDER BY id",
@@ -185,7 +185,7 @@ fn custom_columns(
                 .ok()
                 .and_then(|d| d.get("is_names")?.as_bool())
                 .unwrap_or(false);
-            Ok(Column {
+            Ok(CalibreColumn {
                 id: r.get(0)?,
                 normalized: r.get(6)?,
                 is_names,
@@ -235,7 +235,7 @@ fn custom_columns(
 
 fn custom_values(
     conn: &Connection,
-    column: &Column,
+    column: &CalibreColumn,
 ) -> rusqlite::Result<(BTreeMap<i64, CustomValue>, u32)> {
     let id = column.id;
     let is_series = column.column.datatype == "series";
@@ -256,7 +256,7 @@ fn custom_values(
         let Some(book) = row.get::<_, Option<i64>>(0)? else {
             continue;
         };
-        let raw = Raw::from(row.get_ref(1)?);
+        let raw = CalibreValue::from(row.get_ref(1)?);
         if column.column.is_multiple {
             let text = if column.is_names {
                 raw.text().replace('|', ",")
@@ -290,36 +290,36 @@ fn custom_values(
     Ok((values, unreadable))
 }
 
-enum Raw {
+enum CalibreValue {
     Number(f64),
     Text(String),
 }
 
-impl From<ValueRef<'_>> for Raw {
+impl From<ValueRef<'_>> for CalibreValue {
     fn from(value: ValueRef) -> Self {
         match value {
-            ValueRef::Integer(i) => Raw::Number(i as f64),
-            ValueRef::Real(f) => Raw::Number(f),
+            ValueRef::Integer(i) => CalibreValue::Number(i as f64),
+            ValueRef::Real(f) => CalibreValue::Number(f),
             ValueRef::Text(t) | ValueRef::Blob(t) => {
-                Raw::Text(String::from_utf8_lossy(t).into_owned())
+                CalibreValue::Text(String::from_utf8_lossy(t).into_owned())
             }
-            ValueRef::Null => Raw::Text(String::new()),
+            ValueRef::Null => CalibreValue::Text(String::new()),
         }
     }
 }
 
-impl Raw {
+impl CalibreValue {
     fn text(self) -> String {
         match self {
-            Raw::Number(n) => n.to_string(),
-            Raw::Text(t) => t,
+            CalibreValue::Number(n) => n.to_string(),
+            CalibreValue::Text(t) => t,
         }
     }
 
     fn number(&self) -> Option<f64> {
         match self {
-            Raw::Number(n) => Some(*n),
-            Raw::Text(t) => t.trim().parse().ok(),
+            CalibreValue::Number(n) => Some(*n),
+            CalibreValue::Text(t) => t.trim().parse().ok(),
         }
         .filter(|n: &f64| n.is_finite())
     }
@@ -329,8 +329,8 @@ impl Raw {
             "int" | "rating" => self.number().map(|n| CustomValue::Integer(n as i64)),
             "float" => self.number().map(CustomValue::Float),
             "bool" => match &self {
-                Raw::Text(t) if t.eq_ignore_ascii_case("true") => Some(true),
-                Raw::Text(t) if t.eq_ignore_ascii_case("false") => Some(false),
+                CalibreValue::Text(t) if t.eq_ignore_ascii_case("true") => Some(true),
+                CalibreValue::Text(t) if t.eq_ignore_ascii_case("false") => Some(false),
                 other => other.number().map(|n| n != 0.0),
             }
             .map(CustomValue::Bool),

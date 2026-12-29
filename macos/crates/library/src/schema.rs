@@ -132,7 +132,7 @@ DELETE FROM books WHERE id IN (SELECT book_id FROM dropped)
 DROP TABLE dropped;
 ";
 
-/// For the built-in reader. Highlights made so far came from a device. The table
+/// For the built-in reader. Highlights made so far came from an e-reader. The table
 /// is made anew for AUTOINCREMENT: the reader holds on to ids, so that of a
 /// deleted highlight must not come back as another one.
 const V3: &str = "

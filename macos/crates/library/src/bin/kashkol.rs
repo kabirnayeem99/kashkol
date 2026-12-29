@@ -1,7 +1,7 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use kashkol_library::{
-    Book, BookUpdate, CustomValue, Error, ImportOptions, ImportPhase, Library, ReadingStatus,
-    SearchQuery, SortField,
+    Book, CustomValue, DetailsChange, Error, ImportOptions, ImportPhase, Library, ReadingStatus,
+    SearchQuery, SortBy,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -49,7 +49,8 @@ enum Command {
         json: bool,
     },
     /// Find new, renamed and missing files
-    Rescan {
+    #[command(name = "rescan")]
+    Scan {
         #[arg(long)]
         json: bool,
     },
@@ -110,7 +111,8 @@ enum Status {
     Unread,
     Reading,
     Finished,
-    OnHold,
+    #[value(name = "on-hold")]
+    SetAside,
 }
 
 #[derive(Args)]
@@ -208,13 +210,13 @@ fn run(cli: Cli) -> Result<(), CliError> {
             json,
         } => {
             let options = ImportOptions {
-                include_originals,
+                calibre_backup_formats: include_originals,
                 include_deleted,
             };
             import(&library, calibre, options, json, &mut out)?;
         }
         Command::Add { files, json } => add(&library, files, json, &mut out)?,
-        Command::Rescan { json } => rescan(&library, json, &mut out)?,
+        Command::Scan { json } => scan(&library, json, &mut out)?,
         Command::List(args) => list(&library, String::new(), args, &mut out)?,
         Command::Search { query, list: args } => list(&library, joined(&query), args, &mut out)?,
         Command::Show { id, json } => show(&library, id, json, &mut out)?,
@@ -356,8 +358,8 @@ fn add(
     }
 }
 
-fn rescan(library: &Library, json: bool, out: &mut impl Write) -> Result<(), CliError> {
-    let report = library.rescan()?;
+fn scan(library: &Library, json: bool, out: &mut impl Write) -> Result<(), CliError> {
+    let report = library.scan()?;
     if json {
         return print_json(out, &report);
     }
@@ -401,16 +403,16 @@ fn list(
     let page = library.search(SearchQuery {
         text,
         sort: match args.sort {
-            Sort::Title => SortField::Title,
-            Sort::Author => SortField::Author,
-            Sort::Series => SortField::Series,
-            Sort::Added => SortField::Added,
-            Sort::Modified => SortField::Modified,
-            Sort::Pubdate => SortField::Pubdate,
-            Sort::Rating => SortField::Rating,
-            Sort::LastRead => SortField::LastRead,
-            Sort::Percent => SortField::Percent,
-            Sort::Pages => SortField::Pages,
+            Sort::Title => SortBy::Title,
+            Sort::Author => SortBy::Author,
+            Sort::Series => SortBy::Series,
+            Sort::Added => SortBy::Added,
+            Sort::Modified => SortBy::Modified,
+            Sort::Pubdate => SortBy::Pubdate,
+            Sort::Rating => SortBy::Rating,
+            Sort::LastRead => SortBy::LastRead,
+            Sort::Percent => SortBy::Progress,
+            Sort::Pages => SortBy::Pages,
         },
         descending: args.descending,
         offset: args.offset,
@@ -423,6 +425,11 @@ fn list(
         print_line(out, book)?;
     }
     Ok(())
+}
+
+/// The word printed for a status, which scripts may read
+fn status_word(status: ReadingStatus) -> String {
+    format!("{status:?}").replace("SetAside", "OnHold")
 }
 
 fn show(library: &Library, id: i64, json: bool, out: &mut impl Write) -> Result<(), CliError> {
@@ -448,7 +455,9 @@ fn show(library: &Library, id: i64, json: bool, out: &mut impl Write) -> Result<
             .unwrap_or_default(),
     )?;
     field("tags", book.tags.join(", "))?;
-    let rating = book.rating.map(|r| format!("{} of 5", f64::from(r) / 2.0));
+    let rating = book
+        .rating_half_stars
+        .map(|r| format!("{} of 5", f64::from(r) / 2.0));
     field("rating", rating.unwrap_or_default())?;
     field("publisher", book.publisher.unwrap_or_default())?;
     field("published", book.pubdate.unwrap_or_default())?;
@@ -467,10 +476,14 @@ fn show(library: &Library, id: i64, json: bool, out: &mut impl Write) -> Result<
     for (label, value) in &book.custom {
         field(label, serde_json::to_string(value)?)?;
     }
-    let percent = book.reading.percent.map(|p| format!(", {p:.0}%"));
+    let progress = book.reading.progress.map(|p| format!(", {p:.0}%"));
     field(
         "reading",
-        format!("{:?}{}", book.reading.status, percent.unwrap_or_default()),
+        format!(
+            "{}{}",
+            status_word(book.reading.status),
+            progress.unwrap_or_default()
+        ),
     )?;
     field("review", book.reading.review.unwrap_or_default())?;
     if let Some(cover) = book.cover {
@@ -507,13 +520,13 @@ fn set(library: &Library, args: SetArgs) -> Result<Book, CliError> {
 
     let mut book = library.update(
         id,
-        BookUpdate {
+        DetailsChange {
             title: args.title,
             authors: args.authors,
             tags: args.tags,
             series: args.series,
             series_index: args.series_index,
-            rating: args.rating,
+            rating_half_stars: args.rating,
             publisher: args.publisher,
             pubdate: args.pubdate,
             languages: args.languages,
@@ -536,11 +549,11 @@ fn set(library: &Library, args: SetArgs) -> Result<Book, CliError> {
                 Status::Unread => ReadingStatus::Unread,
                 Status::Reading => ReadingStatus::Reading,
                 Status::Finished => ReadingStatus::Finished,
-                Status::OnHold => ReadingStatus::OnHold,
+                Status::SetAside => ReadingStatus::SetAside,
             };
         }
-        state.percent = args.percent.or(state.percent);
-        book = library.set_reading_state(id, state)?;
+        state.progress = args.percent.or(state.progress);
+        book = library.set_reading_summary(id, state)?;
     }
     Ok(book)
 }

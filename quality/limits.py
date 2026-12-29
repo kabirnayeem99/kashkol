@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Size limits that may only tighten. Run by check.sh.
+"""Limits that may only tighten. Run by check.sh.
 
   files    source files over 800 lines, against large-files.txt
   clippy   cargo's JSON messages on stdin, against long-functions.txt
+  numbers  unnamed numbers in Rust and Swift, against numbers.txt
 
 --shrink lowers or removes list entries. It never adds or raises one.
+numbers --new writes numbers.txt where there is none.
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, TypeVar, cast
 
+import magic_numbers
+
 PROG: Final = "limits.py"
 HERE: Final = Path(__file__).resolve().parent
 ROOT: Final = HERE.parent
@@ -30,6 +34,17 @@ MAX_LINES: Final = 800
 SOURCES: Final = ("*.rs", "*.swift", "*.c", "*.cpp", "*.h", "*.py", "*.sh")
 # Data, not code
 TABLES: Final = frozenset({"kindle/crates/lookup/engine/src/unicode_tables.rs"})
+
+# Where numbers must be named
+NUMBERED: Final = (
+    "kindle/crates/*.rs",
+    "macos/crates/*.rs",
+    "macos/app/Sources/*.swift",
+)
+NUMBERS_HEADER: Final = (
+    "# Unnamed numbers in each file, counted by limits.py numbers. It may only shrink."
+)
+NAME_IT: Final = "Name each new number as a constant, or use the shared size and spacing constants."
 
 LINTS: Final = {
     "clippy::too_many_lines": "too_many_lines",
@@ -139,19 +154,24 @@ def finish(problems: Sequence[str], name: str, shrink: bool) -> int:
     return 0 if shrink and all(smaller) else 1
 
 
-def check_files(shrink: bool) -> int:
-    """The source files over the limit."""
+def repo_files(patterns: Iterable[str]) -> list[str]:
+    """The files of these patterns that git has or would add."""
     listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *SOURCES],
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *patterns],
         cwd=ROOT,
         check=True,
         capture_output=True,
         text=True,
     ).stdout.split("\0")
+    return [name for name in listed if name and (ROOT / name).is_file()]
+
+
+def check_files(shrink: bool) -> int:
+    """The source files over the limit."""
     found: dict[str, list[int]] = {}
-    for name in listed:
+    for name in repo_files(SOURCES):
         path = ROOT / name
-        if not name or name.startswith("vendor/") or name in TABLES or not path.is_file():
+        if name.startswith("vendor/") or name in TABLES:
             continue
         lines = path.read_bytes().count(b"\n")
         if lines > MAX_LINES:
@@ -164,6 +184,59 @@ def check_files(shrink: bool) -> int:
         rows.sort(key=lambda row: (-row[0], row[1]))
         write_list(store, [f"{size} {name}" for size, name in rows])
     return finish(problems, "files", shrink)
+
+
+def is_counted(name: str, source: str) -> bool:
+    """Whether a file's numbers must be named: not a test, build script or made file."""
+    path = Path(name)
+    if {"tests", "Tests", "examples"} & set(path.parts) or path.name.endswith("tests.rs"):
+        return False
+    # Made files say so at their top
+    head = source.split("\n", 3)[:3]
+    made = any(line.startswith("//") and "do not edit" in line.lower() for line in head)
+    return path.name != "build.rs" and not made
+
+
+def unnamed_numbers() -> dict[str, list[magic_numbers.Number]]:
+    """The unnamed numbers of each file that has some."""
+    found: dict[str, list[magic_numbers.Number]] = {}
+    for name in repo_files(NUMBERED):
+        source = (ROOT / name).read_text(encoding="utf-8")
+        if not is_counted(name, source):
+            continue
+        swift = name.endswith(".swift")
+        count = magic_numbers.swift_numbers if swift else magic_numbers.rust_numbers
+        try:
+            numbers = count(source)
+        except magic_numbers.SourceError as error:
+            raise LimitsError(f"{name}: {error}") from error
+        if numbers:
+            found[name] = numbers
+    return found
+
+
+def check_numbers(shrink: bool, new: bool) -> int:
+    """The unnamed numbers, against the list; `new` writes a list where there is none."""
+    store = HERE / "numbers.txt"
+    if new and store.exists():
+        raise LimitsError(f"{store.name} is there already: delete it to write it anew")
+    found = unnamed_numbers()
+    counts = {name: [len(numbers)] for name, numbers in found.items()}
+    if new:
+        store.write_text(f"{NUMBERS_HEADER}\n")
+        write_list(store, [f"{counts[name][0]} {name}" for name in sorted(counts)])
+        return 0
+    allowed = {name: [int(size)] for size, name in read_list(store, 2)}
+    problems, kept = compare(counts, allowed, lambda name, size: f"{size} {name}")
+    if shrink:
+        write_list(store, [f"{sizes[0]} {name}" for name, sizes in sorted(kept.items()) if sizes])
+    over = [name for name in sorted(counts) if counts[name] > allowed.get(name, [0])]
+    for name in over:
+        for number in found[name]:
+            print(f"{name}:{number.line}: {number.text}")
+    if over:
+        print(NAME_IT)
+    return finish(problems, "numbers", shrink)
 
 
 def function_name(lines: Sequence[str], first: int) -> str:
@@ -321,15 +394,16 @@ def command_line() -> argparse.ArgumentParser:
         prog=PROG,
         parents=[common],
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Size limits that may only tighten. Run by check.sh.",
+        description="Limits that may only tighten. Run by check.sh.",
         epilog=f"example: python3 quality/{PROG} files --shrink",
     )
     commands = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
     for name, what, example in (
         ("files", "source files over 800 lines, against large-files.txt", "files"),
         ("clippy", "cargo's JSON messages on stdin, against long-functions.txt", "clippy"),
+        ("numbers", "unnamed numbers in Rust and Swift, against numbers.txt", "numbers"),
     ):
-        commands.add_parser(
+        command = commands.add_parser(
             name,
             help=what,
             description=f"{what[0].upper()}{what[1:]}."
@@ -337,13 +411,19 @@ def command_line() -> argparse.ArgumentParser:
             epilog=f"example: python3 quality/{PROG} {example}",
             parents=[common],
         )
+        if name == "numbers":
+            command.add_argument(
+                "--new", action="store_true", help="write numbers.txt, only where there is none"
+            )
     return parser
 
 
-def run(command: str, shrink: bool) -> int:
+def run(command: str, shrink: bool, new: bool) -> int:
     """Does one command and returns the exit status."""
     if command == "files":
         return check_files(shrink)
+    if command == "numbers":
+        return check_numbers(shrink, new)
     if not sys.stdin.isatty():
         return check_clippy(shrink)
     # Shrinking needs a fresh clippy run, which check.sh knows how to do
@@ -356,7 +436,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = command_line().parse_args(argv)
         command: str = args.command
-        status = run(command, shrink="shrink" in args)
+        new: bool = getattr(args, "new", False)
+        status = run(command, shrink="shrink" in args, new=new)
         sys.stdout.flush()
     except KeyboardInterrupt:
         return 130

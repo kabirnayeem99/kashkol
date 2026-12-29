@@ -27,7 +27,7 @@ impl Library {
             return self.book(file.book_id);
         }
         if file.original.is_some() {
-            return self.swap(&file, staged, &print, |_| Ok(()));
+            return self.replace_contents(&file, staged, &print, |_| Ok(()));
         }
 
         // Kept and recorded before the file changes, so that a crash in between
@@ -37,7 +37,7 @@ impl Library {
         old.place(&kept)?;
         fsops::sync(&self.originals_dir())?;
         self.write(|tx| store::set_original(tx, file_id, Some((&kept_name, &old_hash))))?;
-        let result = self.swap(&file, staged, &print, |_| Ok(()));
+        let result = self.replace_contents(&file, staged, &print, |_| Ok(()));
         if result.is_err() {
             let forgotten = self.write(|tx| store::set_original(tx, file_id, None));
             if forgotten.is_ok() {
@@ -56,14 +56,14 @@ impl Library {
         let kept = self.originals_dir().join(name);
         let staged = Staged::copy_of(&kept, &self.tmp_dir())?;
         let print = Fingerprint::of(staged.path())?;
-        let book = self.swap(&file, staged, &print, |tx| {
+        let book = self.replace_contents(&file, staged, &print, |tx| {
             store::set_original(tx, file_id, None)
         })?;
         fs::remove_file(&kept).context("remove", &kept)?;
         Ok(book)
     }
 
-    fn swap(
+    fn replace_contents(
         &self,
         file: &FileRow,
         mut staged: Staged,
@@ -79,7 +79,7 @@ impl Library {
             undo.remove(target.clone());
         }
         staged.place_over(&target)?;
-        let print = self.after_placing(&file.name, print)?;
+        let print = self.after_put(&file.name, print)?;
         self.write(|tx| {
             store::update_file(tx, file.id, &file.name, &print)?;
             store::touch(tx, file.book_id, now())?;

@@ -10,7 +10,7 @@ final class InsideTests: XCTestCase {
     private var folder: URL!
     private var model: AppModel!
     private var windows: [NSWindow] = []
-    private var sessions: [Int64: ReaderSession] = [:]
+    private var sessions: [Int64: OpenBook] = [:]
     private let environment = ProcessInfo.processInfo.environment
 
     override func setUp() async throws {
@@ -45,11 +45,11 @@ final class InsideTests: XCTestCase {
 
     private func showReader(_ id: Int64) {
         guard sessions[id] == nil else { return }
-        let session = ReaderSession(id, model: model)
-        sessions[id] = session
+        let openBook = OpenBook(id, model: model)
+        sessions[id] = openBook
         Task {
-            await session.open()
-            if let pages = session.pages { window(CGSize(width: 600, height: 500), pages.makeView()).layoutIfNeeded() }
+            await openBook.open()
+            if let pages = openBook.pages { window(CGSize(width: 600, height: 500), pages.makeView()).layoutIfNeeded() }
         }
     }
 
@@ -63,7 +63,7 @@ final class InsideTests: XCTestCase {
 
     private func add(_ files: [URL]) async throws {
         model.add(files)
-        try await wait("adding", seconds: 60) { model.job == nil }
+        try await wait("adding", seconds: 60) { model.task == nil }
         try await indexed()
     }
 
@@ -72,7 +72,7 @@ final class InsideTests: XCTestCase {
         try await wait("indexing", seconds: seconds) { model.indexer.progress == nil && (try? core.booksToIndex().isEmpty) == true }
     }
 
-    private func search(_ text: String) async throws -> [InsideSearch.Found] {
+    private func search(_ text: String) async throws -> [SearchInsideBooks.Found] {
         model.searchScope = .inside
         model.query = text
         try await wait("searching for \(text)") { model.inside.answered == text }
@@ -245,7 +245,7 @@ final class InsideTests: XCTestCase {
         return words.joined()
     }
 
-    private func reader(_ book: Book) async throws -> ReaderSession {
+    private func reader(_ book: Book) async throws -> OpenBook {
         try await wait("the reader of \(book.title)") { sessions[book.id]?.pages != nil }
         return try XCTUnwrap(sessions[book.id])
     }
@@ -255,20 +255,20 @@ final class InsideTests: XCTestCase {
         var found = try await search("lighthouse")
         let book = found[0].book
         model.open(found[0].hits[0], of: book)
-        let session = try await reader(book)
-        let pages = try XCTUnwrap(session.pages as? EpubPages)
+        let openBook = try await reader(book)
+        let pages = try XCTUnwrap(openBook.pages as? EpubPages)
         try await wait("the hit") { pages.page > 1 }
-        session.saveNow()
+        openBook.saveNow()
         var shown = try await text(of: pages)
         XCTAssertTrue(shown.contains("old lighthouse"), shown)
         XCTAssertNil(try savedPage(book, "epub"), "looking something up saves no place")
-        XCTAssertNil(session.offer)
+        XCTAssertNil(openBook.offer)
 
         // Reading on from there does
         pages.nextPage()
-        try await wait("the next page") { pages.place.percent == pages.percent }
+        try await wait("the next page") { pages.place.progress == pages.progress }
         try await Task.sleep(for: .milliseconds(300))
-        session.saveNow()
+        openBook.saveNow()
         try await wait("saving") { (try? savedPage(book, "epub")) != nil }
         let kept = try XCTUnwrap(savedPage(book, "epub"))
 
@@ -295,20 +295,20 @@ final class InsideTests: XCTestCase {
 
         // Nothing like it in the book: to the percentage
         var lost = hit
-        (lost.matched, lost.percent) = ("not in the book at all", 100)
+        (lost.matched, lost.progress) = ("not in the book at all", 100)
         model.open(lost, of: book)
         try await wait("the end") { pages.page == pages.pageCount }
 
-        session.close()
+        openBook.close()
         sessions[book.id] = nil
-        XCTAssertEqual(try savedPage(book, "epub")?.place, kept.place, "the place is where it was left")
+        XCTAssertEqual(try savedPage(book, "epub")?.xpointer, kept.xpointer, "the place is where it was left")
 
         // Opened as usual, it starts there, without the jump
         model.openBook(book)
         let again = try await reader(book)
         try await wait("laying out") { (again.pages?.pageCount ?? 0) > 0 }
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(again.pages?.place.place, kept.place)
+        XCTAssertEqual(again.pages?.place.xpointer, kept.xpointer)
     }
 
     func testOpeningAHitInAPdf() async throws {
@@ -316,22 +316,22 @@ final class InsideTests: XCTestCase {
         let found = try await search("keeper lighthouse")
         let book = found[0].book
         model.open(found[0].hits[0], of: book)
-        let session = try await reader(book)
-        let pages = try XCTUnwrap(session.pages as? PDFPages)
+        let openBook = try await reader(book)
+        let pages = try XCTUnwrap(openBook.pages as? PDFPages)
         try await wait("the hit") { pages.view.pdf.highlightedSelections != nil }
         XCTAssertEqual(pages.page, 3)
         XCTAssertEqual(pages.view.pdf.highlightedSelections?.first?.string?.lowercased(), "keeper")
-        session.saveNow()
+        openBook.saveNow()
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertNil(try savedPage(book, "pdf"))
 
         pages.go(toPage: 6)
-        session.saveNow()
+        openBook.saveNow()
         try await wait("saving") { (try? savedPage(book, "pdf"))??.page == 6 }
         let other = try await search("albatross")
         model.open(other[0].hits[0], of: book)
         try await wait("the other hit") { pages.page == 9 }
-        session.close()
+        openBook.close()
         sessions[book.id] = nil
         XCTAssertEqual(try savedPage(book, "pdf")?.page, 6)
     }
@@ -367,7 +367,7 @@ final class InsideTests: XCTestCase {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         let start = Date.now
         model.add(files)
-        try await wait("adding", seconds: 120) { model.job == nil }
+        try await wait("adding", seconds: 120) { model.task == nil }
         model.searchScope = .inside
         model.query = "the"
         if model.indexer.progress != nil { try await picture("real-reading", InsideView(), width: 760, height: 420) }
@@ -384,19 +384,19 @@ final class InsideTests: XCTestCase {
             try await picture("real-\(number)-results", InsideView(), width: 760, height: 620)
             // Not the first hit of the book, which could be right by chance
             let hit = first.hits[first.hits.count - 1]
-            note("  hit at \(hit.percent)% \(hit.chapter) page \(hit.page ?? 0): \(hit.before)[\(hit.matched)]\(hit.after)")
+            note("  hit at \(hit.progress)% \(hit.chapter) page \(hit.page ?? 0): \(hit.before)[\(hit.matched)]\(hit.after)")
             let opened = Date.now
             sessions[first.id]?.close()
             sessions[first.id] = nil
             model.open(hit, of: first.book)
-            let session = try await reader(first.book)
-            if let pages = session.pages as? EpubPages {
-                try await wait("the hit", seconds: 60) { pages.pageCount > 0 && (hit.percent < 3 || pages.page > 1) }
+            let openBook = try await reader(first.book)
+            if let pages = openBook.pages as? EpubPages {
+                try await wait("the hit", seconds: 60) { pages.pageCount > 0 && (hit.progress < 3 || pages.page > 1) }
                 try await Task.sleep(for: .milliseconds(1500))
                 let shown = try await text(of: pages)
                 note("  opened page \(pages.page) of \(pages.pageCount) after \(Date.now.timeIntervalSince(opened)) s, shows the word: \(shown.contains(hit.matched))")
                 try await save("real-\(number)-reader", pages.view)
-            } else if let pages = session.pages as? PDFPages {
+            } else if let pages = openBook.pages as? PDFPages {
                 try await wait("the hit", seconds: 30) { pages.view.pdf.highlightedSelections != nil }
                 try await Task.sleep(for: .milliseconds(800))
                 note("  opened page \(pages.page) of \(pages.pageCount), marked \(pages.view.pdf.highlightedSelections?.first?.string ?? "nothing")")

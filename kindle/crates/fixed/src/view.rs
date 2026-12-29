@@ -20,8 +20,11 @@ impl Area {
     }
 }
 
-impl From<[f32; 4]> for Area {
-    fn from([left, top, right, bottom]: [f32; 4]) -> Area {
+/// The left, top, right and bottom of an area.
+const SIDES: usize = 4;
+
+impl From<[f32; SIDES]> for Area {
+    fn from([left, top, right, bottom]: [f32; SIDES]) -> Area {
         Area {
             left,
             top,
@@ -56,7 +59,8 @@ pub fn views(part: Area, width: u32, height: u32, by_width: bool) -> Vec<View> {
     let (seen_w, seen_h) = (w / scale, h / scale);
     let x = part.left - (seen_w - pw) / 2.0;
     // Half a pixel over is not a step.
-    if ph <= seen_h + 0.5 / scale {
+    const HALF_PIXEL: f32 = 0.5;
+    if ph <= seen_h + HALF_PIXEL / scale {
         let y = part.top - (seen_h - ph) / 2.0;
         return vec![View {
             scale,
@@ -136,8 +140,11 @@ pub fn printed(page: Area, pixels: &[u8], width: usize, height: usize) -> Area {
 
 /// Whether a drawn page is mostly greys, as a photograph or a scan is.
 pub fn greys(pixels: &[u8]) -> bool {
-    let between = pixels.iter().filter(|&&p| (32..224).contains(&p)).count();
-    between * 4 > pixels.len()
+    const BETWEEN: std::ops::Range<u8> = 32..224;
+    /// Mostly greys is more than one pixel in this many.
+    const ONE_IN: usize = 4;
+    let between = pixels.iter().filter(|&&p| BETWEEN.contains(&p)).count();
+    between * ONE_IN > pixels.len()
 }
 
 #[cfg(test)]

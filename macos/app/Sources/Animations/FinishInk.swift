@@ -143,12 +143,12 @@ struct InkScene {
             // One path, so that drops that meet run together
             context.setAlpha(wet * fade)
             context.addPath(path)
-            context.setFillColor(Self.mix(ink, Seal.red, Motion.smooth(0.44, 0.66, progress)))
+            context.setFillColor(Self.mix(ink, FinishedSeal.red, Motion.smooth(0.44, 0.66, progress)))
             context.fillPath()
         }
         if pressed > 0 {
             let size = radius * 2 * (1.16 - 0.16 * Motion.easeOut(pressed))
-            Seal.draw(in: context, rect: CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size), alpha: pressed * fade)
+            FinishedSeal.draw(in: context, rect: CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size), alpha: pressed * fade)
         }
         context.restoreGState()
     }

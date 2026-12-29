@@ -27,6 +27,13 @@ const MAX_ARTICLE_BYTES: usize = 6 << 20;
 const MAX_RESULTS: usize = 5;
 const MAX_WORD_BYTES: usize = 200;
 const CACHE_ENTRIES: usize = 16;
+const MAX_TITLE_BYTES: usize = 1024;
+const HTTPS_PORT: u16 = 443;
+const WORKER_STACK_BYTES: usize = 256 << 10;
+/// How often a request in progress is looked at for cancelling.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+/// How long one request may take.
+const TIMEOUT: Duration = Duration::from_secs(20);
 /// 2026-01-01: an earlier clock is certainly wrong
 const EARLIEST_TIME: u64 = 1_767_225_600;
 
@@ -90,7 +97,10 @@ fn language_code(language: &str) -> Option<String> {
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    ((2..=3).contains(&code.len()) && code.bytes().all(|c| c.is_ascii_lowercase())).then_some(code)
+    /// The letters of an ISO 639 code.
+    const CODE_LETTERS: std::ops::RangeInclusive<usize> = 2..=3;
+    (CODE_LETTERS.contains(&code.len()) && code.bytes().all(|c| c.is_ascii_lowercase()))
+        .then_some(code)
 }
 
 /// The selected word, without the punctuation around it
@@ -113,7 +123,7 @@ fn clean_word(word: &str) -> String {
 }
 
 fn encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() * 3);
+    let mut out = String::with_capacity(text.len() * "%XX".len());
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
             out.push(char::from(byte));
@@ -166,15 +176,16 @@ impl Wikipedia {
         let roots = RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
+        const MAX_VERSION_CHARS: usize = 20;
         let version: String = version
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
-            .take(20)
+            .take(MAX_VERSION_CHARS)
             .collect();
         Self {
             user_agent: format!("Kashkol-Reader/{version}"),
             tls: tls(roots),
-            timeout: Duration::from_secs(20),
+            timeout: TIMEOUT,
             cache: Mutex::default(),
             online: is_online,
             now: SystemTime::now,
@@ -196,11 +207,13 @@ impl Wikipedia {
         if languages.first().is_none_or(|l| l != "en") {
             languages.push("en".to_owned());
         }
+        const FIRST_REDIRECT: u16 = 300;
+        const LAST_REDIRECT: u16 = 399;
         for language in languages {
             match self.search_one(&language, &word, cancel) {
                 Err(Error::NotFound) => {}
                 // A language without a Wikipedia is redirected elsewhere
-                Err(Error::Server(300..=399)) => {}
+                Err(Error::Server(FIRST_REDIRECT..=LAST_REDIRECT)) => {}
                 other => return other,
             }
         }
@@ -244,7 +257,7 @@ impl Wikipedia {
     pub fn summary(&self, language: &str, title: &str, cancel: &Cancel) -> Result<Summary> {
         let language = language_code(language).ok_or(Error::NotFound)?;
         // `|` would ask for several pages
-        if title.is_empty() || title.contains('|') || title.len() > 1024 {
+        if title.is_empty() || title.contains('|') || title.len() > MAX_TITLE_BYTES {
             return Err(Error::NotFound);
         }
         let query = format!(
@@ -272,7 +285,7 @@ impl Wikipedia {
     /// The whole article as plain blocks
     pub fn article(&self, language: &str, title: &str, cancel: &Cancel) -> Result<Arc<Article>> {
         let language = language_code(language).ok_or(Error::NotFound)?;
-        if title.is_empty() || title.len() > 1024 {
+        if title.is_empty() || title.len() > MAX_TITLE_BYTES {
             return Err(Error::NotFound);
         }
         let query = format!(
@@ -333,7 +346,7 @@ impl Wikipedia {
         if let Some(code) = json["error"]["code"].as_str() {
             return Err(match code {
                 "missingtitle" | "invalidtitle" => Error::NotFound,
-                _ => Error::Server(200),
+                _ => Error::Server(http::STATUS_OK),
             });
         }
         let answer = read(&json)?;
@@ -358,7 +371,7 @@ impl Wikipedia {
         let request = http::Request {
             address: match self.test_server {
                 Some(port) => ("127.0.0.1".to_owned(), port),
-                None => (host.clone(), 443),
+                None => (host.clone(), HTTPS_PORT),
             },
             host,
             path: format!("/w/api.php?format=json&formatversion=2&{query}"),
@@ -371,14 +384,14 @@ impl Wikipedia {
         let (send, receive) = mpsc::channel();
         let worker = abort.clone();
         std::thread::Builder::new()
-            .stack_size(256 << 10)
+            .stack_size(WORKER_STACK_BYTES)
             .spawn(move || {
                 let _ = send.send(http::get(&request, &worker));
             })
             .map_err(|_| Error::Unreachable)?;
         let deadline = Instant::now() + self.timeout;
         let given_up = loop {
-            let answer = receive.recv_timeout(Duration::from_millis(50));
+            let answer = receive.recv_timeout(CANCEL_POLL);
             if cancel.is_cancelled() {
                 break Error::Cancelled;
             }
