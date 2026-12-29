@@ -76,12 +76,12 @@ final class ReaderTests: XCTestCase {
         return try XCTUnwrap(model.books.first { $0.id == id })
     }
 
-    private func openSession(_ book: Book) async throws -> (ReaderSession, PDFPages) {
-        let session = ReaderSession(book.id, model: model)
-        await session.open()
-        let pages = try XCTUnwrap(session.pages as? PDFPages, "\(session.phase)")
+    private func openForReading(_ book: Book) async throws -> (OpenBook, PDFPages) {
+        let openBook = OpenBook(book.id, model: model)
+        await openBook.open()
+        let pages = try XCTUnwrap(openBook.pages as? PDFPages, "\(openBook.phase)")
         show(pages)
-        return (session, pages)
+        return (openBook, pages)
     }
 
     private func show(_ pages: PDFPages) {
@@ -100,8 +100,8 @@ final class ReaderTests: XCTestCase {
         }
     }
 
-    private func place(_ page: UInt32?, at time: Int64 = 0, text: String? = nil, percent: Double = 0) -> Place {
-        Place(place: text, page: page, percent: percent, domVersion: nil, updatedAt: time)
+    private func place(_ page: UInt32?, at time: Int64 = 0, text: String? = nil, progress: Double = 0) -> Place {
+        Place(xpointer: text, page: page, progress: progress, domVersion: nil, updatedAt: time)
     }
 
     func testDebugBuildsOpenOnlyTheTestLibrary() async throws {
@@ -131,7 +131,7 @@ final class ReaderTests: XCTestCase {
     }
 
     func testWhichPlaceWins() {
-        func opening(_ mac: Place?, _ device: Place?) -> OpeningPlace { OpeningPlace(Places(mac: mac, device: device)) }
+        func opening(_ mac: Place?, _ koreader: Place?) -> OpeningPlace { OpeningPlace(SavedPlaces(mac: mac, koreader: koreader)) }
         XCTAssertNil(opening(nil, nil).start)
         XCTAssertEqual(opening(nil, place(7, at: 5)).start?.page, 7)
         XCTAssertNil(opening(nil, place(7, at: 5)).offer, "it is there already")
@@ -141,65 +141,65 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual(opening(place(3, at: 5), place(7, at: 9)).offer?.page, 7)
         XCTAssertNil(opening(place(7, at: 5), place(7, at: 9)).offer, "the same page")
         // Another font gives another percentage at the same place
-        XCTAssertNil(opening(place(nil, at: 5, text: "/a", percent: 40), place(nil, at: 9, text: "/a", percent: 41)).offer)
-        XCTAssertNotNil(opening(place(nil, at: 5, text: "/a", percent: 40), place(nil, at: 9, text: "/b", percent: 40)).offer)
+        XCTAssertNil(opening(place(nil, at: 5, text: "/a", progress: 40), place(nil, at: 9, text: "/a", progress: 41)).offer)
+        XCTAssertNotNil(opening(place(nil, at: 5, text: "/a", progress: 40), place(nil, at: 9, text: "/b", progress: 40)).offer)
     }
 
     func testSavingPlaces() async throws {
         let book = try await openBook(makePDF())
         let core = try XCTUnwrap(model.core)
         let file = try Data(contentsOf: URL(fileURLWithPath: book.files[0].path))
-        var (session, pages) = try await openSession(book)
+        var (openBook, pages) = try await openForReading(book)
         XCTAssertEqual(pages.page, 1)
-        session.saveNow()
+        openBook.saveNow()
         _ = try await model.inOrder {}.value
         XCTAssertNil(try core.places(bookId: book.id, format: "pdf").mac, "only looked at")
 
         pages.go(toPage: 6)
-        session.placeChanged()
+        openBook.placeChanged()
         pages.nextPage()
-        session.placeChanged()
+        openBook.placeChanged()
         XCTAssertNil(try core.places(bookId: book.id, format: "pdf").mac, "waits a little")
         try await wait("saving") { (try? core.places(bookId: book.id, format: "pdf").mac?.page) == 7 }
-        try await wait("the library") { model.books.first?.percent != nil }
-        XCTAssertEqual(try XCTUnwrap(model.books[0].percent), 7.0 / 12 * 100, accuracy: 0.01)
+        try await wait("the library") { model.books.first?.progress != nil }
+        XCTAssertEqual(try XCTUnwrap(model.books[0].progress), 7.0 / 12 * 100, accuracy: 0.01)
         XCTAssertEqual(model.books[0].status, .reading)
 
         pages.go(toPage: 9)
-        session.close()
-        XCTAssertTrue(model.readers.isEmpty)
+        openBook.close()
+        XCTAssertTrue(model.openBooks.isEmpty)
         try await wait("saving") { (try? core.places(bookId: book.id, format: "pdf").mac?.page) == 9 }
 
-        (session, pages) = try await openSession(book)
+        (openBook, pages) = try await openForReading(book)
         XCTAssertEqual(pages.page, 9)
-        XCTAssertNil(session.offer)
+        XCTAssertNil(openBook.offer)
         pages.go(toPage: 12)
         XCTAssertTrue(pages.isAtEnd)
-        XCTAssertEqual(pages.percent, 100)
+        XCTAssertEqual(pages.progress, 100)
         model.quit()
         XCTAssertEqual(try core.places(bookId: book.id, format: "pdf").mac?.page, 12)
         XCTAssertEqual(try core.book(id: book.id).status, .reading, "not finished by itself")
-        session.markFinished()
+        openBook.markFinished()
         try await wait("finishing") { model.books[0].status == .finished }
-        session.close()
+        openBook.close()
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: book.files[0].path)), file, "the book is never written")
     }
 
     func testHighlights() async throws {
         let book = try await openBook(makePDF())
         let file = try Data(contentsOf: URL(fileURLWithPath: book.files[0].path))
-        let (session, pages) = try await openSession(book)
+        let (openBook, pages) = try await openForReading(book)
         let page = try XCTUnwrap(pages.document.page(at: 2))
         let range = (page.string! as NSString).range(of: "brown")
         let end = (page.string! as NSString).range(of: "lazy")
         pages.view.pdf.setCurrentSelection(page.selection(for: NSUnionRange(range, end)), animate: false)
-        session.addHighlight(color: "green", note: "ایک نوٹ")
-        try await wait("adding") { session.highlights.count == 1 }
-        let made = session.highlights[0]
+        openBook.addHighlight(color: "green", note: "ایک نوٹ")
+        try await wait("adding") { openBook.highlights.count == 1 }
+        let made = openBook.highlights[0]
         XCTAssertEqual(made.text, "brown fox jumps over the lazy")
         XCTAssertEqual(made.page, 3)
         XCTAssertEqual(made.chapter, "Beginning")
-        XCTAssertEqual(PDFRect.list(made.rects).count, 2, "one box for each line")
+        XCTAssertEqual(PdfBox.list(made.rects).count, 2, "one box for each line")
         let marks = page.annotations.compactMap { $0 as? HighlightMark }
         XCTAssertEqual(marks.count, 2)
         XCTAssertTrue(marks[0].bounds.insetBy(dx: -1, dy: -1).contains(page.selection(for: range)!.bounds(for: page)))
@@ -207,62 +207,62 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual(pages.clickedHighlight?.id, made.id)
         try await wait("the library") { model.books[0].highlightCount == 1 }
 
-        session.updateHighlight(made.id, color: "pink")
-        try await wait("the colour") { session.highlights[0].color == "pink" }
-        XCTAssertEqual(session.highlights[0].note, "ایک نوٹ")
-        session.updateHighlight(made.id, note: "")
-        try await wait("the note") { session.highlights[0].note == nil }
-        session.deleteHighlight(made.id)
-        try await wait("deleting") { session.highlights.isEmpty }
+        openBook.updateHighlight(made.id, color: "pink")
+        try await wait("the colour") { openBook.highlights[0].color == "pink" }
+        XCTAssertEqual(openBook.highlights[0].note, "ایک نوٹ")
+        openBook.updateHighlight(made.id, note: "")
+        try await wait("the note") { openBook.highlights[0].note == nil }
+        openBook.deleteHighlight(made.id)
+        try await wait("deleting") { openBook.highlights.isEmpty }
         XCTAssertTrue(page.annotations.allSatisfy { !($0 is HighlightMark) })
-        session.close()
+        openBook.close()
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: book.files[0].path)), file, "the book is never written")
     }
 
-    func testDeviceHighlightWithoutBoxes() async throws {
+    func testKoreaderHighlightWithoutBoxes() async throws {
         let book = try await openBook(makePDF())
         let core = try XCTUnwrap(model.core)
         _ = try core.addHighlight(bookId: book.id, highlight: NewHighlight(
             text: "quickbrown fox jumps over", note: nil, chapter: nil, page: 3, start: nil, end: nil, rects: "[]", color: "olive"
         ))
-        let (session, pages) = try await openSession(book)
+        let (openBook, pages) = try await openForReading(book)
         let page = try XCTUnwrap(pages.document.page(at: 2))
         try await wait("finding it") { page.annotations.contains { $0 is HighlightMark } }
         XCTAssertEqual(page.annotations.count { $0 is HighlightMark }, 2)
-        session.close()
+        openBook.close()
     }
 
     func testBoxesAsJSON() throws {
         let crop = CGRect(x: 10, y: 20, width: 400, height: 600)
         let rect = CGRect(x: 60, y: 520, width: 100, height: 12)
-        let mine = PDFRect(rect, page: 4, crop: crop)
+        let mine = PdfBox(rect, page: 4, crop: crop)
         XCTAssertEqual([mine.x, mine.y], [50, 500])
-        let back = PDFRect.list(PDFRect.json([mine]))
+        let back = PdfBox.list(PdfBox.json([mine]))
         XCTAssertEqual(back, [mine])
         XCTAssertEqual(back[0].rect(crop: crop, rotation: 0), rect)
         // KOReader counts from the top left of the page as it is shown
-        let device = PDFRect.list(#"[{"page":4,"x":50,"y":88,"w":100,"h":12}]"#)
-        XCTAssertEqual(device[0].rect(crop: crop, rotation: 0), rect)
-        XCTAssertEqual(PDFRect(page: 1, x: 5, y: 7, w: 30, h: 10).rect(crop: crop, rotation: 90), CGRect(x: 17, y: 25, width: 10, height: 30))
-        XCTAssertEqual(PDFRect(page: 1, x: 5, y: 7, w: 30, h: 10).rect(crop: crop, rotation: 180), CGRect(x: 375, y: 27, width: 30, height: 10))
-        XCTAssertEqual(PDFRect(page: 1, x: 5, y: 7, w: 30, h: 10).rect(crop: crop, rotation: 270), CGRect(x: 393, y: 585, width: 10, height: 30))
+        let koreader = PdfBox.list(#"[{"page":4,"x":50,"y":88,"w":100,"h":12}]"#)
+        XCTAssertEqual(koreader[0].rect(crop: crop, rotation: 0), rect)
+        XCTAssertEqual(PdfBox(page: 1, x: 5, y: 7, w: 30, h: 10).rect(crop: crop, rotation: 90), CGRect(x: 17, y: 25, width: 10, height: 30))
+        XCTAssertEqual(PdfBox(page: 1, x: 5, y: 7, w: 30, h: 10).rect(crop: crop, rotation: 180), CGRect(x: 375, y: 27, width: 30, height: 10))
+        XCTAssertEqual(PdfBox(page: 1, x: 5, y: 7, w: 30, h: 10).rect(crop: crop, rotation: 270), CGRect(x: 393, y: 585, width: 10, height: 30))
         for bad in [nil, "", "[]", "{}", #"[{"page":0,"x":1,"y":1,"w":1,"h":1}]"#, #"[{"page":1,"x":1,"y":1,"w":0,"h":1}]"#] {
-            XCTAssertTrue(PDFRect.list(bad).isEmpty)
+            XCTAssertTrue(PdfBox.list(bad).isEmpty)
         }
     }
 
     func testClickingAndKeys() async throws {
         let book = try await openBook(makePDF())
         let core = try XCTUnwrap(model.core)
-        _ = try core.update(id: book.id, update: BookUpdate(languages: ["ur"]))
+        _ = try core.update(id: book.id, update: DetailsChange(languages: ["ur"]))
         _ = try core.addHighlight(bookId: book.id, highlight: NewHighlight(
             text: "Quick brown", note: nil, chapter: nil, page: 3, start: nil, end: nil, rects: nil, color: "blue"
         ))
-        let session = ReaderSession(book.id, model: model)
-        await session.open()
-        let pages = try XCTUnwrap(session.pages as? PDFPages)
+        let openBook = OpenBook(book.id, model: model)
+        await openBook.open()
+        let pages = try XCTUnwrap(openBook.pages as? PDFPages)
         XCTAssertTrue(pages.isRightToLeft)
-        let window = NSWindow(contentViewController: NSHostingController(rootView: ReaderView(session: session, pages: pages).environment(model)))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: ReaderView(openBook: openBook, pages: pages).environment(model)))
         window.isReleasedWhenClosed = false
         window.setContentSize(CGSize(width: 700, height: 600))
         window.orderBack(nil)
@@ -307,7 +307,7 @@ final class ReaderTests: XCTestCase {
         try send([try mouse(.leftMouseDown, middle), try mouse(.leftMouseUp, middle)])
         try await wait("clicking the highlight") { pages.clickedHighlight != nil }
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(pages.clickedHighlight?.id, session.highlights[0].id, "the menu stays")
+        XCTAssertEqual(pages.clickedHighlight?.id, openBook.highlights[0].id, "the menu stays")
         try press(53)
         try await wait("Escape") { pages.clickedHighlight == nil }
 
@@ -317,12 +317,12 @@ final class ReaderTests: XCTestCase {
             try mouse(.leftMouseDragged, CGPoint(x: word.maxX - 1, y: word.midY)), try mouse(.leftMouseUp, CGPoint(x: word.maxX - 1, y: word.midY)),
         ])
         try await wait("selecting") { pages.selection?.text == "fox jumps" }
-        session.close()
+        openBook.close()
     }
 
     func testContentsAndSearch() async throws {
         let book = try await openBook(makePDF())
-        let (session, pages) = try await openSession(book)
+        let (openBook, pages) = try await openForReading(book)
         XCTAssertEqual(pages.contents.map(\.title), ["Beginning", "Middle part", "Inside"])
         XCTAssertEqual(pages.contents.map(\.depth), [0, 0, 1])
         XCTAssertEqual(pages.contents.map(\.page), [1, 6, 8])
@@ -348,12 +348,12 @@ final class ReaderTests: XCTestCase {
         XCTAssertNil(pages.view.pdf.highlightedSelections)
         hits = await search("nowhere")
         XCTAssertTrue(hits.isEmpty)
-        session.close()
+        openBook.close()
     }
 
     func testMovingInAllModes() async throws {
         let book = try await openBook(makePDF())
-        let (session, pages) = try await openSession(book)
+        let (openBook, pages) = try await openForReading(book)
         for (continuous, two) in [(true, false), (false, false), (true, true), (false, true)] {
             pages.appearance.continuous = continuous
             pages.appearance.twoPages = two
@@ -374,7 +374,7 @@ final class ReaderTests: XCTestCase {
                     steps += 1
                 }
                 XCTAssertTrue(pages.isAtEnd, "Space reaches the end, \(mode)")
-                XCTAssertEqual(pages.percent, 100, mode)
+                XCTAssertEqual(pages.progress, 100, mode)
                 while pages.page > 1, steps < 200 {
                     pages.previousScreen()
                     steps += 1
@@ -392,32 +392,32 @@ final class ReaderTests: XCTestCase {
         windows[0].setContentSize(CGSize(width: 800, height: 700))
         windows[0].layoutIfNeeded()
         XCTAssertEqual(pages.page, 6)
-        session.close()
+        openBook.close()
     }
 
     func testLockedPDF() async throws {
         let book = try await openBook(makePDF(password: "secret"))
-        let session = ReaderSession(book.id, model: model)
-        await session.open()
-        guard case .locked(false) = session.phase else { return XCTFail("\(session.phase)") }
-        await session.open(password: "wrong")
-        guard case .locked(true) = session.phase else { return XCTFail("\(session.phase)") }
-        await session.open(password: "secret")
-        let pages = try XCTUnwrap(session.pages as? PDFPages)
+        let openBook = OpenBook(book.id, model: model)
+        await openBook.open()
+        guard case .locked(false) = openBook.phase else { return XCTFail("\(openBook.phase)") }
+        await openBook.open(password: "wrong")
+        guard case .locked(true) = openBook.phase else { return XCTFail("\(openBook.phase)") }
+        await openBook.open(password: "secret")
+        let pages = try XCTUnwrap(openBook.pages as? PDFPages)
         var hits = 0
         await pages.search("fox") { hits += $0.count }
         XCTAssertEqual(hits, 1, "the search has the password too")
-        session.close()
+        openBook.close()
     }
 
     func testDamagedAndMissingFiles() async throws {
         let book = try await openBook(makePDF())
         try Data("nothing".utf8).write(to: URL(fileURLWithPath: book.files[0].path))
-        let session = ReaderSession(book.id, model: model)
-        await session.open()
-        guard case .failed = session.phase else { return XCTFail("\(session.phase)") }
-        session.close()
-        let gone = ReaderSession(999, model: model)
+        let openBook = OpenBook(book.id, model: model)
+        await openBook.open()
+        guard case .failed = openBook.phase else { return XCTFail("\(openBook.phase)") }
+        openBook.close()
+        let gone = OpenBook(999, model: model)
         await gone.open()
         guard case .failed = gone.phase else { return XCTFail("\(gone.phase)") }
     }
@@ -436,15 +436,15 @@ final class ReaderTests: XCTestCase {
             try await wait("the picture") { FileManager.default.fileExists(atPath: picture.path) }
         }
         func look(_ name: String, book: Int64, panel: ReaderPanel? = nil, paper: PaperChoice = .light, _ change: (PDFPages) async throws -> Void = { _ in }) async throws {
-            let session = ReaderSession(book, model: model)
+            let openBook = OpenBook(book, model: model)
             let start = Date.now
-            await session.open()
+            await openBook.open()
             print("OPENED", name, Date.now.timeIntervalSince(start))
-            let pages = try XCTUnwrap(session.pages as? PDFPages, "\(session.phase)")
+            let pages = try XCTUnwrap(openBook.pages as? PDFPages, "\(openBook.phase)")
             pages.appearance = ReaderAppearance()
             pages.appearance.paper = paper
             pages.paperColor = paper.color
-            let host = NSHostingController(rootView: ReaderView(session: session, pages: pages, panel: panel).environment(model))
+            let host = NSHostingController(rootView: ReaderView(openBook: openBook, pages: pages, panel: panel).environment(model))
             let window = NSWindow(contentViewController: host)
             window.isReleasedWhenClosed = false
             window.setContentSize(CGSize(width: panel == nil ? 700 : 1000, height: 800))
@@ -455,7 +455,7 @@ final class ReaderTests: XCTestCase {
             try await Task.sleep(for: .seconds(1.5))
             try await snap(name, window)
             window.orderOut(nil)
-            session.close()
+            openBook.close()
         }
         func select(_ text: String, _ pages: PDFPages) throws {
             let page = try XCTUnwrap(pages.view.pdf.currentPage)
@@ -508,7 +508,7 @@ final class ReaderTests: XCTestCase {
             try select("sowing", pages)
             let new = try XCTUnwrap(pages.newHighlight(color: "pink", note: nil))
             pages.clearSelection()
-            pages.highlights = [Highlight(id: 1, fromDevice: false, fromKashkol: false, text: new.text, note: nil, chapter: nil, page: 61, created: nil, start: nil, end: nil, rects: new.rects, color: "pink")]
+            pages.highlights = [Highlight(id: 1, fromKoreader: false, fromKashkol: false, text: new.text, note: nil, chapter: nil, page: 61, created: nil, start: nil, end: nil, rects: new.rects, color: "pink")]
         }
     }
 
@@ -519,7 +519,7 @@ final class ReaderTests: XCTestCase {
         for paper in [PaperColor.light, .dark] {
             for id: Int64 in [4, 5] {
                 let start = Date.now
-                let (session, pages) = try await openSession(try XCTUnwrap(model.books.first { $0.id == id }))
+                let (openBook, pages) = try await openForReading(try XCTUnwrap(model.books.first { $0.id == id }))
                 windows.last?.setContentSize(CGSize(width: 1000, height: 900))
                 windows.last?.orderBack(nil)
                 pages.paperColor = paper
@@ -542,7 +542,7 @@ final class ReaderTests: XCTestCase {
                 pages.go(toPage: 800)
                 windows.last?.displayIfNeeded()
                 print("SPEED jump", Date.now.timeIntervalSince(jump), "page", pages.page)
-                session.close()
+                openBook.close()
             }
         }
     }
@@ -576,9 +576,9 @@ final class ReaderTests: XCTestCase {
         XCTAssertFalse(isRTL(["eng"], "سفر"))
         XCTAssertTrue("12. سفر".isRightToLeft)
         XCTAssertFalse("রবীন্দ্র سفر".isRightToLeft)
-        XCTAssertEqual(ProgressStrip.page(at: 25, width: 100, count: 200, isRightToLeft: false), 50)
-        XCTAssertEqual(ProgressStrip.page(at: 25, width: 100, count: 200, isRightToLeft: true), 150)
-        XCTAssertEqual(ProgressStrip.page(at: -5, width: 100, count: 200, isRightToLeft: false), 1)
+        XCTAssertEqual(ReadingLine.page(at: 25, width: 100, count: 200, isRightToLeft: false), 50)
+        XCTAssertEqual(ReadingLine.page(at: 25, width: 100, count: 200, isRightToLeft: true), 150)
+        XCTAssertEqual(ReadingLine.page(at: -5, width: 100, count: 200, isRightToLeft: false), 1)
     }
 
     func testFoldedText() {

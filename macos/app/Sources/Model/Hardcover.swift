@@ -15,11 +15,11 @@ final class HardcoverModel {
     /// The access ran out or was taken back
     private(set) var signInAgain = false
     var problem: String?
-    @ObservationIgnored private var link: HardcoverLink?
-    @ObservationIgnored private var core: Kashkol?
+    @ObservationIgnored private var link: HardcoverService?
+    @ObservationIgnored private var core: LibraryCore?
 
     /// Another library: what is switched on holds for it too
-    func use(_ core: Kashkol) {
+    func use(_ core: LibraryCore) {
         self.core = core
         link = nil
         status = nil
@@ -28,7 +28,7 @@ final class HardcoverModel {
         if isOn { setOn(true) }
     }
 
-    private func connected() -> HardcoverLink? {
+    private func connected() -> HardcoverService? {
         if link == nil, let core { link = core.hardcover(keychain: HardcoverKeychainItem()) }
         return link
     }
@@ -47,7 +47,7 @@ final class HardcoverModel {
     /// From the library alone
     func look() async {
         guard isOn, let link = connected() else { return }
-        guard let found = try? await offMain({ (try link.status(), try link.unclear()) }) else { return }
+        guard let found = try? await offMain({ (try link.status(), try link.booksToChoose()) }) else { return }
         (status, unclear) = found
     }
 
@@ -102,7 +102,7 @@ final class HardcoverModel {
         change { try $0.sendFinishedToo() }
     }
 
-    private func change(_ work: @escaping @Sendable (HardcoverLink) throws -> Void) {
+    private func change(_ work: @escaping @Sendable (HardcoverService) throws -> Void) {
         guard let link = connected() else { return }
         Task {
             do { try await offMain { try work(link) } } catch { problem = error.text }
@@ -112,7 +112,7 @@ final class HardcoverModel {
     }
 }
 
-private final class DefaultBrowser: Browser {
+private final class DefaultBrowser: HardcoverBrowser {
     func show(url: String) {
         guard let url = URL(string: url), url.scheme == "https" else { return }
         DispatchQueue.main.async { NSWorkspace.shared.open(url) }

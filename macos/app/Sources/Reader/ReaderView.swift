@@ -4,54 +4,54 @@ struct ReaderWindow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let id: Int64
-    @State private var session: ReaderSession?
+    @State private var openBook: OpenBook?
 
     var body: some View {
         ZStack {
-            if let session { ReaderContent(session: session) } else { Color.clear }
+            if let openBook { ReaderContent(openBook: openBook) } else { Color.clear }
         }
         .frame(minWidth: 480, minHeight: 400)
-        .background { OpeningHook(id: id, book: { [model] in model.books.first { $0.id == id } }, session: { session }) }
+        .background { OpeningHook(id: id, book: { [model] in model.books.first { $0.id == id } }, openBook: { openBook }) }
         .alerts(of: model, reader: id)
         .onAppear {
-            guard session == nil else { return }
-            let new = ReaderSession(id, model: model)
-            session = new
+            guard openBook == nil else { return }
+            let new = OpenBook(id, model: model)
+            openBook = new
             Task {
                 await new.open()
                 if case .elsewhere = new.phase { dismiss() }
             }
         }
         .onDisappear {
-            session?.close()
-            session = nil
+            openBook?.close()
+            openBook = nil
         }
     }
 }
 
 struct ReaderContent: View {
-    let session: ReaderSession
+    let openBook: OpenBook
 
     var body: some View {
         Group {
-            switch session.phase {
+            switch openBook.phase {
             // Blank paper until the page is there
             case .loading: Color(nsColor: Preferences.readerAppearance.paper.color.background)
             case .elsewhere: ProgressView().controlSize(.small)
-            case .locked(let wrong): PasswordView(session: session, wasWrong: wrong)
+            case .locked(let wrong): PasswordView(openBook: openBook, wasWrong: wrong)
             case .failed(let problem):
                 ContentUnavailableView("The book cannot be opened", systemImage: "exclamationmark.triangle", description: Text(problem))
-            case .ready(let pages): ReaderView(session: session, pages: pages)
+            case .ready(let pages): ReaderView(openBook: openBook, pages: pages)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle(session.book?.title ?? "")
-        .navigationSubtitle(session.book?.authorText ?? "")
+        .navigationTitle(openBook.book?.title ?? "")
+        .navigationSubtitle(openBook.book?.authorText ?? "")
     }
 }
 
 private struct PasswordView: View {
-    let session: ReaderSession
+    let openBook: OpenBook
     let wasWrong: Bool
     @State private var password = ""
 
@@ -70,7 +70,7 @@ private struct PasswordView: View {
     private func unlock() {
         let text = password
         password = ""
-        Task { await session.open(password: text) }
+        Task { await openBook.open(password: text) }
     }
 }
 
@@ -80,7 +80,7 @@ enum ReaderPanel: String {
 
 @MainActor @Observable
 final class ReaderControls {
-    let session: ReaderSession
+    let openBook: OpenBook
     let pages: any ReaderPages
     var panel: ReaderPanel?
     var showsAppearance = false
@@ -98,7 +98,7 @@ final class ReaderControls {
         var forward = true
     }
 
-    init(session: ReaderSession, pages: any ReaderPages) { (self.session, self.pages) = (session, pages) }
+    init(openBook: OpenBook, pages: any ReaderPages) { (self.openBook, self.pages) = (openBook, pages) }
 
     func toggle(_ new: ReaderPanel) {
         panelHasKeys = NSApp.currentEvent?.type == .keyDown
@@ -111,7 +111,7 @@ final class ReaderControls {
         step = SearchStep(number: step.number + 1, forward: forward)
     }
 
-    func highlight() { if pages.selection != nil { session.addHighlight(color: HighlightColor.yellow.rawValue) } }
+    func highlight() { if pages.selection != nil { openBook.addHighlight(color: HighlightColor.yellow.rawValue) } }
 
     func writeNote() { if pages.selection != nil || pages.clickedHighlight != nil { isWriting = true } }
 
@@ -156,39 +156,39 @@ final class ReaderControls {
 }
 
 struct ReaderView: View {
-    let session: ReaderSession
+    let openBook: OpenBook
     let pages: any ReaderPages
     @State private var controls: ReaderControls
     @State private var wantedPage = ""
     @Environment(\.undoManager) private var undo
 
-    init(session: ReaderSession, pages: any ReaderPages, panel: ReaderPanel? = nil) {
-        let controls = ReaderControls(session: session, pages: pages)
+    init(openBook: OpenBook, pages: any ReaderPages, panel: ReaderPanel? = nil) {
+        let controls = ReaderControls(openBook: openBook, pages: pages)
         controls.panel = panel
         self.init(controls)
     }
 
     init(_ controls: ReaderControls) {
-        (session, pages) = (controls.session, controls.pages)
+        (openBook, pages) = (controls.openBook, controls.pages)
         _controls = State(initialValue: controls)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if let offer = session.offer { OfferBar(session: session, offer: offer) }
+            if let offer = openBook.offer { KoreaderPlaceBar(openBook: openBook, offer: offer) }
             PagesView(view: pages.makeView(), keyView: pages.keyView)
                 .overlay(alignment: .topLeading) { ReaderMenu(controls: controls) }
                 .clipped()
-            ProgressStrip(session: session, pages: pages) { controls.asksPage = true }
+            ReadingLine(openBook: openBook, pages: pages) { controls.asksPage = true }
         }
         .inspector(isPresented: Binding(get: { controls.panel != nil }, set: { if !$0 { controls.panel = nil } })) {
             ReaderPanels(controls: controls).inspectorColumnWidth(min: 240, ideal: 300, max: 460)
         }
         .toolbar { ReaderToolbar(controls: controls) }
-        .background { ReaderWindowHook(key: pressed, closed: session.close) }
+        .background { ReaderWindowHook(key: pressed, closed: openBook.close) }
         .focusedSceneValue(\.reader, controls)
         .preferredColorScheme(pages.paperColor == .dark ? .dark : .light)
-        .onChange(of: pages.place) { session.placeChanged() }
+        .onChange(of: pages.place) { openBook.placeChanged() }
         .onChange(of: pages.appearance) { _, new in Preferences.readerAppearance = new }
         .onChange(of: pages.appearance.paper.color) { _, new in pages.paperColor = new }
         .onChange(of: controls.panel) { old, new in
@@ -196,8 +196,8 @@ struct ReaderView: View {
             if new == nil { controls.giveKeysToPages() }
         }
         .onChange(of: controls.asksPage) { if controls.asksPage { wantedPage = "" } }
-        .onAppear { session.undo = undo }
-        .onChange(of: undo) { session.undo = undo }
+        .onAppear { openBook.undo = undo }
+        .onChange(of: undo) { openBook.undo = undo }
         .alert("Go to Page", isPresented: $controls.asksPage) {
             TextField("Page", text: $wantedPage, prompt: Text("\(pages.page)"))
             Button("Go") { if let page = Self.page(wantedPage) { pages.go(toPage: page) } }
@@ -276,7 +276,7 @@ struct ReaderGoItems: View {
         Button("Last Page") { pages.go(toPage: pages.pageCount) }
         Button("Go to Page…") { controls.asksPage = true }.keyboardShortcut("g", modifiers: [.command, .option])
         Button("Back") { pages.goBack() }.keyboardShortcut("[")
-        if controls.session.offer != nil { Button("Go to KOReader’s Place") { controls.session.goToOffer() } }
+        if controls.openBook.offer != nil { Button("Go to KOReader’s Place") { controls.openBook.goToOffer() } }
         Divider()
         Button("Find in Book") { controls.find() }.keyboardShortcut("f")
         Button("Find Next") { controls.findNext(forward: true) }.keyboardShortcut("g")

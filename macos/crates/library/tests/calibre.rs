@@ -200,7 +200,7 @@ fn imports_everything_and_leaves_calibre_alone() {
         (Some("Saga"), Some(2.5))
     );
     assert_eq!(
-        (book.rating, book.publisher.as_deref()),
+        (book.rating_half_stars, book.publisher.as_deref()),
         (Some(9), Some("Pub"))
     );
     assert_eq!(book.pubdate.as_deref(), Some("2001-02-03"));
@@ -229,7 +229,7 @@ fn imports_everything_and_leaves_calibre_alone() {
 
     let two = f.library.book_by_uuid(UUID_2.into()).unwrap().unwrap();
     assert_eq!(
-        (two.authors.len(), two.pubdate, two.rating),
+        (two.authors.len(), two.pubdate, two.rating_half_stars),
         (0, None, None)
     );
     assert_eq!(
@@ -240,7 +240,7 @@ fn imports_everything_and_leaves_calibre_alone() {
             "پہلی کتاب - B & King, Jr.pdf"
         ]
     );
-    assert_eq!(f.library.rescan().unwrap().unchanged, 3);
+    assert_eq!(f.library.scan().unwrap().unchanged, 3);
 
     let pages = |value| f.library.set_custom_value(two.id, "pages".into(), value);
     assert!(pages(Some(CustomValue::Integer(5))).is_ok());
@@ -254,9 +254,9 @@ fn importing_again_adds_only_what_is_new() {
     let root = calibre(&f);
     import(&f, &root);
     let id = f.library.book_by_uuid(UUID_1.into()).unwrap().unwrap().id;
-    let update = BookUpdate {
+    let update = DetailsChange {
         title: Some("Mine".into()),
-        ..BookUpdate::default()
+        ..DetailsChange::default()
     };
     f.library.update(id, update).unwrap();
     fs::write(root.join("A/One (1)/One - A.mobi"), "mobi").unwrap();
@@ -279,7 +279,7 @@ fn importing_again_adds_only_what_is_new() {
         .all(|file| file.name.starts_with("Mine - ")));
 
     let originals = ImportOptions {
-        include_originals: true,
+        calibre_backup_formats: true,
         ..ImportOptions::default()
     };
     assert_eq!(import_with(&f, &root, originals).files_copied, 1);

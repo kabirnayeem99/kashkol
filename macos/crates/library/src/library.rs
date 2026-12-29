@@ -1,13 +1,14 @@
+use crate::changes::{apply, check_custom_value};
 use crate::epub;
 use crate::error::{Error, IoContext, Result};
 use crate::fsops::{self, Fingerprint, Staged, Undo, WriteLock};
 use crate::fulltext;
 use crate::model::{
-    date_prefix, AddKind, AddOutcome, Book, BookUpdate, CustomColumn, CustomValue, DeletedBook,
-    Facet, FacetCount, Metadata, RescanReport, SearchPage, SearchQuery,
+    AddKind, AddResult, Book, BookDetails, BookGroup, BookGroupCount, CustomColumn, CustomValue,
+    DeletedBook, DetailsChange, ScanReport, SearchQuery, SearchResults,
 };
 use crate::store::{self, FileRow, NewBook};
-use crate::{names, rescan, schema, search};
+use crate::{names, scan, schema, search};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -92,7 +93,7 @@ impl Library {
         self.inner.root.clone()
     }
 
-    /// Made with the library and never changes, for devices that remember
+    /// Made with the library and never changes, for e-readers that remember
     /// which library they were connected to
     pub fn uuid(&self) -> Result<String> {
         let db = self.db();
@@ -103,17 +104,22 @@ impl Library {
         )?)
     }
 
-    pub fn search(&self, query: SearchQuery) -> Result<SearchPage> {
+    pub fn search(&self, query: SearchQuery) -> Result<SearchResults> {
         search::run(&self.db(), self.root(), &query)
     }
 
     /// The books that have exactly this author, tag, series or language
-    pub fn books_with(&self, facet: Facet, value: &str, query: SearchQuery) -> Result<SearchPage> {
-        search::with(&self.db(), self.root(), &query, Some((facet, value)))
+    pub fn books_in_group(
+        &self,
+        group: BookGroup,
+        value: &str,
+        query: SearchQuery,
+    ) -> Result<SearchResults> {
+        search::with(&self.db(), self.root(), &query, Some((group, value)))
     }
 
-    pub fn facet(&self, facet: Facet) -> Result<Vec<FacetCount>> {
-        search::facet(&self.db(), facet)
+    pub fn groups(&self, group: BookGroup) -> Result<Vec<BookGroupCount>> {
+        search::groups(&self.db(), group)
     }
 
     pub fn duplicates(&self) -> Result<Vec<Vec<i64>>> {
@@ -125,18 +131,18 @@ impl Library {
         Ok(columns.into_iter().map(|(_, column)| column).collect())
     }
 
-    pub fn add(&self, file: PathBuf) -> Result<AddOutcome> {
+    pub fn add(&self, file: PathBuf) -> Result<AddResult> {
         let lock = self.lock()?;
         self.add_to(&lock, file, None)
     }
 
-    pub fn add_format(&self, book_id: i64, file: PathBuf) -> Result<AddOutcome> {
+    pub fn add_format(&self, book_id: i64, file: PathBuf) -> Result<AddResult> {
         let lock = self.lock()?;
         self.book(book_id)?;
         self.add_to(&lock, file, Some(book_id))
     }
 
-    fn add_to(&self, lock: &WriteLock, file: PathBuf, book: Option<i64>) -> Result<AddOutcome> {
+    fn add_to(&self, lock: &WriteLock, file: PathBuf, book: Option<i64>) -> Result<AddResult> {
         let name = file_name(&file)?;
         let (stem, format) = names::split_ext(&name);
         if !names::is_book_format(&format) {
@@ -173,15 +179,15 @@ impl Library {
             }
         }
         let Some(mut staged) = staged else {
-            return self.adopt(lock, &name, &print, book);
+            return self.add_found_file(lock, &name, &print, book);
         };
 
         let by_hash = store::file_by_hash(&self.db(), &print.sha256)?;
         if let Some(known) = by_hash {
             if self.is_gone(&known)? {
-                return self.restore(lock, &known, &mut staged, &print);
+                return self.bring_back_missing_file(lock, &known, &mut staged, &print);
             }
-            return Ok(AddOutcome {
+            return Ok(AddResult {
                 book_id: known.book_id,
                 kind: AddKind::Duplicate,
                 file_name: known.name,
@@ -193,16 +199,19 @@ impl Library {
         let mut undo = Undo::default();
         let existing = match book {
             Some(id) => Some(id),
-            None => self.book_lacking_format(&details.meta, &format)?,
+            None => self.book_lacking_format(&details.details, &format)?,
         };
         let (title, authors) = match existing {
             Some(id) => {
-                let meta = store::read_metadata(&self.db(), id)?;
-                (meta.title, meta.authors)
+                let details = store::read_details(&self.db(), id)?;
+                (details.title, details.authors)
             }
-            None => (details.meta.title.clone(), details.meta.authors.clone()),
+            None => (
+                details.details.title.clone(),
+                details.details.authors.clone(),
+            ),
         };
-        let placed = self.place(
+        let placed = self.put_in_folder(
             &mut staged,
             &print,
             &format,
@@ -211,7 +220,7 @@ impl Library {
             existing,
             &mut undo,
         )?;
-        let outcome = self.record(&placed, &print, details, existing)?;
+        let outcome = self.add_to_catalogue(&placed, &print, details, existing)?;
         undo.keep();
         Ok(outcome)
     }
@@ -220,19 +229,19 @@ impl Library {
         Ok(file.missing || !fsops::exists(&self.root().join(&file.name))?)
     }
 
-    pub(crate) fn adopt(
+    pub(crate) fn add_found_file(
         &self,
         _lock: &WriteLock,
         name: &str,
         print: &Fingerprint,
         book: Option<i64>,
-    ) -> Result<AddOutcome> {
+    ) -> Result<AddResult> {
         let by_name = store::file_by_name(&self.db(), name)?;
         if let Some(known) = by_name {
             if known.missing || known.print.sha256 != print.sha256 {
                 self.write(|tx| store::update_file(tx, known.id, name, print))?;
             }
-            return Ok(AddOutcome {
+            return Ok(AddResult {
                 book_id: known.book_id,
                 kind: if known.missing {
                     AddKind::Restored
@@ -251,7 +260,7 @@ impl Library {
             } else {
                 (AddKind::Duplicate, known.name)
             };
-            return Ok(AddOutcome {
+            return Ok(AddResult {
                 book_id: known.book_id,
                 kind,
                 file_name,
@@ -266,39 +275,39 @@ impl Library {
             (None, Some(sibling)) if same_stem.iter().all(|f| f.format != format) => {
                 Some(sibling.book_id)
             }
-            _ => self.book_lacking_format(&details.meta, &format)?,
+            _ => self.book_lacking_format(&details.details, &format)?,
         };
-        self.record(name, print, details, existing)
+        self.add_to_catalogue(name, print, details, existing)
     }
 
-    pub(crate) fn restore(
+    pub(crate) fn bring_back_missing_file(
         &self,
         _lock: &WriteLock,
         known: &FileRow,
         staged: &mut Staged,
         print: &Fingerprint,
-    ) -> Result<AddOutcome> {
+    ) -> Result<AddResult> {
         let mut undo = Undo::default();
         let old = self.root().join(&known.name);
         let name = if staged.place(&old)? {
             undo.remove(old);
             known.name.clone()
         } else {
-            let meta = store::read_metadata(&self.db(), known.book_id)?;
-            self.place(
+            let details = store::read_details(&self.db(), known.book_id)?;
+            self.put_in_folder(
                 staged,
                 print,
                 &known.format,
-                &meta.title,
-                &meta.authors,
+                &details.title,
+                &details.authors,
                 Some(known.book_id),
                 &mut undo,
             )?
         };
-        let print = self.after_placing(&name, print)?;
+        let print = self.after_put(&name, print)?;
         self.write(|tx| store::update_file(tx, known.id, &name, &print))?;
         undo.keep();
-        Ok(AddOutcome {
+        Ok(AddResult {
             book_id: known.book_id,
             kind: AddKind::Restored,
             file_name: name,
@@ -306,15 +315,15 @@ impl Library {
         })
     }
 
-    fn book_lacking_format(&self, meta: &Metadata, format: &str) -> Result<Option<i64>> {
-        if meta.authors.is_empty() {
+    fn book_lacking_format(&self, details: &BookDetails, format: &str) -> Result<Option<i64>> {
+        if details.authors.is_empty() {
             return Ok(None);
         }
-        search::same_book(&self.db(), meta, format)
+        search::book_lacking_format(&self.db(), details, format)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn place(
+    pub(crate) fn put_in_folder(
         &self,
         staged: &mut Staged,
         print: &Fingerprint,
@@ -326,7 +335,7 @@ impl Library {
     ) -> Result<String> {
         let on_disk = self.names_on_disk()?;
         for copy in 1.. {
-            let stem = names::book_stem(title, authors, format, copy);
+            let stem = names::file_name_for(title, authors, format, copy);
             let name = format!("{stem}.{format}");
             if self.stem_belongs_to_another(&name, book)? {
                 continue;
@@ -368,8 +377,8 @@ impl Library {
     }
 
     /// Makes the new name durable. A move can change the time stamp that the
-    /// next rescan compares with.
-    pub(crate) fn after_placing(&self, name: &str, print: &Fingerprint) -> Result<Fingerprint> {
+    /// next scan compares with.
+    pub(crate) fn after_put(&self, name: &str, print: &Fingerprint) -> Result<Fingerprint> {
         fsops::sync(self.root())?;
         Ok(Fingerprint {
             sha256: print.sha256.clone(),
@@ -377,14 +386,14 @@ impl Library {
         })
     }
 
-    fn record(
+    fn add_to_catalogue(
         &self,
         name: &str,
         print: &Fingerprint,
-        details: Details,
+        details: FileContents,
         existing: Option<i64>,
-    ) -> Result<AddOutcome> {
-        let print = self.after_placing(name, print)?;
+    ) -> Result<AddResult> {
+        let print = self.after_put(name, print)?;
         let mut warning = details.warning;
         let (book_id, kind) = match existing {
             Some(id) => {
@@ -414,7 +423,7 @@ impl Library {
                         &NewBook {
                             uuid: &uuid,
                             calibre_uuid: None,
-                            meta: &details.meta,
+                            details: &details.details,
                             cover: cover.as_deref(),
                             added_at: now(),
                         },
@@ -426,7 +435,7 @@ impl Library {
                 (id, AddKind::NewBook)
             }
         };
-        Ok(AddOutcome {
+        Ok(AddResult {
             book_id,
             kind,
             file_name: name.to_owned(),
@@ -434,21 +443,21 @@ impl Library {
         })
     }
 
-    pub fn rescan(&self) -> Result<RescanReport> {
-        rescan::run(self)
+    pub fn scan(&self) -> Result<ScanReport> {
+        scan::run(self)
     }
 
-    pub fn update(&self, id: i64, update: BookUpdate) -> Result<Book> {
+    pub fn update(&self, id: i64, update: DetailsChange) -> Result<Book> {
         let _lock = self.lock()?;
-        let before = store::read_metadata(&self.db(), id)?;
-        let meta = apply(before.clone(), update)?;
+        let before = store::read_details(&self.db(), id)?;
+        let details = apply(before.clone(), update)?;
         let mut undo = Undo::default();
         let mut renamed = Vec::new();
-        if meta.title != before.title || meta.authors != before.authors {
-            renamed = self.rename_files(id, &meta, &mut undo)?;
+        if details.title != before.title || details.authors != before.authors {
+            renamed = self.rename_files(id, &details, &mut undo)?;
         }
         self.write(|tx| {
-            store::write_metadata(tx, id, &meta, now())?;
+            store::write_details(tx, id, &details, now())?;
             for (file, name) in &renamed {
                 store::release_name(tx, file.id)?;
                 store::update_file(tx, file.id, name, &file.print)?;
@@ -462,7 +471,7 @@ impl Library {
     fn rename_files(
         &self,
         id: i64,
-        meta: &Metadata,
+        details: &BookDetails,
         undo: &mut Undo,
     ) -> Result<Vec<(FileRow, String)>> {
         let mut files = store::book_files(&self.db(), id)?;
@@ -474,7 +483,7 @@ impl Library {
         let on_disk = self.names_on_disk()?;
         let mut stem = String::new();
         for copy in 1.. {
-            stem = names::book_stem(&meta.title, &meta.authors, longest, copy);
+            stem = names::file_name_for(&details.title, &details.authors, longest, copy);
             let mut free = true;
             for file in &files {
                 let name = format!("{stem}.{}", file.format);
@@ -585,7 +594,12 @@ impl Library {
         self.book(id)
     }
 
-    pub fn set_statistics(&self, id: i64, pages: Option<u32>, words: Option<u64>) -> Result<Book> {
+    pub fn set_page_and_word_count(
+        &self,
+        id: i64,
+        pages: Option<u32>,
+        words: Option<u64>,
+    ) -> Result<Book> {
         let _lock = self.lock()?;
         self.write(|tx| {
             store::touch(tx, id, now())?;
@@ -742,108 +756,44 @@ pub(crate) fn file_name(path: &Path) -> Result<String> {
         .ok_or_else(|| Error::UnsupportedFormat(path.to_owned()))
 }
 
-struct Details {
-    meta: Metadata,
+struct FileContents {
+    details: BookDetails,
     cover: Option<Vec<u8>>,
     warning: Option<String>,
 }
 
-fn describe(path: &Path, stem: &str, format: &str) -> Details {
+fn describe(path: &Path, stem: &str, format: &str) -> FileContents {
     let (title, authors) = names::parse_stem(stem);
-    let mut from_name = Metadata {
+    let mut from_name = BookDetails {
         title,
         authors,
-        ..Metadata::default()
+        ..BookDetails::default()
     };
     from_name.tidy();
     if from_name.title.is_empty() {
         from_name.title = "Untitled".to_owned();
     }
     if !matches!(format, "epub" | "kepub") {
-        return Details {
-            meta: from_name,
+        return FileContents {
+            details: from_name,
             cover: None,
             warning: None,
         };
     }
     match epub::read(path) {
         Ok(info) => {
-            let mut meta = info.meta;
-            meta.fill_from(from_name);
-            Details {
-                meta,
+            let mut details = info.details;
+            details.fill_from(from_name);
+            FileContents {
+                details,
                 cover: info.cover,
                 warning: info.cover_problem.map(|e| format!("no cover: {e}")),
             }
         }
-        Err(e) => Details {
-            meta: from_name,
+        Err(e) => FileContents {
+            details: from_name,
             cover: None,
-            warning: Some(format!("metadata taken from the file name: {e}")),
+            warning: Some(format!("book details taken from the file name: {e}")),
         },
-    }
-}
-
-fn apply(mut meta: Metadata, update: BookUpdate) -> Result<Metadata> {
-    fn set<T>(field: &mut T, value: Option<T>) {
-        if let Some(value) = value {
-            *field = value;
-        }
-    }
-    if update.rating.is_some_and(|r| r > 10) {
-        return Err(Error::invalid("rating", "must be from 0 to 10 half stars"));
-    }
-    if update.series_index.is_some_and(|i| !i.is_finite()) {
-        return Err(Error::invalid("series index", "must be a number"));
-    }
-    if let Some(date) = update.pubdate.as_deref().map(str::trim) {
-        if !date.is_empty() && date_prefix(date).as_deref() != Some(date) {
-            return Err(Error::invalid(
-                "pubdate",
-                "must be YYYY, YYYY-MM or YYYY-MM-DD",
-            ));
-        }
-    }
-    set(&mut meta.title, update.title);
-    set(&mut meta.authors, update.authors);
-    set(&mut meta.tags, update.tags);
-    set(&mut meta.languages, update.languages);
-    set(&mut meta.identifiers, update.identifiers);
-    set(&mut meta.series, update.series.map(Some));
-    set(&mut meta.series_index, update.series_index.map(Some));
-    set(&mut meta.rating, update.rating.map(Some));
-    set(&mut meta.publisher, update.publisher.map(Some));
-    set(&mut meta.pubdate, update.pubdate.map(Some));
-    set(&mut meta.description, update.description.map(Some));
-    meta.tidy();
-    if meta.title.is_empty() {
-        return Err(Error::invalid("title", "can't be empty"));
-    }
-    Ok(meta)
-}
-
-fn check_custom_value(column: &CustomColumn, value: &CustomValue) -> Result<()> {
-    let fits = match (column.datatype.as_str(), value) {
-        ("text", CustomValue::List(_)) => column.is_multiple,
-        ("text", CustomValue::Text(_)) => !column.is_multiple,
-        ("comments" | "enumeration", CustomValue::Text(_))
-        | ("int", CustomValue::Integer(_))
-        | ("bool", CustomValue::Bool(_))
-        | ("series", CustomValue::Series { .. }) => true,
-        ("float", CustomValue::Float(f)) => f.is_finite(),
-        ("rating", CustomValue::Integer(r)) => (0..=10).contains(r),
-        ("datetime", CustomValue::Date(d)) => date_prefix(d).is_some(),
-        _ => false,
-    };
-    if fits {
-        Ok(())
-    } else {
-        Err(Error::invalid(
-            &column.label,
-            format!(
-                "the value does not fit a column of type {}",
-                column.datatype
-            ),
-        ))
     }
 }

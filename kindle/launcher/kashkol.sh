@@ -71,7 +71,7 @@ bounded() {
 # ($1), a second line ($2) and a bar ($3 thousandths). It is only information: a
 # failure or a hang turns messages off and nothing else. The first call draws
 # the whole screen, later ones only the bottom. fbink is not asked to wait for
-# the panel.
+# the display.
 # ${night} is one word or nothing, so it stays unquoted here and in draw_screen.
 # shellcheck disable=SC2248
 say() {
@@ -488,7 +488,7 @@ elif status lab126_gui 2>/dev/null | grep -q 'start/running'; then
     # Stopping it sends SIGTERM to what KUAL started, which includes this script.
     trap '' TERM
     stop lab126_gui
-    # The panel may have been blanked: the next message draws the whole screen.
+    # The display may have been blanked: the next message draws the whole screen.
     DRAWN=""
     usleep 1250000
     trap 'log "terminated"; finish 143' TERM

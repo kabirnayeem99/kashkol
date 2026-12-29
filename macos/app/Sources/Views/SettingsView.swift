@@ -20,7 +20,7 @@ struct SettingsView: View {
             } header: {
                 Text("Library")
             } footer: {
-                Text("When you change a book’s details or cover, or add a book, its EPUB is changed too, so that readers show them. The first original is kept, and Restore Original File brings it back.")
+                Text("When you change a book’s details or cover, or add a book, its EPUB is changed too, so that reading apps show them. The first original is kept, and Restore Original File brings it back.")
                     .foregroundStyle(.secondary)
             }
             Section {

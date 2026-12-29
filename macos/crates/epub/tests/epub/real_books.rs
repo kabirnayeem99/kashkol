@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use kashkol_epub::{check_epub, count_pages_and_words, modify_epub, ModifyOptions};
+use kashkol_epub::{check_epub, clean_up_book, count_pages_and_words, CleanUpOptions};
 
 use crate::verify::assert_valid_output;
 
@@ -26,7 +26,7 @@ fn cleaning_real_books() {
         let name = input.file_name().unwrap().to_string_lossy().into_owned();
         let output = output_folder.join(&name);
         let findings = check_epub(input.clone()).unwrap().len();
-        let report = match modify_epub(input.clone(), output.clone(), ModifyOptions::default()) {
+        let report = match clean_up_book(input.clone(), output.clone(), CleanUpOptions::default()) {
             Ok(report) => report,
             Err(error) => {
                 println!("{name}: {error}");
@@ -49,7 +49,7 @@ fn cleaning_real_books() {
         );
 
         let again = output_folder.join(format!("again-{name}"));
-        let second = modify_epub(output, again, ModifyOptions::default()).unwrap();
+        let second = clean_up_book(output, again, CleanUpOptions::default()).unwrap();
         assert!(!second.changed, "second run changed more: {second:?}");
     }
 }

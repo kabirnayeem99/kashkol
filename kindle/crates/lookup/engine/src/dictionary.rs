@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::article;
 use crate::dictzip::{DictData, gunzip};
 use crate::ifo::Info;
-use crate::index::{Budget, Index, claim};
+use crate::index::{Budget, Index, PAGE, claim};
 use crate::source::{Damage, Source, damage};
 
 /// A compressed index is unpacked into memory, so only a small one is taken.
@@ -23,13 +23,16 @@ pub struct Dictionary {
     paged: bool,
 }
 
+/// The article's size in an `.idx` entry, after its offset.
+const SIZE_BYTES: usize = size_of::<u32>();
+
 /// Where in the article data an `.idx` entry points.
 pub fn location(trailer: &[u8]) -> (u64, u32) {
-    let (offset, size) = trailer.split_at(trailer.len().saturating_sub(4));
+    let (offset, size) = trailer.split_at(trailer.len().saturating_sub(SIZE_BYTES));
     let big_endian = |bytes: &[u8]| {
         bytes
             .iter()
-            .fold(0_u64, |value, &byte| (value << 8) | u64::from(byte))
+            .fold(0_u64, |value, &byte| (value << u8::BITS) | u64::from(byte))
     };
     (big_endian(offset), big_endian(size) as u32)
 }
@@ -59,14 +62,17 @@ impl Dictionary {
         if source.length() != info.idx_size {
             return damage("the .idx size differs from idxfilesize");
         }
-        let cache = paged.then_some((plain_index.as_path(), 32));
-        let idx = Index::open(source, info.words, info.offset_bytes + 4, cache, budget)?;
+        let cache = paged.then_some((plain_index.as_path(), PAGE));
+        let trailer = info.offset_bytes + SIZE_BYTES;
+        let idx = Index::open(source, info.words, trailer, cache, budget)?;
 
         let syn_path = sibling("syn");
         let syn = if info.synonyms > 0 && syn_path.exists() {
             let source = Source::open(&syn_path)?;
             let cache = Some((syn_path.as_path(), 1));
-            Some(Index::open(source, info.synonyms, 4, cache, budget)?)
+            // A synonym is followed by the number of its entry.
+            let trailer = size_of::<u32>();
+            Some(Index::open(source, info.synonyms, trailer, cache, budget)?)
         } else {
             None
         };

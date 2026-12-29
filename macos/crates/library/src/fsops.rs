@@ -45,11 +45,11 @@ pub(crate) struct Stamp {
 
 impl Stamp {
     pub fn of(path: &Path) -> Result<Self> {
-        let meta = fs::metadata(path).context("read", path)?;
-        let modified = meta.modified().context("read", path)?;
+        let details = fs::metadata(path).context("read", path)?;
+        let modified = details.modified().context("read", path)?;
         let since_epoch = modified.duration_since(UNIX_EPOCH).unwrap_or_default();
         Ok(Self {
-            size: meta.len(),
+            size: details.len(),
             mtime_ns: i64::try_from(since_epoch.as_nanos()).unwrap_or(i64::MAX),
         })
     }

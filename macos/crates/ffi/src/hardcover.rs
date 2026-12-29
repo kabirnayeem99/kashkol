@@ -1,7 +1,7 @@
 //! Reading status on hardcover.app. The app keeps the tokens in the keychain;
 //! nothing else sees them.
 
-use crate::{failed, Kashkol, Result};
+use crate::{failed, LibraryCore, Result};
 use kashkol_core::hardcover::{self, Config, Error, Hardcover, TokenStore, Tokens};
 use std::sync::Arc;
 
@@ -14,13 +14,13 @@ pub trait HardcoverKeychain: Send + Sync {
 }
 
 #[uniffi::export(with_foreign)]
-pub trait Browser: Send + Sync {
+pub trait HardcoverBrowser: Send + Sync {
     fn show(&self, url: String);
 }
 
-struct Store(Arc<dyn HardcoverKeychain>);
+struct HardcoverTokenStore(Arc<dyn HardcoverKeychain>);
 
-impl TokenStore for Store {
+impl TokenStore for HardcoverTokenStore {
     fn load(&self) -> Option<Tokens> {
         serde_json::from_str(&self.0.load()?).ok()
     }
@@ -74,28 +74,28 @@ pub fn hardcover_available() -> bool {
 }
 
 #[derive(uniffi::Object)]
-pub struct HardcoverLink(Hardcover<Store>);
+pub struct HardcoverService(Hardcover<HardcoverTokenStore>);
 
 #[uniffi::export]
-impl Kashkol {
+impl LibraryCore {
     /// Asked for only while switched on, or to switch on
-    pub fn hardcover(&self, keychain: Arc<dyn HardcoverKeychain>) -> Arc<HardcoverLink> {
-        Arc::new(HardcoverLink(Hardcover::new(
+    pub fn hardcover(&self, keychain: Arc<dyn HardcoverKeychain>) -> Arc<HardcoverService> {
+        Arc::new(HardcoverService(Hardcover::new(
             Config::hardcover(),
             self.library.clone(),
-            Store(keychain),
+            HardcoverTokenStore(keychain),
         )))
     }
 }
 
 #[uniffi::export]
-impl HardcoverLink {
+impl HardcoverService {
     pub fn set_on(&self, on: bool) -> Result<()> {
         self.0.set_on(on).map_err(failed)
     }
 
     /// Waits for the browser, so not on the main thread
-    pub fn sign_in(&self, browser: Arc<dyn Browser>) -> Result<()> {
+    pub fn sign_in(&self, browser: Arc<dyn HardcoverBrowser>) -> Result<()> {
         self.0
             .sign_in(&|url| browser.show(url.to_owned()))
             .map_err(failed)
@@ -139,7 +139,7 @@ impl HardcoverLink {
         self.0.send_finished_too().map_err(failed)
     }
 
-    pub fn unclear(&self) -> Result<Vec<HardcoverUnclear>> {
+    pub fn books_to_choose(&self) -> Result<Vec<HardcoverUnclear>> {
         let candidate = |c: hardcover::Candidate| HardcoverCandidate {
             book: c.book,
             title: c.title,
@@ -148,7 +148,7 @@ impl HardcoverLink {
         };
         Ok(self
             .0
-            .unclear()
+            .books_to_choose()
             .map_err(failed)?
             .into_iter()
             .map(|u| HardcoverUnclear {

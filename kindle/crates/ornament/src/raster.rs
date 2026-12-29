@@ -1,11 +1,15 @@
 //! A small anti-aliasing polygon filler in whole numbers: 1/256 pixel coordinates,
 //! 16 scan lines per pixel row, one row of coverage in memory.
 
-use crate::geom::{polar, pt, Pt};
+use crate::geom::{polar, pt, Pt, FULL_TURN_DEG};
 
+/// Bits of a coordinate that are the part of a pixel.
+const SUBPIXEL_BITS: u32 = 8;
+/// Coordinate units to a pixel.
+pub const UNITS_PER_PX: i64 = 1 << SUBPIXEL_BITS;
 const SUB: i64 = 16;
-const STEP: i64 = 256 / SUB;
-const FULL: u32 = 256 * SUB as u32;
+const STEP: i64 = UNITS_PER_PX / SUB;
+const FULL: u32 = UNITS_PER_PX as u32 * SUB as u32;
 
 /// A union of polygons that is painted in one grey.
 #[derive(Default)]
@@ -23,7 +27,8 @@ struct Edge {
 }
 
 pub fn fix(v: f64) -> i64 {
-    (v * 256.0).round() as i64
+    const SCALE: f64 = UNITS_PER_PX as f64;
+    (v * SCALE).round() as i64
 }
 
 impl Shape {
@@ -35,7 +40,8 @@ impl Shape {
 
     /// The same in 1/256 pixel units.
     pub fn fixed_polygon(&mut self, q: &[(i64, i64)]) {
-        if q.len() < 3 {
+        const MIN_CORNERS: usize = 3;
+        if q.len() < MIN_CORNERS {
             return;
         }
         let pairs = || q.iter().zip(q.iter().cycle().skip(1)).take(q.len());
@@ -104,9 +110,15 @@ impl Shape {
     }
 
     pub fn circle(&mut self, centre: Pt, radius: f64) {
-        let n = ((radius * 3.0) as usize).clamp(3, 12) * 4;
+        // A circle has four times as many corners as a quarter of it.
+        const CORNERS_PER_PX: f64 = 3.0;
+        const MIN_PER_QUARTER: usize = 3;
+        const MAX_PER_QUARTER: usize = 12;
+        const QUARTERS: usize = 4;
+        let n =
+            ((radius * CORNERS_PER_PX) as usize).clamp(MIN_PER_QUARTER, MAX_PER_QUARTER) * QUARTERS;
         let points: Vec<Pt> = (0..n)
-            .map(|i| polar(centre, radius, i as f64 * 360.0 / n as f64))
+            .map(|i| polar(centre, radius, i as f64 * FULL_TURN_DEG / n as f64))
             .collect();
         self.polygon(&points);
     }
@@ -114,13 +126,17 @@ impl Shape {
     /// A line of the given width. Corners are mitred, or bevelled when very sharp,
     /// and the ends of an open line are cut square at the end point.
     pub fn stroke(&mut self, path: &[Pt], width: f64, closed: bool) {
+        /// Points this close together are one.
+        const SAME_POINT_PX: f64 = 0.01;
+        /// The cosine of the turn at which a mitre gives way to a bevel.
+        const BEVEL_BELOW_COS: f64 = -0.8;
         let mut p: Vec<Pt> = Vec::with_capacity(path.len());
         for &q in path {
-            if p.last().is_none_or(|&l| (q - l).len() > 0.01) {
+            if p.last().is_none_or(|&l| (q - l).len() > SAME_POINT_PX) {
                 p.push(q);
             }
         }
-        if closed && p.len() > 2 && (p[0] - p[p.len() - 1]).len() <= 0.01 {
+        if closed && p.len() > 2 && (p[0] - p[p.len() - 1]).len() <= SAME_POINT_PX {
             p.pop();
         }
         let n = p.len();
@@ -141,7 +157,7 @@ impl Shape {
             let side = if d1.cross(d2) > 0.0 { -h } else { h };
             let (n1, n2) = (d1.perp() * side, d2.perp() * side);
             let cos = d1.dot(d2);
-            if cos > -0.8 {
+            if cos > BEVEL_BELOW_COS {
                 // The tip of the mitre is (n1 + n2) / (1 + cos) from the corner.
                 let tip = b + (n1 + n2) * (1.0 / (1.0 + cos));
                 self.polygon(&[b, b + n1, tip, b + n2]);
@@ -166,10 +182,10 @@ impl Shape {
         let mut cross: Vec<(i64, i32)> = Vec::new();
         // Differences of coverage along the row, summed once at its end.
         let mut delta = vec![0i32; columns + 2];
-        let right = columns as i64 * 256;
+        let right = columns as i64 * UNITS_PER_PX;
         for row in 0..rows {
-            let top = row as i64 * 256;
-            while next < order.len() && self.edges[order[next] as usize].y0 < top + 256 {
+            let top = row as i64 * UNITS_PER_PX;
+            while next < order.len() && self.edges[order[next] as usize].y0 < top + UNITS_PER_PX {
                 active.push(order[next]);
                 next += 1;
             }
@@ -222,8 +238,9 @@ impl Shape {
 
 /// Adds coverage from position `x` (1/256 px) to the end of the row.
 fn add_from(delta: &mut [i32], x: i64, sign: i32) {
-    let i = (x >> 8) as usize;
-    let part = (x & 255) as i32;
-    delta[i] += sign * (256 - part);
+    const WHOLE: i32 = UNITS_PER_PX as i32;
+    let i = (x >> SUBPIXEL_BITS) as usize;
+    let part = (x & (UNITS_PER_PX - 1)) as i32;
+    delta[i] += sign * (WHOLE - part);
     delta[i + 1] += sign * part;
 }

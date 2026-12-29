@@ -2,7 +2,7 @@
 //! when it opens the book, as its `docsettings.lua` does. Only ever read.
 
 use crate::lua::{self, Lua};
-use crate::sidecar::{parse_sidecar, sidecar_path, ReadingState};
+use crate::sidecar::{parse_sidecar, sidecar_path, Sidecar};
 use crate::Result;
 use md5::{Digest, Md5};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -27,7 +27,7 @@ pub(crate) struct Stored {
 
 /// The record of a book, as KOReader would read it
 pub(crate) struct Record {
-    pub(crate) state: ReadingState,
+    pub(crate) sidecar: Sidecar,
     pub(crate) modified: i64,
 }
 
@@ -118,7 +118,7 @@ pub(crate) fn opened(found: Vec<Option<Stored>>) -> Result<Option<Record>> {
             continue;
         }
         match parse_sidecar(&stored.contents) {
-            Ok(state) => return Ok(Some(Record { state, modified })),
+            Ok(sidecar) => return Ok(Some(Record { sidecar, modified })),
             Err(e) => damaged = damaged.or(Some(e)),
         }
     }
@@ -129,8 +129,8 @@ pub(crate) fn opened(found: Vec<Option<Stored>>) -> Result<Option<Record>> {
 mod tests {
     use super::*;
 
-    fn stored(percent: u32, modified: i64) -> Option<Stored> {
-        let contents = format!(r#"return {{ ["percent_finished"] = 0.{percent} }}"#);
+    fn stored(progress: u32, modified: i64) -> Option<Stored> {
+        let contents = format!(r#"return {{ ["percent_finished"] = 0.{progress} }}"#);
         Some(Stored {
             contents: contents.into_bytes(),
             modified,
@@ -138,7 +138,7 @@ mod tests {
     }
 
     fn taken(found: Vec<Option<Stored>>) -> Option<f64> {
-        opened(found).unwrap()?.state.percent
+        opened(found).unwrap()?.sidecar.progress
     }
 
     #[test]

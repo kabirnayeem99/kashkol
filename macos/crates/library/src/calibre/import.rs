@@ -42,7 +42,7 @@ impl Library {
         let total = contents.books.len();
         report.books_found = total as u32;
         let columns = self.import_columns(&contents.columns, &mut report)?;
-        let mut import = Import {
+        let mut import = CalibreImport {
             library: self,
             calibre: &calibre_folder,
             options,
@@ -50,7 +50,7 @@ impl Library {
             report,
         };
         for (done, book) in contents.books.iter().enumerate() {
-            if !tell(ImportPhase::CopyingBooks, done, total, &book.meta.title) {
+            if !tell(ImportPhase::CopyingBooks, done, total, &book.details.title) {
                 import.report.cancelled = true;
                 return Ok(import.report);
             }
@@ -108,7 +108,7 @@ impl Library {
     }
 }
 
-struct Import<'a> {
+struct CalibreImport<'a> {
     library: &'a Library,
     calibre: &'a Path,
     options: ImportOptions,
@@ -123,26 +123,26 @@ struct Copied {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Target {
+enum ImportTarget {
     New,
     Imported(i64),
     Matched(i64),
 }
 
-impl Target {
+impl ImportTarget {
     fn id(self) -> Option<i64> {
         match self {
-            Target::New => None,
-            Target::Imported(id) | Target::Matched(id) => Some(id),
+            ImportTarget::New => None,
+            ImportTarget::Imported(id) | ImportTarget::Matched(id) => Some(id),
         }
     }
 }
 
-impl Import<'_> {
+impl CalibreImport<'_> {
     fn skip(&mut self, book: &CalibreBook, format: Option<&str>, kind: SkipKind, reason: String) {
         self.report.skipped.push(SkippedItem {
             calibre_id: book.id,
-            title: book.meta.title.clone(),
+            title: book.details.title.clone(),
             format: format.map(str::to_owned),
             kind,
             reason,
@@ -153,8 +153,8 @@ impl Import<'_> {
         let library = self.library;
         let lock = library.lock()?;
         let imported = store::book_id_by(&library.db(), "calibre_uuid", &book.uuid)?;
-        let mut target = imported.map_or(Target::New, Target::Imported);
-        if target == Target::New && !self.options.include_deleted {
+        let mut target = imported.map_or(ImportTarget::New, ImportTarget::Imported);
+        if target == ImportTarget::New && !self.options.include_deleted {
             let deleted = is_deleted(&library.db(), &book.uuid)?;
             if deleted {
                 let reason = "deleted in Kashkol after an earlier import".to_owned();
@@ -164,7 +164,7 @@ impl Import<'_> {
         }
 
         let copies = self.copy_formats(book, &mut target, &lock)?;
-        if target == Target::New && copies.is_empty() {
+        if target == ImportTarget::New && copies.is_empty() {
             let reason = if book.formats.is_empty() {
                 "it has no files in calibre"
             } else {
@@ -178,9 +178,9 @@ impl Import<'_> {
         self.report.files_copied += files_copied;
         self.report.covers_copied += u32::from(cover_copied);
         match target {
-            Target::New => self.report.books_imported += 1,
-            Target::Imported(_) => self.report.books_already_imported += 1,
-            Target::Matched(_) => self.report.books_matched += 1,
+            ImportTarget::New => self.report.books_imported += 1,
+            ImportTarget::Imported(_) => self.report.books_already_imported += 1,
+            ImportTarget::Matched(_) => self.report.books_matched += 1,
         }
         Ok(())
     }
@@ -188,14 +188,14 @@ impl Import<'_> {
     fn copy_formats(
         &mut self,
         book: &CalibreBook,
-        target: &mut Target,
+        target: &mut ImportTarget,
         lock: &WriteLock,
     ) -> Result<Vec<Copied>> {
         let library = self.library;
         let mut copies: Vec<Copied> = Vec::new();
         for format in &book.formats {
             let name = Some(format.format.as_str());
-            if format.format.starts_with("ORIGINAL_") && !self.options.include_originals {
+            if format.format.starts_with("ORIGINAL_") && !self.options.calibre_backup_formats {
                 let reason = "a backup calibre made when converting".to_owned();
                 self.skip(book, name, SkipKind::OriginalFormat, reason);
                 continue;
@@ -231,14 +231,14 @@ impl Import<'_> {
             let known = store::file_by_hash(&library.db(), &print.sha256)?;
             if let Some(known) = known {
                 let from_calibre = has_calibre_uuid(&library.db(), known.book_id)?;
-                if *target == Target::New && !from_calibre {
-                    *target = Target::Matched(known.book_id);
+                if *target == ImportTarget::New && !from_calibre {
+                    *target = ImportTarget::Matched(known.book_id);
                 }
-                if *target != Target::Matched(known.book_id) {
+                if *target != ImportTarget::Matched(known.book_id) {
                     let reason = format!("same contents as {}", known.name);
                     self.skip(book, name, SkipKind::Duplicate, reason);
                 } else if known.missing {
-                    library.restore(lock, &known, &mut staged, &print)?;
+                    library.bring_back_missing_file(lock, &known, &mut staged, &print)?;
                     self.report.files_copied += 1;
                 }
                 continue;
@@ -249,7 +249,7 @@ impl Import<'_> {
                 print,
             });
         }
-        if let Target::Matched(_) = target {
+        if let ImportTarget::Matched(_) = target {
             let mut lacking = Vec::new();
             for copy in copies {
                 if self.has_format(*target, &copy.format)? {
@@ -265,7 +265,7 @@ impl Import<'_> {
         Ok(copies)
     }
 
-    fn has_format(&self, target: Target, ext: &str) -> Result<bool> {
+    fn has_format(&self, target: ImportTarget, ext: &str) -> Result<bool> {
         let Some(id) = target.id() else {
             return Ok(false);
         };
@@ -297,17 +297,22 @@ impl Import<'_> {
         Ok(candidates.into_iter().next())
     }
 
-    fn save(&mut self, book: &CalibreBook, target: Target, copies: Vec<Copied>) -> Result<bool> {
+    fn save(
+        &mut self,
+        book: &CalibreBook,
+        target: ImportTarget,
+        copies: Vec<Copied>,
+    ) -> Result<bool> {
         let library = self.library;
         let current = target.id().map(|id| library.book(id)).transpose()?;
         let (title, authors) = match &current {
             Some(b) => (&b.title, &b.authors),
-            None => (&book.meta.title, &book.meta.authors),
+            None => (&book.details.title, &book.details.authors),
         };
         let mut undo = Undo::default();
         let mut files = Vec::new();
         for mut copy in copies {
-            let name = library.place(
+            let name = library.put_in_folder(
                 &mut copy.staged,
                 &copy.print,
                 &copy.format,
@@ -316,7 +321,7 @@ impl Import<'_> {
                 target.id(),
                 &mut undo,
             )?;
-            let print = library.after_placing(&name, &copy.print)?;
+            let print = library.after_put(&name, &copy.print)?;
             files.push((name, print));
         }
 
@@ -325,7 +330,7 @@ impl Import<'_> {
             None => self.uuid_for(book)?,
         };
         let wants_cover = match (&current, target) {
-            (_, Target::Imported(_)) => false,
+            (_, ImportTarget::Imported(_)) => false,
             (Some(b), _) => b.cover.is_none(),
             (None, _) => true,
         };
@@ -338,21 +343,21 @@ impl Import<'_> {
         let columns = &self.columns;
         library.write(|tx| {
             let id = match target {
-                Target::New => store::insert_book(
+                ImportTarget::New => store::insert_book(
                     tx,
                     &NewBook {
                         uuid: &uuid,
                         calibre_uuid: Some(&book.uuid),
-                        meta: &book.meta,
+                        details: &book.details,
                         cover: cover.as_deref(),
                         added_at: book.added_at.unwrap_or_else(now),
                     },
                 )?,
-                Target::Imported(id) => id,
-                Target::Matched(id) => {
-                    let mut meta = store::read_metadata(tx, id)?;
-                    meta.fill_from(book.meta.clone());
-                    store::write_metadata(tx, id, &meta, now())?;
+                ImportTarget::Imported(id) => id,
+                ImportTarget::Matched(id) => {
+                    let mut details = store::read_details(tx, id)?;
+                    details.fill_from(book.details.clone());
+                    store::write_details(tx, id, &details, now())?;
                     tx.execute(
                         "UPDATE books SET calibre_uuid = ?2, cover = coalesce(cover, ?3)
                          WHERE id = ?1",
@@ -364,7 +369,7 @@ impl Import<'_> {
             for (name, print) in &files {
                 store::insert_file(tx, id, name, print)?;
             }
-            if let Target::Imported(_) = target {
+            if let ImportTarget::Imported(_) = target {
                 if !files.is_empty() {
                     store::touch(tx, id, now())?;
                 }

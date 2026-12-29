@@ -10,7 +10,7 @@ struct BowlScene: NSViewRepresentable {
 
     func makeNSView(context: Context) -> BowlView { BowlView(picture: picture) }
     func updateNSView(_ view: BowlView, context: Context) { view.isDragging = isDragging }
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: BowlView, context: Context) -> CGSize? { Self.size }
+    func sizeThatFits(_ suggestion: ProposedViewSize, nsView: BowlView, context: Context) -> CGSize? { Self.size }
     static func dismantleNSView(_ view: BowlView, coordinator: ()) { view.stop() }
 }
 

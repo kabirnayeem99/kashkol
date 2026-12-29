@@ -32,8 +32,10 @@ fn write(path: &Path, picture: &Picture) -> std::io::Result<()> {
 
 /// Many greys over a large area, as no page of text has
 fn has_picture(p: &Picture) -> bool {
-    let grey = p.pixels.iter().filter(|&&v| (30..225).contains(&v)).count();
-    grey > p.pixels.len() / 6
+    const GREYS: std::ops::Range<u8> = 30..225;
+    const ONE_IN: usize = 6;
+    let grey = p.pixels.iter().filter(|&&v| GREYS.contains(&v)).count();
+    grey > p.pixels.len() / ONE_IN
 }
 
 /// Prints each change of an opening's progress, and stops it when asked
@@ -49,9 +51,17 @@ fn watch(opening: &Opening, print: bool, cancel_ms: Option<u128>) {
             println!("{}ms {now:?}", ms(start));
             last = now;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        const POLL: std::time::Duration = std::time::Duration::from_millis(5);
+        std::thread::sleep(POLL);
     }
 }
+
+const DEFAULT_CACHE_MB: u32 = 64;
+const MIB: u32 = 1024 * 1024;
+/// Pages looked through for a picture.
+const SEARCHED: u32 = 400;
+const DRAWN_AGAIN: u32 = 20;
+const ENTRIES_SHOWN: usize = 5;
 
 fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     // As they are, a file's name need not be UTF-8
@@ -59,7 +69,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let (mut fonts, mut rest) = (Vec::new(), Vec::new());
     let mut setup = Setup::default();
     let mut style = PageStyle::default();
-    let (mut cache, mut cache_mb) = (None, 64);
+    let (mut cache, mut cache_mb) = (None, DEFAULT_CACHE_MB);
     let (mut list, mut again, mut point) = (false, false, None);
     let mut dom = None;
     let mut later = Vec::new();
@@ -89,7 +99,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             "--space" => style.space_width = value()?.parse()?,
             "--min-space" => style.min_space = value()?.parse()?,
             "--lang" => language = value()?,
-            "--night" => (style.paper, style.ink) = (0, 255),
+            "--night" => (style.paper, style.ink) = (0, u8::MAX),
             "--dither" => style.dither = true,
             "--book-fonts" => style.book_fonts = true,
             "--weight" => style.font_weight = value()?.parse()?,
@@ -158,7 +168,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             setup.fonts.push(f);
         }
     }
-    setup.cache = cache.map(|c| (c, cache_mb * 1024 * 1024));
+    setup.cache = cache.map(|c| (c, cache_mb * MIB));
     let start = Instant::now();
     set_up(&setup)?;
     let set_up_ms = ms(start);
@@ -194,7 +204,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         "picture" => {
             let mut buffer = doc.draw(0)?;
             let mut found = 0;
-            for i in 1..pages.min(400) {
+            for i in 1..pages.min(SEARCHED) {
                 doc.draw_into(i, &mut buffer.pixels)?;
                 if has_picture(&buffer) {
                     found = i;
@@ -219,7 +229,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     println!("place {place} is page {back:?}");
     if again {
         let mut buffer = picture.pixels.clone();
-        let count = 20.min(pages);
+        let count = DRAWN_AGAIN.min(pages);
         let start = Instant::now();
         for i in 0..count {
             doc.draw_into((number + i) % pages, &mut buffer)?;
@@ -233,7 +243,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if list {
         let contents = doc.contents()?;
         println!("contents: {} entries", contents.len());
-        for c in contents.iter().take(5) {
+        for c in contents.iter().take(ENTRIES_SHOWN) {
             println!("  {} page {} {}", c.depth, c.page, c.place);
         }
     }

@@ -82,7 +82,7 @@ def filled(alpha: Image.Image) -> Image.Image:
 
 
 def finished(grey: Image.Image, alpha: Image.Image, size: tuple[int, int]) -> Image.Image:
-    """Shrunk, in the panel's 16 greys, and the same grey wherever nothing shows."""
+    """Shrunk, in the display's 16 greys, and the same grey wherever nothing shows."""
     grey = grey.resize(size, Image.LANCZOS).point(lambda v: (v + 8) // 17 * 17)
     alpha = alpha.resize(size, Image.LANCZOS).point(lambda v: (v + 8) // 17 * 17)
     clear = alpha.point(lambda a: 255 if a == 0 else 0)

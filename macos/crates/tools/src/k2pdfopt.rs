@@ -13,7 +13,7 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum K2Mode {
+pub enum ReflowMode {
     Reflow,
     FitPage,
     FitWidth,
@@ -22,22 +22,22 @@ pub enum K2Mode {
     Copy,
 }
 
-impl K2Mode {
+impl ReflowMode {
     fn argument(self) -> &'static str {
         match self {
-            K2Mode::Reflow => "def",
-            K2Mode::FitPage => "fp",
-            K2Mode::FitWidth => "fw",
-            K2Mode::TwoColumns => "2col",
-            K2Mode::TrimMargins => "tm",
-            K2Mode::Copy => "copy",
+            ReflowMode::Reflow => "def",
+            ReflowMode::FitPage => "fp",
+            ReflowMode::FitWidth => "fw",
+            ReflowMode::TwoColumns => "2col",
+            ReflowMode::TrimMargins => "tm",
+            ReflowMode::Copy => "copy",
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct K2Options {
-    pub mode: K2Mode,
+pub struct ReflowOptions {
+    pub mode: ReflowMode,
     pub device: String,
     pub right_to_left: bool,
     pub max_columns: u8,
@@ -47,10 +47,10 @@ pub struct K2Options {
     pub pages: String,
 }
 
-impl Default for K2Options {
+impl Default for ReflowOptions {
     fn default() -> Self {
         Self {
-            mode: K2Mode::Reflow,
+            mode: ReflowMode::Reflow,
             device: "kv".into(),
             right_to_left: false,
             max_columns: 2,
@@ -81,7 +81,7 @@ pub fn find_k2pdfopt() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-fn arguments(options: &K2Options) -> Result<Vec<String>> {
+fn arguments(options: &ReflowOptions) -> Result<Vec<String>> {
     let invalid = |what: &str| Err(Error::InvalidOption(what.into()));
     if options.device.is_empty() || !options.device.bytes().all(|c| c.is_ascii_alphanumeric()) {
         return invalid("device");
@@ -99,13 +99,13 @@ fn arguments(options: &K2Options) -> Result<Vec<String>> {
         .map(String::from)
         .into();
     ans.extend(["-mode".into(), options.mode.argument().into()]);
-    if !matches!(options.mode, K2Mode::Copy | K2Mode::TrimMargins) {
+    if !matches!(options.mode, ReflowMode::Copy | ReflowMode::TrimMargins) {
         ans.extend(["-dev".into(), options.device.clone()]);
     }
-    if options.mode == K2Mode::Reflow {
+    if options.mode == ReflowMode::Reflow {
         ans.extend(["-col".into(), options.max_columns.to_string()]);
     }
-    if options.mode != K2Mode::FitWidth {
+    if options.mode != ReflowMode::FitWidth {
         ans.push(switch("ls", options.landscape));
     }
     ans.push(switch("c", options.color));
@@ -119,7 +119,7 @@ fn arguments(options: &K2Options) -> Result<Vec<String>> {
 
 pub fn run_k2pdfopt(
     program: &Path,
-    options: &K2Options,
+    options: &ReflowOptions,
     input: &Path,
     output: &Path,
     cancel: &Cancel,
@@ -187,10 +187,10 @@ mod tests {
 
     #[test]
     fn argument_order_and_checks() {
-        let args = arguments(&K2Options {
+        let args = arguments(&ReflowOptions {
             right_to_left: true,
             pages: "1-20".into(),
-            ..K2Options::default()
+            ..ReflowOptions::default()
         })
         .unwrap();
         assert_eq!(
@@ -198,21 +198,21 @@ mod tests {
             "-y -a- -ui- -gui- -x -mode def -dev kv -col 2 -ls- -c- -as- -r -p 1-20"
         );
         for bad in [
-            K2Options {
+            ReflowOptions {
                 pages: "1 -o /x".into(),
-                ..K2Options::default()
+                ..ReflowOptions::default()
             },
-            K2Options {
+            ReflowOptions {
                 pages: "-1".into(),
-                ..K2Options::default()
+                ..ReflowOptions::default()
             },
-            K2Options {
+            ReflowOptions {
                 device: "-o".into(),
-                ..K2Options::default()
+                ..ReflowOptions::default()
             },
-            K2Options {
+            ReflowOptions {
                 max_columns: 0,
-                ..K2Options::default()
+                ..ReflowOptions::default()
             },
         ] {
             assert!(
@@ -235,7 +235,7 @@ mod tests {
         let (input, output) = (dir.join("کتاب.pdf"), dir.join("out.pdf"));
         fs::write(&input, b"pdf").unwrap();
         let go = |program: &Path, cancel: &Cancel| {
-            run_k2pdfopt(program, &K2Options::default(), &input, &output, cancel)
+            run_k2pdfopt(program, &ReflowOptions::default(), &input, &output, cancel)
         };
         let good = script("good", r#"cp "${@: -1}" "${@: -2:1}""#);
         go(&good, &Cancel::default()).unwrap();

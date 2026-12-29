@@ -20,7 +20,7 @@ extension View {
 extension Book {
     /// 0 for a book as new, to 3 for one read to pieces
     var wearLevel: Int {
-        var use = (percent ?? 0) / 100
+        var use = (progress ?? 0) / 100
         if status == .finished { use = max(use, 1) }
         use += Double(min(highlightCount, 40)) / 40 * 0.8
         return use < 0.1 ? 0 : use < 0.6 ? 1 : use < 1.2 ? 2 : 3

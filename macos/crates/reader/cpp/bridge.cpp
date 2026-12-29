@@ -44,7 +44,7 @@ bool visible(const ldomXPointer &p) {
 
 struct KkDoc {
     LVDocView view{-1, true};
-    KkLook look{};
+    KkAppearance appearance{};
     lString8 font, fallback_fonts;
     lString32 language;
 
@@ -56,7 +56,7 @@ struct KkDoc {
         fontMan->SetFallbackFontFaces(fallback_fonts);
         fontMan->SetAsPreferredFontWithBias(font, 1 + 128 * 5 + 256 * 5, true);
         TextLangMan::setMainLang(language);
-        gRenderDPI = look.dpi;
+        gRenderDPI = appearance.dpi;
     }
 
     ldomDocument *dom() { return view.getDocument(); }
@@ -78,37 +78,37 @@ struct KkDoc {
         return true;
     }
 
-    bool only_colors_differ(const KkLook &l) {
-        return font == l.font && fallback_fonts == l.fallback_fonts && look.width == l.width &&
-               look.height == l.height && look.margin_x == l.margin_x && look.margin_y == l.margin_y &&
-               look.font_size == l.font_size && look.line_spacing == l.line_spacing &&
-               look.columns == l.columns && look.dpi == l.dpi && look.book_styles == l.book_styles &&
-               look.book_fonts == l.book_fonts;
+    bool only_colors_differ(const KkAppearance &wanted) {
+        return font == wanted.font && fallback_fonts == wanted.fallback_fonts && appearance.width == wanted.width &&
+               appearance.height == wanted.height && appearance.margin_x == wanted.margin_x && appearance.margin_y == wanted.margin_y &&
+               appearance.font_size == wanted.font_size && appearance.line_spacing == wanted.line_spacing &&
+               appearance.columns == wanted.columns && appearance.dpi == wanted.dpi && appearance.book_styles == wanted.book_styles &&
+               appearance.book_fonts == wanted.book_fonts;
     }
 
-    void set_colors(const KkLook &l) {
-        view.setBackgroundColor(l.paper);
-        view.setTextColor(l.ink);
+    void set_colors(const KkAppearance &wanted) {
+        view.setBackgroundColor(wanted.paper);
+        view.setTextColor(wanted.ink);
         view.propsGetCurrent()->setColor(PROP_FONT_COLOR, KASHKOL_DEFAULT_INK);
-        look.paper = l.paper;
-        look.ink = l.ink;
-        look.invert = l.invert;
+        appearance.paper = wanted.paper;
+        appearance.ink = wanted.ink;
+        appearance.invert = wanted.invert;
     }
 
-    void apply(const KkLook &l) {
+    void apply(const KkAppearance &wanted) {
         CRPropRef p = LVCreatePropsContainer();
-        p->setString(PROP_FONT_FACE, lString32(l.font));
-        p->setString(PROP_FALLBACK_FONT_FACES, lString32(l.fallback_fonts));
+        p->setString(PROP_FONT_FACE, lString32(wanted.font));
+        p->setString(PROP_FALLBACK_FONT_FACES, lString32(wanted.fallback_fonts));
         p->setInt(PROP_FONT_KERNING, 3);  // HarfBuzz, needed for all but the simplest scripts
         p->setInt(PROP_FONT_HINTING, 0);  // as everywhere on the Mac
         p->setInt(PROP_FONT_ANTIALIASING, 2);
         p->setInt(PROP_FONT_FRACTIONAL_POSITIONING, 1);
         p->setInt(PROP_FALLBACK_FONT_SIZES_ADJUSTED, 1);
-        p->setInt(PROP_RENDER_DPI, l.dpi);
+        p->setInt(PROP_RENDER_DPI, wanted.dpi);
         p->setInt(PROP_RENDER_SCALE_FONT_WITH_DPI, 0);
-        p->setInt(PROP_INTERLINE_SPACE, l.line_spacing);
-        p->setInt(PROP_EMBEDDED_STYLES, l.book_styles);
-        p->setInt(PROP_EMBEDDED_FONTS, l.book_fonts);
+        p->setInt(PROP_INTERLINE_SPACE, wanted.line_spacing);
+        p->setInt(PROP_EMBEDDED_STYLES, wanted.book_styles);
+        p->setInt(PROP_EMBEDDED_FONTS, wanted.book_fonts);
         p->setInt(PROP_PAGES_TWO_VISIBLE_AS_ONE_PAGE_NUMBER, 1);
         p->setInt(PROP_MIN_FILE_SIZE_TO_CACHE, 65536);
         for (const char *where : {"zoomin.inline", "zoomin.block", "zoomout.inline", "zoomout.block"}) {
@@ -119,17 +119,17 @@ struct KkDoc {
         view.propsApply(p);
         view.setMinFontSize(MIN_FONT);
         view.setMaxFontSize(MAX_FONT);
-        view.setFontSize(l.font_size);
+        view.setFontSize(wanted.font_size);
         view.setPageHeaderInfo(0);
-        view.setPageMargins(lvRect(l.margin_x, l.margin_y, l.margin_x, l.margin_y));
-        view.setVisiblePageCount(l.columns, false);
-        set_colors(l);
-        view.Resize(l.width, l.height);
-        fontMan->SetAsPreferredFontWithBias(lString8(l.font), 1 + 128 * 5 + 256 * 5, true);
-        look = l;
-        font = lString8(l.font);
-        fallback_fonts = lString8(l.fallback_fonts);
-        look.font = look.fallback_fonts = nullptr;
+        view.setPageMargins(lvRect(wanted.margin_x, wanted.margin_y, wanted.margin_x, wanted.margin_y));
+        view.setVisiblePageCount(wanted.columns, false);
+        set_colors(wanted);
+        view.Resize(wanted.width, wanted.height);
+        fontMan->SetAsPreferredFontWithBias(lString8(wanted.font), 1 + 128 * 5 + 256 * 5, true);
+        appearance = wanted;
+        font = lString8(wanted.font);
+        fallback_fonts = lString8(wanted.fallback_fonts);
+        appearance.font = appearance.fallback_fonts = nullptr;
     }
 
     bool to_page(lvRect &r) {
@@ -193,7 +193,7 @@ int32_t kk_latest_dom_version() { return gDOMVersionCurrent; }
 
 void kk_free(char *text) { free(text); }
 
-KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const char *language, const KkLook *look) {
+KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const char *language, const KkAppearance *appearance) {
     KkDoc *doc = new KkDoc;
     doc->language = wide(language);
     KkDoc::active = doc;
@@ -211,7 +211,7 @@ KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const cha
     p->setInt(PROP_TEXTLANG_HYPHENATION_ENABLED, 1);
     doc->view.propsApply(p);
     doc->view.setStyleSheet(lString8(css), false);
-    doc->apply(*look);
+    doc->apply(*appearance);
     if (!doc->view.LoadDocument(path, false) || !doc->dom()) {
         KkDoc::active = nullptr;
         delete doc;
@@ -228,14 +228,14 @@ void kk_close(KkDoc *doc) {
     delete doc;
 }
 
-void kk_set_look(KkDoc *doc, const KkLook *look) {
+void kk_set_appearance(KkDoc *doc, const KkAppearance *appearance) {
     doc->activate();
-    if (doc->only_colors_differ(*look)) {
-        doc->set_colors(*look);
+    if (doc->only_colors_differ(*appearance)) {
+        doc->set_colors(*appearance);
         return;
     }
     ldomXPointer place = doc->view.getBookmark();
-    doc->apply(*look);
+    doc->apply(*appearance);
     doc->view.Render();
     if (!place.isNull()) doc->view.goToBookmark(place);
 }
@@ -290,14 +290,14 @@ char *kk_page_text(KkDoc *doc) {
 
 void kk_draw(KkDoc *doc, uint8_t *pixels) {
     doc->activate();
-    LVColorDrawBuf buf(doc->look.width, doc->look.height, pixels, 32);
+    LVColorDrawBuf buf(doc->appearance.width, doc->appearance.height, pixels, 32);
     buf.setSmoothScalingImages(true);
     // All is inverted at the end, so that pictures are inverted twice
-    buf.setInvertImages(doc->look.invert);
+    buf.setInvertImages(doc->appearance.invert);
     doc->view.Draw(buf, false);
-    if (!doc->look.invert) return;
+    if (!doc->appearance.invert) return;
     uint32_t *all = reinterpret_cast<uint32_t *>(pixels);
-    for (size_t i = 0, n = size_t(doc->look.width) * doc->look.height; i < n; i++) all[i] ^= 0xFFFFFF;
+    for (size_t i = 0, n = size_t(doc->appearance.width) * doc->appearance.height; i < n; i++) all[i] ^= 0xFFFFFF;
 }
 
 char *kk_select(KkDoc *doc, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t whole_words) {

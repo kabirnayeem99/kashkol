@@ -4,7 +4,7 @@
 
 use crate::disk::{read, DISK, MAX_BOOKS, MAX_DEPTH};
 use crate::lua;
-use crate::sidecar::{parse_sidecar, sidecar_path, ReadingState};
+use crate::sidecar::{parse_sidecar, sidecar_path, Sidecar};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
@@ -15,8 +15,8 @@ pub(crate) const STORE: &str = "kashkol/data/store";
 /// Where the Kindle itself sees its disk
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct KashkolBook {
-    pub state: ReadingState,
+pub struct KashkolRecord {
+    pub sidecar: Sidecar,
     /// Read in Kashkol after KOReader, as far as the Kindle tells
     pub newer: bool,
     /// When Kashkol took over KOReader's data, Unix seconds
@@ -24,12 +24,12 @@ pub struct KashkolBook {
 }
 
 /// The data of Kashkol is of a version this knows
-pub(crate) fn is_done(mark: &[u8]) -> bool {
+pub(crate) fn is_store_ready(mark: &[u8]) -> bool {
     mark == b"version 1\n"
 }
 
 /// The Kindle has two names for its disk
-pub(crate) fn canonical(path: &str) -> Cow<'_, str> {
+pub(crate) fn one_path_for_kindle_disk(path: &str) -> Cow<'_, str> {
     match path.strip_prefix("/mnt/base-us/") {
         Some(rest) => Cow::Owned(format!("{DISK}/{rest}")),
         None => Cow::Borrowed(path),
@@ -37,7 +37,7 @@ pub(crate) fn canonical(path: &str) -> Cow<'_, str> {
 }
 
 /// When each book was last opened, from a `history.lua`
-pub(crate) fn history(contents: &[u8]) -> HashMap<String, i64> {
+pub(crate) fn last_opened_times(contents: &[u8]) -> HashMap<String, i64> {
     let mut ans = HashMap::new();
     let Ok(list) = lua::parse(&String::from_utf8_lossy(contents)) else {
         return ans;
@@ -46,13 +46,15 @@ pub(crate) fn history(contents: &[u8]) -> HashMap<String, i64> {
         let (Some(file), Some(time)) = (entry.str("file"), entry.number("time")) else {
             continue;
         };
-        let newest = ans.entry(canonical(file).into_owned()).or_insert(0);
+        let newest = ans
+            .entry(one_path_for_kindle_disk(file).into_owned())
+            .or_insert(0);
         *newest = (time as i64).max(*newest);
     }
     ans
 }
 
-/// Whether Kashkol's was read after KOReader's: by the times the readers noted
+/// Whether Kashkol's was read after KOReader's: by the times the reading apps noted
 /// where both did, else by when the files changed.
 pub(crate) fn is_newer(kashkol: (Option<i64>, i64), koreader: (Option<i64>, Option<i64>)) -> bool {
     match (kashkol.0, koreader.0) {
@@ -84,10 +86,10 @@ impl Store {
         let Some((mark, imported)) = read(&folder.join("done")) else {
             return Found::Nothing;
         };
-        if !is_done(&mark) {
+        if !is_store_ready(&mark) {
             return Found::Unknown;
         }
-        let history = read(&folder.join("history.lua")).map(|(c, _)| history(&c));
+        let history = read(&folder.join("history.lua")).map(|(c, _)| last_opened_times(&c));
         Found::Store(Self {
             folder,
             imported,
@@ -99,7 +101,7 @@ impl Store {
     pub(crate) fn books(&self) -> Vec<String> {
         let mut paths = Vec::new();
         let docsettings = self.folder.join("docsettings");
-        noted(
+        find_sidecars(
             &docsettings.join(DISK.trim_start_matches('/')),
             "",
             &mut paths,
@@ -114,13 +116,13 @@ impl Store {
         &self,
         path: &str,
         theirs: (Option<i64>, Option<i64>),
-    ) -> Option<KashkolBook> {
+    ) -> Option<KashkolRecord> {
         let full = format!("{DISK}/{path}");
         let central = format!("docsettings{}", sidecar_path(&full));
         let (contents, modified) = read(&self.folder.join(central))?;
         let newer = is_newer((self.history.get(&full).copied(), modified), theirs);
-        Some(KashkolBook {
-            state: parse_sidecar(&contents).ok()?,
+        Some(KashkolRecord {
+            sidecar: parse_sidecar(&contents).ok()?,
             newer,
             imported: self.imported,
         })
@@ -129,7 +131,7 @@ impl Store {
 
 /// The metadata files of the store, as the paths of their books from where the
 /// disk begins
-fn noted(folder: &Path, under: &str, found: &mut Vec<String>, depth: u32) {
+fn find_sidecars(folder: &Path, under: &str, found: &mut Vec<String>, depth: u32) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
@@ -144,7 +146,7 @@ fn noted(folder: &Path, under: &str, found: &mut Vec<String>, depth: u32) {
             continue;
         }
         let Some(stem) = name.strip_suffix(".sdr") else {
-            noted(&entry.path(), &format!("{under}{name}/"), found, depth + 1);
+            find_sidecars(&entry.path(), &format!("{under}{name}/"), found, depth + 1);
             continue;
         };
         let Ok(files) = fs::read_dir(entry.path()) else {
@@ -164,7 +166,7 @@ fn noted(folder: &Path, under: &str, found: &mut Vec<String>, depth: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::read_disk;
+    use crate::read_kindle_disk;
 
     #[test]
     fn the_times_noted_count_before_those_of_the_files() {
@@ -187,7 +189,7 @@ mod tests {
             fs::write(sdr.join("metadata.epub.lua"), "return {}").unwrap();
         }
         fs::write(store.join("done"), "version 1\n").unwrap();
-        let books = read_disk(&disk);
+        let books = read_kindle_disk(&disk);
         assert_eq!(books.len(), 5000);
         assert!(books
             .iter()

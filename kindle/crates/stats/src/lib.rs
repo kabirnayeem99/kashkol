@@ -55,11 +55,15 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
+        // As KOReader has them.
+        const MIN_SECONDS: u32 = 5;
+        const MAX_SECONDS: u32 = 120;
+        const FLUSH_SECONDS: u32 = 300;
         Self {
-            min_seconds: 5,
-            max_seconds: 120,
+            min_seconds: MIN_SECONDS,
+            max_seconds: MAX_SECONDS,
             day_start: 0,
-            flush_seconds: 300,
+            flush_seconds: FLUSH_SECONDS,
         }
     }
 }
@@ -126,7 +130,9 @@ fn connect(path: &Path) -> Result<Open, Error> {
     db.busy_timeout(BUSY_TIMEOUT)?;
     db.pragma_update(None, "foreign_keys", false)?;
     db.pragma_update(None, "synchronous", "FULL")?;
-    db.pragma_update(None, "cache_size", -512)?;
+    // A negative size is in KiB.
+    const CACHE_SIZE: i32 = -512;
+    db.pragma_update(None, "cache_size", CACHE_SIZE)?;
     // The days are those of the zone in use, which the C library of a static
     // program does not know.
     db.create_scalar_function("local_time", 1, FunctionFlags::SQLITE_UTF8, |call| {

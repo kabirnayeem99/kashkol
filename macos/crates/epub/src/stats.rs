@@ -10,7 +10,7 @@ use icu_segmenter::options::WordBreakInvariantOptions;
 use icu_segmenter::WordSegmenter;
 use serde::{Deserialize, Serialize};
 
-use crate::book::Book;
+use crate::book::EpubPackage;
 use crate::error::Result;
 use crate::text::{body_strings, body_text};
 
@@ -19,13 +19,13 @@ const LINES_PER_PAGE: usize = 31;
 const CHARACTERS_PER_PAGE: usize = 2400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BookStatistics {
+pub struct PageAndWordCount {
     pub pages: u64,
     pub words: u64,
 }
 
-pub fn count_pages_and_words(path: PathBuf) -> Result<BookStatistics> {
-    let mut book = Book::open(&path)?;
+pub fn count_pages_and_words(path: PathBuf) -> Result<PageAndWordCount> {
+    let mut book = EpubPackage::open(&path)?;
     let (main, extra): (Vec<_>, Vec<_>) = book.opf.spine.iter().partition(|s| s.linear);
     let names: Vec<String> = main
         .into_iter()
@@ -39,7 +39,7 @@ pub fn count_pages_and_words(path: PathBuf) -> Result<BookStatistics> {
         sources.push(book.text(&name)?);
     }
     let html: Vec<&str> = sources.iter().map(|s| s.text.as_str()).collect();
-    Ok(BookStatistics {
+    Ok(PageAndWordCount {
         pages: count_pages(&html),
         words: html
             .iter()

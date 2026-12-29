@@ -9,7 +9,7 @@ extern "C" {
 
 struct KkDoc;
 
-struct KkLook {
+struct KkAppearance {
     const char *font;
     const char *fallback_fonts; // separated by |
     int32_t width, height;
@@ -35,12 +35,12 @@ char *kk_font_names();
 int32_t kk_latest_dom_version();
 void kk_free(char *text);
 
-/// Null if the file cannot be read as a book. The look must be right already,
+/// Null if the file cannot be read as a book. The appearance must be right already,
 /// so that a book kept in the cache is recognized
-KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const char *language, const KkLook *look);
+KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const char *language, const KkAppearance *appearance);
 void kk_close(KkDoc *doc);
 /// Lays the book out again if necessary, and keeps the place
-void kk_set_look(KkDoc *doc, const KkLook *look);
+void kk_set_appearance(KkDoc *doc, const KkAppearance *appearance);
 
 int32_t kk_page_count(KkDoc *doc);
 int32_t kk_page(KkDoc *doc);

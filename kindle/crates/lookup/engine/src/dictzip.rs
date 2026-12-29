@@ -17,6 +17,11 @@ const FHCRC: u8 = 2;
 const FEXTRA: u8 = 4;
 const FNAME: u8 = 8;
 const FCOMMENT: u8 = 16;
+// The start of a gzip file (RFC 1952).
+const ID1: u8 = 0x1f;
+const ID2: u8 = 0x8b;
+const CM_DEFLATE: u8 = 8;
+const FIXED_HEADER_BYTES: usize = 10;
 
 pub enum DictData {
     Plain(Source),
@@ -40,13 +45,16 @@ struct Header {
 }
 
 fn read_header(file: &File) -> Result<Header, Damage> {
-    let mut fixed = [0; 10];
+    const START: [u8; 3] = [ID1, ID2, CM_DEFLATE];
+    /// Zero-terminated texts of the header are not longer than this.
+    const MAX_TEXT_BYTES: u64 = 4096;
+    let mut fixed = [0; FIXED_HEADER_BYTES];
     file.read_exact_at(&mut fixed, 0)?;
-    if fixed[..3] != [0x1f, 0x8b, 8] {
+    if fixed[..START.len()] != START {
         return damage("not a gzip file");
     }
     let flags = fixed[3];
-    let mut at = 10;
+    let mut at = FIXED_HEADER_BYTES as u64;
     let mut chunks = None;
     if flags & FEXTRA != 0 {
         let mut length = [0; 2];
@@ -64,7 +72,7 @@ fn read_header(file: &File) -> Result<Header, Damage> {
         let start = at;
         let mut byte = [1];
         while byte[0] != 0 {
-            if at - start > 4096 {
+            if at - start > MAX_TEXT_BYTES {
                 return damage("gzip header too long");
             }
             file.read_exact_at(&mut byte, at)?;
@@ -80,12 +88,17 @@ fn read_header(file: &File) -> Result<Header, Damage> {
 /// Finds the `RA` subfield among the gzip extra fields.
 fn chunk_table(mut extra: &[u8]) -> Option<(u16, Vec<u16>)> {
     let word = |bytes: &[u8]| u16::from_le_bytes([bytes[0], bytes[1]]);
-    while extra.len() >= 4 {
-        let end = 4 + usize::from(word(&extra[2..]));
-        let field = extra.get(4..end)?;
-        if &extra[..2] == b"RA" && field.len() >= 6 {
-            let count = usize::from(word(&field[4..]));
-            let sizes = field.get(6..6 + 2 * count)?;
+    /// The two letters and the length of a subfield.
+    const SUBFIELD_HEADER_BYTES: usize = 4;
+    // dictzip's table: VER, CHLEN and CHCNT, then the sizes.
+    const CHCNT_AT: usize = 4;
+    const RA_HEADER_BYTES: usize = 6;
+    while extra.len() >= SUBFIELD_HEADER_BYTES {
+        let end = SUBFIELD_HEADER_BYTES + usize::from(word(&extra[2..]));
+        let field = extra.get(SUBFIELD_HEADER_BYTES..end)?;
+        if &extra[..2] == b"RA" && field.len() >= RA_HEADER_BYTES {
+            let count = usize::from(word(&field[CHCNT_AT..]));
+            let sizes = field.get(RA_HEADER_BYTES..RA_HEADER_BYTES + 2 * count)?;
             let sizes = sizes.as_chunks::<2>().0.iter();
             let sizes = sizes.map(|size| word(size)).collect();
             return Some((word(&field[2..]), sizes));
@@ -103,7 +116,7 @@ impl DictData {
         let (file, length) = open_file(path)?;
         let mut magic = [0; 2];
         // Like the original, take an unpacked file under the `.dz` name as is.
-        if file.read_exact_at(&mut magic, 0).is_ok() && magic != [0x1f, 0x8b] {
+        if file.read_exact_at(&mut magic, 0).is_ok() && magic != [ID1, ID2] {
             return Ok(Self::Plain(Source::File { file, length }));
         }
         let header = read_header(&file)?;
@@ -197,7 +210,10 @@ pub fn gunzip(path: &Path, length: usize) -> Result<Vec<u8>, Damage> {
     let (file, packed_length) = open_file(path)?;
     let header = read_header(&file)?;
     // Deflate never grows data by more than a fraction of a percent.
-    if packed_length < header.data || packed_length > (length + length / 16 + 4096) as u64 {
+    const GROWTH_DIVISOR: usize = 16;
+    const SPARE_BYTES: usize = 4096;
+    let largest = (length + length / GROWTH_DIVISOR + SPARE_BYTES) as u64;
+    if packed_length < header.data || packed_length > largest {
         return damage("compressed index has the wrong size");
     }
     let mut packed = vec![0; (packed_length - header.data) as usize];

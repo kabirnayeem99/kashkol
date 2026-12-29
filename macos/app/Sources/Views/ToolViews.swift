@@ -10,23 +10,23 @@ struct ToolButtons: View {
         let hasEpub = books.contains { $0.has("epub") }
         let hasPdf = books.contains { $0.has("pdf") }
         Group {
-            Button("Modify ePub…", systemImage: "wand.and.stars") { model.sheet = .modify(ids) }.disabled(!hasEpub)
+            Button("Clean Up EPUB…", systemImage: "wand.and.stars") { model.sheet = .cleanUp(ids) }.disabled(!hasEpub)
             Button("Write Details into EPUB", systemImage: "square.and.arrow.down") { model.writeIntoEpubs(books) }.disabled(!hasEpub)
-            Button("Quality Check", systemImage: "checkmark.seal") { model.checkQuality(books) }
+            Button("Check Book Files", systemImage: "checkmark.seal") { model.checkQuality(books) }
             Button("Count Pages", systemImage: "number") { model.countPages(books) }.disabled(!hasEpub && !hasPdf)
             Button("Resize Cover…", systemImage: "arrow.up.left.and.arrow.down.right") { model.sheet = .resizeCover(ids) }
                 .disabled(!books.contains { $0.cover != nil })
             Button("Insert PDF Cover", systemImage: "doc.badge.plus") { model.insertPdfCover(books) }.disabled(!hasPdf)
-            Button("K2pdfopt…", systemImage: "text.magnifyingglass") { model.sheet = .k2pdfopt(ids) }.disabled(!hasPdf)
+            Button("Reflow PDF…", systemImage: "text.magnifyingglass") { model.sheet = .k2pdfopt(ids) }.disabled(!hasPdf)
         }
-        .disabled(books.isEmpty || model.job != nil)
+        .disabled(books.isEmpty || model.task != nil)
     }
 }
 
 extension AppModel {
     func checkQuality(_ books: [Book]) {
-        run("Quality check", books, title: \.title) { core, book in
-            let findings = try core.check(bookId: book.id)
+        run("Checking book files", books, title: \.title) { core, book in
+            let findings = try core.checkBook(bookId: book.id)
             if findings.isEmpty { return Outcome(lines: ["No problems found"]) }
             let worst = findings.contains { $0.severity == .error }
             return Outcome(
@@ -60,7 +60,7 @@ extension AppModel {
 }
 
 /// What the fields written into an EPUB are made of, to tell whether an edit concerns the file
-private struct Written: Equatable {
+private struct DetailsToWrite: Equatable {
     let title: String
     let authors, tags, languages: [String]
     let series, description, publisher, pubdate: String?
@@ -75,12 +75,12 @@ private struct Written: Equatable {
 
 extension AppModel {
     /// The books whose written details differ after `change`
-    nonisolated static func changedForFiles(_ core: Kashkol, _ ids: [Int64], by change: () throws -> Void) throws -> [Book] {
-        let before = try ids.map { Written(try core.book(id: $0)) }
+    nonisolated static func changedForFiles(_ core: LibraryCore, _ ids: [Int64], by change: () throws -> Void) throws -> [Book] {
+        let before = try ids.map { DetailsToWrite(try core.book(id: $0)) }
         try change()
         return try zip(ids, before).compactMap { id, old in
             let book = try core.book(id: id)
-            return Written(book) == old ? nil : book
+            return DetailsToWrite(book) == old ? nil : book
         }
     }
 
@@ -92,8 +92,8 @@ extension AppModel {
         writeTask?.cancel()
         writeTask = Task {
             try? await Task.sleep(for: .seconds(1.5))
-            // A running job goes first
-            while job != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
+            // A running task goes first
+            while task != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
             guard !Task.isCancelled else { return }
             let problems = (try? await offMain { core.writeMarked() }) ?? []
             await reload()
@@ -109,7 +109,7 @@ extension AppModel {
     }
 
     /// The ids of all books, to tell afterwards which are new
-    nonisolated static func allIDs(_ core: Kashkol) throws -> Set<Int64> {
+    nonisolated static func allIDs(_ core: LibraryCore) throws -> Set<Int64> {
         Set(try core.search(text: "", sort: .title, descending: false).map(\.id))
     }
 
@@ -133,14 +133,14 @@ extension AppModel {
     /// First looks at what there is to do, then asks, then writes
     func writeIntoEpubs(_ books: [Book]) {
         let epubs = books.filter { $0.has("epub") }
-        guard !epubs.isEmpty, job == nil else { return }
+        guard !epubs.isEmpty, task == nil else { return }
         let plan = WritePlan()
         run(
             "Looking at the books", epubs, title: \.title, reportAlways: false,
             then: { [weak self] stopped in if !stopped { self?.ask(plan) } }
         ) { core, book in
             do {
-                if let preview = try core.previewEpub(bookId: book.id), preview.changes {
+                if let preview = try core.previewCleanUp(bookId: book.id), preview.changes {
                     plan.add(book, originals: preview.originalBytes)
                 }
             } catch {
@@ -182,7 +182,7 @@ extension AppModel {
 
     private func write(_ books: [Book]) {
         run("Writing into EPUB files", books, title: \.title) { core, book in
-            guard let done = try core.writeIntoEpub(bookId: book.id) else { return nil }
+            guard let done = try core.writeDetailsIntoEpub(bookId: book.id) else { return nil }
             let warnings = done.warnings.map { "Note: \($0)" }
             if !done.changed { return warnings.isEmpty ? nil : .init(lines: warnings, symbol: "exclamationmark.triangle") }
             return .init(lines: done.changes + warnings)
@@ -243,10 +243,10 @@ private struct ToolSheet<Content: View>: View {
     }
 }
 
-struct ModifyView: View {
+struct CleanUpView: View {
     @Environment(AppModel.self) private var model
     let books: [Book]
-    @State private var enabled = Preferences.modifyActions
+    @State private var enabled = Preferences.cleanUpChoices
 
     private var epubs: [Book] { books.filter { $0.has("epub") } }
     private var isRightToLeft: Bool {
@@ -255,20 +255,20 @@ struct ModifyView: View {
 
     var body: some View {
         ToolSheet(
-            title: "Modify ePub", explanation: "Cleans \(amount(epubs.count)). The original files are kept, so you can undo this.",
-            action: "Modify", isReady: !enabled.isEmpty, start: start
+            title: "Clean Up EPUB", explanation: "Cleans \(amount(epubs.count)). The original files are kept, so you can undo this.",
+            action: "Clean Up", isReady: !enabled.isEmpty, start: start
         ) {
             if enabled.contains("remove_embedded_fonts"), isRightToLeft {
                 Label("Urdu, Arabic or Persian books can look wrong without their own fonts. Consider leaving “Remove embedded fonts” off.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             }
-            if epubs.contains(where: { ($0.percent ?? 0) > 0 && $0.status != .finished }) {
+            if epubs.contains(where: { ($0.progress ?? 0) > 0 && $0.status != .finished }) {
                 Label("You are reading some of these. After sending a changed book again, KOReader may open it at a slightly different place.", systemImage: "book")
                     .foregroundStyle(.secondary)
             }
             ForEach(groups, id: \.self) { group in
                 Section(group) {
-                    ForEach(Preferences.modifyActionList.filter { $0.group == group }, id: \.key) { action in
+                    ForEach(Preferences.cleanUpActionList.filter { $0.group == group }, id: \.key) { action in
                         Toggle(action.title, isOn: Binding(
                             get: { enabled.contains(action.key) },
                             set: { if $0 { enabled.insert(action.key) } else { enabled.remove(action.key) } }
@@ -281,14 +281,14 @@ struct ModifyView: View {
     }
 
     private var groups: [String] {
-        Preferences.modifyActionList.map(\.group).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        Preferences.cleanUpActionList.map(\.group).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
     private func start() {
-        Preferences.modifyActions = enabled
+        Preferences.cleanUpChoices = enabled
         let actions = Array(enabled)
-        model.run("Modifying books", epubs, title: \.title) { core, book in
-            let result = try core.modifyEpub(bookId: book.id, enabled: actions)
+        model.run("Cleaning up books", epubs, title: \.title) { core, book in
+            let result = try core.cleanUpEpub(bookId: book.id, enabled: actions)
             let warnings = result.warnings.map { "Not done: \($0)" }
             if !result.changed { return .init(lines: ["Nothing to change"] + warnings) }
             var lines = Array(result.changes.prefix(12))
@@ -329,7 +329,7 @@ struct ResizeCoverView: View {
 struct K2View: View {
     @Environment(AppModel.self) private var model
     let books: [Book]
-    @State private var options = K2Options(mode: .reflow, rightToLeft: false, maxColumns: 2, landscape: false, color: false, straighten: false, pages: "")
+    @State private var options = ReflowOptions(mode: .reflow, rightToLeft: false, maxColumns: 2, landscape: false, color: false, straighten: false, pages: "")
 
     private var program: String? {
         Preferences.k2pdfoptPath.isEmpty ? installedK2pdfopt() : Preferences.k2pdfoptPath
@@ -338,7 +338,7 @@ struct K2View: View {
     var body: some View {
         let pdfs = books.filter { $0.has("pdf") }
         ToolSheet(
-            title: "K2pdfopt", explanation: "Makes \(amount(pdfs.count)) easier to read on a Kindle Paperwhite. This can take many minutes. The original PDF is kept, so you can undo it.",
+            title: "Reflow PDF", explanation: "Makes \(amount(pdfs.count)) easier to read on a Kindle Paperwhite. This can take many minutes. The original PDF is kept, so you can undo it.",
             action: "Convert", isReady: program != nil
         ) {
             let (options, program, token) = (options, program ?? "", CancelToken())
@@ -351,13 +351,13 @@ struct K2View: View {
                 Label("The program k2pdfopt is not installed. Get it from willus.com, then choose it in Settings.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             }
-            Picker("Mode", selection: $options.mode) {
-                Text("Reflow text").tag(K2Mode.reflow)
-                Text("Fit page").tag(K2Mode.fitPage)
-                Text("Fit width").tag(K2Mode.fitWidth)
-                Text("Two columns").tag(K2Mode.twoColumns)
-                Text("Trim margins").tag(K2Mode.trimMargins)
-                Text("Copy").tag(K2Mode.copy)
+            Picker("Page layout", selection: $options.mode) {
+                Text("Reflow text").tag(ReflowMode.reflow)
+                Text("Fit page").tag(ReflowMode.fitPage)
+                Text("Fit width").tag(ReflowMode.fitWidth)
+                Text("Two columns").tag(ReflowMode.twoColumns)
+                Text("Trim margins").tag(ReflowMode.trimMargins)
+                Text("Copy").tag(ReflowMode.copy)
             }
             Toggle("Right to left, for Urdu, Arabic and Persian", isOn: $options.rightToLeft)
             Stepper("Columns: at most \(options.maxColumns)", value: $options.maxColumns, in: 1...4)

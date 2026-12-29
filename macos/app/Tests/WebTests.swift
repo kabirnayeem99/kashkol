@@ -33,8 +33,8 @@ final class WebTests: XCTestCase {
         if let password {
             request.setValue("Basic " + Data("kashkol:\(password)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
         }
-        let session = URLSession(configuration: .ephemeral)
-        let (_, response) = try await session.data(for: request)
+        let openBook = URLSession(configuration: .ephemeral)
+        let (_, response) = try await openBook.data(for: request)
         return (response as? HTTPURLResponse)?.statusCode ?? 0
     }
 
@@ -80,7 +80,7 @@ final class WebTests: XCTestCase {
     }
 
     func testATakenPortIsSaidNotSwapped() async throws {
-        let other = try Kashkol.open(folder: folder.path)
+        let other = try LibraryCore.open(folder: folder.path)
         try other.startWeb(port: 0, user: "kashkol", password: "x", onlyThisMac: true)
         defer { other.stopWeb() }
         let port = other.webState().port

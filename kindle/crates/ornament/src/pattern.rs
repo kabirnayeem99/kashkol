@@ -4,8 +4,22 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::geom::{meet, polar, pt, sin_cos, Pt};
+use crate::chapter::{SQUARE_CORNERS, STAR8_CORNERS, STAR8_STEP_DEG};
+use crate::geom::{meet, polar, pt, sin_cos, Pt, FULL_TURN_DEG, HALF_TURN_DEG};
 use crate::raster::Shape;
+
+// The sides of the polygons of the tilings.
+const TRIANGLE: usize = 3;
+const OCTAGON: usize = 8;
+const DECAGON: usize = 10;
+const DODECAGON: usize = 12;
+const HEXADECAGON: usize = 16;
+/// Half of the side of a polygon, which is the unit of a tiling.
+const HALF_SIDE: f64 = 0.5;
+/// Keys for points: cells to a pixel (or to a polygon side).
+const KEY_CELLS: f64 = 16.0;
+/// The share of the way to the point halfway between two points.
+const MIDWAY: f64 = 0.5;
 
 /// The four sleep screen patterns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +62,23 @@ struct Tiling {
     cells: Vec<Cell>,
 }
 
+/// The parts of `Style`, in the order of its fields.
+const fn style(size: f64, theta: f64, reach: usize, ground: u8, star: u8, khatam: f64) -> Style {
+    Style {
+        size,
+        theta,
+        reach,
+        ground,
+        star,
+        khatam,
+    }
+}
+
+const EIGHT_STYLE: Style = style(1.25, 54.0, 2, 255, 221, 0.0);
+const TEN_STYLE: Style = style(1.95, 54.0, 1, 255, 221, 0.0);
+const TWELVE_STYLE: Style = style(1.2, 67.5, 1, 238, 255, 0.0);
+const SIXTEEN_STYLE: Style = style(1.7, 56.25, 2, 255, 221, 0.2);
+
 impl Pattern {
     pub const ALL: [Pattern; 4] = [
         Pattern::Eight,
@@ -57,37 +88,29 @@ impl Pattern {
     ];
 
     fn style(self) -> Style {
-        let s = |size, theta, reach, ground, star, khatam| Style {
-            size,
-            theta,
-            reach,
-            ground,
-            star,
-            khatam,
-        };
         match self {
-            Pattern::Eight => s(1.25, 54.0, 2, 255, 221, 0.0),
-            Pattern::Ten => s(1.95, 54.0, 1, 255, 221, 0.0),
-            Pattern::Twelve => s(1.2, 67.5, 1, 238, 255, 0.0),
-            Pattern::Sixteen => s(1.7, 56.25, 2, 255, 221, 0.2),
+            Pattern::Eight => EIGHT_STYLE,
+            Pattern::Ten => TEN_STYLE,
+            Pattern::Twelve => TWELVE_STYLE,
+            Pattern::Sixteen => SIXTEEN_STYLE,
         }
     }
 
     fn tiling(self) -> Tiling {
         match self {
-            Pattern::Eight => square_lattice(8),
+            Pattern::Eight => square_lattice(OCTAGON),
             Pattern::Ten => decagons(),
             Pattern::Twelve => dodecagons(),
-            Pattern::Sixteen => square_lattice(16),
+            Pattern::Sixteen => square_lattice(HEXADECAGON),
         }
     }
 }
 
 /// A regular polygon with side 1, its first edge facing `facing` degrees.
 fn regular(centre: Pt, n: usize, facing: f64) -> Cell {
-    let step = 360.0 / n as f64;
+    let step = FULL_TURN_DEG / n as f64;
     let (s, _) = sin_cos(step / 2.0);
-    let radius = 0.5 / s;
+    let radius = HALF_SIDE / s;
     Cell {
         corners: (0..n)
             .map(|i| polar(centre, radius, facing - step / 2.0 + step * i as f64))
@@ -97,24 +120,27 @@ fn regular(centre: Pt, n: usize, facing: f64) -> Cell {
 }
 
 fn apothem(n: usize) -> f64 {
-    let (s, c) = sin_cos(180.0 / n as f64);
-    0.5 * c / s
+    let (s, c) = sin_cos(HALF_TURN_DEG / n as f64);
+    HALF_SIDE * c / s
 }
 
 /// Polygons with `n` sides (a multiple of 8) on a square lattice, and the
 /// shape left between four of them.
 fn square_lattice(n: usize) -> Tiling {
+    /// Corners this close together, in polygon sides, are one.
+    const SAME_CORNER: f64 = 1e-6;
+    const QUARTERS: usize = 4;
     let a = apothem(n);
     let first = regular(pt(0.0, 0.0), n, 0.0);
     // The corners from the right hand edge round to the top edge.
-    let chain: Vec<Pt> = first.corners[1..=n / 4].to_vec();
+    let chain: Vec<Pt> = first.corners[1..=n / QUARTERS].to_vec();
     let p = 2.0 * a;
     let mut gap = chain.clone();
     gap.extend(chain.iter().rev().map(|c| pt(c.x, p - c.y)));
     gap.extend(chain.iter().map(|c| pt(p - c.x, p - c.y)));
     gap.extend(chain.iter().rev().map(|c| pt(p - c.x, c.y)));
-    gap.dedup_by(|x, y| (*x - *y).len() < 1e-6);
-    if gap.len() > 1 && (gap[0] - gap[gap.len() - 1]).len() < 1e-6 {
+    gap.dedup_by(|x, y| (*x - *y).len() < SAME_CORNER);
+    if gap.len() > 1 && (gap[0] - gap[gap.len() - 1]).len() < SAME_CORNER {
         gap.pop();
     }
     Tiling {
@@ -123,7 +149,7 @@ fn square_lattice(n: usize) -> Tiling {
         cells: vec![
             first,
             Cell {
-                regular: gap.len() == 4,
+                regular: gap.len() == usize::from(SQUARE_CORNERS),
                 corners: gap,
             },
         ],
@@ -132,26 +158,32 @@ fn square_lattice(n: usize) -> Tiling {
 
 /// Decagons sharing edges in a rhombic lattice, with bow ties between them.
 fn decagons() -> Tiling {
-    let d = 2.0 * apothem(10);
-    let (s, c) = sin_cos(36.0);
+    /// The angle of the rhombic lattice to the horizontal.
+    const LATTICE_DEG: f64 = 36.0;
+    /// Half the angle that one side of a decagon takes.
+    const HALF_STEP_DEG: f64 = 18.0;
+    /// The corners of a bow tie, as angles from the decagon it lies against.
+    const BOW_DEG: [f64; 6] = [18.0, 270.0, 162.0, 198.0, 90.0, 342.0];
+    let d = 2.0 * apothem(DECAGON);
+    let (s, c) = sin_cos(LATTICE_DEG);
     let (w, h) = (2.0 * d * c, 2.0 * d * s);
-    let a = regular(pt(0.0, 0.0), 10, 0.0);
-    let b = regular(pt(w / 2.0, h / 2.0), 10, 0.0);
+    let a = regular(pt(0.0, 0.0), DECAGON, 0.0);
+    let b = regular(pt(w / 2.0, h / 2.0), DECAGON, 0.0);
     // Between (0,0), (w,0) and the two decagons above and below their midpoint
     // lies one bow tie; the second is half a repeat up.
     let bow = |o: Pt| {
-        let r = d / 2.0 / sin_cos(18.0).1;
+        let r = d / 2.0 / sin_cos(HALF_STEP_DEG).1;
         let q = |centre: Pt, deg: f64| polar(centre, r, deg) + o;
         let (left, right) = (pt(0.0, 0.0), pt(w, 0.0));
         let (up, down) = (pt(w / 2.0, h / 2.0), pt(w / 2.0, -h / 2.0));
         Cell {
             corners: vec![
-                q(left, 18.0),
-                q(up, 270.0),
-                q(right, 162.0),
-                q(right, 198.0),
-                q(down, 90.0),
-                q(left, 342.0),
+                q(left, BOW_DEG[0]),
+                q(up, BOW_DEG[1]),
+                q(right, BOW_DEG[2]),
+                q(right, BOW_DEG[3]),
+                q(down, BOW_DEG[4]),
+                q(left, BOW_DEG[5]),
             ],
             regular: false,
         }
@@ -165,16 +197,21 @@ fn decagons() -> Tiling {
 
 /// Dodecagons on a triangular lattice, with triangles between them.
 fn dodecagons() -> Tiling {
-    let d = 2.0 * apothem(12);
-    let (w, h) = (d, d * 3f64.sqrt());
+    /// The repeat is the square root of this times as high as wide.
+    const HEIGHT_SQUARED: f64 = 3.0;
+    /// Where the two triangles lie from a dodecagon, and how they face.
+    const TRIANGLES: [(f64, f64); 2] = [(30.0, 90.0), (-30.0, 270.0)];
+    let d = 2.0 * apothem(DODECAGON);
+    let (w, h) = (d, d * HEIGHT_SQUARED.sqrt());
     let mut cells = vec![
-        regular(pt(0.0, 0.0), 12, 0.0),
-        regular(pt(w / 2.0, h / 2.0), 12, 0.0),
+        regular(pt(0.0, 0.0), DODECAGON, 0.0),
+        regular(pt(w / 2.0, h / 2.0), DODECAGON, 0.0),
     ];
     // Each dodecagon owns the two triangles to its right.
     for o in [pt(0.0, 0.0), pt(w / 2.0, h / 2.0)] {
-        for (deg, facing) in [(30.0, 90.0), (-30.0, 270.0)] {
-            cells.push(regular(polar(o, d / 3f64.sqrt(), deg), 3, facing));
+        for (deg, facing) in TRIANGLES {
+            let centre = polar(o, d / HEIGHT_SQUARED.sqrt(), deg);
+            cells.push(regular(centre, TRIANGLE, facing));
         }
     }
     Tiling {
@@ -189,6 +226,10 @@ type Segment = (Pt, Pt);
 /// The lines inside one cell, as straight segments, and the outline of its
 /// central star.
 fn motif(cell: &Cell, theta: f64, reach: usize) -> (Vec<Segment>, Vec<Pt>) {
+    /// Lengths along a ray, and distances across it, below this are nothing.
+    const RAY_EPSILON: f64 = 1e-6;
+    /// Costs are compared in whole steps of one over this.
+    const COST_STEPS: f64 = 1e6;
     let n = cell.corners.len();
     let area: f64 = (0..n)
         .map(|i| cell.corners[i].cross(cell.corners[(i + 1) % n]))
@@ -200,7 +241,7 @@ fn motif(cell: &Cell, theta: f64, reach: usize) -> (Vec<Segment>, Vec<Pt>) {
     let mut rays: Vec<(Pt, Pt)> = Vec::with_capacity(2 * n);
     for i in 0..n {
         let (a, b) = (cell.corners[i], cell.corners[(i + 1) % n]);
-        let mid = (a + b) * 0.5;
+        let mid = (a + b) * MIDWAY;
         let along = (b - a).unit();
         let inward = along.perp() * turn;
         rays.push((mid, along * c + inward * s));
@@ -208,7 +249,7 @@ fn motif(cell: &Cell, theta: f64, reach: usize) -> (Vec<Segment>, Vec<Pt>) {
     }
     let mut segments = Vec::new();
     let mut star = Vec::new();
-    if cell.regular && n >= 8 {
+    if cell.regular && n >= OCTAGON {
         for i in 0..n {
             let j = (i + reach) % n;
             let (p, d) = rays[2 * i];
@@ -247,17 +288,17 @@ fn motif(cell: &Cell, theta: f64, reach: usize) -> (Vec<Segment>, Vec<Pt>) {
                 let (p, d) = rays[x];
                 let (q, e) = rays[y];
                 let found = match meet(p, d, q, e) {
-                    Some((t, u)) if t > 1e-6 && u > 1e-6 => Some((t + u, p + d * t)),
+                    Some((t, u)) if t > RAY_EPSILON && u > RAY_EPSILON => Some((t + u, p + d * t)),
                     Some(_) => None,
                     // Head on along one straight line.
                     None => {
                         let gap = q - p;
-                        (gap.cross(d).abs() < 1e-6 && gap.dot(d) > 0.0 && d.dot(e) < 0.0)
-                            .then(|| (gap.len(), (p + q) * 0.5))
+                        (gap.cross(d).abs() < RAY_EPSILON && gap.dot(d) > 0.0 && d.dot(e) < 0.0)
+                            .then(|| (gap.len(), (p + q) * MIDWAY))
                     }
                 };
                 if let Some((cost, at)) = found {
-                    pairs.push(((cost * 1e6).round() as i64, x, y, at));
+                    pairs.push(((cost * COST_STEPS).round() as i64, x, y, at));
                 }
             }
         }
@@ -296,7 +337,10 @@ fn motif(cell: &Cell, theta: f64, reach: usize) -> (Vec<Segment>, Vec<Pt>) {
 type Key = (i64, i64);
 
 fn key(p: Pt) -> Key {
-    ((p.x * 16.0).round() as i64, (p.y * 16.0).round() as i64)
+    (
+        (p.x * KEY_CELLS).round() as i64,
+        (p.y * KEY_CELLS).round() as i64,
+    )
 }
 
 /// Joins segments that share end points into long bands. At a point where four
@@ -347,7 +391,9 @@ fn bands(segments: &[Segment]) -> Vec<Vec<Pt>> {
         let mut straight = vec![path[0]];
         for i in 1..path.len() - 1 {
             let (a, b) = (path[i] - path[i - 1], path[i + 1] - path[i]);
-            if a.unit().cross(b.unit()).abs() > 1e-3 || a.dot(b) < 0.0 {
+            /// A turn with a smaller sine than this is no turn.
+            const STRAIGHT_SINE: f64 = 1e-3;
+            if a.unit().cross(b.unit()).abs() > STRAIGHT_SINE || a.dot(b) < 0.0 {
                 straight.push(path[i]);
             }
         }
@@ -388,7 +434,9 @@ fn crossings(bands: &[Vec<Pt>]) -> Vec<Crossing> {
             let Some((t, u)) = meet(p1, d, p2, e) else {
                 continue;
             };
-            let inner = |v: f64| v > 1e-4 && v < 1.0 - 1e-4;
+            /// Meetings this near to an end are not crossings.
+            const END_MARGIN: f64 = 1e-4;
+            let inner = |v: f64| v > END_MARGIN && v < 1.0 - END_MARGIN;
             if inner(t) && inner(u) {
                 let (l1, l2) = (d.len(), e.len());
                 found.push(Crossing {
@@ -411,8 +459,8 @@ fn weave(found: &[Crossing], bands: usize, width: f64, height: f64) -> Vec<usize
     let wrap = |p: Pt| {
         let q = key(p);
         let (w, h) = (
-            (width * 16.0).round() as i64,
-            (height * 16.0).round() as i64,
+            (width * KEY_CELLS).round() as i64,
+            (height * KEY_CELLS).round() as i64,
         );
         (q.0.rem_euclid(w), q.1.rem_euclid(h))
     };
@@ -428,7 +476,9 @@ fn weave(found: &[Crossing], bands: usize, width: f64, height: f64) -> Vec<usize
     let mut top: HashMap<Key, Pt> = HashMap::new();
     let mut done = vec![false; bands];
     let mut queue = VecDeque::new();
-    let same = |a: Pt, b: Pt| a.cross(b).abs() < 0.2;
+    /// Directions with a smaller sine between them are the same.
+    const SAME_SINE: f64 = 0.2;
+    let same = |a: Pt, b: Pt| a.cross(b).abs() < SAME_SINE;
     for first in 0..bands {
         queue.push_back((first, false));
         while let Some((band, waiting)) = queue.pop_front() {
@@ -477,6 +527,25 @@ struct Tile {
     pixels: Vec<u8>,
 }
 
+const MIN_TILE_PX: usize = 16;
+const MAX_TILE_PX: usize = 2400;
+// The line widths are given in pixels at this resolution.
+const REFERENCE_PPI: f64 = 300.0;
+const EDGE_PX: f64 = 3.2;
+const INSIDE_PX: f64 = 8.0;
+// The khatam: its points, how far each line of it reaches, and how far
+// its inner corners lie out (cos 67.5 / cos 45 of the radius).
+const STAR_TIPS: usize = 8;
+const KHATAM_STEP_DEG: f64 = FULL_TURN_DEG / STAR_TIPS as f64;
+const STAR_SKIP: usize = 3;
+const KHATAM_INNER: f64 = 0.541_196_100_146;
+/// Crossings up to this many band widths outside the tile are drawn.
+const NEAR_BANDS: f64 = 4.0;
+/// Keeps the bridge over a very flat crossing short.
+const MIN_CROSSING_SINE: f64 = 0.25;
+const EDGE_GREY: u8 = 51;
+const BAND_GREY: u8 = 255;
+
 /// Renders one repeat. `shift` moves the geometry by whole pixels, which the
 /// tests use to look across the edges of the repeat.
 fn render(pattern: Pattern, dpi: u32, shift: (usize, usize)) -> Tile {
@@ -484,7 +553,7 @@ fn render(pattern: Pattern, dpi: u32, shift: (usize, usize)) -> Tile {
     let tiling = pattern.tiling();
     let dpi = f64::from(dpi.clamp(*DPI.start(), *DPI.end()));
     // Even sizes, so that the repeat has a centre pixel corner.
-    let even = |v: f64| ((v / 2.0).round() as usize * 2).clamp(16, 2400);
+    let even = |v: f64| ((v / 2.0).round() as usize * 2).clamp(MIN_TILE_PX, MAX_TILE_PX);
     let width = even(style.size * dpi);
     let height = even(width as f64 * tiling.height / tiling.width);
     let (sx, sy) = (width as f64 / tiling.width, height as f64 / tiling.height);
@@ -496,8 +565,8 @@ fn render(pattern: Pattern, dpi: u32, shift: (usize, usize)) -> Tile {
     };
 
     // The dark edges are at least 3 px at 300 ppi.
-    let edge = (dpi * 3.2 / 300.0).max(1.0);
-    let inside = (dpi * 8.0 / 300.0).max(1.0);
+    let edge = (dpi * EDGE_PX / REFERENCE_PPI).max(1.0);
+    let inside = (dpi * INSIDE_PX / REFERENCE_PPI).max(1.0);
     let band = inside + 2.0 * edge;
 
     let mut segments = Vec::new();
@@ -528,15 +597,14 @@ fn render(pattern: Pattern, dpi: u32, shift: (usize, usize)) -> Tile {
         for j in AROUND {
             for i in AROUND {
                 let centre = place(pt(tiling.width / 2.0, tiling.height / 2.0), i, j);
-                let tip: Vec<Pt> = (0..8)
-                    .map(|n| polar(centre, radius, f64::from(n) * 45.0))
+                let tip: Vec<Pt> = (0..STAR_TIPS)
+                    .map(|n| polar(centre, radius, n as f64 * KHATAM_STEP_DEG))
                     .collect();
-                segments.extend((0..8).map(|n| (tip[n], tip[(n + 3) % 8])));
-                // Its inner corners lie at cos 67.5 / cos 45 of the radius.
-                let face: Vec<Pt> = (0..16)
+                segments.extend((0..STAR_TIPS).map(|n| (tip[n], tip[(n + STAR_SKIP) % STAR_TIPS])));
+                let face: Vec<Pt> = (0..STAR8_CORNERS)
                     .map(|n| {
-                        let r = if n % 2 == 0 { 1.0 } else { 0.541_196_100_146 };
-                        polar(centre, radius * r, f64::from(n) * 22.5)
+                        let r = if n % 2 == 0 { 1.0 } else { KHATAM_INNER };
+                        polar(centre, radius * r, f64::from(n) * STAR8_STEP_DEG)
                     })
                     .collect();
                 stars.polygon(&face);
@@ -550,7 +618,7 @@ fn render(pattern: Pattern, dpi: u32, shift: (usize, usize)) -> Tile {
     let mut dark = Shape::default();
     let mut light = Shape::default();
     let near = |p: Pt| {
-        let m = band * 4.0;
+        let m = band * NEAR_BANDS;
         p.x > -m && p.y > -m && p.x < width as f64 + m && p.y < height as f64 + m
     };
     for path in &paths {
@@ -565,7 +633,7 @@ fn render(pattern: Pattern, dpi: u32, shift: (usize, usize)) -> Tile {
             continue;
         }
         let d = c.dir[top];
-        let sin = d.cross(c.dir[1 - top]).abs().max(0.25);
+        let sin = d.cross(c.dir[1 - top]).abs().max(MIN_CROSSING_SINE);
         let cos = d.dot(c.dir[1 - top]).abs();
         let half = (band / 2.0 * (1.0 + cos) / sin + 1.0).min(c.room[top]);
         let (a, b) = (c.at - d * half, c.at + d * half);
@@ -578,10 +646,10 @@ fn render(pattern: Pattern, dpi: u32, shift: (usize, usize)) -> Tile {
     let mut pixels = vec![style.ground; width * height];
     for (shape, grey) in [
         (&stars, style.star),
-        (&dark, 51),
-        (&light, 255),
-        (&bridge_light, 255),
-        (&bridge_dark, 51),
+        (&dark, EDGE_GREY),
+        (&light, BAND_GREY),
+        (&bridge_light, BAND_GREY),
+        (&bridge_dark, EDGE_GREY),
     ] {
         shape.paint(&mut pixels, width, width, height, grey);
     }

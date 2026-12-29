@@ -2,10 +2,10 @@
 //! if it is there. Nothing is written. What cannot be read is left for another
 //! time.
 
-use crate::device::DeviceBook;
-use crate::kashkol::{self, Found, KashkolBook, Store};
+use crate::device::EReaderBook;
+use crate::kashkol::{self, Found, KashkolRecord, Store};
 use crate::records::{self, Record, Stored};
-use crate::sidecar::ReadingState;
+use crate::sidecar::Sidecar;
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
@@ -24,10 +24,10 @@ const KOREADER: &str = "koreader";
 
 /// A book on a Kindle that KOReader or Kashkol noted something about
 #[derive(Debug, Clone, PartialEq)]
-pub struct DiskBook {
-    pub book: DeviceBook,
-    pub koreader: Option<ReadingState>,
-    pub kashkol: Option<KashkolBook>,
+pub struct UsbBook {
+    pub book: EReaderBook,
+    pub koreader: Option<Sidecar>,
+    pub kashkol: Option<KashkolRecord>,
 }
 
 /// A whole file and when it was changed; None if it is not there, or if it
@@ -66,7 +66,7 @@ fn find_books(folder: &Path, under: &str, found: &mut BTreeSet<String>, depth: u
             continue;
         }
         if kind.is_dir() {
-            // The readers' own folders, and those of notes about books
+            // The reading apps' own folders, and those of notes about books
             let own = name == KOREADER || name == "kashkol" || name.ends_with(".sdr");
             if !own && depth < MAX_DEPTH {
                 find_books(&entry.path(), &format!("{under}{name}/"), found, depth + 1);
@@ -98,7 +98,7 @@ fn record(root: &Path, path: &str, by_hash: bool) -> Option<Record> {
 
 /// What calibre and Kashkol's Mac app wrote about books sent over Wi-Fi, in the
 /// folder above the book that has such a list
-fn listed(
+fn calibre_list_entry(
     root: &Path,
     path: &str,
     lists: &mut HashMap<String, Vec<serde_json::Value>>,
@@ -123,10 +123,10 @@ fn listed(
 }
 
 /// As calibre's list tells of it, else as its file is named
-fn on_device(path: String, size: u64, entry: Option<&serde_json::Value>) -> DeviceBook {
+fn ereader_book(path: String, size: u64, entry: Option<&serde_json::Value>) -> EReaderBook {
     let text = |key: &str| Some(entry?[key].as_str()?.to_owned());
     let name = path.rsplit('/').next().unwrap_or(&path);
-    DeviceBook {
+    EReaderBook {
         uuid: text("uuid"),
         title: text("title")
             .unwrap_or_else(|| name.rsplit_once('.').map_or(name, |n| n.0).to_owned()),
@@ -143,7 +143,7 @@ fn on_device(path: String, size: u64, entry: Option<&serde_json::Value>) -> Devi
 
 /// The books on the Kindle at `root` that KOReader or Kashkol noted something
 /// about
-pub fn read_disk(root: &Path) -> Vec<DiskBook> {
+pub fn read_kindle_disk(root: &Path) -> Vec<UsbBook> {
     let store = match Store::find(root) {
         Found::Unknown => return Vec::new(),
         Found::Nothing => None,
@@ -156,7 +156,7 @@ pub fn read_disk(root: &Path) -> Vec<DiskBook> {
     let by_hash = root.join(KOREADER).join(records::BY_HASH).is_dir();
     let history = read(&root.join(KOREADER).join("history.lua"));
     let history = history
-        .map(|(c, _)| kashkol::history(&c))
+        .map(|(c, _)| kashkol::last_opened_times(&c))
         .unwrap_or_default();
     let mut lists = HashMap::new();
     let mut books = Vec::new();
@@ -171,10 +171,10 @@ pub fn read_disk(root: &Path) -> Vec<DiskBook> {
         if koreader.is_none() && kashkol.is_none() {
             continue;
         }
-        let entry = listed(root, &path, &mut lists);
-        books.push(DiskBook {
-            book: on_device(path, size, entry.as_ref()),
-            koreader: koreader.map(|r| r.state),
+        let entry = calibre_list_entry(root, &path, &mut lists);
+        books.push(UsbBook {
+            book: ereader_book(path, size, entry.as_ref()),
+            koreader: koreader.map(|r| r.sidecar),
             kashkol,
         });
     }

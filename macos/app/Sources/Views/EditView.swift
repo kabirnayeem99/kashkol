@@ -25,7 +25,7 @@ struct EditView: View {
             languages = b.languages.joined(separator: ", ")
             identifiers = b.identifiers.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ", ")
             description = b.description ?? ""
-            rating = Int(b.rating ?? 0)
+            rating = Int(b.ratingHalfStars ?? 0)
         }
     }
 
@@ -93,7 +93,7 @@ struct EditView: View {
         }
     }
 
-    nonisolated private static func update(_ new: Form, _ old: Form, for book: Book, single: Bool) -> BookUpdate {
+    nonisolated private static func update(_ new: Form, _ old: Form, for book: Book, single: Bool) -> DetailsChange {
         func changed(_ field: KeyPath<Form, String>) -> String? { new[keyPath: field] == old[keyPath: field] ? nil : new[keyPath: field] }
         let authors = changed(\.authors).map { $0.split(whereSeparator: { "&;".contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
         var tags = changed(\.tags)?.listItems
@@ -104,10 +104,10 @@ struct EditView: View {
                 return parts.count == 2 ? (parts[0], parts[1]) : nil
             }, uniquingKeysWith: { $1 })
         }
-        return BookUpdate(
+        return DetailsChange(
             title: changed(\.title), authors: authors, tags: tags, series: changed(\.series),
             seriesIndex: changed(\.seriesIndex).flatMap(Double.init),
-            rating: new.rating == old.rating ? nil : UInt8(new.rating),
+            ratingHalfStars: new.rating == old.rating ? nil : UInt8(new.rating),
             publisher: changed(\.publisher), pubdate: changed(\.pubdate),
             languages: changed(\.languages)?.listItems, description: changed(\.description), identifiers: identifiers
         )

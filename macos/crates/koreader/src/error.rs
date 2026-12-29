@@ -4,17 +4,17 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     #[error("network error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("the device disconnected")]
+    #[error("the e-reader disconnected")]
     Disconnected,
-    #[error("the device did not answer in time")]
+    #[error("the e-reader did not answer in time")]
     Timeout,
-    #[error("the device sent something unexpected: {0}")]
+    #[error("the e-reader sent something unexpected: {0}")]
     Protocol(String),
     #[error("the password set in KOReader is not correct")]
     WrongPassword,
-    #[error("the device refused {path}: {message}")]
+    #[error("the e-reader refused {path}: {message}")]
     Refused { path: String, message: String },
-    #[error("not enough free space on the device: {needed} bytes needed, {free} free")]
+    #[error("not enough free space on the e-reader: {needed} bytes needed, {free} free")]
     NoSpace { needed: u64, free: u64 },
     #[error("cannot send {path}: {reason}")]
     InvalidBook { path: String, reason: String },
@@ -28,7 +28,7 @@ pub enum Error {
     IdentityChanged,
     #[error("{0}")]
     Setup(String),
-    #[error("waiting for a device was cancelled")]
+    #[error("waiting for an e-reader was cancelled")]
     Stopped,
 }
 

@@ -4,7 +4,7 @@
 
 use crate::epub::language;
 use crate::error::Result;
-use crate::fold::fold;
+use crate::fold::for_search;
 use crate::model::CustomValue;
 use crate::store;
 use rusqlite::{types::Value, Connection};
@@ -325,7 +325,7 @@ fn word(column: Option<&'static str>, value: &str) -> Option<Test> {
         Some(rest) if column.is_some() => (true, rest),
         _ => (false, value),
     };
-    let folded = fold(value);
+    let folded = for_search(value);
     if folded.is_empty() {
         return None;
     }
@@ -343,7 +343,7 @@ fn text(value: &str) -> Option<Text> {
         Some(rest) => (true, rest),
         None => (false, value),
     };
-    let text = fold(value);
+    let text = for_search(value);
     (!text.is_empty()).then_some(Text { text, exact })
 }
 
@@ -574,7 +574,7 @@ fn language_codes(typed: &str) -> Option<Vec<String>> {
     let mut names = LANGUAGES.split_whitespace();
     while let (Some(name), Some(two)) = (names.next(), names.next()) {
         let three = language(two);
-        if typed == fold(name) || typed == two || typed == three {
+        if typed == for_search(name) || typed == two || typed == three {
             return Some(vec![three, two.to_owned()]);
         }
     }
@@ -683,7 +683,7 @@ impl Sql<'_> {
                     Ok(CustomValue::Series { name, .. }) => vec![name],
                     _ => Vec::new(),
                 };
-                texts.iter().map(|t| fold(t)).collect()
+                texts.iter().map(|t| for_search(t)).collect()
             },
         )
     }
@@ -722,7 +722,7 @@ impl Sql<'_> {
                         v.contains(&wanted.text)
                     }
                 };
-                let folded = |v: String| vec![fold(&v)];
+                let folded = |v: String| vec![for_search(&v)];
                 let rows = match field {
                     Field::Publisher => self.rows(
                         "SELECT id, publisher FROM books WHERE publisher IS NOT NULL".into(),
@@ -730,7 +730,7 @@ impl Sql<'_> {
                     )?,
                     Field::Description => self.rows(
                         "SELECT id, description FROM books WHERE description IS NOT NULL".into(),
-                        |v| vec![fold(&without_markup(&v))],
+                        |v| vec![for_search(&without_markup(&v))],
                     )?,
                     Field::Format => {
                         let rows = self.rows(
@@ -762,7 +762,7 @@ impl Sql<'_> {
                     .query_map([kind], |r| Ok((r.get(0)?, r.get(1)?)))?
                     .collect::<rusqlite::Result<_>>()?;
                 among(&rows, |v| {
-                    let v = squeezed(&fold(v));
+                    let v = squeezed(&for_search(v));
                     if wanted.exact {
                         v == text
                     } else {
@@ -968,7 +968,7 @@ fn among(rows: &[(i64, String)], wanted: impl Fn(&str) -> bool) -> String {
 }
 
 /// The condition and its parameters, numbered from 1
-pub(crate) fn condition(conn: &Connection, query: &str) -> Result<(String, Vec<Value>)> {
+pub(crate) fn search_condition(conn: &Connection, query: &str) -> Result<(String, Vec<Value>)> {
     let custom: Vec<(i64, String, String)> = if query.contains('#') {
         store::custom_columns(conn)?
             .into_iter()

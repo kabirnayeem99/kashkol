@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::archive::{Archive, Limits};
-use crate::book::{drm_scheme, Book};
+use crate::book::{drm_scheme, EpubPackage};
 use crate::decode::declare_utf8;
 use crate::error::{EpubError, Result};
 use crate::href::{self, extension};
@@ -12,7 +12,7 @@ use crate::markup::{tokenize, Edits, TokenKind};
 use crate::tree::Tree;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TocEntry {
+pub struct ContentsEntry {
     pub title: String,
     pub name: String,
     pub fragment: Option<String>,
@@ -20,7 +20,7 @@ pub struct TocEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpineDoc {
+pub struct SectionFile {
     pub name: String,
     pub linear: bool,
 }
@@ -30,28 +30,28 @@ pub struct Resource {
     pub bytes: Vec<u8>,
 }
 
-pub struct EpubView {
-    book: Book,
-    spine: Vec<SpineDoc>,
-    toc: Vec<TocEntry>,
+pub struct WebBook {
+    book: EpubPackage,
+    spine: Vec<SectionFile>,
+    toc: Vec<ContentsEntry>,
     rtl: bool,
 }
 
-impl EpubView {
+impl WebBook {
     pub fn open(path: &Path) -> Result<Self> {
         let mut archive = Archive::open(path, Limits::default())?;
         if let Some(scheme) = drm_scheme(&mut archive)? {
             return Err(EpubError::DrmProtected { scheme });
         }
-        let mut book = Book::from_archive(archive)?;
-        let spine: Vec<SpineDoc> = book
+        let mut book = EpubPackage::from_archive(archive)?;
+        let spine: Vec<SectionFile> = book
             .opf
             .spine
             .iter()
             .filter_map(|itemref| {
                 let item = book.opf.item(&itemref.idref)?;
                 let name = book.find_similar(item.name.as_deref()?)?;
-                Some(SpineDoc {
+                Some(SectionFile {
                     name: name.to_owned(),
                     linear: itemref.linear,
                 })
@@ -74,11 +74,11 @@ impl EpubView {
         })
     }
 
-    pub fn spine(&self) -> &[SpineDoc] {
+    pub fn spine(&self) -> &[SectionFile] {
         &self.spine
     }
 
-    pub fn contents(&self) -> &[TocEntry] {
+    pub fn contents(&self) -> &[ContentsEntry] {
         &self.toc
     }
 
@@ -191,10 +191,16 @@ fn ancestors(tree: &Tree<'_>, node: usize, name: &str) -> usize {
     parents.filter(|p| tree.nodes[*p].name == name).count()
 }
 
-fn entry(book: &Book, from: &str, link: &str, title: String, depth: usize) -> Option<TocEntry> {
+fn entry(
+    book: &EpubPackage,
+    from: &str,
+    link: &str,
+    title: String,
+    depth: usize,
+) -> Option<ContentsEntry> {
     let name = book.find_similar(&href::resolve(from, link)?)?.to_owned();
     let fragment = link.split_once('#').map(|(_, f)| href::decode(f));
-    (!title.is_empty()).then_some(TocEntry {
+    (!title.is_empty()).then_some(ContentsEntry {
         title,
         name,
         fragment,
@@ -203,7 +209,7 @@ fn entry(book: &Book, from: &str, link: &str, title: String, depth: usize) -> Op
 }
 
 /// From the EPUB 3 navigation file, or else from the NCX
-fn contents(book: &mut Book) -> Vec<TocEntry> {
+fn contents(book: &mut EpubPackage) -> Vec<ContentsEntry> {
     let mut found = Vec::new();
     if let Some((nav, text)) = book
         .nav_name()

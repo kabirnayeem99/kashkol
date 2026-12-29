@@ -2,10 +2,10 @@ import AppKit
 import Observation
 import PDFKit
 
-enum BrowseFilter: Hashable {
-    case all, reading, finished, onHold, unread, duplicates
+enum LibraryFilter: Hashable {
+    case all, reading, finished, setAside, unread, duplicates
     case author(String), tag(String), series(String)
-    case device, suggestions
+    case koreader, suggestions
     case ereader(URL)
 }
 
@@ -16,7 +16,7 @@ struct Alert: Identifiable {
     var reader: Int64?
 }
 
-struct Report: Identifiable {
+struct TaskReport: Identifiable {
     struct Item: Identifiable {
         let id = UUID()
         let title: String
@@ -32,23 +32,23 @@ struct Report: Identifiable {
 
 @MainActor @Observable
 final class AppModel {
-    private(set) var core: Kashkol?
+    private(set) var core: LibraryCore?
     private(set) var folder: URL?
     /// Until these say otherwise, an empty window may only mean that it is too early to tell
     private(set) var isStarting = true
     private(set) var hasLoaded = false
     private(set) var books: [Book] = []
-    private(set) var authors: [FacetCount] = []
-    private(set) var tags: [FacetCount] = []
-    private(set) var series: [FacetCount] = []
+    private(set) var authors: [BookGroupCount] = []
+    private(set) var tags: [BookGroupCount] = []
+    private(set) var series: [BookGroupCount] = []
     private(set) var duplicateIDs: [Int64] = []
-    private(set) var proposals: [Proposal] = []
-    fileprivate(set) var device: DeviceState?
-    private(set) var job: Job?
-    /// What the boat in the bottom bar shows without a job: books going over Wi-Fi, and the
-    /// last voyage while its boat lands or turns back
-    var wireless: Voyage?
-    var departed: Voyage?
+    private(set) var suggestions: [Suggestion] = []
+    fileprivate(set) var connection: ConnectionState?
+    private(set) var task: LongTask?
+    /// What the boat in the bottom bar shows without a task: books going over Wi-Fi, and the
+    /// last trip while its boat lands or turns back
+    var wireless: ProgressBoat?
+    var departed: ProgressBoat?
     let ereaders = EReaders()
     let hardcover = HardcoverModel()
     /// Books whose reading progress or highlights came from a disk, by disk
@@ -58,7 +58,7 @@ final class AppModel {
     var webError: String?
 
     var selection: Set<Int64> = []
-    var filter: BrowseFilter = .all {
+    var filter: LibraryFilter = .all {
         didSet {
             guard filter != oldValue else { return }
             selection = []
@@ -71,7 +71,7 @@ final class AppModel {
             guard searchScope == .library else { return searchInside() }
             // These show no books that a search could find
             switch filter {
-            case .device, .suggestions, .ereader: if !query.isEmpty { filter = .all }
+            case .koreader, .suggestions, .ereader: if !query.isEmpty { filter = .all }
             default: break
             }
             scheduleReload()
@@ -88,14 +88,14 @@ final class AppModel {
             searchInside()
         }
     }
-    let indexer = Indexer()
-    let inside = InsideSearch()
+    let indexer = SearchIndexer()
+    let inside = SearchInsideBooks()
     /// Where the reader of a book is to go once it is open
-    @ObservationIgnored var passages: [Int64: InsideHit] = [:]
+    @ObservationIgnored var passages: [Int64: InsideMatch] = [:]
     var sort = Preferences.sort { didSet { if sort != oldValue { sortChanged() } } }
     var descending = Preferences.descending { didSet { if descending != oldValue { sortChanged() } } }
     var alert: Alert?
-    var report: Report?
+    var report: TaskReport?
     var sheet: Sheet?
 
     private var reloadTask: Task<Void, Never>?
@@ -103,18 +103,18 @@ final class AppModel {
     @ObservationIgnored var writeTask: Task<Void, Never>?
     private var runningReload: Task<Void, Never>?
     private var watcher: FolderWatcher?
-    var bridge: DeviceBridge?
+    var bridge: EReaderBridge?
 
     @ObservationIgnored var showReader: ((Int64) -> Void)?
-    @ObservationIgnored var readers: [Int64: ReaderSession] = [:]
+    @ObservationIgnored var openBooks: [Int64: OpenBook] = [:]
     private let changes = DispatchQueue(label: "org.kashkol.changes", qos: .userInitiated)
 
     var visibleBooks: [Book] {
         switch filter {
-        case .all, .device, .suggestions, .ereader: books
+        case .all, .koreader, .suggestions, .ereader: books
         case .reading: books.filter { $0.status == .reading }
         case .finished: books.filter { $0.status == .finished }
-        case .onHold: books.filter { $0.status == .onHold }
+        case .setAside: books.filter { $0.status == .setAside }
         case .unread: books.filter { $0.status == .unread }
         case .author(let name): books.filter { $0.authors.contains(name) }
         case .tag(let name): books.filter { $0.tags.contains(name) }
@@ -129,7 +129,7 @@ final class AppModel {
     func openLast() async {
         defer { isStarting = false }
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
-        ereaders.foundReadingData = { [weak self] reader in Task { await self?.takeOver(reader) } }
+        ereaders.foundReadingData = { [weak self] ereader in Task { await self?.takeOver(ereader) } }
         ereaders.start()
         if let path = DebugLibrary.path {
             await open(URL(fileURLWithPath: path), remember: false)
@@ -150,7 +150,7 @@ final class AppModel {
         }
         do {
             let path = url.path
-            let opened = try await offMain { try Kashkol.open(folder: path) }
+            let opened = try await offMain { try LibraryCore.open(folder: path) }
             await closeWeb()
             indexer.stop()
             inside.clear()
@@ -159,16 +159,16 @@ final class AppModel {
             folder = url
             if remember { Preferences.libraryPath = path }
             watcher = FolderWatcher(url) { [weak self] in
-                Task { await self?.rescan(quietly: true) }
+                Task { await self?.scan(quietly: true) }
             }
             await reload()
             // Those plugged in before there was a library to take it into
-            for reader in ereaders.list where reader.hasReadingData {
-                Task { await takeOver(reader) }
+            for ereader in ereaders.list where ereader.hasReadingData {
+                Task { await takeOver(ereader) }
             }
-            await rescan(quietly: true)
+            await scan(quietly: true)
             hardcover.use(opened)
-            if Preferences.sshOn, SSH.isSetUp { await startSSH() } else if Preferences.wirelessOn { await startDevice() }
+            if Preferences.sshOn, SSHKey.isSetUp { await startSSH() } else if Preferences.wirelessOn { await startWireless() }
             if Preferences.webOn { await startWeb() }
         } catch {
             show(error, "The library could not be opened")
@@ -205,12 +205,12 @@ final class AppModel {
 
     /// Reading places, highlights and marks from an e-reader that is a disk.
     /// It is only read, and what cannot be read is left for another time.
-    private func takeOver(_ reader: EReader) async {
+    private func takeOver(_ ereader: EReader) async {
         guard let core else { return }
-        let root = reader.root.path
-        guard let summary = try? await offMain({ try core.syncEreader(root: root) }) else { return }
-        takenOver[reader.root] = summary.updated.count
-        if !summary.updated.isEmpty {
+        let root = ereader.root.path
+        guard let report = try? await offMain({ try core.readProgressFromUsb(root: root) }) else { return }
+        takenOver[ereader.root] = report.updated.count
+        if !report.updated.isEmpty {
             await reload()
             indexBooks()
             hardcover.send()
@@ -235,11 +235,11 @@ final class AppModel {
             let found = try await offMain {
                 (
                     books: try core.search(text: text, sort: sort, descending: descending),
-                    authors: try core.facet(facet: .author),
-                    tags: try core.facet(facet: .tag),
-                    series: try core.facet(facet: .series),
+                    authors: try core.groups(group: .author),
+                    tags: try core.groups(group: .tag),
+                    series: try core.groups(group: .series),
                     duplicates: try core.duplicates(),
-                    proposals: try core.proposals()
+                    suggestions: try core.suggestions()
                 )
             }
             guard text == libraryQuery, sort == self.sort, descending == self.descending else { return }
@@ -247,18 +247,18 @@ final class AppModel {
             hasLoaded = true
             (authors, tags, series) = (found.authors, found.tags, found.series)
             duplicateIDs = found.duplicates.flatMap { $0 }
-            proposals = found.proposals
+            suggestions = found.suggestions
             selection.formIntersection(books.map(\.id))
         } catch {
             show(error, "The library could not be read")
         }
     }
 
-    func rescan(quietly: Bool = false) async {
+    func scan(quietly: Bool = false) async {
         guard let core else { return }
         do {
             let before = try await offMain { try Self.allIDs(core) }
-            let result = try await offMain { try core.rescan() }
+            let result = try await offMain { try core.scan() }
             if result.added + result.renamed + result.changed + result.returned > 0 || !quietly {
                 let known = Set(books.map(\.id))
                 await reload()
@@ -272,7 +272,7 @@ final class AppModel {
             if !quietly {
                 var lines = result.missing.map { "Missing: \($0)" }
                 lines += result.problems
-                report = Report(
+                report = TaskReport(
                     title: "Library checked",
                     summary: "\(result.added) added, \(result.renamed) renamed, \(result.missing.count) missing",
                     items: lines.map { .init(title: $0, lines: [], symbol: "exclamationmark.triangle") }
@@ -314,7 +314,7 @@ final class AppModel {
         return (files?.allObjects as? [URL] ?? []).filter { known.contains($0.pathExtension.lowercased()) }
     }
 
-    func update(_ ids: [Int64], _ change: @escaping @Sendable (Book) -> BookUpdate) async -> Bool {
+    func update(_ ids: [Int64], _ change: @escaping @Sendable (Book) -> DetailsChange) async -> Bool {
         guard let core else { return false }
         do {
             let edited = try await offMain {
@@ -334,7 +334,7 @@ final class AppModel {
 
     func setStatus(_ ids: Set<Int64>, _ status: ReadingStatus) {
         perform("The status could not be saved") { core in
-            for id in ids { _ = try core.setReading(id: id, status: status) }
+            for id in ids { _ = try core.setReadingStatus(id: id, status: status) }
         }
     }
 
@@ -384,7 +384,7 @@ final class AppModel {
         alert = Alert(title: "The file is missing", message: "The file of “\(book.title)” is no longer in the library folder.")
     }
 
-    func replace(_ book: Book, from core: Kashkol) {
+    func replace(_ book: Book, from core: LibraryCore) {
         guard core === self.core, let index = books.firstIndex(where: { $0.id == book.id }), books[index] != book else { return }
         books[index] = book
     }
@@ -408,23 +408,23 @@ final class AppModel {
         NSWorkspace.shared.activateFileViewerSelecting(urls)
     }
 
-    func reloadProposals() async {
+    func reloadSuggestions() async {
         guard let core else { return }
-        if let found = try? await offMain({ try core.proposals() }), found.map(\.id) != proposals.map(\.id) {
-            proposals = found
+        if let found = try? await offMain({ try core.suggestions() }), found.map(\.id) != suggestions.map(\.id) {
+            suggestions = found
         }
     }
 
     func decide(_ ids: [String], accept: Bool) {
         guard let core else { return }
-        let concerned = proposals.filter { ids.contains($0.id) }.compactMap(\.bookId)
+        let concerned = suggestions.filter { ids.contains($0.id) }.compactMap(\.bookId)
         Task {
             var edited: [Book] = []
             do {
                 edited = try await offMain {
                     try Self.changedForFiles(core, Array(Set(concerned))) {
                         for id in ids {
-                            if accept { try core.acceptProposal(id: id) } else { try core.rejectProposal(id: id) }
+                            if accept { try core.acceptSuggestion(id: id) } else { try core.rejectSuggestion(id: id) }
                         }
                     }
                 }
@@ -439,13 +439,13 @@ final class AppModel {
         }
     }
 
-    func startDevice() async {
+    func startWireless() async {
         guard let core else { return }
-        let bridge = DeviceBridge(self)
+        let bridge = EReaderBridge(self)
         self.bridge = bridge
-        let (port, password) = (Preferences.devicePort, Preferences.devicePassword)
+        let (port, password) = (Preferences.wirelessPort, Preferences.wirelessPassword)
         do {
-            try await offMain { try core.startDevice(port: port, password: password, observer: bridge) }
+            try await offMain { try core.startWireless(port: port, password: password, observer: bridge) }
             (Preferences.wirelessOn, Preferences.sshOn) = (true, false)
         } catch {
             Preferences.wirelessOn = false
@@ -453,36 +453,36 @@ final class AppModel {
         }
     }
 
-    func stopDevice() async {
+    func stopEreader() async {
         (Preferences.wirelessOn, Preferences.sshOn) = (false, false)
         guard let core else { return }
-        try? await offMain { core.stopDevice() }
-        device = nil
+        try? await offMain { core.stopEreader() }
+        connection = nil
         track(nil, to: nil)
     }
 
-    var deviceIsReady: Bool { device?.phase == .connected }
-    var deviceIsPresent: Bool { device?.name != nil }
+    var ereaderIsReady: Bool { connection?.phase == .connected }
+    var ereaderIsPresent: Bool { connection?.name != nil }
 
     func send(_ ids: [Int64]) {
-        guard deviceIsPresent else {
-            alert = Alert(title: "No device is connected", message: "Connect by SSH, or switch on Wireless and connect from the calibre menu in KOReader.")
+        guard ereaderIsPresent else {
+            alert = Alert(title: "No e-reader is connected", message: "Connect by SSH, or switch on Wireless and connect from the calibre menu in KOReader.")
             return
         }
-        deviceCommand { try $0.sendToDevice(bookIds: ids) }
+        ereaderCommand { try $0.sendToEreader(bookIds: ids) }
     }
 
-    func deviceCommand(_ command: @escaping @Sendable (Kashkol) throws -> Void) {
+    func ereaderCommand(_ command: @escaping @Sendable (LibraryCore) throws -> Void) {
         guard let core else { return }
         Task {
-            do { try await offMain { try command(core) } } catch { show(error, "The device did not do that") }
+            do { try await offMain { try command(core) } } catch { show(error, "The e-reader did not do that") }
         }
     }
 
     func quit() {
         indexer.stop()
         indexer.wait(seconds: 5)
-        for reader in readers.values { reader.saveNow() }
+        for reader in openBooks.values { reader.saveNow() }
         let done = DispatchSemaphore(value: 0)
         changes.async { done.signal() }
         _ = done.wait(timeout: .now() + 5)
@@ -494,7 +494,7 @@ final class AppModel {
         }
         _ = done.wait(timeout: .now() + 5)
         DispatchQueue.global().async {
-            core.stopDevice()
+            core.stopEreader()
             core.stopWeb()
             done.signal()
         }
@@ -505,7 +505,7 @@ final class AppModel {
         alert = Alert(title: title, message: error.text, reader: reader)
     }
 
-    private func perform(_ problem: String, _ work: @escaping @Sendable (Kashkol) throws -> Void) {
+    private func perform(_ problem: String, _ work: @escaping @Sendable (LibraryCore) throws -> Void) {
         guard let core else { return }
         Task {
             do { try await offMain { try work(core) } } catch { show(error, problem) }
@@ -522,20 +522,20 @@ final class AppModel {
     func run<Item: Sendable>(
         _ title: String, _ items: [Item], title name: @escaping (Item) -> String, reportAlways: Bool = true,
         cancel token: CancelToken? = nil, then: (@MainActor (_ stopped: Bool) -> Void)? = nil,
-        _ work: @escaping @Sendable (Kashkol, Item) throws -> Outcome?
+        _ work: @escaping @Sendable (LibraryCore, Item) throws -> Outcome?
     ) {
         guard let core else { return }
-        guard job == nil else {
-            alert = Alert(title: "Please wait", message: "“\(job?.title ?? "")” is still running.")
+        guard task == nil else {
+            alert = Alert(title: "Please wait", message: "“\(task?.title ?? "")” is still running.")
             return
         }
-        let job = Job(title: title, total: items.count, token: token)
-        self.job = job
+        let task = LongTask(title: title, total: items.count, token: token)
+        self.task = task
         Task {
-            var results: [Report.Item] = []
+            var results: [TaskReport.Item] = []
             var failures = 0
-            for item in items where !job.isCancelled {
-                job.current = name(item)
+            for item in items where !task.isCancelled {
+                task.current = name(item)
                 do {
                     if let outcome = try await offMain({ try work(core, item) }) {
                         results.append(.init(title: name(item), lines: outcome.lines, symbol: outcome.symbol))
@@ -546,35 +546,35 @@ final class AppModel {
                     failures += 1
                     results.append(.init(title: name(item), lines: [error.text], symbol: "xmark.octagon"))
                 }
-                job.done += 1
+                task.done += 1
             }
             await reload()
             indexBooks()
-            if let voyage = job.voyage {
-                voyage.finish()
-                departed = voyage
+            if let boat = task.boat {
+                boat.finish()
+                departed = boat
             }
-            self.job = nil
+            self.task = nil
             if reportAlways || !results.isEmpty {
-                var summary = "\(job.done) of \(items.count) done"
+                var summary = "\(task.done) of \(items.count) done"
                 if failures > 0 { summary += ", \(failures) failed" }
-                if job.isCancelled { summary += ", then stopped" }
-                report = Report(title: title, summary: summary, items: results)
+                if task.isCancelled { summary += ", then stopped" }
+                report = TaskReport(title: title, summary: summary, items: results)
             }
-            then?(job.isCancelled)
+            then?(task.isCancelled)
         }
     }
 
     func importCalibre(_ url: URL) {
-        guard let core, job == nil else { return }
-        let job = Job(title: "Importing from calibre", total: 0, token: nil)
-        self.job = job
-        let observer = ImportBridge(job)
+        guard let core, task == nil else { return }
+        let task = LongTask(title: "Importing from calibre", total: 0, token: nil)
+        self.task = task
+        let observer = ImportBridge(task)
         Task {
             let before = try? await offMain { try Self.allIDs(core) }
             do {
                 let r = try await offMain { try core.importCalibre(folder: url.path, observer: observer) }
-                report = Report(
+                report = TaskReport(
                     title: r.cancelled ? "Import stopped" : "Import finished",
                     summary: "\(amount(r.booksImported)) imported, \(r.booksAlreadyImported) were already there, \(r.filesCopied) files copied. Your calibre library was not changed.",
                     items: r.problems.map { .init(title: $0, lines: [], symbol: "exclamationmark.triangle") }
@@ -584,22 +584,22 @@ final class AppModel {
             }
             await reload()
             indexBooks()
-            self.job = nil
+            self.task = nil
             if let before { await writeNew(since: before) }
         }
     }
 }
 
 @MainActor @Observable
-final class Job {
+final class LongTask {
     let title: String
     var total: Int
     var done = 0
     var current = ""
-    /// How far the whole job is, if more is known than the count
+    /// How far the whole task is, if more is known than the count
     var fraction: Double?
-    /// Set for a job that sends books to a reader
-    var voyage: Voyage?
+    /// Set for a task that sends books to an e-reader
+    var boat: ProgressBoat?
     @ObservationIgnored var onCancel: (() -> Void)?
     private(set) var isCancelled = false
     private let token: CancelToken?
@@ -615,17 +615,17 @@ final class Job {
     }
 }
 
-final class DeviceBridge: DeviceObserver, @unchecked Sendable {
+final class EReaderBridge: EReaderObserver, @unchecked Sendable {
     private weak var model: AppModel?
 
     init(_ model: AppModel) { self.model = model }
 
-    func deviceChanged(state: DeviceState) {
+    func ereaderChanged(state: ConnectionState) {
         DispatchQueue.main.async { [weak model] in
             MainActor.assumeIsolated {
-                model?.device = state.phase == .off ? nil : state
+                model?.connection = state.phase == .off ? nil : state
                 model?.track(state.sending, to: state.name)
-                if !state.overSsh, let address = state.address { SSH.suggest(address) }
+                if !state.overSsh, let address = state.address { SSHKey.suggest(address) }
             }
         }
     }
@@ -642,19 +642,19 @@ final class DeviceBridge: DeviceObserver, @unchecked Sendable {
 }
 
 private final class ImportBridge: ImportObserver, @unchecked Sendable {
-    private let job: Job
+    private let task: LongTask
     private let lock = NSLock()
     private var stop = false
 
-    init(_ job: Job) { self.job = job }
+    init(_ task: LongTask) { self.task = task }
 
     func importProgress(done: UInt32, total: UInt32, title: String) -> Bool {
         DispatchQueue.main.async { [self] in
             MainActor.assumeIsolated {
-                job.done = Int(done)
-                job.total = Int(total)
-                job.current = title
-                let cancelled = job.isCancelled
+                task.done = Int(done)
+                task.total = Int(total)
+                task.current = title
+                let cancelled = task.isCancelled
                 lock.withLock { stop = cancelled }
             }
         }
@@ -678,7 +678,7 @@ func offMain<T>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
     }
 }
 
-func setFirstPageAsCover(_ core: Kashkol, book: Book) throws {
+func setFirstPageAsCover(_ core: LibraryCore, book: Book) throws {
     guard book.cover == nil, let file = book.files.first(where: { $0.format == "pdf" }),
           let page = PDFDocument(url: URL(fileURLWithPath: file.path))?.page(at: 0) else { return }
     let image = page.thumbnail(of: CGSize(width: 900, height: 1200), for: .cropBox)

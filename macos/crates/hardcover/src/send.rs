@@ -2,8 +2,8 @@
 //! back. Hardcover's `api/guides/UpdatingABooksProgress.mdx`.
 
 use crate::api::{self, Candidate, Failed};
-use crate::{link, lock, oauth, status_id, Error, Hardcover, Result, TokenStore};
-use kashkol_library::{Book, HardcoverEntry, HardcoverRow, Library, ReadingStatus};
+use crate::{link_book, lock, oauth, status_id, Error, Hardcover, Result, TokenStore};
+use kashkol_library::{Book, HardcoverBook, HardcoverLink, Library, ReadingStatus};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -35,48 +35,48 @@ fn name(status: ReadingStatus) -> &'static str {
     }
 }
 
-fn percent(entry: &HardcoverEntry) -> Option<i64> {
-    entry.percent.map(|p| p.round() as i64)
+fn progress(entry: &HardcoverBook) -> Option<i64> {
+    entry.progress.map(|p| p.round() as i64)
 }
 
 /// Finished before sending was switched on, and never sent
-pub(crate) fn finished_before(entry: &HardcoverEntry, since: &str) -> bool {
-    let row = entry.row.clone().unwrap_or_default();
-    let before = match row.seen_status.as_deref() {
+pub(crate) fn finished_before(entry: &HardcoverBook, since: &str) -> bool {
+    let link = entry.link.clone().unwrap_or_default();
+    let before = match link.seen_status.as_deref() {
         Some(seen) => seen == "finished",
         None => entry.last_read.as_deref().is_none_or(|day| day < since),
     };
-    entry.status == ReadingStatus::Finished && !row.sent && !row.left_out && before
+    entry.status == ReadingStatus::Finished && !link.sent && !link.left_out && before
 }
 
 /// Whether there is something to send about this book
-pub(crate) fn is_due(entry: &HardcoverEntry, since: &str, backfill: bool) -> bool {
-    let row = entry.row.clone().unwrap_or_default();
-    if row.left_out {
+pub(crate) fn is_due(entry: &HardcoverBook, since: &str, backfill: bool) -> bool {
+    let link = entry.link.clone().unwrap_or_default();
+    if link.left_out {
         return false;
     }
     if backfill && finished_before(entry, since) {
         return true;
     }
     let read_since = entry.last_read.as_deref().is_some_and(|day| day >= since);
-    match &row.seen_status {
+    match &link.seen_status {
         Some(seen) => {
             let finished = entry.status == ReadingStatus::Finished;
             // A percentage means nothing once finished
-            seen != name(entry.status) || (!finished && row.seen_percent != percent(entry))
+            seen != name(entry.status) || (!finished && link.seen_progress != progress(entry))
         }
-        // New since then: an old book that only now came from a device is not
+        // New since then: an old book that only now came from an e-reader is not
         None => read_since,
     }
 }
 
-pub(crate) fn unclear(library: &Library) -> Result<Vec<Unclear>> {
+pub(crate) fn books_to_choose(library: &Library) -> Result<Vec<Unclear>> {
     let mut ans = Vec::new();
-    for entry in library.hardcover_entries()? {
-        let Some(row) = entry.row.filter(|r| r.book.is_none() && !r.left_out) else {
+    for entry in library.hardcover_books()? {
+        let Some(link) = entry.link.filter(|r| r.book.is_none() && !r.left_out) else {
             continue;
         };
-        let candidates: Vec<Candidate> = row
+        let candidates: Vec<Candidate> = link
             .candidates
             .as_deref()
             .and_then(|json| serde_json::from_str(json).ok())
@@ -109,14 +109,14 @@ fn number(book: &Book, kind: &str) -> Option<i64> {
 }
 
 /// A run: the requests of one go share the token and the pace
-struct Run<'a, S> {
+struct SendRun<'a, S> {
     hardcover: &'a Hardcover<S>,
     token: String,
     refreshed: bool,
     wait: Duration,
 }
 
-impl<S: TokenStore> Run<'_, S> {
+impl<S: TokenStore> SendRun<'_, S> {
     fn new_token(&mut self) -> Result<()> {
         let store = &self.hardcover.store;
         let old = store.load().ok_or(Error::SignInAgain)?;
@@ -248,8 +248,8 @@ impl<S: TokenStore> Run<'_, S> {
     fn update(
         &mut self,
         user: i64,
-        entry: &HardcoverEntry,
-        row: &HardcoverRow,
+        entry: &HardcoverBook,
+        row: &HardcoverLink,
         old: bool,
     ) -> Result<bool> {
         let Some(book) = row.book else {
@@ -288,7 +288,7 @@ impl<S: TokenStore> Run<'_, S> {
         // A read finished just now is dated the day the book was, if known.
         // Of an old book that is new there, the day it was begun is not.
         let date = want == 3 && changed && (old || entry.last_read.is_some());
-        if !done || !(date || want == 2 && percent(entry).unwrap_or(0) > 0) {
+        if !done || !(date || want == 2 && progress(entry).unwrap_or(0) > 0) {
             return Ok(done);
         }
         // The read that the server began or finished
@@ -325,7 +325,7 @@ impl<S: TokenStore> Run<'_, S> {
             return Ok(true);
         };
         // The last page would mark it as read, which only finishing does
-        let page = (pages * percent(entry).unwrap_or(0) + 50) / 100;
+        let page = (pages * progress(entry).unwrap_or(0) + 50) / 100;
         let page = page.clamp(0, pages - 1);
         if page <= read["progress_pages"].as_i64().unwrap_or(0) {
             return Ok(true);
@@ -347,8 +347,8 @@ pub(crate) fn run<S: TokenStore>(hardcover: &Hardcover<S>) -> Result<Sent> {
         return Ok(Sent::default());
     }
     let backfill = library.hardcover_backfill()?;
-    let due: Vec<HardcoverEntry> = library
-        .hardcover_entries()?
+    let due: Vec<HardcoverBook> = library
+        .hardcover_books()?
         .into_iter()
         .filter(|e| is_due(e, &since, backfill))
         .collect();
@@ -361,7 +361,7 @@ pub(crate) fn run<S: TokenStore>(hardcover: &Hardcover<S>) -> Result<Sent> {
     let Some(tokens) = hardcover.store.load() else {
         return Ok(Sent::default());
     };
-    let mut run = Run {
+    let mut run = SendRun {
         hardcover,
         token: tokens.access,
         refreshed: false,
@@ -374,26 +374,26 @@ pub(crate) fn run<S: TokenStore>(hardcover: &Hardcover<S>) -> Result<Sent> {
     let mut sent = Sent::default();
     for entry in due {
         let book = library.book(entry.book_id)?;
-        let mut row = entry.row.clone().unwrap_or_default();
-        if row.book.is_none() {
+        let mut link = entry.link.clone().unwrap_or_default();
+        if link.book.is_none() {
             // Asked about before: only an id of Hardcover's can settle it now
-            let asked = row.candidates.is_some();
+            let asked = link.candidates.is_some();
             let identified = number(&book, "hardcover-edition").is_some()
                 || number(&book, "hardcover-id").is_some();
             if asked && !identified {
-                sent.unclear += u32::from(row.candidates.as_deref() != Some("[]"));
+                sent.unclear += u32::from(link.candidates.as_deref() != Some("[]"));
                 continue;
             }
             match run.identify(&book)? {
                 Some((found, edition)) => {
-                    link(library, book.id, Some((found, edition)))?;
-                    (row.book, row.edition, row.candidates) = (Some(found), edition, None);
+                    link_book(library, book.id, Some((found, edition)))?;
+                    (link.book, link.edition, link.candidates) = (Some(found), edition, None);
                 }
                 None => {
                     if !asked {
                         let candidates = run.suggest(&book)?;
-                        row.candidates = serde_json::to_string(&candidates).ok();
-                        library.set_hardcover_row(book.id, &row)?;
+                        link.candidates = serde_json::to_string(&candidates).ok();
+                        library.set_hardcover_link(book.id, &link)?;
                     }
                     sent.unclear += 1;
                     continue;
@@ -408,15 +408,15 @@ pub(crate) fn run<S: TokenStore>(hardcover: &Hardcover<S>) -> Result<Sent> {
             user = Some(me.ok_or(Error::Later)?);
         }
         let old = backfill && finished_before(&entry, &since);
-        if !run.update(user.unwrap_or_default(), &entry, &row, old)? {
+        if !run.update(user.unwrap_or_default(), &entry, &link, old)? {
             continue;
         }
         // As it is now: it may have been changed while it was being sent
-        let mut row = library.hardcover_row(book.id)?.unwrap_or_default();
+        let mut row = library.hardcover_link(book.id)?.unwrap_or_default();
         row.seen_status = Some(name(entry.status).into());
-        row.seen_percent = percent(&entry);
+        row.seen_progress = progress(&entry);
         row.sent = true;
-        library.set_hardcover_row(book.id, &row)?;
+        library.set_hardcover_link(book.id, &row)?;
         sent.books += 1;
     }
     if backfill {

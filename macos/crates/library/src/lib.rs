@@ -1,4 +1,5 @@
 mod calibre;
+mod changes;
 mod copies;
 mod database;
 mod deleted;
@@ -15,7 +16,7 @@ mod names;
 mod originals;
 mod query;
 mod reading;
-mod rescan;
+mod scan;
 mod schema;
 mod search;
 mod store;
@@ -27,13 +28,13 @@ pub use calibre::{
 pub use copies::SentCopy;
 pub use database::{check_database, local_time};
 pub use error::{Error, Result};
-pub use fold::fold;
-pub use fulltext::{IndexJob, InsideBook, InsideHit, TextSection};
-pub use hardcover::{HardcoverEntry, HardcoverRow};
+pub use fold::for_search;
+pub use fulltext::{BookMatches, BookToIndex, InsideMatch, TextSection};
+pub use hardcover::{HardcoverBook, HardcoverLink};
 pub use library::Library;
 pub use model::{
-    AddKind, AddOutcome, Book, BookFile, BookUpdate, CustomColumn, CustomValue, DeletedBook, Facet,
-    FacetCount, FileProblem, Highlight, NewHighlight, Place, Places, ReadingState, ReadingStatus,
-    RescanReport, SearchPage, SearchQuery, SortField, Source,
+    AddKind, AddResult, Book, BookFile, BookGroup, BookGroupCount, CustomColumn, CustomValue,
+    DeletedBook, DetailsChange, FileProblem, Highlight, MadeBy, NewHighlight, Place, ReadingStatus,
+    ReadingSummary, SavedPlaces, ScanReport, SearchQuery, SearchResults, SortBy,
 };
 pub use names::BOOK_FORMATS;

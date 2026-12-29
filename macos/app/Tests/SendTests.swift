@@ -23,7 +23,7 @@ final class SendTests: XCTestCase {
             try write("source/Emma - Jane Austen.azw3", "for the Kindle"),
             try write("source/Old Book - Anon.mobi", "mobi only"),
         ])
-        try await finishJob()
+        try await finishTask()
         model.report = nil
     }
 
@@ -47,9 +47,9 @@ final class SendTests: XCTestCase {
 
     private func names(_ url: URL) throws -> [String] { try files.contentsOfDirectory(atPath: url.path).sorted() }
 
-    private func finishJob() async throws {
+    private func finishTask() async throws {
         let end = Date.now.addingTimeInterval(20)
-        while model.job != nil {
+        while model.task != nil {
             guard Date.now < end else { return XCTFail("the job did not end") }
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -140,9 +140,9 @@ final class SendTests: XCTestCase {
     func testWhichFile() throws {
         let emma = try book("Emma"), old = try book("Old Book")
         func format(_ kind: EReaderKind, koreader: Bool = false, _ book: Book) -> String? {
-            var reader = EReader(root: folder, name: "", kind: kind, device: 0)
-            reader.hasKOReader = koreader
-            return reader.file(of: book)?.format
+            var ereader = EReader(root: folder, name: "", kind: kind, device: 0)
+            ereader.hasKOReader = koreader
+            return ereader.file(of: book)?.format
         }
         XCTAssertEqual(format(.kindle, emma), "azw3")
         XCTAssertEqual(format(.kindle, koreader: true, emma), "epub")
@@ -153,13 +153,13 @@ final class SendTests: XCTestCase {
 
     func testSendToAReader() async throws {
         let root = try make("Kindle", ["documents", "system"])
-        let reader = try XCTUnwrap(EReader.read(root, name: "Kindle", kind: .kindle))
-        model.ereaders.put(reader)
+        let ereader = try XCTUnwrap(EReader.read(root, name: "Kindle", kind: .kindle))
+        model.ereaders.put(ereader)
         _ = try write("Kindle/documents/Old Book - Anon.mobi", "somebody else's")
 
-        model.send(model.books.map(\.id), to: reader)
-        XCTAssertNotNil(model.job)
-        try await finishJob()
+        model.send(model.books.map(\.id), to: ereader)
+        XCTAssertNotNil(model.task)
+        try await finishTask()
         XCTAssertNil(model.alert?.message)
         let documents = root.appending(path: "documents")
         XCTAssertEqual(try names(documents), [
@@ -171,8 +171,8 @@ final class SendTests: XCTestCase {
         XCTAssertEqual(model.ereaders.list[0].books.count, 5)
 
         model.report = nil
-        model.send([try book("Emma").id], to: reader)
-        try await finishJob()
+        model.send([try book("Emma").id], to: ereader)
+        try await finishTask()
         XCTAssertEqual(model.report?.items.first?.lines, ["Already there"])
 
         model.filter = .ereader(root)
@@ -184,8 +184,8 @@ final class SendTests: XCTestCase {
     func testEpubOnAKindleIsWarnedAbout() async throws {
         let emma = BookFixture.without(try book("Emma"), "azw3")
         let root = try make("Kindle", ["documents", "system"])
-        let reader = try XCTUnwrap(EReader.read(root, name: "Kindle", kind: .kindle))
-        let outcome = try reader.put(emma)
+        let ereader = try XCTUnwrap(EReader.read(root, name: "Kindle", kind: .kindle))
+        let outcome = try ereader.put(emma)
         XCTAssertTrue(outcome?.lines.first?.contains("cannot open EPUB") == true)
         let kobo = try XCTUnwrap(EReader.read(try make("Kobo", [".kobo"]), name: "Kobo", kind: .kobo))
         XCTAssertNil(try kobo.put(emma))

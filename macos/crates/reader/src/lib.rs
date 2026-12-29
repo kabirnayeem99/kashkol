@@ -4,7 +4,7 @@
 
 mod engine;
 
-use engine::{c, entries, lock, take, KkDoc, KkLook, KkRect};
+use engine::{c, entries, lock, take, KkAppearance, KkDoc, KkRect};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -31,7 +31,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// How pages look. Sizes are in pixels of the screen.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Look {
+pub struct Appearance {
     pub font: String,
     pub fallback_fonts: Vec<String>,
     pub width: u32,
@@ -49,7 +49,7 @@ pub struct Look {
     pub ink: u32,
 }
 
-impl Look {
+impl Appearance {
     fn dark(&self) -> bool {
         let [_, r, g, b] = self.paper.to_be_bytes();
         u32::from(r) + u32::from(g) + u32::from(b) < 3 * 128
@@ -62,12 +62,12 @@ impl Look {
         )
     }
 
-    fn with<T>(&self, f: impl FnOnce(&KkLook) -> T) -> T {
+    fn with<T>(&self, f: impl FnOnce(&KkAppearance) -> T) -> T {
         let int = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
         let (font, fallback) = (c(&self.font), c(&self.fallback_fonts.join("|")));
         let dark = self.dark();
         let color = |rgb: u32| if dark { !rgb } else { rgb } & 0xFF_FFFF;
-        f(&KkLook {
+        f(&KkAppearance {
             font: font.as_ptr(),
             fallback_fonts: fallback.as_ptr(),
             width: int(self.size().0),
@@ -92,7 +92,7 @@ pub struct Chapter {
     pub depth: u32,
     pub page: u32,
     pub title: String,
-    pub place: String,
+    pub xpointer: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +103,7 @@ pub struct Selection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Match {
+pub struct SearchHit {
     pub page: u32,
     pub start: String,
     pub end: String,
@@ -121,7 +121,7 @@ pub struct Rect {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Picture {
+pub struct PageImage {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
@@ -181,7 +181,7 @@ unsafe impl Sync for Document {}
 impl Document {
     pub fn open(
         path: &Path,
-        look: &Look,
+        appearance: &Appearance,
         language: &str,
         dom_version: Option<u32>,
     ) -> Result<Document> {
@@ -196,13 +196,13 @@ impl Document {
         let (path, language) = (c(&path.to_string_lossy()), c(language));
         let dom_version = dom_version.unwrap_or_else(latest_dom_version);
         // SAFETY: the lock is held, and the strings live until the call returns
-        let raw = look.with(|look| unsafe {
+        let raw = appearance.with(|raw_appearance| unsafe {
             engine::kk_open(
                 path.as_ptr(),
                 css.as_ptr(),
                 dom_version as i32,
                 language.as_ptr(),
-                look,
+                raw_appearance,
             )
         });
         if raw.is_null() {
@@ -210,7 +210,7 @@ impl Document {
         }
         Ok(Document {
             raw,
-            size: Mutex::new(look.size()),
+            size: Mutex::new(appearance.size()),
             dom_version,
         })
     }
@@ -219,12 +219,13 @@ impl Document {
         self.dom_version
     }
 
-    pub fn set_look(&self, look: &Look) {
+    pub fn set_appearance(&self, appearance: &Appearance) {
         let _lock = lock();
         // SAFETY: here and below, the lock is held, raw is valid until drop, and
         // the strings live until the call returns
-        look.with(|look| unsafe { engine::kk_set_look(self.raw, look) });
-        *self.size.lock().unwrap_or_else(PoisonError::into_inner) = look.size();
+        appearance
+            .with(|raw_appearance| unsafe { engine::kk_set_appearance(self.raw, raw_appearance) });
+        *self.size.lock().unwrap_or_else(PoisonError::into_inner) = appearance.size();
     }
 
     pub fn page_count(&self) -> u32 {
@@ -245,13 +246,13 @@ impl Document {
     }
 
     /// Where a page starts, as an xpointer
-    pub fn place(&self, page: u32) -> String {
+    pub fn xpointer_at_page(&self, page: u32) -> String {
         let _lock = self.at(page);
         take(unsafe { engine::kk_place(self.raw) }).unwrap_or_default()
     }
 
-    pub fn page_of_place(&self, place: &str) -> Option<u32> {
-        let place = c(place);
+    pub fn page_of_xpointer(&self, xpointer: &str) -> Option<u32> {
+        let place = c(xpointer);
         let _lock = lock();
         u32::try_from(unsafe { engine::kk_page_of_place(self.raw, place.as_ptr()) }).ok()
     }
@@ -271,7 +272,7 @@ impl Document {
                 depth: depth.parse().unwrap_or(1),
                 page: page.parse().unwrap_or(0),
                 title: title.trim().to_owned(),
-                place: place.to_owned(),
+                xpointer: place.to_owned(),
             })
             .collect()
     }
@@ -281,12 +282,12 @@ impl Document {
         take(unsafe { engine::kk_page_text(self.raw) }).unwrap_or_default()
     }
 
-    pub fn draw(&self, page: u32) -> Picture {
+    pub fn draw(&self, page: u32) -> PageImage {
         let _lock = self.at(page);
         let (width, height) = *self.size.lock().unwrap_or_else(PoisonError::into_inner);
         let mut pixels = vec![0; width as usize * height as usize * 4];
         unsafe { engine::kk_draw(self.raw, pixels.as_mut_ptr()) };
-        Picture {
+        PageImage {
             width,
             height,
             pixels,
@@ -357,14 +358,14 @@ impl Document {
         u32::try_from(unsafe { engine::kk_follow(self.raw, link.as_ptr()) }).ok()
     }
 
-    pub fn search(&self, text: &str, max: u32) -> Vec<Match> {
+    pub fn search(&self, text: &str, max: u32) -> Vec<SearchHit> {
         let text = c(text);
         let _lock = lock();
         let list = take(unsafe { engine::kk_search(self.raw, text.as_ptr(), max as i32) })
             .unwrap_or_default();
         entries(&list)
             .into_iter()
-            .map(|[page, start, end, before, text, after]| Match {
+            .map(|[page, start, end, before, text, after]| SearchHit {
                 page: page.parse().unwrap_or(0),
                 start: start.to_owned(),
                 end: end.to_owned(),

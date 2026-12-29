@@ -1,5 +1,5 @@
 //! What was deleted on the Mac. The e-reader still has its copies, which a
-//! sync must not bring back. One is known again as the sync knows it, by
+//! reading of progress must not bring back. One is known again as that reading knows it, by
 //! [`Highlight::is_same_spot`].
 
 use crate::error::Result;
@@ -9,7 +9,7 @@ use rusqlite::{params, Connection};
 /// One deleted highlight: where it was, and when it went
 struct Gone {
     row: i64,
-    spot: Highlight,
+    highlight: Highlight,
     since: String,
 }
 
@@ -19,7 +19,7 @@ impl Deleted {
     /// Whether this is a copy of a deleted one, and not one made anew since
     pub(crate) fn holds_back(&self, highlight: &Highlight) -> bool {
         self.0.iter().any(|gone| {
-            gone.spot.is_same_spot(highlight)
+            gone.highlight.is_same_place(highlight)
                 && highlight
                     .created
                     .as_ref()
@@ -34,7 +34,7 @@ pub(crate) fn read(conn: &Connection, book_id: i64) -> Result<Deleted> {
         .query_map([book_id], |r| {
             Ok(Gone {
                 row: r.get("rowid")?,
-                spot: Highlight {
+                highlight: Highlight {
                     text: r.get("text")?,
                     page: r.get("page")?,
                     start: r.get("start")?,
@@ -67,7 +67,7 @@ pub(crate) fn remember(conn: &Connection, book_id: i64, old: &Highlight, now: &s
 pub(crate) fn forget(conn: &Connection, book_id: i64, highlight: &Highlight) -> Result<()> {
     let mut delete = conn.prepare_cached("DELETE FROM mac_deleted_highlights WHERE rowid = ?1")?;
     for gone in read(conn, book_id)?.0 {
-        if gone.spot.is_same_spot(highlight) {
+        if gone.highlight.is_same_place(highlight) {
             delete.execute([gone.row])?;
         }
     }

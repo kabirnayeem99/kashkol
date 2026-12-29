@@ -4,7 +4,7 @@ import SwiftUI
 struct BookFacts: View {
     @Environment(AppModel.self) private var model
     let book: Book
-    let custom: [CustomField]
+    let custom: [CustomColumnValue]
 
     var body: some View {
         if hasAbout { about }
@@ -29,18 +29,18 @@ struct BookFacts: View {
         return all.filter { !$0.1.isEmpty }
     }
 
-    private var hasAbout: Bool { book.rating != nil || !book.tags.isEmpty || !rows.isEmpty }
+    private var hasAbout: Bool { book.ratingHalfStars != nil || !book.tags.isEmpty || !rows.isEmpty }
 
     private var about: some View {
         FactBox("About") {
-            if let rating = book.rating {
+            if let rating = book.ratingHalfStars {
                 FactRow("Rating") { Stars(halves: Int(rating)) }
             }
             ForEach(rows, id: \.name) { row in
                 FactRow(row.name) { Text(row.value).textSelection(.enabled) }
             }
             if !book.tags.isEmpty {
-                Flow(spacing: 6) {
+                FlowLayout(spacing: 6) {
                     ForEach(book.tags, id: \.self) { tag in
                         Button { model.filter = .tag(tag) } label: {
                             Text(tag).font(.caption).lineLimit(1)
@@ -95,7 +95,7 @@ struct BookFacts: View {
     }
 }
 
-/// Those that mean something to a reader, and the rest when asked for
+/// Those that mean something to a person, and the rest when asked for
 private struct IdentifierBox: View {
     let identifiers: [String: String]
     @State private var showsAll = false
@@ -226,7 +226,7 @@ private struct Stars: View {
 }
 
 /// Goes on in the next line when a line is full
-private struct Flow: Layout {
+private struct FlowLayout: Layout {
     let spacing: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

@@ -6,10 +6,10 @@ use encoding_rs::UTF_8;
 
 use super::{Finding, FindingKind, Severity};
 use crate::archive::{Archive, Limits};
-use crate::book::{drm_scheme, Book, Leftover};
+use crate::book::{drm_scheme, EpubPackage, Leftover};
+use crate::clean_up::broken_image_pages;
 use crate::css::{self, AtRule};
 use crate::error::{EpubError, Result};
-use crate::modify::broken_image_pages;
 use crate::script;
 use crate::toc::{nav_targets, ncx_targets};
 use crate::tree::Tree;
@@ -54,7 +54,7 @@ pub fn check_epub(path: PathBuf) -> Result<Vec<Finding>> {
         ));
     }
 
-    let mut book = match Book::from_archive(archive) {
+    let mut book = match EpubPackage::from_archive(archive) {
         Ok(book) => book,
         Err(error) => {
             findings.push(as_finding(error)?);
@@ -105,7 +105,7 @@ fn as_finding(error: EpubError) -> Result<Finding> {
     Ok(Finding::new(kind, Severity::Error, message))
 }
 
-fn check_files(book: &Book, findings: &mut Vec<Finding>) {
+fn check_files(book: &EpubPackage, findings: &mut Vec<Finding>) {
     for name in book.missing_files() {
         findings.push(Finding::about(
             FindingKind::MissingManifestFile,
@@ -154,7 +154,7 @@ fn check_files(book: &Book, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_marked_cover(book: &Book, findings: &mut Vec<Finding>) {
+fn check_marked_cover(book: &EpubPackage, findings: &mut Vec<Finding>) {
     let opf = &book.opf;
     let guide = opf.guide.iter().find(|g| g.kind == "cover");
     let cover = opf.cover_item();
@@ -186,7 +186,7 @@ fn check_marked_cover(book: &Book, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_cover_pages(book: &mut Book, findings: &mut Vec<Finding>) -> Result<()> {
+fn check_cover_pages(book: &mut EpubPackage, findings: &mut Vec<Finding>) -> Result<()> {
     for name in broken_image_pages(book)? {
         findings.push(Finding::about(
             FindingKind::BrokenCover,
@@ -198,7 +198,7 @@ fn check_cover_pages(book: &mut Book, findings: &mut Vec<Finding>) -> Result<()>
     Ok(())
 }
 
-fn check_toc(book: &mut Book, findings: &mut Vec<Finding>) -> Result<()> {
+fn check_toc(book: &mut EpubPackage, findings: &mut Vec<Finding>) -> Result<()> {
     let (ncx, nav) = (book.ncx_name(), book.nav_name());
     if ncx.is_none() && nav.is_none() {
         findings.push(Finding::new(
@@ -231,7 +231,7 @@ fn check_toc(book: &mut Book, findings: &mut Vec<Finding>) -> Result<()> {
     Ok(())
 }
 
-fn check_scripts(book: &mut Book, findings: &mut Vec<Finding>) -> Result<()> {
+fn check_scripts(book: &mut EpubPackage, findings: &mut Vec<Finding>) -> Result<()> {
     for name in book.styled_names() {
         let page = book.text(&name)?;
         if !script::scripts(&Tree::html(&page.text)).is_empty() {
@@ -246,7 +246,7 @@ fn check_scripts(book: &mut Book, findings: &mut Vec<Finding>) -> Result<()> {
     Ok(())
 }
 
-fn check_font_rules(book: &mut Book, findings: &mut Vec<Finding>) -> Result<()> {
+fn check_font_rules(book: &mut EpubPackage, findings: &mut Vec<Finding>) -> Result<()> {
     let mut names = Vec::new();
     for name in book.css_names() {
         if css::remove_rules(&book.text(&name)?.text, AtRule::FontFace).is_some() {
@@ -277,7 +277,7 @@ fn check_font_rules(book: &mut Book, findings: &mut Vec<Finding>) -> Result<()> 
     Ok(())
 }
 
-fn check_encoding(book: &mut Book, findings: &mut Vec<Finding>) -> Result<()> {
+fn check_encoding(book: &mut EpubPackage, findings: &mut Vec<Finding>) -> Result<()> {
     for name in book.html_names() {
         let page = book.text(&name)?;
         let message = if page.lossy {

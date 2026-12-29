@@ -13,11 +13,11 @@ enum EReaderCopy {
 
         init(_ text: String) { errorDescription = text }
 
-        static let disconnected = Failure("The reader was disconnected before the book was on it. Your library is unchanged.")
+        static let disconnected = Failure("The e-reader was disconnected before the book was on it. Your library is unchanged.")
     }
 
-    /// Readers limit names to 255 bytes, which also keeps them within the 255 UTF-16 units of FAT
-    /// and exFAT. Some room is left for what readers add to names.
+    /// E-readers limit names to 255 bytes, which also keeps them within the 255 UTF-16 units of FAT
+    /// and exFAT. Some room is left for what e-readers add to names.
     static let maxNameBytes = 230
     private static let partPrefix = ".kashkol-"
     private static let chunk = 1 << 20
@@ -47,7 +47,7 @@ enum EReaderCopy {
         return (clean.isEmpty ? "Book" : clean) + suffix
     }
 
-    /// `root` is where the reader is mounted and `device` what was mounted there, so that nothing
+    /// `root` is where the e-reader is mounted and `device` what was mounted there, so that nothing
     /// is written elsewhere if it has gone since.
     static func copy(
         _ source: URL, into folder: URL, stem: String, ext: String, root: URL, device: dev_t,
@@ -59,9 +59,9 @@ enum EReaderCopy {
             return try place(source, into: folder, stem: stem, ext: ext, cancelled: cancelled, progress: progress)
         } catch let error as POSIXError {
             if !connected() || [.ENXIO, .EIO, .ENODEV, .EBADF].contains(error.code) { throw Failure.disconnected }
-            if [.ENOSPC, .EDQUOT].contains(error.code) { throw Failure("The reader is full.") }
-            if error.code == .EROFS { throw Failure("The reader cannot be written to.") }
-            throw Failure("The book could not be put on the reader: \(String(cString: strerror(error.code.rawValue))).")
+            if [.ENOSPC, .EDQUOT].contains(error.code) { throw Failure("The e-reader is full.") }
+            if error.code == .EROFS { throw Failure("The e-reader cannot be written to.") }
+            throw Failure("The book could not be put on the e-reader: \(String(cString: strerror(error.code.rawValue))).")
         } catch {
             if !(error is CancellationError), !connected() { throw Failure.disconnected }
             throw error
@@ -76,7 +76,7 @@ enum EReaderCopy {
     private static func place(
         _ source: URL, into folder: URL, stem: String, ext: String, cancelled: () -> Bool, progress: (Double) -> Void
     ) throws -> Outcome {
-        // What an earlier copy left behind when the reader was pulled out
+        // What an earlier copy left behind when the e-reader was pulled out
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         where name.hasPrefix(partPrefix) && name.hasSuffix(".part") {
             remove(folder.appending(path: name))
@@ -101,7 +101,7 @@ enum EReaderCopy {
                 if try hash(candidate, cancelled: cancelled) == wanted { return .alreadyThere(name) }
             }
             number += 1
-            guard number < 100 else { throw Failure("There are too many files named like this book on the reader.") }
+            guard number < 100 else { throw Failure("There are too many files named like this book on the e-reader.") }
         }
 
         var system = statfs()
@@ -109,7 +109,7 @@ enum EReaderCopy {
         let free = Int64(system.f_bavail) * Int64(system.f_bsize)
         guard free >= size + Int64(chunk) else {
             let style = ByteCountFormatStyle(style: .file)
-            throw Failure("There is not enough room on the reader: the book needs \(size.formatted(style)), \(free.formatted(style)) are free.")
+            throw Failure("There is not enough room on the e-reader: the book needs \(size.formatted(style)), \(free.formatted(style)) are free.")
         }
 
         let part = folder.appending(path: partPrefix + UUID().uuidString.prefix(8) + ".part")
@@ -121,7 +121,7 @@ enum EReaderCopy {
             progress(0.6 + 0.4 * Double(read) / Double(max(size, 1)))
         }
         guard read == size, found == written, sourceHash.map({ $0 == written }) ?? true else {
-            throw Failure("What arrived on the reader differs from the book, so it was removed. Try again, and check the reader’s disk if it happens twice.")
+            throw Failure("What arrived on the e-reader differs from the book, so it was removed. Try again, and check the e-reader’s disk if it happens twice.")
         }
         try rename(part, to: target)
         // macOS keeps its own notes about files in ._ files on FAT disks

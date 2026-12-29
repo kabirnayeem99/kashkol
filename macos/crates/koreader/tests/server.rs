@@ -1,10 +1,10 @@
-use kashkol_koreader::{Error, Server, ServerConfig};
+use kashkol_koreader::{Error, ServerConfig, WirelessServer};
 use std::net::UdpSocket;
 use std::time::Duration;
 
 #[test]
 fn answers_searching_devices_and_stops() {
-    let server = Server::start(ServerConfig {
+    let server = WirelessServer::start(ServerConfig {
         port: Some(0),
         password: String::new(),
         library_name: "a (b);1,2".into(),

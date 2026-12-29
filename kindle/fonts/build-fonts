@@ -99,7 +99,7 @@ def latin_part(path: Path, out: Path) -> None:
     for tag in UNUSED:
         if tag in font:
             del font[tag]
-    # Stylistic-set menu labels; nothing on the device shows them.
+    # Stylistic-set menu labels; nothing on the Kindle shows them.
     for record in font["GSUB"].table.FeatureList.FeatureRecord:
         record.Feature.FeatureParams = None
     font.save(out)

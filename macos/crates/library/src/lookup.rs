@@ -34,7 +34,7 @@ impl Library {
 
     pub fn book_by_title(&self, title: &str, authors: &[String]) -> Result<Option<Book>> {
         let db = self.db();
-        search::by_title(&db, title, authors)?
+        search::book_by_title_and_authors(&db, title, authors)?
             .map(|id| store::read_book(&db, self.root(), id))
             .transpose()
     }

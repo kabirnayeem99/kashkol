@@ -24,9 +24,9 @@ enum Preferences {
         set { store.set(newValue, forKey: "webOn") }
     }
 
-    static var sort: SortField {
-        get { SortField.all.first { $0.name == store.string(forKey: "sort") }?.field ?? .title }
-        set { if !isTest { store.set(SortField.all.first { $0.field == newValue }?.name, forKey: "sort") } }
+    static var sort: SortBy {
+        get { store.string(forKey: "sort").flatMap(SortBy.init(savedWord:)) ?? .title }
+        set { if !isTest { store.set(newValue.savedWord, forKey: "sort") } }
     }
 
     static var descending: Bool {
@@ -43,16 +43,16 @@ enum Preferences {
     /// On until switched off
     static var writeIntoEpubs: Bool { store.object(forKey: "writeIntoEpubs") as? Bool ?? true }
 
-    static var devicePort: UInt16? { UInt16(store.string(forKey: "devicePort") ?? "") }
-    static var devicePassword: String { store.string(forKey: "devicePassword") ?? "" }
+    static var wirelessPort: UInt16? { UInt16(store.string(forKey: "devicePort") ?? "") }
+    static var wirelessPassword: String { store.string(forKey: "devicePassword") ?? "" }
     static var k2pdfoptPath: String { store.string(forKey: "k2pdfoptPath") ?? "" }
 
-    static var modifyActions: Set<String> {
-        get { store.stringArray(forKey: "modifyActions").map(Set.init) ?? Set(modifyActionList.map(\.key)) }
+    static var cleanUpChoices: Set<String> {
+        get { store.stringArray(forKey: "modifyActions").map(Set.init) ?? Set(cleanUpActionList.map(\.key)) }
         set { store.set(newValue.sorted(), forKey: "modifyActions") }
     }
 
-    static let modifyActionList = allModifyActions()
+    static let cleanUpActionList = allCleanUpActions()
 }
 
 /// Debug builds open no other library than the one in KASHKOL_LIBRARY, whatever is asked of
@@ -75,7 +75,7 @@ enum DebugLibrary {
     }
 }
 
-private func allModifyActions() -> [ModifyAction] { modifyActions() }
+private func allCleanUpActions() -> [CleanUpAction] { cleanUpActions() }
 
 final class FolderWatcher {
     private let source: DispatchSourceFileSystemObject
@@ -140,14 +140,14 @@ extension Book {
 }
 
 extension ReadingStatus {
-    static let all: [ReadingStatus] = [.unread, .reading, .finished, .onHold]
+    static let all: [ReadingStatus] = [.unread, .reading, .finished, .setAside]
 
     var title: String {
         switch self {
         case .unread: "Unread"
         case .reading: "Reading"
         case .finished: "Finished"
-        case .onHold: "On hold"
+        case .setAside: "On hold"
         }
     }
 
@@ -156,7 +156,7 @@ extension ReadingStatus {
         case .unread: "book.closed"
         case .reading: "book"
         case .finished: "checkmark.circle"
-        case .onHold: "pause.circle"
+        case .setAside: "pause.circle"
         }
     }
 }
@@ -167,11 +167,20 @@ extension String {
     }
 }
 
-extension SortField {
-    static let all: [(field: SortField, name: String)] = [
-        (.title, "Title"), (.author, "Author"), (.series, "Series"), (.added, "Date Added"), (.pubdate, "Published"),
-        (.rating, "Rating"), (.lastRead, "Last Read"), (.percent, "Progress"), (.pages, "Pages"),
+extension SortBy {
+    /// `saved` is what the settings hold: it stays when the shown `name` changes
+    static let all: [(field: SortBy, name: String, saved: String)] = [
+        (.title, "Title", "Title"), (.author, "Author", "Author"), (.series, "Series", "Series"),
+        (.added, "Date Added", "Date Added"), (.pubdate, "Published", "Published"), (.rating, "Rating", "Rating"),
+        (.lastRead, "Last Read", "Last Read"), (.progress, "Read so far", "Progress"), (.pages, "Pages", "Pages"),
     ]
+
+    var savedWord: String? { Self.all.first { $0.field == self }?.saved }
+
+    init?(savedWord: String) {
+        guard let found = Self.all.first(where: { $0.saved == savedWord }) else { return nil }
+        self = found.field
+    }
 }
 
 func amount(_ n: some BinaryInteger) -> String { n == 1 ? "1 book" : "\(n) books" }

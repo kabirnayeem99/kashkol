@@ -46,7 +46,7 @@ pub struct Warning {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModifyReport {
+pub struct CleanUpReport {
     pub changed: bool,
     pub mimetype_repaired: bool,
     pub actions: Vec<ActionReport>,

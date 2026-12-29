@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_LINE: usize = 4 * 1024;
 const MAX_HEADERS: usize = 64;
+/// A longer Cookie header is not read at all
+const MAX_COOKIES: usize = 8 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 const MAX_PER_ADDRESS: usize = 32;
 const HEAD_TIME: Duration = Duration::from_secs(10);
@@ -33,6 +35,16 @@ impl Request {
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
+    }
+
+    /// The values the browser sends back under this name, as they stand
+    pub fn cookies<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        self.header("Cookie")
+            .filter(|header| header.len() <= MAX_COOKIES)
+            .into_iter()
+            .flat_map(|header| header.split(';'))
+            .filter_map(|pair| pair.trim_start_matches(' ').split_once('='))
+            .filter_map(move |(key, value)| (key == name).then_some(value))
     }
 
     pub fn path(&self) -> &str {

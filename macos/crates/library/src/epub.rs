@@ -1,4 +1,4 @@
-use crate::model::{date_prefix, one_line, Metadata};
+use crate::model::{date_prefix, one_line, BookDetails};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use std::fs::File;
@@ -12,7 +12,7 @@ const MAX_COVER: u64 = 64 * 1024 * 1024;
 type Archive = ZipArchive<BufReader<File>>;
 
 pub(crate) struct EpubInfo {
-    pub meta: Metadata,
+    pub details: BookDetails,
     pub cover: Option<Vec<u8>>,
     pub cover_problem: Option<String>,
 }
@@ -37,7 +37,7 @@ pub(crate) fn read(path: &Path) -> Result<EpubInfo, String> {
         },
     };
     Ok(EpubInfo {
-        meta: metadata(&opf),
+        details: book_details(&opf),
         cover,
         cover_problem,
     })
@@ -200,7 +200,7 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
-fn metadata(opf: &[Element]) -> Metadata {
+fn book_details(opf: &[Element]) -> BookDetails {
     let texts = |name: &str| -> Vec<String> {
         opf.iter()
             .filter(|e| e.name == name)
@@ -230,13 +230,13 @@ fn metadata(opf: &[Element]) -> Metadata {
         // calibre writes this year for "unknown"
         .filter(|d| !d.starts_with("0101"));
 
-    let mut meta = Metadata {
+    let mut details = BookDetails {
         title: texts("title").into_iter().next().unwrap_or_default(),
         authors: authors(opf),
         tags: texts("subject"),
         series,
         series_index: index.filter(|i: &f64| i.is_finite()),
-        rating: None,
+        rating_half_stars: None,
         publisher: texts("publisher").into_iter().next(),
         pubdate,
         languages: texts("language").iter().map(|l| language(l)).collect(),
@@ -247,9 +247,9 @@ fn metadata(opf: &[Element]) -> Metadata {
             .filter_map(identifier)
             .collect(),
     };
-    meta.languages.retain(|l| l != "und");
-    meta.tidy();
-    meta
+    details.languages.retain(|l| l != "und");
+    details.tidy();
+    details
 }
 
 fn refined<'a>(opf: &'a [Element], element: &Element, property: &str) -> Option<&'a str> {
@@ -378,8 +378,8 @@ fn is_svg(item: &Element) -> bool {
 mod tests {
     use super::*;
 
-    fn parse(opf: &str) -> Metadata {
-        metadata(&parse_xml(opf.as_bytes()).unwrap())
+    fn parse(opf: &str) -> BookDetails {
+        book_details(&parse_xml(opf.as_bytes()).unwrap())
     }
 
     #[test]

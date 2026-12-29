@@ -9,7 +9,7 @@ pub enum Error {
     #[error(transparent)]
     Hardcover(#[from] kashkol_hardcover::Error),
     #[error(transparent)]
-    Device(#[from] kashkol_koreader::Error),
+    EReader(#[from] kashkol_koreader::Error),
     #[error(transparent)]
     Epub(#[from] kashkol_epub::EpubError),
     #[error(transparent)]
@@ -21,14 +21,14 @@ pub enum Error {
     },
     #[error("{} is read-only", .0.display())]
     ReadOnly(PathBuf),
-    #[error("no device is connected")]
+    #[error("no e-reader is connected")]
     NotConnected,
     #[error("“{title}” has no {what}")]
     Missing { title: String, what: String },
     #[error("this suggestion no longer exists")]
-    ProposalNotFound,
+    SuggestionNotFound,
     #[error("the suggestion in {} is damaged: {reason}", path.display())]
-    DamagedProposal { path: PathBuf, reason: String },
+    DamagedSuggestion { path: PathBuf, reason: String },
     #[error("a suggestion has to change something")]
-    EmptyProposal,
+    EmptySuggestion,
 }

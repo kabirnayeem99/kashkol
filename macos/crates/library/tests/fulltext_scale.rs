@@ -45,8 +45,8 @@ fn five_hundred_books() {
     for i in 0..books {
         fx.add(&format!("Book {i} - Someone.fb2"), &i.to_string());
     }
-    let jobs = fx.library.books_to_index().unwrap();
-    assert_eq!(jobs.len(), books);
+    let unindexed = fx.library.books_to_index().unwrap();
+    assert_eq!(unindexed.len(), books);
     let syllables = [
         "ka", "lo", "mi", "ren", "su", "ta", "vel", "nor", "pi", "da",
     ];
@@ -63,7 +63,7 @@ fn five_hundred_books() {
             .collect(),
     };
     let mut indexing = 0.0;
-    for (i, job) in jobs.iter().enumerate() {
+    for (i, book) in unindexed.iter().enumerate() {
         let sections = (0..20)
             .map(|chapter| {
                 let mut text = words.chapter(5000);
@@ -78,7 +78,7 @@ fn five_hundred_books() {
             })
             .collect();
         let start = Instant::now();
-        fx.library.index_text(&job.sha256, sections).unwrap();
+        fx.library.index_text(&book.sha256, sections).unwrap();
         indexing += start.elapsed().as_secs_f64();
     }
     let data = fx.path(".library");
@@ -123,7 +123,7 @@ fn five_hundred_books() {
     let start = Instant::now();
     let one = fx
         .library
-        .search_inside(&common, Some(jobs[books / 2].book_id), 1, 500)
+        .search_inside(&common, Some(unindexed[books / 2].book_id), 1, 500)
         .unwrap();
     println!(
         "all of one book: {:.3} s, {} hits",

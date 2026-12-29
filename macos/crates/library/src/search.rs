@@ -1,12 +1,12 @@
 use crate::error::Result;
-use crate::fold::fold;
-use crate::model::{Facet, FacetCount, Metadata, SearchPage, SearchQuery, SortField};
+use crate::fold::for_search;
+use crate::model::{BookDetails, BookGroup, BookGroupCount, SearchQuery, SearchResults, SortBy};
 use crate::{query, store};
 use rusqlite::{params_from_iter, types::Value, Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-pub(crate) fn run(conn: &Connection, root: &Path, query: &SearchQuery) -> Result<SearchPage> {
+pub(crate) fn run(conn: &Connection, root: &Path, query: &SearchQuery) -> Result<SearchResults> {
     with(conn, root, query, None)
 }
 
@@ -14,21 +14,21 @@ pub(crate) fn with(
     conn: &Connection,
     root: &Path,
     query: &SearchQuery,
-    facet: Option<(Facet, &str)>,
-) -> Result<SearchPage> {
+    group: Option<(BookGroup, &str)>,
+) -> Result<SearchResults> {
     let tx = conn.unchecked_transaction()?;
-    let (mut condition, mut values) = query::condition(&tx, &query.text)?;
-    if let Some((facet, value)) = facet {
+    let (mut condition, mut values) = query::search_condition(&tx, &query.text)?;
+    if let Some((kind, value)) = group {
         values.push(Value::Text(value.to_owned()));
         let n = values.len();
         let of = |table: &str| {
             format!("EXISTS (SELECT 1 FROM {table} WHERE book_id = books.id AND value = ?{n})")
         };
-        let has = match facet {
-            Facet::Author => of("authors"),
-            Facet::Tag => of("tags"),
-            Facet::Language => of("languages"),
-            Facet::Series => format!("series = ?{n}"),
+        let has = match kind {
+            BookGroup::Author => of("authors"),
+            BookGroup::Tag => of("tags"),
+            BookGroup::Language => of("languages"),
+            BookGroup::Series => format!("series = ?{n}"),
         };
         condition = format!("({condition}) AND {has}");
     }
@@ -54,43 +54,43 @@ pub(crate) fn with(
         .into_iter()
         .map(|id| store::read_book(&tx, root, id))
         .collect::<Result<_>>()?;
-    Ok(SearchPage { total, books })
+    Ok(SearchResults { total, books })
 }
 
-fn order(sort: SortField, descending: bool) -> String {
+fn order(sort: SortBy, descending: bool) -> String {
     let direction = if descending { "DESC" } else { "ASC" };
     let by = |key: &str, empty: &str| format!("{empty}, {key} {direction}");
     let main = match sort {
-        SortField::Title => format!("sort_title {direction}"),
-        SortField::Author => by("sort_author", "sort_author = ''"),
-        SortField::Series => format!(
+        SortBy::Title => format!("sort_title {direction}"),
+        SortBy::Author => by("sort_author", "sort_author = ''"),
+        SortBy::Series => format!(
             "{}, series_index {direction}",
             by("sort_series", "sort_series = ''")
         ),
-        SortField::Added => format!("added_at {direction}"),
-        SortField::Modified => format!("modified_at {direction}"),
-        SortField::Pubdate => by("pubdate", "pubdate IS NULL"),
-        SortField::Rating => by("books.rating", "books.rating IS NULL"),
-        SortField::LastRead => by("last_read", "last_read IS NULL"),
-        SortField::Pages => by("pages", "pages IS NULL"),
-        SortField::Percent => by("percent", "percent IS NULL"),
+        SortBy::Added => format!("added_at {direction}"),
+        SortBy::Modified => format!("modified_at {direction}"),
+        SortBy::Pubdate => by("pubdate", "pubdate IS NULL"),
+        SortBy::Rating => by("books.rating", "books.rating IS NULL"),
+        SortBy::LastRead => by("last_read", "last_read IS NULL"),
+        SortBy::Pages => by("pages", "pages IS NULL"),
+        SortBy::Progress => by("percent", "percent IS NULL"),
     };
     format!("{main}, sort_title, books.id")
 }
 
-pub(crate) fn facet(conn: &Connection, facet: Facet) -> Result<Vec<FacetCount>> {
-    let from = match facet {
-        Facet::Author => "authors",
-        Facet::Tag => "tags",
-        Facet::Language => "languages",
-        Facet::Series => "(SELECT series AS value FROM books WHERE series IS NOT NULL)",
+pub(crate) fn groups(conn: &Connection, group: BookGroup) -> Result<Vec<BookGroupCount>> {
+    let from = match group {
+        BookGroup::Author => "authors",
+        BookGroup::Tag => "tags",
+        BookGroup::Language => "languages",
+        BookGroup::Series => "(SELECT series AS value FROM books WHERE series IS NOT NULL)",
     };
-    let mut all: Vec<FacetCount> = conn
+    let mut all: Vec<BookGroupCount> = conn
         .prepare_cached(&format!(
             "SELECT value, count(*) FROM {from} GROUP BY value"
         ))?
         .query_map([], |r| {
-            Ok(FacetCount {
+            Ok(BookGroupCount {
                 value: r.get(0)?,
                 books: r.get(1)?,
             })
@@ -100,9 +100,17 @@ pub(crate) fn facet(conn: &Connection, facet: Facet) -> Result<Vec<FacetCount>> 
     Ok(all)
 }
 
-pub(crate) fn same_book(conn: &Connection, meta: &Metadata, format: &str) -> Result<Option<i64>> {
-    let title = format!("\n{}\n", fold(&meta.title));
-    let authors: String = meta.authors.iter().map(|a| fold(a) + "\n").collect();
+pub(crate) fn book_lacking_format(
+    conn: &Connection,
+    details: &BookDetails,
+    format: &str,
+) -> Result<Option<i64>> {
+    let title = format!("\n{}\n", for_search(&details.title));
+    let authors: String = details
+        .authors
+        .iter()
+        .map(|a| for_search(a) + "\n")
+        .collect();
     Ok(conn
         .prepare_cached(
             "SELECT id FROM books WHERE find_title = ?1 AND find_authors = ?2
@@ -115,14 +123,18 @@ pub(crate) fn same_book(conn: &Connection, meta: &Metadata, format: &str) -> Res
         .optional()?)
 }
 
-pub(crate) fn by_title(conn: &Connection, title: &str, authors: &[String]) -> Result<Option<i64>> {
-    let title = words(&fold(title)).join(" ");
+pub(crate) fn book_by_title_and_authors(
+    conn: &Connection,
+    title: &str,
+    authors: &[String],
+) -> Result<Option<i64>> {
+    let title = words(&for_search(title)).join(" ");
     let sorted = |author: &str| {
         let mut names: Vec<String> = words(author).into_iter().map(Into::into).collect();
         names.sort_unstable();
         names.join(" ")
     };
-    let authors: Vec<String> = authors.iter().map(|a| sorted(&fold(a))).collect();
+    let authors: Vec<String> = authors.iter().map(|a| sorted(&for_search(a))).collect();
     if title.is_empty() {
         return Ok(None);
     }

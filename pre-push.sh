@@ -50,6 +50,7 @@ run_all() {
     start kindle-ui kindle "${kindle[@]}" -p ui
     start kindle-rest kindle "${kindle[@]}" --workspace --exclude kashkol --exclude ui
     start installer kindle/tests python3 -m unittest discover
+    start quality quality python3 -m unittest discover
     # docs/install.md promises Python 3.9: also the system's own, if it is older
     local system current
     current="$(version_of python3)" || return 1

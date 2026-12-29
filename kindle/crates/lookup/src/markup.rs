@@ -226,7 +226,8 @@ impl Builder {
                     .starts_with(|c: char| c.is_ascii_alphabetic() || "/!?".contains(c)) =>
                 {
                     if let Some(rest) = text.strip_prefix("<!--") {
-                        used = rest.find("-->").map_or(text.len(), |at| at + 7);
+                        const COMMENT_MARKS: usize = "<!--".len() + "-->".len();
+                        used = rest.find("-->").map_or(text.len(), |at| at + COMMENT_MARKS);
                     } else if let Some(end) = text.find('>') {
                         used = end + 1;
                         used += self.tag(&text[1..end], &text[used..], lines);
@@ -340,11 +341,12 @@ fn attribute(attributes: &str, wanted: &str) -> Option<String> {
 
 /// The character an entity at the start of `text` stands for, and its length.
 fn entity(text: &str) -> Option<(char, usize)> {
+    const HEX: u32 = 16;
     let end = text.bytes().take(MAX_ENTITY + 2).position(|b| b == b';')?;
     let name = &text[1..end];
     let plain = if let Some(number) = name.strip_prefix('#') {
         let code = match number.strip_prefix(['x', 'X']) {
-            Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+            Some(hex) => u32::from_str_radix(hex, HEX).ok()?,
             None => number.parse().ok()?,
         };
         char::from_u32(code).filter(|&c| c != '\0')?

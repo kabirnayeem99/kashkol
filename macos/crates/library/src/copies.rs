@@ -21,7 +21,7 @@ impl Library {
     pub fn remember_sent(&self, copy: &SentCopy) -> Result<()> {
         let _lock = self.lock()?;
         self.write(|tx| {
-            store::read_metadata(tx, copy.book_id)?;
+            store::read_details(tx, copy.book_id)?;
             tx.execute(
                 "INSERT OR IGNORE INTO sent_files (book_id, path, md5) VALUES (?1, ?2, ?3)",
                 params![copy.book_id, copy.path, copy.md5],

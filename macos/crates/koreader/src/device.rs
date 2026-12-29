@@ -2,7 +2,7 @@
 
 use crate::protocol::{net_error, read_message, write_message, Opcode};
 use crate::server::ServerConfig;
-use crate::sidecar::{parse_sidecar, sidecar_path, ReadingState};
+use crate::sidecar::{parse_sidecar, sidecar_path, Sidecar};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -36,7 +36,7 @@ pub struct DeviceInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DeviceBook {
+pub struct EReaderBook {
     pub path: String,
     pub uuid: Option<String>,
     pub title: String,
@@ -47,7 +47,7 @@ pub struct DeviceBook {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct BookToSend {
     pub file: PathBuf,
-    pub path_on_device: String,
+    pub path_on_ereader: String,
     pub uuid: String,
     pub title: String,
     pub authors: Vec<String>,
@@ -58,7 +58,7 @@ pub struct BookToSend {
     pub last_modified: Option<String>,
 }
 
-pub struct Device {
+pub struct WirelessDevice {
     reader: BufReader<TcpStream>,
     info: DeviceInfo,
     device_info: Map<String, Value>,
@@ -122,7 +122,7 @@ pub(crate) fn check_path(
     }
 }
 
-impl Device {
+impl WirelessDevice {
     pub(crate) fn open(stream: TcpStream, config: &ServerConfig) -> Result<Self> {
         let address: IpAddr = stream.peer_addr().map_err(net_error)?.ip();
         stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
@@ -245,7 +245,7 @@ impl Device {
             .ok_or_else(|| self.unexpected("no free space in the answer"))
     }
 
-    pub fn books(&mut self) -> Result<Vec<DeviceBook>> {
+    pub fn books(&mut self) -> Result<Vec<EReaderBook>> {
         let ans = self.call(
             Opcode::GetBookCount,
             &json!({
@@ -275,7 +275,7 @@ impl Device {
             let Some(path) = string(&book, "lpath") else {
                 continue;
             };
-            books.push(DeviceBook {
+            books.push(EReaderBook {
                 uuid: string(&book, "uuid"),
                 title: string(&book, "title").unwrap_or_else(|| path.clone()),
                 authors: strings(&book, "authors"),
@@ -292,10 +292,10 @@ impl Device {
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<()> {
         let invalid = |reason: &str| Error::InvalidBook {
-            path: book.path_on_device.clone(),
+            path: book.path_on_ereader.clone(),
             reason: reason.into(),
         };
-        check_path(&book.path_on_device, &self.info.accepted_extensions).map_err(invalid)?;
+        check_path(&book.path_on_ereader, &self.info.accepted_extensions).map_err(invalid)?;
         let mut file = File::open(&book.file)?;
         let size = file.metadata()?.len();
         if size == 0 {
@@ -308,11 +308,11 @@ impl Device {
         self.send(
             Opcode::SendBook,
             &json!({
-                "lpath": book.path_on_device,
+                "lpath": book.path_on_ereader,
                 "length": size,
                 "metadata": {
                     "uuid": book.uuid,
-                    "lpath": book.path_on_device,
+                    "lpath": book.path_on_ereader,
                     "title": book.title,
                     "authors": book.authors,
                     "tags": book.tags,
@@ -334,14 +334,14 @@ impl Device {
             Opcode::Ok => {}
             Opcode::Error => {
                 return Err(Error::Refused {
-                    path: book.path_on_device.clone(),
+                    path: book.path_on_ereader.clone(),
                     message: string(&answer, "message").unwrap_or_default(),
                 })
             }
             other => return Err(self.unexpected(&format!("{other:?} when sending a book"))),
         }
 
-        // The device now takes exactly this many bytes as the book, whatever happens
+        // The e-reader now takes exactly this many bytes as the book, whatever happens
         self.broken = true;
         let mut buf = vec![0u8; self.packet_size];
         let mut sent = 0;
@@ -376,25 +376,22 @@ impl Device {
         Ok(())
     }
 
-    /// The reading state of a book, None if it was never opened
-    pub fn reading_state(&mut self, book_path: &str) -> Result<Option<ReadingState>> {
-        self.reading_states(&[book_path])?.remove(0)
+    /// The sidecar of a book, None if it was never opened
+    pub fn sidecar(&mut self, book_path: &str) -> Result<Option<Sidecar>> {
+        self.sidecars(&[book_path])?.remove(0)
     }
 
-    pub fn reading_states(
-        &mut self,
-        book_paths: &[&str],
-    ) -> Result<Vec<Result<Option<ReadingState>>>> {
+    pub fn sidecars(&mut self, book_paths: &[&str]) -> Result<Vec<Result<Option<Sidecar>>>> {
         self.reader
             .get_ref()
             .set_read_timeout(Some(SIDECAR_TIMEOUT))?;
-        let ans = self.sidecars(book_paths);
+        let ans = self.request_sidecars(book_paths);
         self.broken |= ans.is_err();
         self.reader.get_ref().set_read_timeout(Some(TIMEOUT))?;
         ans
     }
 
-    fn sidecars(&mut self, book_paths: &[&str]) -> Result<Vec<Result<Option<ReadingState>>>> {
+    fn request_sidecars(&mut self, book_paths: &[&str]) -> Result<Vec<Result<Option<Sidecar>>>> {
         for path in book_paths {
             self.request_file(&sidecar_path(path))?;
         }

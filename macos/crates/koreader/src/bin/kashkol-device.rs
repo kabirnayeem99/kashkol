@@ -1,4 +1,4 @@
-use kashkol_koreader::{BookToSend, Device, Error, Server, ServerConfig};
+use kashkol_koreader::{BookToSend, Error, ServerConfig, WirelessDevice, WirelessServer};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -54,13 +54,13 @@ fn book_for(file: PathBuf) -> BookToSend {
         Some((title, author)) => (title.to_owned(), author.to_owned()),
         None => (stem, "Unknown".into()),
     };
-    let path_on_device = file
+    let path_on_ereader = file
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     BookToSend {
-        uuid: format!("kashkol-prototype:{path_on_device}"),
-        path_on_device,
+        uuid: format!("kashkol-prototype:{path_on_ereader}"),
+        path_on_ereader,
         title,
         authors: vec![author],
         file,
@@ -68,7 +68,7 @@ fn book_for(file: PathBuf) -> BookToSend {
     }
 }
 
-fn use_device(device: &mut Device, options: Options) -> Result<(), Error> {
+fn use_ereader(device: &mut WirelessDevice, options: Options) -> Result<(), Error> {
     let info = device.info();
     println!("Connected: {} (KOReader {})", info.name, info.app_version);
     println!("Free space: {} MB", device.free_space()? / 1_000_000);
@@ -84,12 +84,12 @@ fn use_device(device: &mut Device, options: Options) -> Result<(), Error> {
         if !options.progress {
             continue;
         }
-        match device.reading_state(&book.path) {
+        match device.sidecar(&book.path) {
             Ok(None) => println!("      not opened yet, or progress is stored elsewhere"),
             Ok(Some(s)) => println!(
-                "      {:.0}%  status: {:?}  rating: {:?}  highlights: {}",
-                s.percent.unwrap_or(0.0),
-                s.status,
+                "      {:.0}%  status: {}  rating: {:?}  highlights: {}",
+                s.progress.unwrap_or(0.0),
+                format!("{:?}", s.status).replace("SetAside", "OnHold"),
                 s.rating,
                 s.highlights.len()
             ),
@@ -99,7 +99,7 @@ fn use_device(device: &mut Device, options: Options) -> Result<(), Error> {
     }
     for file in options.files {
         let book = book_for(file);
-        println!("Sending {}", book.path_on_device);
+        println!("Sending {}", book.path_on_ereader);
         let mut shown = 0;
         device.send_book(&book, &mut |sent, total| {
             let percent = sent * 100 / total;
@@ -114,7 +114,7 @@ fn use_device(device: &mut Device, options: Options) -> Result<(), Error> {
 }
 
 fn run(options: Options) -> Result<(), Error> {
-    let server = Server::start(ServerConfig {
+    let server = WirelessServer::start(ServerConfig {
         port: options.port,
         password: options.password.clone(),
         library_name: "Kashkol".into(),
@@ -126,7 +126,7 @@ fn run(options: Options) -> Result<(), Error> {
         println!("Another program, probably calibre, is also answering KOReader. Close it first.");
     }
     let mut device = server.accept()?;
-    use_device(&mut device, options)?;
+    use_ereader(&mut device, options)?;
     device.eject()?;
     println!("Done, disconnected.");
     Ok(())

@@ -15,14 +15,14 @@ import Observation
 /// 4. `close()` when the window closes. Nothing is called after it.
 ///
 /// The pages never write to the book, and never call the core to save things.
-/// That is up to ReaderSession.
+/// That is up to OpenBook.
 @MainActor
 protocol ReaderPages: AnyObject, Observable {
     var pageCount: Int { get }
     /// Counted from 1
     var page: Int { get }
     /// 0 to 100, counted as KOReader does: the last page is 100
-    var percent: Double { get }
+    var progress: Double { get }
     var isAtEnd: Bool { get }
     var place: Place { get }
     var isRightToLeft: Bool { get }
@@ -39,7 +39,7 @@ protocol ReaderPages: AnyObject, Observable {
     func go(to hit: SearchHit)
     func go(to highlight: Highlight)
     /// Goes to what a search inside all books found, and marks it as `go(to: SearchHit)` does
-    func jump(to passage: InsideHit) async
+    func jump(to passage: InsideMatch) async
 
     var contents: [ContentsEntry] { get }
     func search(_ text: String, found: @escaping @MainActor ([SearchHit]) -> Void) async
@@ -136,7 +136,7 @@ enum ReaderError: LocalizedError {
 let readerFormats: Set<String> = ["pdf", "epub", "fb2", "mobi"]
 
 @MainActor
-func makeReaderPages(for book: Book, file: BookFile, core: Kashkol, password: String? = nil) async throws -> (any ReaderPages)? {
+func makeReaderPages(for book: Book, file: BookFile, core: LibraryCore, password: String? = nil) async throws -> (any ReaderPages)? {
     let url = URL(fileURLWithPath: file.path)
     switch file.format {
     case "pdf":

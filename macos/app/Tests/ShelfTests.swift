@@ -59,11 +59,11 @@ final class ShelfTests: XCTestCase {
         (view as? BowlView).map { [$0] } ?? view.subviews.flatMap { bowls(in: $0) }
     }
 
-    private func sample(_ n: Int, title: String = "A Book", cover: String? = nil, percent: Double? = nil, status: ReadingStatus = .unread,
+    private func sample(_ n: Int, title: String = "A Book", cover: String? = nil, progress: Double? = nil, status: ReadingStatus = .unread,
                         highlights: UInt32 = 0, lastRead: String? = nil, added: Date = .now, languages: [String] = []) -> Book {
-        Book(id: Int64(n), uuid: "uuid-\(n)", title: title, authors: ["Ada Finch"], tags: [], series: nil, seriesIndex: nil, rating: nil,
+        Book(id: Int64(n), uuid: "uuid-\(n)", title: title, authors: ["Ada Finch"], tags: [], series: nil, seriesIndex: nil, ratingHalfStars: nil,
              publisher: nil, pubdate: nil, languages: languages, description: nil, identifiers: [:], cover: cover, files: [], pages: nil,
-             words: nil, addedAt: Int64(added.timeIntervalSince1970), modifiedAt: 0, percent: percent, status: status, deviceRating: nil,
+             words: nil, addedAt: Int64(added.timeIntervalSince1970), modifiedAt: 0, progress: progress, status: status, koreaderStars: nil,
              review: nil, lastRead: lastRead, highlightCount: highlights)
     }
 
@@ -251,8 +251,8 @@ final class ShelfTests: XCTestCase {
         XCTAssertEqual(Array(written.keys), [old.uuid])
 
         XCTAssertEqual(sample(1).wearLevel, 0)
-        XCTAssertEqual(sample(1, percent: 30, status: .reading).wearLevel, 1)
-        XCTAssertEqual(sample(1, percent: 80, status: .reading).wearLevel, 2)
+        XCTAssertEqual(sample(1, progress: 30, status: .reading).wearLevel, 1)
+        XCTAssertEqual(sample(1, progress: 80, status: .reading).wearLevel, 2)
         XCTAssertEqual(sample(1, status: .finished).wearLevel, 2)
         XCTAssertEqual(sample(1, status: .finished, highlights: 30).wearLevel, 3)
         XCTAssertTrue(sample(1, title: "آبِ گم").isRightToLeft)
@@ -305,7 +305,7 @@ final class ShelfTests: XCTestCase {
                                               status: [.unread, .reading, .finished, .finished][row % 4],
                                               highlights: row % 4 == 3 ? 30 : 0,
                                               added: row < 4 ? .now : old.addingTimeInterval(Double(3 - row % 4) * 170 * 86400))
-                            let read = row % 4 == 1 ? self.sample(row * 4 + n, title: titles[n], cover: covers[n], percent: 30, added: .now) : book
+                            let read = row % 4 == 1 ? self.sample(row * 4 + n, title: titles[n], cover: covers[n], progress: 30, added: .now) : book
                             CoverView(book: row == 1 ? read : book).wear(row == 1 ? read : book, in: self.folder).frame(width: 140, height: 210)
                         }
                     }
@@ -332,7 +332,7 @@ final class ShelfTests: XCTestCase {
         let old = Date.now.addingTimeInterval(-900 * 86400)
         // Far more worn and dusty than a real library
         let books = (0..<548).map { n in
-            sample(n, title: "Book \(n)", cover: covers[n % 12], percent: n % 3 == 0 ? nil : Double(n % 100), status: n % 4 == 0 ? .finished : .reading,
+            sample(n, title: "Book \(n)", cover: covers[n % 12], progress: n % 3 == 0 ? nil : Double(n % 100), status: n % 4 == 0 ? .finished : .reading,
                    highlights: UInt32(n % 40), added: n % 2 == 0 ? old : .now)
         }
         // Imported lately, one in ten of them read

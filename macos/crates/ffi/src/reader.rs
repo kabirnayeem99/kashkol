@@ -1,11 +1,11 @@
 use crate::{failed, Result};
-use kashkol_core::epub::protection;
+use kashkol_core::epub::copy_protection;
 use kashkol_reader as reader;
 use std::path::{Path, PathBuf};
 
 /// Sizes are in pixels of the screen
 #[derive(uniffi::Record)]
-pub struct EpubLook {
+pub struct EpubAppearance {
     pub font: String,
     pub fallback_fonts: Vec<String>,
     pub width: u32,
@@ -22,8 +22,8 @@ pub struct EpubLook {
     pub ink: u32,
 }
 
-impl From<EpubLook> for reader::Look {
-    fn from(l: EpubLook) -> Self {
+impl From<EpubAppearance> for reader::Appearance {
+    fn from(l: EpubAppearance) -> Self {
         Self {
             font: l.font,
             fallback_fonts: l.fallback_fonts,
@@ -45,7 +45,7 @@ impl From<EpubLook> for reader::Look {
 
 /// Four bytes for each pixel: blue, green, red, unused
 #[derive(uniffi::Record)]
-pub struct EpubPicture {
+pub struct EpubPageImage {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
@@ -56,7 +56,7 @@ pub struct EpubChapter {
     pub depth: u32,
     pub page: u32,
     pub title: String,
-    pub place: String,
+    pub xpointer: String,
 }
 
 #[derive(uniffi::Record)]
@@ -120,7 +120,7 @@ impl EpubDocument {
     #[uniffi::constructor]
     pub fn open(
         path: String,
-        look: EpubLook,
+        appearance: EpubAppearance,
         language: String,
         dom_version: Option<u32>,
     ) -> Result<Self> {
@@ -133,12 +133,12 @@ impl EpubDocument {
                 "The file of this book is damaged, it is not an EPUB.",
             ));
         }
-        if let Some(scheme) = is_epub.then(|| protection(path)).flatten() {
+        if let Some(scheme) = is_epub.then(|| copy_protection(path)).flatten() {
             return Err(failed(format!(
                 "This book is protected against copying ({scheme}), only the shop's own app can open it."
             )));
         }
-        reader::Document::open(path, &look.into(), &language, dom_version)
+        reader::Document::open(path, &appearance.into(), &language, dom_version)
             .map(Self)
             .map_err(failed)
     }
@@ -147,20 +147,20 @@ impl EpubDocument {
         self.0.dom_version()
     }
 
-    pub fn set_look(&self, look: EpubLook) {
-        self.0.set_look(&look.into());
+    pub fn set_appearance(&self, appearance: EpubAppearance) {
+        self.0.set_appearance(&appearance.into());
     }
 
     pub fn page_count(&self) -> u32 {
         self.0.page_count()
     }
 
-    pub fn place(&self, page: u32) -> String {
-        self.0.place(page)
+    pub fn xpointer_at_page(&self, page: u32) -> String {
+        self.0.xpointer_at_page(page)
     }
 
-    pub fn page_of_place(&self, place: String) -> Option<u32> {
-        self.0.page_of_place(&place)
+    pub fn page_of_xpointer(&self, xpointer: String) -> Option<u32> {
+        self.0.page_of_xpointer(&xpointer)
     }
 
     pub fn contents(&self) -> Vec<EpubChapter> {
@@ -170,14 +170,14 @@ impl EpubDocument {
                 depth: c.depth,
                 page: c.page,
                 title: c.title,
-                place: c.place,
+                xpointer: c.xpointer,
             })
             .collect()
     }
 
-    pub fn draw(&self, page: u32) -> EpubPicture {
+    pub fn draw(&self, page: u32) -> EpubPageImage {
         let p = self.0.draw(page);
-        EpubPicture {
+        EpubPageImage {
             width: p.width,
             height: p.height,
             pixels: p.pixels,

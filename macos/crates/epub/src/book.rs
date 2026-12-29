@@ -25,7 +25,7 @@ pub(crate) const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "bmp
 const FONT_EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "woff", "woff2"];
 const NOT_HTML_EXTENSIONS: &[&str] = &["opf", "xpgt", "ncx", "css"];
 
-pub(crate) struct Book {
+pub(crate) struct EpubPackage {
     archive: Archive,
     files: BTreeMap<String, Entry>,
     texts: HashMap<String, Arc<Decoded>>,
@@ -38,7 +38,7 @@ pub(crate) struct Book {
     pub warnings: Vec<Warning>,
 }
 
-impl Book {
+impl EpubPackage {
     pub fn open(path: &Path) -> Result<Self> {
         let mut archive = Archive::open(path, Limits::default())?;
         if let Some(scheme) = drm_scheme(&mut archive)? {

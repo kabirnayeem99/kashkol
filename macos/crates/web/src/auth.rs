@@ -19,7 +19,7 @@ const FORGET: Duration = Duration::from_secs(10 * 60);
 const PAUSE: Duration = Duration::from_millis(500);
 const MAX_ADDRESSES: usize = 1000;
 
-struct Failures {
+struct LoginFailures {
     count: u32,
     last: Instant,
     locked_until: Option<Instant>,
@@ -29,10 +29,10 @@ pub(crate) struct Auth {
     user: String,
     password: String,
     secret: String,
-    failures: Mutex<HashMap<IpAddr, Failures>>,
+    failures: Mutex<HashMap<IpAddr, LoginFailures>>,
 }
 
-enum Verdict {
+enum LoginCheck {
     Right,
     Stale,
     Wrong,
@@ -83,18 +83,18 @@ impl Auth {
                     .with("Retry-After", seconds.to_string()),
             );
         }
-        match self.verdict(request) {
-            Verdict::Right => {
+        match self.login_check(request) {
+            LoginCheck::Right => {
                 failures.remove(&request.peer);
                 None
             }
-            Verdict::Nothing => Some(self.challenge(false)),
-            Verdict::Stale => Some(self.challenge(true)),
-            Verdict::Wrong => {
+            LoginCheck::Nothing => Some(self.challenge(false)),
+            LoginCheck::Stale => Some(self.challenge(true)),
+            LoginCheck::Wrong => {
                 if failures.len() >= MAX_ADDRESSES {
                     failures.retain(|_, f| at.duration_since(f.last) < LOCKED);
                 }
-                let entry = failures.entry(request.peer).or_insert(Failures {
+                let entry = failures.entry(request.peer).or_insert(LoginFailures {
                     count: 0,
                     last: at,
                     locked_until: None,
@@ -128,30 +128,30 @@ impl Auth {
             )
     }
 
-    fn verdict(&self, request: &Request) -> Verdict {
+    fn login_check(&self, request: &Request) -> LoginCheck {
         let Some(header) = request.header("Authorization") else {
-            return Verdict::Nothing;
+            return LoginCheck::Nothing;
         };
         let (scheme, rest) = header.split_once(' ').unwrap_or((header, ""));
         if scheme.eq_ignore_ascii_case("Basic") {
             let given = decode_base64(rest.trim()).and_then(|b| String::from_utf8(b).ok());
             let wanted = format!("{}:{}", self.user, self.password);
             match given {
-                Some(given) if same(&given, &wanted) => Verdict::Right,
-                _ => Verdict::Wrong,
+                Some(given) if same(&given, &wanted) => LoginCheck::Right,
+                _ => LoginCheck::Wrong,
             }
         } else if scheme.eq_ignore_ascii_case("Digest") {
             self.digest(request, &parameters(rest))
         } else {
-            Verdict::Nothing
+            LoginCheck::Nothing
         }
     }
 
-    fn digest(&self, request: &Request, given: &HashMap<String, String>) -> Verdict {
+    fn digest(&self, request: &Request, given: &HashMap<String, String>) -> LoginCheck {
         let get = |name: &str| given.get(name).map_or("", String::as_str);
         let (nonce, uri) = (get("nonce"), get("uri"));
         if uri != request.target {
-            return Verdict::Wrong;
+            return LoginCheck::Wrong;
         }
         let ha1 = md5(&format!("{}:{REALM}:{}", self.user, self.password));
         let ha2 = md5(&format!("{}:{uri}", request.method));
@@ -164,7 +164,7 @@ impl Auth {
             )),
         };
         if !(same(get("username"), &self.user) & same(get("response"), &expected)) {
-            return Verdict::Wrong;
+            return LoginCheck::Wrong;
         }
         let made = nonce
             .split_once('.')
@@ -173,9 +173,9 @@ impl Auth {
             // A nonce from before a restart, or an old one: ask again without
             // bothering the user
             Some(time) if same(nonce, &self.nonce(time)) && now() < time + NONCE_LIFE => {
-                Verdict::Right
+                LoginCheck::Right
             }
-            _ => Verdict::Stale,
+            _ => LoginCheck::Stale,
         }
     }
 }

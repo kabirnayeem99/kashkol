@@ -20,6 +20,31 @@ const LOCATOR_LENGTH: usize = 20;
 const STORED: u16 = 0;
 const DEFLATED: u16 = 8;
 
+// Record lengths and where their fields are, named as in PKWARE's APPNOTE.
+const END_DIRECTORY_SIZE_AT: usize = 12;
+const END_DIRECTORY_OFFSET_AT: usize = 16;
+const LOCATOR_64_END_OFFSET_AT: usize = 8;
+const END_64_LENGTH: usize = 56;
+const END_64_DIRECTORY_SIZE_AT: usize = 40;
+const END_64_DIRECTORY_OFFSET_AT: usize = 48;
+const LOCAL_LENGTH: usize = 30;
+const LOCAL_METHOD_AT: usize = 8;
+const LOCAL_NAME_LENGTH_AT: usize = 26;
+const LOCAL_EXTRA_LENGTH_AT: usize = 28;
+const CENTRAL_FLAGS_AT: usize = 8;
+const CENTRAL_CRC_AT: usize = 16;
+const CENTRAL_PACKED_SIZE_AT: usize = 20;
+const CENTRAL_SIZE_AT: usize = 24;
+const CENTRAL_NAME_LENGTH_AT: usize = 28;
+const CENTRAL_EXTRA_LENGTH_AT: usize = 30;
+const CENTRAL_COMMENT_LENGTH_AT: usize = 32;
+const CENTRAL_LOCAL_OFFSET_AT: usize = 42;
+const CENTRAL_LENGTH: usize = 46;
+/// The tag and length before the data of an extra field.
+const EXTRA_HEADER_BYTES: usize = 4;
+/// Bytes taken in at once by the CRC-32.
+const CRC_SLICES: usize = 8;
+
 pub(crate) struct ZipFile {
     /// Raw bytes: crengine matches names exactly, without case folding or Unicode normalisation.
     pub name: Vec<u8>,
@@ -43,7 +68,7 @@ impl<R: Read + Seek> Archive<R> {
             return Err(NotSure::NotEpub);
         }
         // crengine only treats a file as a ZIP when it starts with a local header.
-        if read_at(&mut source, 0, 4)? != LOCAL_HEADER.to_le_bytes() {
+        if read_at(&mut source, 0, size_of_val(&LOCAL_HEADER))? != LOCAL_HEADER.to_le_bytes() {
             return Err(NotSure::NotEpub);
         }
 
@@ -56,22 +81,22 @@ impl<R: Read + Seek> Archive<R> {
             .ok_or(NotSure::Damaged("no end of ZIP directory"))?;
 
         let mut end_position = tail_start + end as u64;
-        let mut size = u64::from(field32(&tail, end + 12)?);
-        let mut offset = u64::from(field32(&tail, end + 16)?);
+        let mut size = u64::from(field32(&tail, end + END_DIRECTORY_SIZE_AT)?);
+        let mut offset = u64::from(field32(&tail, end + END_DIRECTORY_OFFSET_AT)?);
         let locator = end
             .checked_sub(LOCATOR_LENGTH)
             .filter(|&at| le32(&tail, at) == Some(LOCATOR_64));
         if let Some(locator) = locator {
-            end_position = field64(&tail, locator + 8)?;
-            if end_position > length.saturating_sub(56) {
+            end_position = field64(&tail, locator + LOCATOR_64_END_OFFSET_AT)?;
+            if end_position > length.saturating_sub(END_64_LENGTH as u64) {
                 return Err(NotSure::Damaged("bad ZIP64 locator"));
             }
-            let record = read_at(&mut source, end_position, 56)?;
+            let record = read_at(&mut source, end_position, END_64_LENGTH)?;
             if le32(&record, 0) != Some(END_OF_DIRECTORY_64) {
                 return Err(NotSure::Damaged("bad ZIP64 end record"));
             }
-            size = field64(&record, 40)?;
-            offset = field64(&record, 48)?;
+            size = field64(&record, END_64_DIRECTORY_SIZE_AT)?;
+            offset = field64(&record, END_64_DIRECTORY_OFFSET_AT)?;
         }
 
         if size > MAX_DIRECTORY_BYTES {
@@ -120,16 +145,18 @@ impl<R: Read + Seek> Archive<R> {
         }
         let (size, packed, crc, offset) = (entry.size, entry.packed, entry.crc, entry.offset);
 
-        if offset > self.length.saturating_sub(30) {
+        if offset > self.length.saturating_sub(LOCAL_LENGTH as u64) {
             return Err(NotSure::Damaged("entry starts past the end"));
         }
-        let header = read_at(&mut self.source, offset, 30)?;
+        let header = read_at(&mut self.source, offset, LOCAL_LENGTH)?;
         if le32(&header, 0) != Some(LOCAL_HEADER) {
             return Err(NotSure::Damaged("bad local header"));
         }
-        let method = field16(&header, 8)?;
-        let start =
-            offset + 30 + u64::from(field16(&header, 26)?) + u64::from(field16(&header, 28)?);
+        let method = field16(&header, LOCAL_METHOD_AT)?;
+        let start = offset
+            + LOCAL_LENGTH as u64
+            + u64::from(field16(&header, LOCAL_NAME_LENGTH_AT)?)
+            + u64::from(field16(&header, LOCAL_EXTRA_LENGTH_AT)?);
         if start
             .checked_add(packed)
             .is_none_or(|stop| stop > self.length)
@@ -167,7 +194,8 @@ impl<R: Read + Seek> Archive<R> {
 /// Inflates `packed` bytes of `source` into `output` and returns how many bytes came out.
 fn unpack(source: &mut impl Read, mut packed: u64, output: &mut [u8]) -> Result<usize, NotSure> {
     let mut state = InflateState::new_boxed(DataFormat::Raw);
-    let mut chunk = [0; 16 * 1024];
+    const CHUNK_BYTES: usize = 16 * 1024;
+    let mut chunk = [0; CHUNK_BYTES];
     let mut written = 0;
     loop {
         let wanted = packed.min(chunk.len() as u64) as usize;
@@ -206,10 +234,10 @@ fn parse_directory(directory: &[u8]) -> Result<Vec<ZipFile>, NotSure> {
         if entries.len() == MAX_ENTRIES {
             return Err(NotSure::TooLarge("entry count"));
         }
-        let name_length = usize::from(field16(directory, at + 28)?);
-        let extra_length = usize::from(field16(directory, at + 30)?);
-        let comment_length = usize::from(field16(directory, at + 32)?);
-        let name_start = at + 46;
+        let name_length = usize::from(field16(directory, at + CENTRAL_NAME_LENGTH_AT)?);
+        let extra_length = usize::from(field16(directory, at + CENTRAL_EXTRA_LENGTH_AT)?);
+        let comment_length = usize::from(field16(directory, at + CENTRAL_COMMENT_LENGTH_AT)?);
+        let name_start = at + CENTRAL_LENGTH;
         let extra_start = name_start + name_length;
         let name = bytes(directory, name_start, name_length)?.to_vec();
         let extra = bytes(directory, extra_start, extra_length)?;
@@ -220,11 +248,11 @@ fn parse_directory(directory: &[u8]) -> Result<Vec<ZipFile>, NotSure> {
 
         let mut entry = ZipFile {
             name,
-            flags: field16(directory, at + 8)?,
-            crc: field32(directory, at + 16)?,
-            packed: u64::from(field32(directory, at + 20)?),
-            size: u64::from(field32(directory, at + 24)?),
-            offset: u64::from(field32(directory, at + 42)?),
+            flags: field16(directory, at + CENTRAL_FLAGS_AT)?,
+            crc: field32(directory, at + CENTRAL_CRC_AT)?,
+            packed: u64::from(field32(directory, at + CENTRAL_PACKED_SIZE_AT)?),
+            size: u64::from(field32(directory, at + CENTRAL_SIZE_AT)?),
+            offset: u64::from(field32(directory, at + CENTRAL_LOCAL_OFFSET_AT)?),
         };
         apply_zip64(&mut entry, extra)?;
         entries.push(entry);
@@ -242,17 +270,17 @@ fn apply_zip64(entry: &mut ZipFile, extra: &[u8]) -> Result<(), NotSure> {
     let mut at = 0;
     while let (Some(tag), Some(length)) = (le16(extra, at), le16(extra, at + 2)) {
         if tag == 1 {
-            let values = bytes(extra, at + 4, usize::from(length))?;
+            let values = bytes(extra, at + EXTRA_HEADER_BYTES, usize::from(length))?;
             let mut next = 0;
             for field in [&mut entry.size, &mut entry.packed, &mut entry.offset] {
                 if *field == OVERFLOWED {
                     *field = field64(values, next)?;
-                    next += 8;
+                    next += size_of::<u64>();
                 }
             }
             break;
         }
-        at += 4 + usize::from(length);
+        at += EXTRA_HEADER_BYTES + usize::from(length);
     }
     Ok(())
 }
@@ -289,8 +317,8 @@ fn field32(data: &[u8], at: usize) -> Result<u32, NotSure> {
 
 fn field64(data: &[u8], at: usize) -> Result<u64, NotSure> {
     let low = u64::from(field32(data, at)?);
-    let high = u64::from(field32(data, at + 4)?);
-    Ok(high << 32 | low)
+    let high = u64::from(field32(data, at + size_of::<u32>())?);
+    Ok(high << u32::BITS | low)
 }
 
 /// Tables for CRC-32 taken eight bytes at a time, which matters on a slow ARM core.
@@ -325,7 +353,7 @@ const CRC_TABLES: [[u32; 256]; 8] = {
 };
 
 fn crc32(data: &[u8]) -> u32 {
-    let (blocks, rest) = data.as_chunks::<8>();
+    let (blocks, rest) = data.as_chunks::<CRC_SLICES>();
     let mut crc = !0u32;
     for block in blocks {
         let joined = u64::from_le_bytes(*block) ^ u64::from(crc);
@@ -336,7 +364,7 @@ fn crc32(data: &[u8]) -> u32 {
             .fold(0, |sum, (&byte, table)| sum ^ table[usize::from(byte)]);
     }
     for &byte in rest {
-        crc = (crc >> 8) ^ CRC_TABLES[0][usize::from(crc as u8 ^ byte)];
+        crc = (crc >> u8::BITS) ^ CRC_TABLES[0][usize::from(crc as u8 ^ byte)];
     }
     !crc
 }

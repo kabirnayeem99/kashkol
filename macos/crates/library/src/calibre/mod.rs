@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ImportOptions {
-    pub include_originals: bool,
+    #[serde(rename = "include_originals")]
+    pub calibre_backup_formats: bool,
     pub include_deleted: bool,
 }
 

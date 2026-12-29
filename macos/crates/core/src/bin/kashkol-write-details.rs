@@ -1,7 +1,7 @@
 //! Writes the library's covers and details into its EPUB files. Without
 //! `--write` it only lists what would change.
 
-use kashkol_core::Tools;
+use kashkol_core::BookTools;
 use kashkol_library::Library;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -26,13 +26,13 @@ fn run() -> Result<bool, String> {
         }
     }
     let library = Library::open(folder.ok_or(USAGE)?).map_err(|e| e.to_string())?;
-    let tools = Tools::new(library);
+    let tools = BookTools::new(library);
 
     let (mut changed, mut unchanged, mut failed, mut without) = (0u32, 0u32, 0u32, 0u32);
     let mut bytes = 0u64;
     let mut show = |id: i64, title: &str, result: kashkol_core::Result<_>| match result {
         Ok(Some(book)) => {
-            let book: kashkol_core::Embedded = book;
+            let book: kashkol_core::WrittenDetails = book;
             if book.changes.is_empty() {
                 unchanged += 1;
             } else {
@@ -57,11 +57,11 @@ fn run() -> Result<bool, String> {
     };
     if ids.is_empty() {
         tools
-            .embed_all_details(write, |book, result| show(book.id, &book.title, result))
+            .write_all_details(write, |book, result| show(book.id, &book.title, result))
             .map_err(|e| e.to_string())?;
     } else {
         for id in ids {
-            let result = tools.embed_details(id, write);
+            let result = tools.write_details_into_book(id, write);
             let title = match &result {
                 Ok(Some(book)) => book.title.clone(),
                 _ => String::new(),

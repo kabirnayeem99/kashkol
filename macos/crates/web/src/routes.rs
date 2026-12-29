@@ -5,7 +5,7 @@ use crate::auth::Auth;
 use crate::covers::Covers;
 use crate::http::{Request, Response};
 use crate::{epub, opds, pages, text};
-use kashkol_library::{Book, BookFile, Facet, Library, SearchPage, SearchQuery, SortField};
+use kashkol_library::{Book, BookFile, BookGroup, Library, SearchQuery, SearchResults, SortBy};
 use std::fs;
 use std::net::IpAddr;
 
@@ -36,15 +36,15 @@ pub(crate) type Answer = Result<Response, Failure>;
 pub(crate) struct Site {
     pub library: Library,
     pub uuid: String,
-    pub books: epub::Books,
+    pub books: epub::OpenBooks,
     auth: Auth,
     covers: Covers,
 }
 
 /// Which books, as the address says
-pub(crate) enum Shelf {
+pub(crate) enum Listing {
     All(String),
-    By(Facet, String),
+    By(BookGroup, String),
 }
 
 /// Refuses names that someone else's website could point at this Mac, to read
@@ -66,29 +66,29 @@ fn is_own_host(host: &str) -> bool {
             .any(|end| name.ends_with(end))
 }
 
-pub(crate) fn facet_kind(word: &str) -> Option<Facet> {
+pub(crate) fn group_from_word(word: &str) -> Option<BookGroup> {
     match word {
-        "author" | "authors" => Some(Facet::Author),
-        "series" => Some(Facet::Series),
-        "tag" | "tags" => Some(Facet::Tag),
-        "language" | "languages" => Some(Facet::Language),
+        "author" | "authors" => Some(BookGroup::Author),
+        "series" => Some(BookGroup::Series),
+        "tag" | "tags" => Some(BookGroup::Tag),
+        "language" | "languages" => Some(BookGroup::Language),
         _ => None,
     }
 }
 
-pub(crate) fn sort_order(name: &str) -> (SortField, bool) {
+pub(crate) fn sort_order(name: &str) -> (SortBy, bool) {
     match name {
-        "author" => (SortField::Author, false),
-        "series" => (SortField::Series, false),
-        "added" => (SortField::Added, true),
-        "published" => (SortField::Pubdate, true),
-        "rating" => (SortField::Rating, true),
-        _ => (SortField::Title, false),
+        "author" => (SortBy::Author, false),
+        "series" => (SortBy::Series, false),
+        "added" => (SortBy::Added, true),
+        "published" => (SortBy::Pubdate, true),
+        "rating" => (SortBy::Rating, true),
+        _ => (SortBy::Title, false),
     }
 }
 
 /// From 1
-pub(crate) fn page_number(request: &Request) -> u32 {
+pub(crate) fn list_page(request: &Request) -> u32 {
     let page = request.query("page").and_then(|p| p.parse().ok());
     page.unwrap_or(1).clamp(1, 1_000_000)
 }
@@ -100,7 +100,7 @@ impl Site {
             library,
             auth,
             covers: Covers::default(),
-            books: epub::Books::default(),
+            books: epub::OpenBooks::default(),
         })
     }
 
@@ -141,9 +141,9 @@ impl Site {
         match parts.as_slice() {
             [""] => pages::library(self, request),
             [kind @ ("authors" | "series" | "tags" | "languages")] => {
-                pages::facets(self, request, kind)
+                pages::groups_page(self, request, kind)
             }
-            ["by", kind] => pages::shelf(self, request, kind),
+            ["by", kind] => pages::listing_page(self, request, kind),
             ["book", book] => pages::book(self, id(book)?),
             ["read", book, file] => pages::reader(self, id(book)?, id(file)?),
             ["content", book, file, name @ ..] => self.content(
@@ -170,24 +170,24 @@ impl Site {
 
     pub fn list(
         &self,
-        shelf: &Shelf,
-        sort: (SortField, bool),
+        listing: &Listing,
+        sort: (SortBy, bool),
         page: u32,
         per_page: u32,
-    ) -> Result<SearchPage, Failure> {
+    ) -> Result<SearchResults, Failure> {
         let query = SearchQuery {
-            text: match shelf {
-                Shelf::All(text) => text.clone(),
-                Shelf::By(..) => String::new(),
+            text: match listing {
+                Listing::All(text) => text.clone(),
+                Listing::By(..) => String::new(),
             },
             sort: sort.0,
             descending: sort.1,
             offset: (page - 1).saturating_mul(per_page),
             limit: Some(per_page),
         };
-        Ok(match shelf {
-            Shelf::All(_) => self.library.search(query)?,
-            Shelf::By(facet, value) => self.library.books_with(*facet, value, query)?,
+        Ok(match listing {
+            Listing::All(_) => self.library.search(query)?,
+            Listing::By(group, value) => self.library.books_in_group(*group, value, query)?,
         })
     }
 

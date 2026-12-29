@@ -1,14 +1,14 @@
 import SwiftUI
 
-struct OfferBar: View {
-    let session: ReaderSession
+struct KoreaderPlaceBar: View {
+    let openBook: OpenBook
     let offer: Place
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("KOReader is at \(Int(offer.percent.rounded()))%.")
-            Button("Go There", action: session.goToOffer)
-            Button("Stay Here", action: session.stay)
+            Text("KOReader is at \(Int(offer.progress.rounded()))%.")
+            Button("Go There", action: openBook.goToOffer)
+            Button("Stay Here", action: openBook.stay)
             Spacer()
         }
         .font(.callout)
@@ -19,8 +19,8 @@ struct OfferBar: View {
     }
 }
 
-struct ProgressStrip: View {
-    let session: ReaderSession
+struct ReadingLine: View {
+    let openBook: OpenBook
     let pages: any ReaderPages
     let askPage: () -> Void
     @State private var dragged: Int?
@@ -29,7 +29,7 @@ struct ProgressStrip: View {
     private var page: Int { dragged ?? pages.page }
     private var fraction: Double {
         if let dragged { return Self.fraction(page: dragged, of: pages.pageCount) }
-        return pages.percent / 100
+        return pages.progress / 100
     }
 
     var body: some View {
@@ -38,8 +38,8 @@ struct ProgressStrip: View {
                 .buttonStyle(.plain).disabled(pages.pageCount == 0).help("Go to Page… (⌥⌘G)")
             track
             Text("\(Int((fraction * 100).rounded()))%")
-            if pages.isAtEnd, let book = session.book, book.status != .finished {
-                Button("Mark as Finished", action: session.markFinished).controlSize(.small)
+            if pages.isAtEnd, let book = openBook.book, book.status != .finished {
+                Button("Mark as Finished", action: openBook.markFinished).controlSize(.small)
             }
         }
         .font(.caption)
@@ -69,7 +69,7 @@ struct ProgressStrip: View {
             )
         }
         .accessibilityElement()
-        .accessibilityLabel("Progress")
+        .accessibilityLabel("Read so far")
         .accessibilityValue("Page \(pages.page) of \(pages.pageCount)")
         .accessibilityAdjustableAction { $0 == .increment ? pages.nextPage() : pages.previousPage() }
     }

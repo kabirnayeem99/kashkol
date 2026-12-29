@@ -114,7 +114,7 @@ final class EpubView: NSView {
 
     @objc private func goBack() { pages.goBack() }
 
-    func show(_ picture: EpubPicture, of number: Int, marks: [Mark], paper: PaperColor) {
+    func show(_ picture: EpubPageImage, of number: Int, marks: [Mark], paper: PaperColor) {
         guard let new = Picture.image(picture.pixels, width: Int(picture.width), height: Int(picture.height), info: Picture.opaque) else { return }
         (image, drawn) = (new, picture.pixels)
         shownPage = number
@@ -131,7 +131,7 @@ final class EpubView: NSView {
     }
 
     /// Another page, as it would look
-    func snapshot(_ picture: EpubPicture, marks: [Mark], paper: PaperColor) -> CGImage? {
+    func snapshot(_ picture: EpubPageImage, marks: [Mark], paper: PaperColor) -> CGImage? {
         snapshot(picture.pixels, marks: marks, selected: [], paper: paper)
     }
 

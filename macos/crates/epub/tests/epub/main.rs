@@ -1,6 +1,6 @@
 mod builder;
+mod clean_up;
 mod details;
-mod modify;
 mod quality;
 mod real_books;
 mod stats;

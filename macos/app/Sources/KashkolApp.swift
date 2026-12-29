@@ -46,7 +46,7 @@ struct AppCommands: Commands {
     @AppStorage("showDetails") private var showDetails = true
 
     private var books: [Book] {
-        if let reader { reader.session.book.map { [$0] } ?? [] } else { model.selectedBooks }
+        if let reader { reader.openBook.book.map { [$0] } ?? [] } else { model.selectedBooks }
     }
 
     var body: some Commands {
@@ -56,16 +56,16 @@ struct AppCommands: Commands {
                 .keyboardShortcut("o")
                 .disabled(model.core == nil)
             Button("Import from calibre…") { chooseCalibre(model) }
-                .disabled(model.core == nil || model.job != nil)
+                .disabled(model.core == nil || model.task != nil)
             Button("Add an E-reader Disk…") { model.chooseEReader() }
                 .disabled(model.core == nil)
             Divider()
             Button("Choose Library Folder…") { chooseLibrary(model) }
-            Button("Check Library Folder") { Task { await model.rescan() } }
+            Button("Update Library") { Task { await model.scan() } }
                 .keyboardShortcut("r")
                 .disabled(model.core == nil)
             Button("Write Details into All EPUB Files…") { model.writeIntoEveryEpub() }
-                .disabled(model.core == nil || model.job != nil)
+                .disabled(model.core == nil || model.task != nil)
         }
         CommandGroup(after: .textEditing) {
             Divider()
@@ -101,9 +101,9 @@ private struct LibraryGoItems: View {
     let model: AppModel
 
     var body: some View {
-        let places: [(String, BrowseFilter)] = [
-            ("All Books", .all), ("Reading", .reading), ("Unread", .unread), ("Finished", .finished), ("On Hold", .onHold),
-            ("KOReader", .device), ("AI Suggestions", .suggestions),
+        let places: [(String, LibraryFilter)] = [
+            ("All Books", .all), ("Reading", .reading), ("Unread", .unread), ("Finished", .finished), ("On Hold", .setAside),
+            ("KOReader", .koreader), ("AI Suggestions", .suggestions),
         ]
         ForEach(places.enumerated().map { $0 }, id: \.offset) { index, place in
             Button(place.0) { model.filter = place.1 }
@@ -118,7 +118,7 @@ struct SortChoices: View {
 
     var body: some View {
         Picker("Sort by", selection: $model.sort) {
-            ForEach(SortField.all, id: \.field) { Text($0.name).tag($0.field) }
+            ForEach(SortBy.all, id: \.field) { Text($0.name).tag($0.field) }
         }
         .pickerStyle(.inline)
         Toggle("Descending", isOn: $model.descending)
@@ -147,15 +147,15 @@ struct BookActions: View {
             Divider()
             Button("Send to KOReader") { model.send(ids) }
                 .keyboardShortcut("d")
-                .disabled(!model.deviceIsPresent)
-            ForEach(model.ereaders.list) { reader in
-                Button("Send to \(reader.name)") { model.send(books, to: reader) }
+                .disabled(!model.ereaderIsPresent)
+            ForEach(model.ereaders.list) { ereader in
+                Button("Send to \(ereader.name)") { model.send(books, to: ereader) }
             }
             Button("Send by Email…") { model.email(books) }
             Menu("Reading Status") {
                 ForEach(ReadingStatus.all, id: \.self) { status in
                     Button(status.title, systemImage: status.symbol) {
-                        if isReading, status == .finished, books.first?.status != .finished { ids.first.flatMap { model.readers[$0] }?.celebrate() }
+                        if isReading, status == .finished, books.first?.status != .finished { ids.first.flatMap { model.openBooks[$0] }?.celebrate() }
                         model.setStatus(Set(ids), status)
                     }
                 }

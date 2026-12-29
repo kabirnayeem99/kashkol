@@ -1,6 +1,6 @@
 //! A Kindle that is a disk, with KOReader and no Kashkol
 
-use kashkol_core::{sync_disk, SyncReport};
+use kashkol_core::{read_progress_from_usb, ProgressReport};
 use kashkol_library::{Library, ReadingStatus};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,14 +34,14 @@ impl Kindle {
         self.library.add(file).unwrap().book_id
     }
 
-    fn percent(&self, id: i64) -> Option<f64> {
-        self.library.book(id).unwrap().reading.percent
+    fn progress_of(&self, id: i64) -> Option<f64> {
+        self.library.book(id).unwrap().reading.progress
     }
 }
 
-fn record(percent: u32) -> String {
+fn record(progress: u32) -> String {
     format!(
-        r#"return {{ ["percent_finished"] = 0.{percent}, ["summary"] = {{ ["status"] = "complete" }},
+        r#"return {{ ["percent_finished"] = 0.{progress}, ["summary"] = {{ ["status"] = "complete" }},
         ["annotations"] = {{ {{ ["drawer"] = "lighten", ["text"] = "words", ["pos0"] = "/a.0", ["pos1"] = "/a.5" }} }} }}"#
     )
 }
@@ -83,11 +83,11 @@ fn koreader_records_are_read_from_all_three_places() {
     );
     let before = all_of(&kindle.disk());
 
-    let report = sync_disk(&kindle.library, &kindle.disk()).unwrap();
+    let report = read_progress_from_usb(&kindle.library, &kindle.disk()).unwrap();
 
     assert_eq!(report.updated.len(), 3, "{report:?}");
     assert_eq!(
-        [beside, by_path, by_hash, unopened].map(|id| kindle.percent(id)),
+        [beside, by_path, by_hash, unopened].map(|id| kindle.progress_of(id)),
         [Some(20.0), Some(30.0), Some(40.0), None]
     );
     let book = kindle.library.book(by_hash).unwrap();
@@ -102,9 +102,9 @@ fn a_disk_without_koreader_is_left_alone() {
     let id = kindle.book("A - X.epub", "x");
     kindle.put("documents/A - X.epub", "x");
     kindle.put("documents/A - X.sdr/metadata.epub.lua", &record(20));
-    let report = sync_disk(&kindle.library, &kindle.disk()).unwrap();
-    assert_eq!(report, SyncReport::default());
-    assert_eq!(kindle.percent(id), None);
+    let report = read_progress_from_usb(&kindle.library, &kindle.disk()).unwrap();
+    assert_eq!(report, ProgressReport::default());
+    assert_eq!(kindle.progress_of(id), None);
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn calibres_list_names_a_book_and_its_path_stays_whole() {
         "books/metadata.calibre",
         r#"[{"lpath": "inbox/1.epub", "uuid": "u", "title": "A Name", "authors": ["Writer"]}]"#,
     );
-    let found = kashkol_koreader::read_disk(&kindle.disk());
+    let found = kashkol_koreader::read_kindle_disk(&kindle.disk());
     let [book] = found.as_slice() else {
         panic!("{found:?}")
     };
@@ -139,9 +139,9 @@ fn a_renamed_book_is_known_by_its_contents() {
     kindle.put("koreader/settings.reader.lua", "return {}");
     kindle.put("books/from a catalogue.epub", &long_book(10, 'b'));
     kindle.put("books/from a catalogue.sdr/metadata.epub.lua", &record(20));
-    let report = sync_disk(&kindle.library, &kindle.disk()).unwrap();
+    let report = read_progress_from_usb(&kindle.library, &kindle.disk()).unwrap();
     assert_eq!((report.updated.len(), report.unknown), (1, 0), "{report:?}");
-    assert_eq!(kindle.percent(id), Some(20.0));
+    assert_eq!(kindle.progress_of(id), Some(20.0));
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn contents_that_two_books_share_tell_nothing() {
     kindle.put("koreader/settings.reader.lua", "return {}");
     kindle.put("books/copy.epub", &long_book(3000, 'd'));
     kindle.put("books/copy.sdr/metadata.epub.lua", &record(20));
-    let report = sync_disk(&kindle.library, &kindle.disk()).unwrap();
+    let report = read_progress_from_usb(&kindle.library, &kindle.disk()).unwrap();
     assert_eq!((report.updated.len(), report.unknown), (0, 1), "{report:?}");
-    assert_eq!(ids.map(|id| kindle.percent(id)), [None, None]);
+    assert_eq!(ids.map(|id| kindle.progress_of(id)), [None, None]);
 }

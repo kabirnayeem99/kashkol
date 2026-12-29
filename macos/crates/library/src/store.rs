@@ -2,8 +2,8 @@ use crate::error::{Error, Result};
 use crate::fold;
 use crate::fsops::{Fingerprint, Stamp};
 use crate::model::{
-    Book, BookFile, CustomColumn, CustomValue, Highlight, Metadata, Place, Places, ReadingState,
-    ReadingStatus, Source,
+    Book, BookDetails, BookFile, CustomColumn, CustomValue, Highlight, MadeBy, Place,
+    ReadingStatus, ReadingSummary, SavedPlaces,
 };
 use crate::names;
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -48,7 +48,7 @@ impl FileRow {
 pub(crate) struct NewBook<'a> {
     pub uuid: &'a str,
     pub calibre_uuid: Option<&'a str>,
-    pub meta: &'a Metadata,
+    pub details: &'a BookDetails,
     pub cover: Option<&'a str>,
     pub added_at: i64,
 }
@@ -65,17 +65,17 @@ pub(crate) fn insert_book(conn: &Connection, book: &NewBook) -> Result<i64> {
         book.added_at
     ])?;
     let id = conn.last_insert_rowid();
-    write_metadata(conn, id, book.meta, book.added_at)?;
+    write_details(conn, id, book.details, book.added_at)?;
     Ok(id)
 }
 
-pub(crate) fn write_metadata(
+pub(crate) fn write_details(
     conn: &Connection,
     id: i64,
-    meta: &Metadata,
+    details: &BookDetails,
     modified_at: i64,
 ) -> Result<()> {
-    let series = meta.series.as_slice();
+    let series = details.series.as_slice();
     conn.prepare_cached(
         "UPDATE books SET title = ?2, series = ?3, series_index = ?4, rating = ?5,
             publisher = ?6, pubdate = ?7, description = ?8, modified_at = ?9,
@@ -85,28 +85,29 @@ pub(crate) fn write_metadata(
     )?
     .execute(params![
         id,
-        meta.title,
-        meta.series,
-        meta.series_index,
-        meta.rating,
-        meta.publisher,
-        meta.pubdate,
-        meta.description,
+        details.title,
+        details.series,
+        details.series_index,
+        details.rating_half_stars,
+        details.publisher,
+        details.pubdate,
+        details.description,
         modified_at,
-        findable(std::slice::from_ref(&meta.title)),
-        findable(&meta.authors),
-        findable(&meta.tags),
+        findable(std::slice::from_ref(&details.title)),
+        findable(&details.authors),
+        findable(&details.tags),
         findable(series),
-        fold::title_sort(&meta.title),
-        fold::author_sort(&meta.authors),
-        meta.series
+        fold::title_sort(&details.title),
+        fold::author_sort(&details.authors),
+        details
+            .series
             .as_deref()
             .map(fold::title_sort)
             .unwrap_or_default(),
     ])?;
     for (table, values) in LISTS
         .iter()
-        .zip([&meta.authors, &meta.tags, &meta.languages])
+        .zip([&details.authors, &details.tags, &details.languages])
     {
         conn.prepare_cached(&format!("DELETE FROM {table} WHERE book_id = ?1"))?
             .execute([id])?;
@@ -121,7 +122,7 @@ pub(crate) fn write_metadata(
         .execute([id])?;
     let mut insert =
         conn.prepare_cached("INSERT INTO identifiers (book_id, type, value) VALUES (?1, ?2, ?3)")?;
-    for (kind, value) in &meta.identifiers {
+    for (kind, value) in &details.identifiers {
         insert.execute(params![id, kind, value])?;
     }
     Ok(())
@@ -130,37 +131,37 @@ pub(crate) fn write_metadata(
 fn findable(values: &[String]) -> String {
     let mut out = String::from("\n");
     for value in values {
-        out.push_str(&fold::fold(value));
+        out.push_str(&fold::for_search(value));
         out.push('\n');
     }
     out
 }
 
-pub(crate) fn read_metadata(conn: &Connection, id: i64) -> Result<Metadata> {
-    let mut meta = conn
+pub(crate) fn read_details(conn: &Connection, id: i64) -> Result<BookDetails> {
+    let mut details = conn
         .prepare_cached(
             "SELECT title, series, series_index, rating, publisher, pubdate, description
              FROM books WHERE id = ?1",
         )?
         .query_row([id], |r| {
-            Ok(Metadata {
+            Ok(BookDetails {
                 title: r.get(0)?,
                 series: r.get(1)?,
                 series_index: r.get(2)?,
-                rating: r.get(3)?,
+                rating_half_stars: r.get(3)?,
                 publisher: r.get(4)?,
                 pubdate: r.get(5)?,
                 description: r.get(6)?,
-                ..Metadata::default()
+                ..BookDetails::default()
             })
         })
         .optional()?
         .ok_or(Error::BookNotFound(id))?;
-    for (table, values) in
-        LISTS
-            .iter()
-            .zip([&mut meta.authors, &mut meta.tags, &mut meta.languages])
-    {
+    for (table, values) in LISTS.iter().zip([
+        &mut details.authors,
+        &mut details.tags,
+        &mut details.languages,
+    ]) {
         *values = conn
             .prepare_cached(&format!(
                 "SELECT value FROM {table} WHERE book_id = ?1 ORDER BY position"
@@ -168,15 +169,15 @@ pub(crate) fn read_metadata(conn: &Connection, id: i64) -> Result<Metadata> {
             .query_map([id], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
     }
-    meta.identifiers = conn
+    details.identifiers = conn
         .prepare_cached("SELECT type, value FROM identifiers WHERE book_id = ?1")?
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(meta)
+    Ok(details)
 }
 
 pub(crate) fn read_book(conn: &Connection, root: &Path, id: i64) -> Result<Book> {
-    let meta = read_metadata(conn, id)?;
+    let details = read_details(conn, id)?;
     let (uuid, cover, pages, words, added_at, modified_at) = conn
         .prepare_cached(
             "SELECT uuid, cover, pages, words, added_at, modified_at FROM books WHERE id = ?1",
@@ -210,17 +211,17 @@ pub(crate) fn read_book(conn: &Connection, root: &Path, id: i64) -> Result<Book>
     Ok(Book {
         id,
         uuid,
-        title: meta.title,
-        authors: meta.authors,
-        tags: meta.tags,
-        series: meta.series,
-        series_index: meta.series_index,
-        rating: meta.rating,
-        publisher: meta.publisher,
-        pubdate: meta.pubdate,
-        languages: meta.languages,
-        description: meta.description,
-        identifiers: meta.identifiers,
+        title: details.title,
+        authors: details.authors,
+        tags: details.tags,
+        series: details.series,
+        series_index: details.series_index,
+        rating_half_stars: details.rating_half_stars,
+        publisher: details.publisher,
+        pubdate: details.pubdate,
+        languages: details.languages,
+        description: details.description,
+        identifiers: details.identifiers,
         cover: cover.map(|name| crate::library::covers_dir(root).join(name)),
         custom: custom_values(conn, id)?,
         pages,
@@ -296,7 +297,7 @@ pub(crate) fn file_by_name(conn: &Connection, name: &str) -> Result<Option<FileR
 }
 
 pub(crate) fn files_by_stem(conn: &Connection, name: &str) -> Result<Vec<FileRow>> {
-    files_where(conn, "stem_key = ?1", &names::stem_key(name))
+    files_where(conn, "stem_key = ?1", &names::file_name_key(name))
 }
 
 pub(crate) fn insert_file(
@@ -313,7 +314,7 @@ pub(crate) fn insert_file(
         book_id,
         name,
         names::key(name),
-        names::stem_key(name),
+        names::file_name_key(name),
         names::split_ext(name).1,
         print.stamp.size,
         print.stamp.mtime_ns,
@@ -337,7 +338,7 @@ pub(crate) fn update_file(
         file_id,
         name,
         names::key(name),
-        names::stem_key(name),
+        names::file_name_key(name),
         names::split_ext(name).1,
         print.stamp.size,
         print.stamp.mtime_ns,
@@ -452,11 +453,11 @@ fn status_name(status: ReadingStatus) -> &'static str {
         ReadingStatus::Unread => "unread",
         ReadingStatus::Reading => "reading",
         ReadingStatus::Finished => "finished",
-        ReadingStatus::OnHold => "on_hold",
+        ReadingStatus::SetAside => "on_hold",
     }
 }
 
-pub(crate) fn read_reading(conn: &Connection, book_id: i64) -> Result<ReadingState> {
+pub(crate) fn read_reading(conn: &Connection, book_id: i64) -> Result<ReadingSummary> {
     let found = conn
         .prepare_cached(
             "SELECT percent, status, rating, review, last_read FROM reading WHERE book_id = ?1",
@@ -464,10 +465,10 @@ pub(crate) fn read_reading(conn: &Connection, book_id: i64) -> Result<ReadingSta
         .query_row([book_id], |r| {
             Ok((
                 r.get::<_, String>(1)?,
-                ReadingState {
-                    percent: r.get(0)?,
+                ReadingSummary {
+                    progress: r.get(0)?,
                     status: ReadingStatus::Unread,
-                    rating: r.get(2)?,
+                    koreader_stars: r.get(2)?,
                     review: r.get(3)?,
                     last_read: r.get(4)?,
                 },
@@ -475,13 +476,13 @@ pub(crate) fn read_reading(conn: &Connection, book_id: i64) -> Result<ReadingSta
         })
         .optional()?;
     let Some((name, mut state)) = found else {
-        return Ok(ReadingState::default());
+        return Ok(ReadingSummary::default());
     };
     state.status = [
         ReadingStatus::Unread,
         ReadingStatus::Reading,
         ReadingStatus::Finished,
-        ReadingStatus::OnHold,
+        ReadingStatus::SetAside,
     ]
     .into_iter()
     .find(|s| status_name(*s) == name)
@@ -504,7 +505,11 @@ pub(crate) fn set_status_chosen(conn: &Connection, book_id: i64, day: &str) -> R
     Ok(())
 }
 
-pub(crate) fn write_reading(conn: &Connection, book_id: i64, state: &ReadingState) -> Result<()> {
+pub(crate) fn write_reading(
+    conn: &Connection,
+    book_id: i64,
+    summary: &ReadingSummary,
+) -> Result<()> {
     conn.execute(
         "INSERT INTO reading (book_id, percent, status, rating, review, last_read)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -512,28 +517,28 @@ pub(crate) fn write_reading(conn: &Connection, book_id: i64, state: &ReadingStat
              rating = excluded.rating, review = excluded.review, last_read = excluded.last_read",
         params![
             book_id,
-            state.percent,
-            status_name(state.status),
-            state.rating,
-            state.review,
-            state.last_read
+            summary.progress,
+            status_name(summary.status),
+            summary.koreader_stars,
+            summary.review,
+            summary.last_read
         ],
     )?;
     Ok(())
 }
 
-fn source_name(source: Source) -> &'static str {
+fn source_name(source: MadeBy) -> &'static str {
     match source {
-        Source::Mac => "mac",
-        Source::Device | Source::Kashkol => "device",
+        MadeBy::Mac => "mac",
+        MadeBy::Koreader | MadeBy::Kashkol => "device",
     }
 }
 
 fn read_place(row: &Row) -> rusqlite::Result<Place> {
     Ok(Place {
-        place: row.get("place")?,
+        xpointer: row.get("place")?,
         page: row.get("page")?,
-        percent: row.get("percent")?,
+        progress: row.get("percent")?,
         dom_version: row.get("dom_version")?,
         updated_at: row.get("updated_at")?,
     })
@@ -543,9 +548,9 @@ pub(crate) fn place(
     conn: &Connection,
     book_id: i64,
     format: &str,
-    source: Source,
+    source: MadeBy,
 ) -> Result<Option<Place>> {
-    if source == Source::Kashkol {
+    if source == MadeBy::Kashkol {
         return Ok(conn
             .prepare_cached("SELECT * FROM kashkol_places WHERE book_id = ?1 AND format = ?2")?
             .query_row(params![book_id, format], read_place)
@@ -557,20 +562,20 @@ pub(crate) fn place(
         .optional()?)
 }
 
-pub(crate) fn all_places(conn: &Connection, book_id: i64) -> Result<BTreeMap<String, Places>> {
+pub(crate) fn all_places(conn: &Connection, book_id: i64) -> Result<BTreeMap<String, SavedPlaces>> {
     let rows: Vec<(String, String, Place)> = conn
         .prepare_cached("SELECT * FROM places WHERE book_id = ?1")?
         .query_map([book_id], |r| {
             Ok((r.get("format")?, r.get("source")?, read_place(r)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let mut ans = BTreeMap::<String, Places>::new();
+    let mut ans = BTreeMap::<String, SavedPlaces>::new();
     for (format, source, place) in rows {
         let places = ans.entry(format).or_default();
-        if source == source_name(Source::Mac) {
+        if source == source_name(MadeBy::Mac) {
             places.mac = Some(place);
         } else {
-            places.device = Some(place);
+            places.koreader = Some(place);
         }
     }
     let rows: Vec<(String, Place)> = conn
@@ -587,10 +592,10 @@ pub(crate) fn write_place(
     conn: &Connection,
     book_id: i64,
     format: &str,
-    source: Source,
+    source: MadeBy,
     place: &Place,
 ) -> Result<()> {
-    if source == Source::Kashkol {
+    if source == MadeBy::Kashkol {
         conn.prepare_cached(
             "INSERT OR REPLACE INTO kashkol_places
                 (book_id, format, place, page, percent, dom_version, updated_at)
@@ -599,9 +604,9 @@ pub(crate) fn write_place(
         .execute(params![
             book_id,
             format,
-            place.place,
+            place.xpointer,
             place.page,
-            place.percent,
+            place.progress,
             place.dom_version,
             place.updated_at
         ])?;
@@ -616,9 +621,9 @@ pub(crate) fn write_place(
         book_id,
         format,
         source_name(source),
-        place.place,
+        place.xpointer,
         place.page,
-        place.percent,
+        place.progress,
         place.dom_version,
         place.updated_at
     ])?;
@@ -636,12 +641,12 @@ fn read_highlight(row: &Row) -> rusqlite::Result<Highlight> {
     let source: String = row.get("source")?;
     Ok(Highlight {
         id: row.get("id")?,
-        source: if source == source_name(Source::Mac) {
-            Source::Mac
+        source: if source == source_name(MadeBy::Mac) {
+            MadeBy::Mac
         } else if row.get("kashkol")? {
-            Source::Kashkol
+            MadeBy::Kashkol
         } else {
-            Source::Device
+            MadeBy::Koreader
         },
         text: row.get("text")?,
         note: row.get("note")?,
@@ -690,7 +695,7 @@ pub(crate) fn insert_highlight(conn: &Connection, book_id: i64, h: &Highlight) -
         h.rects,
         h.color,
         h.style,
-        h.source == Source::Kashkol
+        h.source == MadeBy::Kashkol
     ])?;
     Ok(conn.last_insert_rowid())
 }
@@ -704,7 +709,7 @@ pub(crate) fn update_highlight(conn: &Connection, h: &Highlight) -> Result<()> {
         source_name(h.source),
         h.note,
         h.color,
-        h.source == Source::Kashkol
+        h.source == MadeBy::Kashkol
     ])?;
     Ok(())
 }

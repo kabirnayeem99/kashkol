@@ -21,6 +21,7 @@ pub struct Info {
 
 /// `atol` on a 32-bit system, kept in an unsigned 32-bit field.
 fn number(text: &[u8]) -> u32 {
+    const DECIMAL: i32 = 10;
     let text = text.trim_ascii_start();
     let (negative, digits) = match text.first() {
         Some(b'-') => (true, &text[1..]),
@@ -33,7 +34,7 @@ fn number(text: &[u8]) -> u32 {
             .take_while(|byte| byte.is_ascii_digit())
             .fold(0_i32, |value, &digit| {
                 value
-                    .saturating_mul(10)
+                    .saturating_mul(DECIMAL)
                     .saturating_add(i32::from(digit - b'0'))
             });
     (if negative { -value } else { value }) as u32
@@ -77,8 +78,8 @@ fn parse(mut text: &[u8]) -> Result<Info, Damage> {
     let name = need("bookname")?;
     let name = name.split(|&byte| byte == 0).next().unwrap_or_default();
     let offset_bytes = match get("idxoffsetbits") {
-        None | Some(b"32") => 4,
-        Some(b"64") => 8,
+        None | Some(b"32") => size_of::<u32>(),
+        Some(b"64") => size_of::<u64>(),
         Some(_) => return damage("unsupported idxoffsetbits"),
     };
     Ok(Info {

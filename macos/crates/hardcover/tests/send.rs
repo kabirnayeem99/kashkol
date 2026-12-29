@@ -1,7 +1,7 @@
 //! Against a pretend Hardcover on the loopback address, with made-up books.
 
 use kashkol_hardcover::{Config, Error, Hardcover, TokenStore, Tokens};
-use kashkol_library::{Library, ReadingState, ReadingStatus};
+use kashkol_library::{Library, ReadingStatus, ReadingSummary};
 use percent_encoding::percent_decode_str;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -228,12 +228,12 @@ fn signed_in(server: &Server) -> Keychain {
     keychain
 }
 
-struct Shelf {
+struct TestLibrary {
     folder: tempfile::TempDir,
     library: Library,
 }
 
-impl Shelf {
+impl TestLibrary {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let library = Library::create(folder.path().join("library")).unwrap();
@@ -245,7 +245,7 @@ impl Shelf {
         std::fs::write(&path, title).unwrap();
         let id = self.library.add(path).unwrap().book_id;
         if let Some(isbn) = isbn {
-            let update = kashkol_library::BookUpdate {
+            let update = kashkol_library::DetailsChange {
                 identifiers: Some([("isbn".into(), isbn.into())].into()),
                 ..Default::default()
             };
@@ -257,13 +257,13 @@ impl Shelf {
     /// The book was read today, or on the given day
     fn read(&self, book: i64, status: ReadingStatus, percent: f64, day: Option<&str>) {
         let today = self.library.hardcover_since().unwrap();
-        let state = ReadingState {
+        let state = ReadingSummary {
             status,
-            percent: Some(percent),
+            progress: Some(percent),
             last_read: day.map(str::to_owned).or(today),
-            ..ReadingState::default()
+            ..ReadingSummary::default()
         };
-        self.library.set_reading_state(book, state).unwrap();
+        self.library.set_reading_summary(book, state).unwrap();
     }
 }
 
@@ -275,13 +275,13 @@ fn operations(server: &Server) -> Vec<String> {
 use ReadingStatus::{Finished, Reading};
 
 /// A library with sending switched on, signed in
-fn ready() -> (Server, Shelf, Hardcover<Keychain>, Keychain) {
+fn ready() -> (Server, TestLibrary, Hardcover<Keychain>, Keychain) {
     let (server, config) = pretend();
-    let shelf = Shelf::new();
+    let fixture = TestLibrary::new();
     let keychain = signed_in(&server);
-    let hardcover = Hardcover::new(config, shelf.library.clone(), keychain.clone());
+    let hardcover = Hardcover::new(config, fixture.library.clone(), keychain.clone());
     hardcover.set_on(true).unwrap();
-    (server, shelf, hardcover, keychain)
+    (server, fixture, hardcover, keychain)
 }
 
 fn entry(server: &Server, book: i64) -> (i64, i64, Value) {
@@ -293,11 +293,11 @@ fn entry(server: &Server, book: i64) -> (i64, i64, Value) {
 #[test]
 fn off_costs_nothing() {
     let (server, config) = pretend();
-    let shelf = Shelf::new();
-    let book = shelf.book("made up", Some("9780000000002"));
+    let fixture = TestLibrary::new();
+    let book = fixture.book("made up", Some("9780000000002"));
     let keychain = signed_in(&server);
-    let hardcover = Hardcover::new(config.clone(), shelf.library.clone(), keychain.clone());
-    shelf.read(book, Reading, 50.0, Some("2030-01-01"));
+    let hardcover = Hardcover::new(config.clone(), fixture.library.clone(), keychain.clone());
+    fixture.read(book, Reading, 50.0, Some("2030-01-01"));
     assert_eq!(hardcover.send().unwrap().books, 0);
     assert!(!hardcover.status().unwrap().on);
     // Without a client id it cannot even be switched on
@@ -305,12 +305,12 @@ fn off_costs_nothing() {
         client_id: String::new(),
         ..config
     };
-    let hardcover = Hardcover::new(none, shelf.library.clone(), keychain.clone());
+    let hardcover = Hardcover::new(none, fixture.library.clone(), keychain.clone());
     hardcover.set_on(true).unwrap();
     hardcover.send().unwrap();
     hardcover.sign_in(&|_| panic!("no browser")).unwrap();
     assert!(!hardcover.is_signed_in());
-    assert_eq!(shelf.library.hardcover_since().unwrap(), None);
+    assert_eq!(fixture.library.hardcover_since().unwrap(), None);
     assert!(operations(&server).is_empty());
     assert_eq!(*keychain.used.lock().unwrap(), 0);
 }
@@ -318,17 +318,17 @@ fn off_costs_nothing() {
 #[test]
 fn sends_what_changed_since_switching_on() {
     let (server, config) = pretend();
-    let shelf = Shelf::new();
-    let old = shelf.book("old", Some("9780000000019"));
-    let open = shelf.book("open", Some("9780000000026"));
-    shelf.read(old, Finished, 100.0, Some("2001-02-03"));
-    shelf.read(open, Reading, 10.0, Some("2001-02-03"));
+    let fixture = TestLibrary::new();
+    let old = fixture.book("old", Some("9780000000019"));
+    let open = fixture.book("open", Some("9780000000026"));
+    fixture.read(old, Finished, 100.0, Some("2001-02-03"));
+    fixture.read(open, Reading, 10.0, Some("2001-02-03"));
     {
         let mut s = server.lock().unwrap();
         s.isbns.insert("9780000000019".into(), (1, 11));
         s.isbns.insert("9780000000026".into(), (2, 12));
     }
-    let hardcover = Hardcover::new(config, shelf.library.clone(), signed_in(&server));
+    let hardcover = Hardcover::new(config, fixture.library.clone(), signed_in(&server));
     hardcover.set_on(true).unwrap();
     assert_eq!(hardcover.send().unwrap().books, 0);
     assert!(
@@ -336,7 +336,7 @@ fn sends_what_changed_since_switching_on() {
         "the old library is not sent"
     );
 
-    shelf.read(open, Reading, 25.0, None);
+    fixture.read(open, Reading, 25.0, None);
     assert_eq!(hardcover.status().unwrap().waiting, 1);
     assert_eq!(hardcover.send().unwrap().books, 1);
     assert_eq!(entry(&server, 2), (2, 50, Value::Null));
@@ -369,13 +369,13 @@ fn sends_what_changed_since_switching_on() {
     hardcover.send().unwrap();
     assert!(operations(&server).is_empty());
 
-    shelf.read(open, Finished, 100.0, None);
+    fixture.read(open, Finished, 100.0, None);
     hardcover.send().unwrap();
-    let today = shelf.library.hardcover_since().unwrap().unwrap();
+    let today = fixture.library.hardcover_since().unwrap().unwrap();
     assert_eq!(entry(&server, 2), (3, 50, json!(today)));
 
     // Read there stays Read
-    shelf.read(open, Reading, 5.0, None);
+    fixture.read(open, Reading, 5.0, None);
     server.lock().unwrap().asked.clear();
     hardcover.send().unwrap();
     assert_eq!(operations(&server), ["me", "user_books"]);
@@ -390,8 +390,8 @@ fn sends_what_changed_since_switching_on() {
 
 #[test]
 fn never_goes_back() {
-    let (server, shelf, hardcover, _) = ready();
-    let book = shelf.book("made up", Some("9780000000002"));
+    let (server, fixture, hardcover, _) = ready();
+    let book = fixture.book("made up", Some("9780000000002"));
     {
         let mut s = server.lock().unwrap();
         s.isbns.insert("9780000000002".into(), (1, 11));
@@ -405,7 +405,7 @@ fn never_goes_back() {
             },
         );
     }
-    shelf.read(book, Reading, 25.0, None);
+    fixture.read(book, Reading, 25.0, None);
     assert_eq!(hardcover.send().unwrap().books, 1);
     assert_eq!(entry(&server, 1), (2, 150, Value::Null));
     assert!(!operations(&server)
@@ -415,13 +415,13 @@ fn never_goes_back() {
 
 #[test]
 fn an_unclear_book_waits_for_the_user() {
-    let (server, shelf, hardcover, _) = ready();
-    let book = shelf.book("made up", None);
-    shelf.read(book, Reading, 50.0, None);
+    let (server, fixture, hardcover, _) = ready();
+    let book = fixture.book("made up", None);
+    fixture.read(book, Reading, 50.0, None);
     let sent = hardcover.send().unwrap();
     assert_eq!((sent.books, sent.unclear), (0, 1));
     assert_eq!(operations(&server), ["search", "books"]);
-    let unclear = hardcover.unclear().unwrap();
+    let unclear = hardcover.books_to_choose().unwrap();
     assert_eq!(unclear[0].candidates[0].title, "First");
     assert_eq!(unclear[0].candidates[0].authors, ["A. Writer"]);
     assert_eq!(hardcover.status().unwrap().unclear, 1);
@@ -431,12 +431,12 @@ fn an_unclear_book_waits_for_the_user() {
     assert!(operations(&server).is_empty());
 
     hardcover.choose(book, Some((31, None))).unwrap();
-    assert!(hardcover.unclear().unwrap().is_empty());
+    assert!(hardcover.books_to_choose().unwrap().is_empty());
     assert_eq!(hardcover.send().unwrap().books, 1);
     assert_eq!(entry(&server, 31).0, 2);
 
-    let other = shelf.book("another", None);
-    shelf.read(other, Reading, 50.0, None);
+    let other = fixture.book("another", None);
+    fixture.read(other, Reading, 50.0, None);
     hardcover.send().unwrap();
     hardcover.choose(other, None).unwrap();
     assert_eq!(hardcover.status().unwrap().unclear, 0);
@@ -450,9 +450,9 @@ fn an_unclear_book_waits_for_the_user() {
 #[test]
 fn failures_leave_everything_for_later() {
     for status in [401, 403, 429, 500, 200] {
-        let (server, shelf, hardcover, _) = ready();
-        let book = shelf.book("made up", Some("9780000000002"));
-        shelf.read(book, Reading, 50.0, None);
+        let (server, fixture, hardcover, _) = ready();
+        let book = fixture.book("made up", Some("9780000000002"));
+        fixture.read(book, Reading, 50.0, None);
         // 200: half an answer
         server.lock().unwrap().fail = Some(status);
         let error = hardcover.send().unwrap_err();
@@ -473,9 +473,9 @@ fn failures_leave_everything_for_later() {
 
 #[test]
 fn an_old_token_is_renewed_and_a_revoked_one_forgotten() {
-    let (server, shelf, hardcover, keychain) = ready();
-    let book = shelf.book("made up", Some("9780000000002"));
-    shelf.read(book, Reading, 50.0, None);
+    let (server, fixture, hardcover, keychain) = ready();
+    let book = fixture.book("made up", Some("9780000000002"));
+    fixture.read(book, Reading, 50.0, None);
     server.lock().unwrap().access = "changed".into();
     hardcover.send().unwrap();
     let kept = keychain.tokens.lock().unwrap().clone().unwrap();
@@ -484,7 +484,7 @@ fn an_old_token_is_renewed_and_a_revoked_one_forgotten() {
         ("changeda", "hc_rt_r")
     );
 
-    shelf.read(book, Reading, 60.0, None);
+    fixture.read(book, Reading, 60.0, None);
     keychain.tokens.lock().unwrap().as_mut().unwrap().expires_at = 0;
     server.lock().unwrap().refresh = "revoked".into();
     assert!(matches!(hardcover.send(), Err(Error::SignInAgain)));
@@ -494,9 +494,9 @@ fn an_old_token_is_renewed_and_a_revoked_one_forgotten() {
 #[test]
 fn signs_in_through_the_browser_and_out_again() {
     let (server, config) = pretend();
-    let shelf = Shelf::new();
+    let fixture = TestLibrary::new();
     let keychain = Keychain::default();
-    let hardcover = Hardcover::new(config.clone(), shelf.library.clone(), keychain.clone());
+    let hardcover = Hardcover::new(config.clone(), fixture.library.clone(), keychain.clone());
     let issuer = config.issuer.clone();
     let browser = |url: &str| {
         assert!(url.starts_with(&config.authorize));
@@ -534,8 +534,8 @@ fn signs_in_through_the_browser_and_out_again() {
 #[test]
 fn an_answer_from_elsewhere_is_refused() {
     let (server, config) = pretend();
-    let shelf = Shelf::new();
-    let hardcover = Hardcover::new(config, shelf.library.clone(), Keychain::default());
+    let fixture = TestLibrary::new();
+    let hardcover = Hardcover::new(config, fixture.library.clone(), Keychain::default());
     let browser = |url: &str| {
         let query = form(url.split_once('?').unwrap().1);
         let address = query["redirect_uri"]["http://".len()..].replace("/callback", "");

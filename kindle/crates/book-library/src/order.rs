@@ -75,7 +75,9 @@ fn sort_range<T>(v: &mut [T], mut l: usize, mut u: usize, less: &impl Fn(&T, &T)
 
 /// `natsort_conv` from `sort.lua`: a byte string whose plain order is the natural order.
 pub(crate) fn natural_key(text: &[u8]) -> Box<[u8]> {
-    let mut key = Vec::with_capacity(text.len() + 8);
+    /// The bytes that the marks and padding of a key are likely to add.
+    const EXTRA_KEY_BYTES: usize = 8;
+    let mut key = Vec::with_capacity(text.len() + EXTRA_KEY_BYTES);
     let mut dot = false;
     let mut at = 0;
     while at < text.len() {
@@ -121,7 +123,8 @@ pub(crate) fn natural_key(text: &[u8]) -> Box<[u8]> {
 
 /// A NUL goes before ASCII and UTF-8 lead bytes, but not continuation bytes.
 fn push_marked(key: &mut Vec<u8>, byte: u8) {
-    if !(0x80..0xC0).contains(&byte) {
+    const UTF8_CONTINUATION: std::ops::Range<u8> = 0x80..0xC0;
+    if !UTF8_CONTINUATION.contains(&byte) {
         key.push(0);
     }
     key.push(byte);

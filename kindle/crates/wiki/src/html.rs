@@ -180,13 +180,16 @@ fn tag_end(html: &str) -> Option<usize> {
 }
 
 fn decode(text: &str, out: &mut String) {
+    /// An entity with its `&` and `;` is not longer than this.
+    const MAX_ENTITY_BYTES: usize = 12;
+    const HEX: u32 = 16;
     let mut rest = text;
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         let entity = rest
             .bytes()
-            .take(12)
+            .take(MAX_ENTITY_BYTES)
             .position(|c| c == b';')
             .map(|end| (&rest[1..end], end));
         let decoded = entity.and_then(|(name, end)| {
@@ -200,7 +203,7 @@ fn decode(text: &str, out: &mut String) {
                 _ => {
                     let number = name.strip_prefix('#')?;
                     let code = match number.strip_prefix(['x', 'X']) {
-                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                        Some(hex) => u32::from_str_radix(hex, HEX).ok()?,
                         None => number.parse().ok()?,
                     };
                     char::from_u32(code)?
@@ -254,7 +257,9 @@ pub(crate) fn blocks(html: &str) -> Vec<Block> {
         }
         rest = &rest[at..];
         if let Some(comment) = rest.strip_prefix("<!--") {
-            rest = comment.find("-->").map_or("", |end| &comment[end + 3..]);
+            rest = comment
+                .find("-->")
+                .map_or("", |end| &comment[end + "-->".len()..]);
             continue;
         }
         let Some(end) = tag_end(rest) else {

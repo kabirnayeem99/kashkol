@@ -11,6 +11,8 @@ use kashkol_reading_data::zone;
 /// The visits from `?1` up to `?2`, found through the index on the start time
 /// and set aside before anything is grouped. Left to itself, SQLite reads the
 /// whole view for a grouped question.
+const HOURS_A_DAY: usize = 24;
+
 const RANGE: &str = "WITH visits AS MATERIALIZED (
     SELECT id_book, page, start_time, duration FROM page_stat
     WHERE start_time >= ?1 AND start_time < ?2)";
@@ -190,7 +192,8 @@ impl Statistics {
         let last = self.start_of(self.date_after(monday, "-7 days")?)?;
         // The same clock time a week ago, across a change of the clocks too.
         let zone = zone::current();
-        let then = zone.utc(zone.local(now) - 7 * 86_400);
+        const WEEK_SECONDS: i64 = 7 * 86_400;
+        let then = zone.utc(zone.local(now) - WEEK_SECONDS);
         Ok(WeekComparison {
             this_week: self.between(start, i64::MAX)?,
             last_week_by_now: self.between(last, then)?,
@@ -242,14 +245,14 @@ impl Statistics {
     }
 
     /// Seconds read in each clock hour of the day, over the days given.
-    pub fn hours(&self, from: Date, to: Date) -> Result<[u64; 24], Error> {
+    pub fn hours(&self, from: Date, to: Date) -> Result<[u64; HOURS_A_DAY], Error> {
         let mut query = self.db()?.prepare_cached(&format!(
             "{RANGE} SELECT
                  CAST(strftime('%H', local_time(start_time), 'unixepoch') AS INTEGER) AS hour,
                  sum(duration)
              FROM visits GROUP BY hour"
         ))?;
-        let mut hours = [0; 24];
+        let mut hours = [0; HOURS_A_DAY];
         let mut rows = query.query([self.start_of(from)?, self.start_of(to)?])?;
         while let Some(row) = rows.next()? {
             let hour = usize::try_from(unsigned(row, 0)?).unwrap_or(0);
@@ -263,6 +266,10 @@ impl Statistics {
     /// The books read from `from` up to but not including `to`, the longest
     /// read first. A page read twice in a day is one page.
     pub fn parts(&self, from: i64, to: i64) -> Result<Vec<BookShare>, Error> {
+        // Columns of the query.
+        const PAGES: usize = 3;
+        const SECONDS: usize = 4;
+        const MD5: usize = 5;
         let mut query = self.db()?.prepare_cached(&format!(
             "{RANGE} SELECT id_book, title, language, count(*), sum(d) AS seconds, md5 FROM (
                  SELECT id_book, sum(duration) AS d,
@@ -277,10 +284,10 @@ impl Statistics {
                 title: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
                 language: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
                 totals: Totals {
-                    pages: unsigned(row, 3)?,
-                    seconds: unsigned(row, 4)?,
+                    pages: unsigned(row, PAGES)?,
+                    seconds: unsigned(row, SECONDS)?,
                 },
-                md5: row.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                md5: row.get::<_, Option<String>>(MD5)?.unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -322,6 +329,8 @@ impl Statistics {
 
     /// Each day of a month with the books read on it, the longest read first.
     pub fn calendar(&self, year: i32, month: u8) -> Result<Vec<(Date, Vec<BookTime>)>, Error> {
+        /// The column of the query that has the title.
+        const TITLE: usize = 3;
         let first = Date {
             year,
             month,
@@ -346,7 +355,7 @@ impl Statistics {
             let book = BookTime {
                 seconds: unsigned(row, 1)?,
                 id: row.get(2)?,
-                title: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                title: row.get::<_, Option<String>>(TITLE)?.unwrap_or_default(),
             };
             match days.last_mut() {
                 Some((last, books)) if *last == day => books.push(book),
@@ -394,6 +403,11 @@ impl Statistics {
 
     /// One book's figures.
     pub fn book(&self, id: i64) -> Result<Option<BookSummary>, Error> {
+        // Columns of the first query, then of the second.
+        const LAST_OPEN: usize = 3;
+        const HIGHLIGHTS: usize = 4;
+        const NOTES: usize = 5;
+        const DAYS: usize = 3;
         let mut query = self.db()?.prepare_cached(
             "SELECT title, authors, pages, last_open, highlights, notes FROM book WHERE id = ?1",
         )?;
@@ -404,9 +418,9 @@ impl Statistics {
                     title: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
                     authors: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
                     pages: row.get::<_, Option<u32>>(2)?.unwrap_or(0),
-                    last_open: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
-                    highlights: row.get(4)?,
-                    notes: row.get(5)?,
+                    last_open: row.get::<_, Option<i64>>(LAST_OPEN)?.unwrap_or(0),
+                    highlights: row.get(HIGHLIGHTS)?,
+                    notes: row.get(NOTES)?,
                     seconds: 0,
                     pages_read: 0,
                     days: 0,
@@ -427,7 +441,7 @@ impl Statistics {
                 book.seconds = unsigned(row, 0)?;
                 book.pages_read = unsigned(row, 1)?;
                 book.first_read = row.get(2)?;
-                book.days = row.get(3)?;
+                book.days = row.get(DAYS)?;
                 Ok(())
             })?;
         Ok(Some(book))

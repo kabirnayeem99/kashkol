@@ -11,10 +11,13 @@
 //!
 //! Wikipedia is asked only after a tap.
 
+mod measures;
 mod source;
 mod text;
 
 pub use source::{Meanings, Pending, Source};
+
+use measures::*;
 
 use kashkol_services::lookup::Language;
 use kashkol_services::wiki::{Article, Error, Match, Search, Summary};
@@ -162,7 +165,7 @@ fn icon(area: Rect, icon: &'static icons::Shape, side: i32) -> Node {
 /// The cross at the top right, with `side` pixels to touch.
 fn cross(screen_size: ScreenSize, right: i32, y: i32, side: i32) -> Node {
     let area = Rect::new(right - side, y, side, side);
-    icon(area, &icons::CLOSE, screen_size.s(56)).act(does(tapped::CLOSE))
+    icon(area, &icons::CLOSE, screen_size.s(CROSS_ICON)).act(does(tapped::CLOSE))
 }
 
 fn language_name(code: &str) -> &str {
@@ -465,8 +468,8 @@ impl WordCard {
         };
         let screen_size = self.screen_size;
         let text = &mut self.text;
-        // Room at the right for the scroll bar
-        let (x, width) = (screen_size.s(60), screen_size.width - screen_size.s(160));
+        let x = screen_size.s(MARGIN);
+        let width = screen_size.width - screen_size.s(MARGIN + SCROLL_ROOM);
         let (blocks, _) = window(
             screen_size,
             fonts,
@@ -485,21 +488,22 @@ impl WordCard {
         let Wikipedia::Article(article, _) = &self.wikipedia else {
             return;
         };
-        let side = screen_size.s(106);
+        let side = screen_size.s(BACK_SIDE);
         // Below the status bar, which the app draws.
-        let back = Rect::new(screen_size.s(18), screen_size.s(STATUS + 16), side, side);
-        nodes.push(icon(back, &icons::PREVP, screen_size.s(64)).act(Act::Back));
-        let x = back.right() + screen_size.s(10);
+        let top = screen_size.s(STATUS + BELOW_STATUS);
+        let back = Rect::new(screen_size.s(EDGE), top, side, side);
+        nodes.push(icon(back, &icons::PREVP, screen_size.s(BACK_ICON)).act(Act::Back));
+        let x = back.right() + screen_size.s(TITLE_GAP);
         let title = Kind::Text {
             text: article.title.clone(),
-            px: 48,
+            px: TITLE_PX,
             bold: true,
             centred: false,
             lines: 1,
         };
         // The title is cut short before the cross.
-        let right = screen_size.width - screen_size.s(18);
-        let room = right - side - screen_size.s(10) - x;
+        let right = screen_size.width - screen_size.s(EDGE);
+        let room = right - side - screen_size.s(TITLE_GAP) - x;
         nodes.push(Node::new(Rect::new(x, back.y, room, side), title));
         nodes.push(cross(screen_size, right, back.y, side));
         let source = format!(
@@ -507,14 +511,14 @@ impl WordCard {
             language_name(&article.language)
         );
         let line = Rect::new(
-            screen_size.s(60),
-            screen_size.s(STATUS + 130),
-            screen_size.width - screen_size.s(120),
-            screen_size.s(60),
+            screen_size.s(MARGIN),
+            screen_size.s(SOURCE_TOP),
+            screen_size.width - screen_size.s(2 * MARGIN),
+            screen_size.s(SOURCE_HEIGHT),
         );
         let kind = Kind::Text {
             text: source,
-            px: 32,
+            px: SMALL_PX,
             bold: false,
             centred: false,
             lines: 1,
@@ -525,7 +529,7 @@ impl WordCard {
             0,
             top,
             screen_size.width,
-            screen_size.height - top - screen_size.s(40),
+            screen_size.height - top - screen_size.s(BOTTOM_ROOM),
         );
         self.scrolled(fonts, body, nodes);
     }
@@ -550,9 +554,9 @@ impl WordCard {
             let wide = (area.w - tabs) / 2;
             let half = Rect::new(i as i32 * wide, head.y, wide, head.h);
             let chosen = self.tab == tab;
-            nodes.push(words(half, label, 40, chosen));
+            nodes.push(words(half, label, TAB_PX, chosen));
             if chosen {
-                let mark = screen_size.s(10);
+                let mark = screen_size.s(TAB_MARK);
                 let under = Rect::new(half.x, half.bottom() - mark, half.w, mark);
                 nodes.push(Node::new(under, Kind::Fill(BLACK)));
             }
@@ -580,23 +584,28 @@ impl WordCard {
         nodes: &mut Vec<Node>,
     ) {
         let screen_size = self.screen_size;
-        let side = screen_size.s(128);
-        let middle = Rect::new((rest.w - side) / 2, rest.y + screen_size.s(90), side, side);
+        let side = screen_size.s(ART_SIDE);
+        let middle = Rect::new(
+            (rest.w - side) / 2,
+            rest.y + screen_size.s(ART_TOP),
+            side,
+            side,
+        );
         nodes.push(icon(middle, art, side));
         let text = Rect::new(
-            screen_size.s(60),
-            middle.bottom() + screen_size.s(36),
-            rest.w - screen_size.s(120),
-            screen_size.s(90),
+            screen_size.s(MARGIN),
+            middle.bottom() + screen_size.s(GAP),
+            rest.w - screen_size.s(2 * MARGIN),
+            screen_size.s(LINE_HEIGHT),
         );
-        nodes.push(words(text, line, 48, true));
+        nodes.push(words(text, line, STATE_PX, true));
         if let Some((label, what)) = action {
-            let width = screen_size.s(560);
+            let width = screen_size.s(BUTTON_WIDTH);
             let place = Rect::new(
                 (rest.w - width) / 2,
-                text.bottom() + screen_size.s(36),
+                text.bottom() + screen_size.s(GAP),
                 width,
-                screen_size.s(106),
+                screen_size.s(BUTTON_HEIGHT),
             );
             nodes.push(button(place, label, true, what));
         }
@@ -607,13 +616,13 @@ impl WordCard {
         let screen_size = self.screen_size;
         let foot = screen_size.s(FOOT);
         let body = Rect::new(0, rest.y, rest.w, rest.h - foot);
-        let pad = screen_size.s(18);
+        let pad = screen_size.s(TEXT_PAD);
         let text = Rect::new(0, body.y + pad, body.w, body.h - pad);
         self.scrolled(fonts, text, nodes);
         let rule = Rect::new(
-            screen_size.s(36),
+            screen_size.s(FOOT_INSET),
             body.bottom(),
-            rest.w - screen_size.s(72),
+            rest.w - screen_size.s(2 * FOOT_INSET),
             screen_size.s(BORDER).max(1),
         );
         nodes.push(Node::new(rule, Kind::Fill(PALE)));
@@ -642,19 +651,23 @@ impl WordCard {
                     .get(at)
                     .map_or_else(String::new, |e| e.dictionary.clone());
                 let foot = self.above_foot(fonts, rest, nodes);
-                let side = screen_size.s(100);
-                let book = Rect::new(screen_size.s(36), foot.y, side, foot.h);
-                nodes.push(icon(book, &icons::DICTYES, screen_size.s(56)));
-                let pages = if count > 1 { screen_size.s(340) } else { 0 };
+                let side = screen_size.s(ICON_BOX);
+                let book = Rect::new(screen_size.s(FOOT_INSET), foot.y, side, foot.h);
+                nodes.push(icon(book, &icons::DICTYES, screen_size.s(BOOK_ICON)));
+                let pages = if count > 1 {
+                    screen_size.s(PAGER_WIDTH)
+                } else {
+                    0
+                };
                 let label = Rect::new(
-                    book.right() + screen_size.s(12),
+                    book.right() + screen_size.s(NAME_GAP),
                     foot.y,
-                    foot.w - book.right() - pages - screen_size.s(48),
+                    foot.w - book.right() - pages - screen_size.s(NAME_ROOM),
                     foot.h,
                 );
                 let kind = Kind::Text {
                     text: name,
-                    px: 32,
+                    px: SMALL_PX,
                     bold: false,
                     centred: false,
                     lines: 1,
@@ -662,17 +675,20 @@ impl WordCard {
                 nodes.push(Node::new(label, kind));
                 if count > 1 {
                     let previous =
-                        Rect::new(foot.w - pages - screen_size.s(18), foot.y, side, foot.h);
-                    let next = Rect::new(foot.w - side - screen_size.s(18), foot.y, side, foot.h);
+                        Rect::new(foot.w - pages - screen_size.s(EDGE), foot.y, side, foot.h);
+                    let next = Rect::new(foot.w - side - screen_size.s(EDGE), foot.y, side, foot.h);
                     let number =
                         Rect::new(previous.right(), foot.y, next.x - previous.right(), foot.h);
                     nodes.push(
-                        icon(previous, &icons::PREVP, screen_size.s(48))
+                        icon(previous, &icons::PREVP, screen_size.s(ARROW_ICON))
                             .act(does(tapped::PREVIOUS)),
                     );
-                    nodes.push(words(number, &format!("{}/{count}", at + 1), 32, false));
-                    nodes
-                        .push(icon(next, &icons::NEXTP, screen_size.s(48)).act(does(tapped::NEXT)));
+                    let at_of = format!("{}/{count}", at + 1);
+                    nodes.push(words(number, &at_of, SMALL_PX, false));
+                    nodes.push(
+                        icon(next, &icons::NEXTP, screen_size.s(ARROW_ICON))
+                            .act(does(tapped::NEXT)),
+                    );
                 }
             }
         }
@@ -712,7 +728,7 @@ impl WordCard {
                 self.state(rest, &icons::NONET, &line, again, nodes);
             }
             Wikipedia::Matches(found) => {
-                let high = screen_size.s(190);
+                let high = screen_size.s(MATCH_HEIGHT);
                 let fit = (rest.h / high).max(1) as usize;
                 for (i, found) in found.matches.iter().take(fit).enumerate() {
                     let mut row = Row::new(&found.title);
@@ -722,9 +738,9 @@ impl WordCard {
                     row.one_line = true;
                     row.rule = i + 1 < fit;
                     let place = Rect::new(
-                        screen_size.s(60),
+                        screen_size.s(MARGIN),
                         rest.y + i as i32 * high,
-                        rest.w - screen_size.s(120),
+                        rest.w - screen_size.s(2 * MARGIN),
                         high,
                     );
                     nodes.push(Node::new(place, Kind::Row(row)).act(does(tapped::MATCH + i)));
@@ -733,21 +749,26 @@ impl WordCard {
             Wikipedia::Summary(summary) => {
                 let language = language_name(&summary.language).to_owned();
                 let foot = self.above_foot(fonts, rest, nodes);
-                let label = Rect::new(screen_size.s(60), foot.y, screen_size.s(300), foot.h);
+                let label = Rect::new(
+                    screen_size.s(MARGIN),
+                    foot.y,
+                    screen_size.s(LANGUAGE_WIDTH),
+                    foot.h,
+                );
                 let kind = Kind::Text {
                     text: language,
-                    px: 36,
+                    px: LANGUAGE_PX,
                     bold: false,
                     centred: false,
                     lines: 1,
                 };
                 nodes.push(Node::new(label, kind));
-                let width = screen_size.s(320);
+                let width = screen_size.s(READ_MORE_WIDTH);
                 let place = Rect::new(
-                    foot.w - width - screen_size.s(36),
-                    foot.y + (foot.h - screen_size.s(96)) / 2,
+                    foot.w - width - screen_size.s(FOOT_INSET),
+                    foot.y + (foot.h - screen_size.s(READ_MORE_HEIGHT)) / 2,
                     width,
-                    screen_size.s(96),
+                    screen_size.s(READ_MORE_HEIGHT),
                 );
                 nodes.push(button(place, "Read more", false, tapped::READ_MORE));
             }

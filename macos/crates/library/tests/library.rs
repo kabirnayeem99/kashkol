@@ -5,10 +5,10 @@ use kashkol_library::*;
 use std::collections::BTreeMap;
 use std::fs;
 
-fn titled(title: &str) -> BookUpdate {
-    BookUpdate {
+fn titled(title: &str) -> DetailsChange {
+    DetailsChange {
         title: Some(title.to_owned()),
-        ..BookUpdate::default()
+        ..DetailsChange::default()
     }
 }
 
@@ -62,7 +62,7 @@ fn never_inside_a_calibre_library() {
 }
 
 #[test]
-fn epub_metadata_and_cover() {
+fn epub_details_and_cover() {
     let f = Fixture::new();
     let file = f.file("x.epub", epub("آنگن", "خدیجہ مستور", Some(JPEG)));
     let added = f.library.add(file.clone()).unwrap();
@@ -130,7 +130,7 @@ fn formats_share_a_book_and_collisions_get_numbers() {
 }
 
 #[test]
-fn adopting_leaves_the_file_where_it_is() {
+fn a_found_file_stays_where_it_is() {
     let f = Fixture::new();
     fs::write(f.path("odd_name.pdf"), "1").unwrap();
     let outcome = f.library.add(f.path("odd_name.pdf")).unwrap();
@@ -141,7 +141,7 @@ fn adopting_leaves_the_file_where_it_is() {
 }
 
 #[test]
-fn rescan_follows_renames() {
+fn scan_follows_renames() {
     let f = Fixture::new();
     let a = f.add("A - X.pdf", "a");
     let b = f.add("B - X.pdf", "b");
@@ -159,7 +159,7 @@ fn rescan_follows_renames() {
         fs::write(f.path(other), other).unwrap();
     }
 
-    let report = f.library.rescan().unwrap();
+    let report = f.library.scan().unwrap();
     assert_eq!(report.renamed.len(), 3, "{report:?}");
     assert_eq!(report.missing, ["D - X.pdf"]);
     assert_eq!(report.adopted.len(), 2);
@@ -172,24 +172,24 @@ fn rescan_follows_renames() {
     assert_eq!(name(c), "نیا نام.pdf");
     assert!(f.library.book(d).unwrap().files[0].missing);
 
-    let second = f.library.rescan().unwrap();
+    let second = f.library.scan().unwrap();
     assert_eq!((second.unchanged, second.missing.len()), (5, 1));
     assert!(second.renamed.is_empty() && second.adopted.is_empty());
 
     fs::rename(f.outside.join("d"), f.path("D back.pdf")).unwrap();
-    f.library.rescan().unwrap();
+    f.library.scan().unwrap();
     let back = &f.library.book(d).unwrap().files[0];
     assert_eq!((back.missing, back.name.as_str()), (false, "D back.pdf"));
 }
 
 #[test]
-fn rescan_sees_changed_contents() {
+fn scan_sees_changed_contents() {
     let f = Fixture::new();
     let id = f.add("A - X.pdf", "a");
     fs::write(f.path("A - X.pdf"), "changed").unwrap();
-    assert_eq!(f.library.rescan().unwrap().changed, ["A - X.pdf"]);
+    assert_eq!(f.library.scan().unwrap().changed, ["A - X.pdf"]);
     assert_eq!(f.library.book(id).unwrap().files[0].size, 7);
-    assert_eq!(f.library.rescan().unwrap().unchanged, 1);
+    assert_eq!(f.library.scan().unwrap().unchanged, 1);
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn adding_a_missing_file_restores_it() {
     let f = Fixture::new();
     let id = f.add("A - X.pdf", "a");
     fs::remove_file(f.path("A - X.pdf")).unwrap();
-    f.library.rescan().unwrap();
+    f.library.scan().unwrap();
     let outcome = f.library.add(f.outside.join("A - X.pdf")).unwrap();
     assert_eq!((outcome.kind, outcome.book_id), (AddKind::Restored, id));
     assert!(!f.library.book(id).unwrap().files[0].missing);
@@ -221,26 +221,29 @@ fn editing_renames_all_formats() {
         f.names(),
         ["NEW - X (2).mobi", "NEW - X (2).pdf", "New - X.pdf"]
     );
-    assert_eq!(f.library.rescan().unwrap().unchanged, 3);
+    assert_eq!(f.library.scan().unwrap().unchanged, 3);
 
-    let update = BookUpdate {
+    let update = DetailsChange {
         tags: Some(vec!["t".into(), "T".into(), " ".into()]),
-        rating: Some(7),
+        rating_half_stars: Some(7),
         series: Some("S".into()),
         series_index: Some(1.5),
-        ..BookUpdate::default()
+        ..DetailsChange::default()
     };
     let book = f.library.update(id, update).unwrap();
     assert_eq!(book.tags, ["t"]);
-    assert_eq!((book.rating, book.series_index), (Some(7), Some(1.5)));
-    let update = BookUpdate {
-        rating: Some(0),
+    assert_eq!(
+        (book.rating_half_stars, book.series_index),
+        (Some(7), Some(1.5))
+    );
+    let update = DetailsChange {
+        rating_half_stars: Some(0),
         series: Some(String::new()),
-        ..BookUpdate::default()
+        ..DetailsChange::default()
     };
     let book = f.library.update(id, update).unwrap();
     assert_eq!(
-        (book.rating, book.series, book.series_index),
+        (book.rating_half_stars, book.series, book.series_index),
         (None, None, None)
     );
     assert!(f.library.update(id, titled("  ")).is_err());
@@ -288,7 +291,7 @@ fn a_failed_database_write_undoes_the_files() {
     assert_eq!(f.books().len(), 1);
     assert!(names(&f.path(".library/tmp")).is_empty());
     f.repair_writes();
-    assert_eq!(f.library.rescan().unwrap().unchanged, 1);
+    assert_eq!(f.library.scan().unwrap().unchanged, 1);
 }
 
 #[test]
@@ -306,7 +309,7 @@ fn a_crash_between_file_and_database_heals() {
     fs::write(f.path(".library/tmp/half"), "h").unwrap();
     let again = Library::open(f.library.folder()).unwrap();
     assert!(names(&f.path(".library/tmp")).is_empty());
-    assert_eq!(again.rescan().unwrap().unchanged, 2);
+    assert_eq!(again.scan().unwrap().unchanged, 2);
 }
 
 #[test]
@@ -350,18 +353,21 @@ fn covers() {
 }
 
 #[test]
-fn reading_state_and_highlights() {
+fn reading_summary_and_highlights() {
     let f = Fixture::new();
     let id = f.add("A - X.pdf", "a");
-    assert_eq!(f.library.book(id).unwrap().reading, ReadingState::default());
-    let state = ReadingState {
-        percent: Some(42.5),
+    assert_eq!(
+        f.library.book(id).unwrap().reading,
+        ReadingSummary::default()
+    );
+    let state = ReadingSummary {
+        progress: Some(42.5),
         status: ReadingStatus::Reading,
-        rating: Some(4),
+        koreader_stars: Some(4),
         review: Some("اچھی".into()),
         last_read: Some("2026-12-01".into()),
     };
-    let book = f.library.set_reading_state(id, state.clone()).unwrap();
+    let book = f.library.set_reading_summary(id, state.clone()).unwrap();
     assert_eq!(book.reading, state);
     let highlight = Highlight {
         text: "متن".into(),
@@ -381,52 +387,55 @@ fn reading_state_and_highlights() {
     };
     assert_eq!(stored, [expected]);
     assert_eq!(f.library.book(id).unwrap().highlight_count, 1);
-    let bad = ReadingState {
-        percent: Some(f64::NAN),
-        ..ReadingState::default()
+    let bad = ReadingSummary {
+        progress: Some(f64::NAN),
+        ..ReadingSummary::default()
     };
-    assert!(f.library.set_reading_state(id, bad).is_err());
+    assert!(f.library.set_reading_summary(id, bad).is_err());
 }
 
 fn place_at(place: &str, percent: f64) -> Place {
     Place {
-        place: Some(place.into()),
-        percent,
+        xpointer: Some(place.into()),
+        progress: percent,
         dom_version: Some(20240114),
         ..Place::default()
     }
 }
 
 #[test]
-fn places_of_mac_and_device() {
+fn places_of_mac_and_ereader() {
     let f = Fixture::new();
     let id = f.add("A - X.epub", "a");
     let places = |format: &str| f.library.places(id, format.into()).unwrap();
-    assert_eq!(places("epub"), Places::default());
+    assert_eq!(places("epub"), SavedPlaces::default());
     assert!(!f.library.was_read_on_mac(id).unwrap());
 
-    let device = place_at("/body/p[1]/text().0", 10.0);
-    let save = |p: &Place| f.library.save_device_place(id, "EPUB".into(), p.clone());
-    assert!(save(&device).unwrap());
-    assert_eq!(f.library.book(id).unwrap().reading, ReadingState::default());
+    let koreader = place_at("/body/p[1]/text().0", 10.0);
+    let save = |p: &Place| f.library.save_koreader_place(id, "EPUB".into(), p.clone());
+    assert!(save(&koreader).unwrap());
+    assert_eq!(
+        f.library.book(id).unwrap().reading,
+        ReadingSummary::default()
+    );
     f.sql("UPDATE places SET updated_at = 5");
-    // Another font size moves the percentage, but not the place
+    // Another font size moves the progress, but not the place
     let resized = Place {
-        percent: 11.0,
-        ..device
+        progress: 11.0,
+        ..koreader
     };
     assert!(!save(&resized).unwrap());
-    let stored = places("epub").device.unwrap();
-    assert_eq!((stored.percent, stored.updated_at), (11.0, 5));
+    let stored = places("epub").koreader.unwrap();
+    assert_eq!((stored.progress, stored.updated_at), (11.0, 5));
     assert!(save(&place_at("/body/p[2]/text().0", 11.0)).unwrap());
-    assert!(places("epub").device.unwrap().updated_at > 5);
+    assert!(places("epub").koreader.unwrap().updated_at > 5);
 
     let mac = place_at("/body/p[3]/text().0", 30.0);
     let book = f
         .library
         .save_place(id, "epub".into(), mac.clone())
         .unwrap();
-    assert_eq!(book.reading.percent, Some(30.0));
+    assert_eq!(book.reading.progress, Some(30.0));
     assert_eq!(book.reading.status, ReadingStatus::Reading);
     assert_eq!(book.reading.last_read.unwrap().len(), 10);
     let both = places("epub");
@@ -439,24 +448,24 @@ fn places_of_mac_and_device() {
         mac
     );
     assert!(stored.updated_at > 5);
-    assert_eq!(both.device.unwrap().percent, 11.0);
-    assert_eq!(places("pdf"), Places::default());
+    assert_eq!(both.koreader.unwrap().progress, 11.0);
+    assert_eq!(places("pdf"), SavedPlaces::default());
     assert!(f.library.was_read_on_mac(id).unwrap());
 
-    for status in [ReadingStatus::Finished, ReadingStatus::OnHold] {
-        let state = ReadingState {
+    for status in [ReadingStatus::Finished, ReadingStatus::SetAside] {
+        let state = ReadingSummary {
             status,
-            ..ReadingState::default()
+            ..ReadingSummary::default()
         };
-        f.library.set_reading_state(id, state).unwrap();
+        f.library.set_reading_summary(id, state).unwrap();
         let page = Place {
             page: Some(7),
-            percent: 50.0,
+            progress: 50.0,
             ..Place::default()
         };
         let book = f.library.save_place(id, "pdf".into(), page).unwrap();
         assert_eq!(
-            (book.reading.status, book.reading.percent),
+            (book.reading.status, book.reading.progress),
             (status, Some(50.0))
         );
     }
@@ -485,10 +494,10 @@ fn places_of_mac_and_device() {
 }
 
 #[test]
-fn highlights_of_mac_and_device() {
+fn highlights_of_mac_and_ereader() {
     let f = Fixture::new();
     let id = f.add("A - X.epub", "a");
-    let on_device = |text: &str, start: &str| Highlight {
+    let on_ereader = |text: &str, start: &str| Highlight {
         text: text.into(),
         start: Some(start.into()),
         end: Some(format!("{start}9")),
@@ -508,20 +517,20 @@ fn highlights_of_mac_and_device() {
     let mine = f.library.add_highlight(id, new("mine", "/a.")).unwrap();
     assert_eq!(
         (mine.source, mine.created.as_ref().unwrap().len()),
-        (Source::Mac, 19)
+        (MadeBy::Mac, 19)
     );
     assert_eq!(
         f.library.highlights(id).unwrap(),
         std::slice::from_ref(&mine)
     );
 
-    let synced = vec![on_device("mine too", "/a."), on_device("one", "/b.")];
-    assert!(f.library.set_highlights(id, synced.clone()).unwrap());
-    assert!(!f.library.set_highlights(id, synced.clone()).unwrap());
+    let from_ereader = vec![on_ereader("mine too", "/a."), on_ereader("one", "/b.")];
+    assert!(f.library.set_highlights(id, from_ereader.clone()).unwrap());
+    assert!(!f.library.set_highlights(id, from_ereader.clone()).unwrap());
     assert_eq!(texts(), ["one", "mine"]);
 
     let theirs = f.library.highlights(id).unwrap()[0].clone();
-    assert_eq!(theirs.source, Source::Device);
+    assert_eq!(theirs.source, MadeBy::Koreader);
     let same = f.library.update_highlight(theirs.id, None, None).unwrap();
     assert_eq!(same, theirs);
     let noted = f
@@ -530,9 +539,9 @@ fn highlights_of_mac_and_device() {
         .unwrap();
     assert_eq!(
         (noted.id, noted.source, noted.note.as_deref()),
-        (theirs.id, Source::Mac, Some("note"))
+        (theirs.id, MadeBy::Mac, Some("note"))
     );
-    assert!(!f.library.set_highlights(id, synced).unwrap());
+    assert!(!f.library.set_highlights(id, from_ereader).unwrap());
     assert_eq!(texts(), ["mine", "one"]);
     let cleared = f
         .library
@@ -544,7 +553,7 @@ fn highlights_of_mac_and_device() {
     );
 
     f.library
-        .set_highlights(id, vec![on_device("two", "/c.")])
+        .set_highlights(id, vec![on_ereader("two", "/c.")])
         .unwrap();
     f.library.set_highlights(id, vec![]).unwrap();
     assert_eq!(texts(), ["mine", "one"]);
@@ -576,7 +585,7 @@ fn highlights_of_mac_and_device() {
     f.library.set_highlights(pdf, vec![same, other]).unwrap();
     let pages: Vec<_> = f.library.highlights(pdf).unwrap();
     let pages: Vec<_> = pages.iter().map(|h| (h.source, h.page)).collect();
-    assert_eq!(pages, [(Source::Device, Some(4)), (Source::Mac, Some(3))]);
+    assert_eq!(pages, [(MadeBy::Koreader, Some(4)), (MadeBy::Mac, Some(3))]);
 
     for bad in [
         NewHighlight {
@@ -603,16 +612,16 @@ fn search_sort_and_page() {
     let urdu = f.add("كتابِ عِشق - علي احمد.pdf", "1");
     let dune = f.add("The Dune - Frank Herbert.pdf", "2");
     f.add("Éclair - Zoë Ant.pdf", "3");
-    let update = BookUpdate {
+    let update = DetailsChange {
         tags: Some(vec!["Science Fiction".into(), "Art".into()]),
         series: Some("Dune Saga".into()),
-        ..BookUpdate::default()
+        ..DetailsChange::default()
     };
     f.library.update(dune, update).unwrap();
-    let update = BookUpdate {
+    let update = DetailsChange {
         tags: Some(vec!["Party".into()]),
         identifiers: Some(BTreeMap::from([("isbn".into(), "1".into())])),
-        ..BookUpdate::default()
+        ..DetailsChange::default()
     };
     f.library.update(urdu, update).unwrap();
 
@@ -629,7 +638,7 @@ fn search_sort_and_page() {
 
     assert_eq!(f.find(""), ["The Dune", "Éclair", urdu_title]);
     let query = SearchQuery {
-        sort: SortField::Series,
+        sort: SortBy::Series,
         descending: true,
         offset: 1,
         limit: Some(1),
@@ -639,7 +648,7 @@ fn search_sort_and_page() {
     assert_eq!((page.total, page.books.len()), (3, 1));
     assert_eq!(page.books[0].title, "Éclair");
 
-    let tags = f.library.facet(Facet::Tag).unwrap();
+    let tags = f.library.groups(BookGroup::Tag).unwrap();
     assert_eq!(tags.len(), 3);
     assert_eq!((tags[0].value.as_str(), tags[0].books), ("Art", 1));
 }
@@ -659,17 +668,17 @@ fn several_threads_and_handles() {
             };
             scope.spawn(move || {
                 let id = library.add(file).unwrap().book_id;
-                let update = BookUpdate {
+                let update = DetailsChange {
                     title: Some("Same".into()),
                     authors: Some(vec!["Name".into()]),
-                    ..BookUpdate::default()
+                    ..DetailsChange::default()
                 };
                 library.update(id, update).unwrap();
             });
         }
     });
     assert_eq!(f.names().len(), 8);
-    assert_eq!(f.library.rescan().unwrap().unchanged, 8);
+    assert_eq!(f.library.scan().unwrap().unchanged, 8);
 }
 
 fn file_id(f: &Fixture, book: i64) -> i64 {
@@ -706,7 +715,7 @@ fn replacing_keeps_the_first_original() {
     assert_eq!(fs::read(f.path("A - X.pdf")).unwrap(), b"third!!");
     assert_eq!(originals().len(), 1);
 
-    let report = f.library.rescan().unwrap();
+    let report = f.library.scan().unwrap();
     assert_eq!(
         (report.unchanged, report.adopted.len(), report.changed.len()),
         (1, 0, 0)
@@ -719,7 +728,7 @@ fn replacing_keeps_the_first_original() {
     assert!(!book.files[0].has_original);
     assert_eq!(fs::read(f.path("New - X.pdf")).unwrap(), b"first");
     assert!(originals().is_empty());
-    assert_eq!(f.library.rescan().unwrap().unchanged, 1);
+    assert_eq!(f.library.scan().unwrap().unchanged, 1);
 
     let wrong = f.library.replace_file(file, f.file("c.epub", "x"));
     assert!(matches!(wrong, Err(Error::WrongFormat { .. })));
@@ -752,7 +761,7 @@ fn failed_replacements_change_nothing() {
 
     // A crash after the swap: the file is new, the hash is not
     fs::write(f.path("A - X.pdf"), "third...").unwrap();
-    let report = f.library.rescan().unwrap();
+    let report = f.library.scan().unwrap();
     assert_eq!((report.changed.len(), report.adopted.len()), (1, 0));
     f.library.restore_original(file).unwrap();
     assert_eq!(contents(), "first");
@@ -783,7 +792,7 @@ fn the_original_in_place_of_a_missing_replaced_file() {
         .unwrap();
     fs::remove_file(f.path("A - X.pdf")).unwrap();
     fs::write(f.path("other.pdf"), "first").unwrap();
-    let report = f.library.rescan().unwrap();
+    let report = f.library.scan().unwrap();
     assert_eq!(report.returned, ["other.pdf"]);
     assert!(report.missing.is_empty() && report.adopted.is_empty());
     assert_eq!(f.library.book(id).unwrap().files[0].name, "other.pdf");
@@ -816,7 +825,7 @@ fn adding_a_format_to_a_certain_book() {
     assert!(f.path("loose.fb2").exists());
 
     fs::remove_file(f.path("A - X.pdf")).unwrap();
-    f.library.rescan().unwrap();
+    f.library.scan().unwrap();
     assert!(f.library.add_format(id, f.outside.join("new.pdf")).is_err());
     let back = f
         .library
@@ -833,20 +842,28 @@ fn statistics() {
     let c = f.add("C - X.pdf", "3");
     let book = f
         .library
-        .set_statistics(a, Some(100), Some(5_000_000_000))
+        .set_page_and_word_count(a, Some(100), Some(5_000_000_000))
         .unwrap();
     assert_eq!((book.pages, book.words), (Some(100), Some(5_000_000_000)));
-    f.library.set_statistics(b, Some(300), None).unwrap();
+    f.library
+        .set_page_and_word_count(b, Some(300), None)
+        .unwrap();
     let query = SearchQuery {
-        sort: SortField::Pages,
+        sort: SortBy::Pages,
         descending: true,
         ..SearchQuery::default()
     };
     let page = f.library.search(query).unwrap();
     let ids: Vec<i64> = page.books.iter().map(|b| b.id).collect();
     assert_eq!(ids, [b, a, c]);
-    assert_eq!(f.library.set_statistics(a, None, None).unwrap().pages, None);
-    assert!(f.library.set_statistics(99, None, None).is_err());
+    assert_eq!(
+        f.library
+            .set_page_and_word_count(a, None, None)
+            .unwrap()
+            .pages,
+        None
+    );
+    assert!(f.library.set_page_and_word_count(99, None, None).is_err());
 }
 
 #[test]
@@ -856,10 +873,10 @@ fn duplicate_books() {
     let mut add = |title: &str, authors: &[&str]| {
         next += 1;
         let id = f.add(&format!("{next}.pdf"), &next.to_string());
-        let update = BookUpdate {
+        let update = DetailsChange {
             title: Some(title.into()),
             authors: Some(authors.iter().map(|a| a.to_string()).collect()),
-            ..BookUpdate::default()
+            ..DetailsChange::default()
         };
         f.library.update(id, update).unwrap();
         id
@@ -881,11 +898,11 @@ fn duplicate_books() {
 }
 
 #[test]
-fn rescanning_often_is_quiet() {
+fn scanning_often_is_quiet() {
     let f = Fixture::new();
     f.add("A - X.pdf", "a");
     fs::write(f.path("copy.pdf"), "a").unwrap();
-    f.library.rescan().unwrap();
+    f.library.scan().unwrap();
     let state = || {
         ["library.db", "library.db-wal", "lock"].map(|name| {
             let meta = fs::metadata(f.path(".library").join(name)).unwrap();
@@ -894,20 +911,20 @@ fn rescanning_often_is_quiet() {
     };
     let before = state();
     for _ in 0..3 {
-        assert_eq!(f.library.rescan().unwrap().duplicates.len(), 1);
+        assert_eq!(f.library.scan().unwrap().duplicates.len(), 1);
     }
     assert_eq!(state(), before);
 
     let whole = epub("Whole", "Z", None);
     fs::write(f.path("w.epub"), &whole[..whole.len() / 2]).unwrap();
-    let report = f.library.rescan().unwrap();
+    let report = f.library.scan().unwrap();
     assert_eq!((report.problems.len(), report.adopted.len()), (1, 0));
     fs::write(f.path("w.epub"), &whole).unwrap();
-    assert_eq!(f.library.rescan().unwrap().adopted.len(), 1);
+    assert_eq!(f.library.scan().unwrap().adopted.len(), 1);
     assert_eq!(f.find("whole"), ["Whole"]);
 }
 
-fn shelf() -> Fixture {
+fn stocked_library() -> Fixture {
     let f = Fixture::new();
     let dracula = f.add("Dracula - Bram Stoker.epub", "1");
     let diwan = f.add("دیوان - غالب.pdf", "2");
@@ -919,9 +936,9 @@ fn shelf() -> Fixture {
     };
     update(
         dracula,
-        BookUpdate {
+        DetailsChange {
             tags: tags(&["Horror"]),
-            rating: Some(7),
+            rating_half_stars: Some(7),
             publisher: Some("Archibald Constable".into()),
             pubdate: Some("1897-05-26".into()),
             languages: tags(&["eng"]),
@@ -934,47 +951,49 @@ fn shelf() -> Fixture {
             )])),
             series: Some("Gothic".into()),
             series_index: Some(2.0),
-            ..BookUpdate::default()
+            ..DetailsChange::default()
         },
     );
     update(
         diwan,
-        BookUpdate {
+        DetailsChange {
             tags: tags(&["Poetry"]),
-            rating: Some(10),
+            rating_half_stars: Some(10),
             publisher: Some("مطبع نظامی".into()),
             pubdate: Some("1957".into()),
             languages: tags(&["urd"]),
-            ..BookUpdate::default()
+            ..DetailsChange::default()
         },
     );
     update(
         peace,
-        BookUpdate {
+        DetailsChange {
             tags: tags(&["Drama"]),
-            rating: Some(6),
+            rating_half_stars: Some(6),
             pubdate: Some("1869-03".into()),
             languages: tags(&["ben", "eng"]),
-            ..BookUpdate::default()
+            ..DetailsChange::default()
         },
     );
     let _ = alive;
-    let state = |status, percent, last_read: &str| ReadingState {
+    let state = |status, percent, last_read: &str| ReadingSummary {
         status,
-        percent: Some(percent),
+        progress: Some(percent),
         last_read: Some(last_read.into()),
-        ..ReadingState::default()
+        ..ReadingSummary::default()
     };
     let reading = state(ReadingStatus::Reading, 41.6, "2026-03-05 10:00:00");
-    f.library.set_reading_state(dracula, reading).unwrap();
+    f.library.set_reading_summary(dracula, reading).unwrap();
     let finished = state(ReadingStatus::Finished, 100.0, "2025-12-31");
-    f.library.set_reading_state(diwan, finished).unwrap();
-    let held = state(ReadingStatus::OnHold, 10.0, "2024-01-01");
-    f.library.set_reading_state(peace, held).unwrap();
+    f.library.set_reading_summary(diwan, finished).unwrap();
+    let held = state(ReadingStatus::SetAside, 10.0, "2024-01-01");
+    f.library.set_reading_summary(peace, held).unwrap();
     f.library
-        .set_statistics(dracula, Some(400), Some(160_000))
+        .set_page_and_word_count(dracula, Some(400), Some(160_000))
         .unwrap();
-    f.library.set_statistics(diwan, Some(90), None).unwrap();
+    f.library
+        .set_page_and_word_count(diwan, Some(90), None)
+        .unwrap();
     f.library.set_cover(diwan, Some(JPEG.to_vec())).unwrap();
     let mark = NewHighlight {
         text: "blood is the life".into(),
@@ -1016,7 +1035,7 @@ fn finds(f: &Fixture, cases: &[(&str, &str)]) {
 
 #[test]
 fn search_operators_and_brackets() {
-    let f = shelf();
+    let f = stocked_library();
     finds(
         &f,
         &[
@@ -1043,7 +1062,7 @@ fn search_operators_and_brackets() {
 
 #[test]
 fn search_the_other_fields() {
-    let f = shelf();
+    let f = stocked_library();
     finds(
         &f,
         &[
@@ -1086,7 +1105,7 @@ fn search_the_other_fields() {
 
 #[test]
 fn search_numbers_and_dates() {
-    let f = shelf();
+    let f = stocked_library();
     finds(
         &f,
         &[
@@ -1144,7 +1163,7 @@ fn search_numbers_and_dates() {
 
 #[test]
 fn search_custom_columns() {
-    let f = shelf();
+    let f = stocked_library();
     f.sql(
         r##"INSERT INTO custom_columns (id, label, name, datatype, is_multiple, display) VALUES
             (1, 'shelf', 'Shelf', 'text', 0, '{}'), (2, 'moods', 'Moods', 'text', 1, '{}'),
@@ -1219,7 +1238,7 @@ fn search_custom_columns() {
 
 #[test]
 fn search_is_never_an_error() {
-    let f = shelf();
+    let f = stocked_library();
     finds(
         &f,
         &[
@@ -1261,7 +1280,7 @@ fn search_is_never_an_error() {
 
 #[test]
 fn long_and_deep_searches() {
-    let f = shelf();
+    let f = stocked_library();
     let deep =
         |open: &str, close: &str| format!("{}tag:horror{}", open.repeat(5000), close.repeat(5000));
     assert_eq!(found(&f, &deep("(", ")")), "D");
@@ -1277,30 +1296,4 @@ fn long_and_deep_searches() {
     assert_eq!(found(&f, &format!("{fields} publisher:constable")), "D");
     let custom = "description:count ".repeat(3000);
     assert_eq!(found(&f, &custom), "D");
-}
-
-#[test]
-fn books_of_one_facet_value() {
-    let fx = Fixture::new();
-    let id = fx.add("Dune - Frank Herbert.pdf", "%PDF one");
-    fx.add("Emma - Jane Austen.pdf", "%PDF two");
-    let update = BookUpdate {
-        tags: Some(vec!["Sci-Fi".into()]),
-        series: Some("Dune".into()),
-        ..BookUpdate::default()
-    };
-    fx.library.update(id, update).unwrap();
-    let of = |facet, value: &str| {
-        let page = fx
-            .library
-            .books_with(facet, value, SearchQuery::default())
-            .unwrap();
-        page.books.into_iter().map(|b| b.id).collect::<Vec<_>>()
-    };
-    assert_eq!(of(Facet::Author, "Frank Herbert"), [id]);
-    assert_eq!(of(Facet::Tag, "Sci-Fi"), [id]);
-    assert_eq!(of(Facet::Series, "Dune"), [id]);
-    // Exactly that value, not what a search would also find
-    assert!(of(Facet::Tag, "sci fi").is_empty());
-    assert!(of(Facet::Author, "Herbert").is_empty());
 }

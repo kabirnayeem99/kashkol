@@ -1,7 +1,7 @@
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 /// What searches compare: without case, accents and the variants of a letter
-pub fn fold(text: &str) -> String {
+pub fn for_search(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.nfkd().flat_map(char::to_lowercase) {
         match c {
@@ -72,7 +72,7 @@ fn sort_key(folded: &str) -> String {
 }
 
 pub(crate) fn title_sort(title: &str) -> String {
-    let folded = fold(title);
+    let folded = for_search(title);
     let bare = ["the ", "an ", "a "]
         .iter()
         .find_map(|article| folded.strip_prefix(article))
@@ -84,7 +84,7 @@ pub(crate) fn author_sort(authors: &[String]) -> String {
     let Some(name) = authors.first() else {
         return String::new();
     };
-    let folded = fold(name);
+    let folded = for_search(name);
     match folded.rsplit_once(' ') {
         Some((first, last)) if !name.contains(',') && last.is_ascii() => format!("{last} {first}"),
         _ => sort_key(&folded),
@@ -98,10 +98,10 @@ mod tests {
     #[test]
     fn latin() {
         assert_eq!(
-            fold("  Éluard’s ŒUVRES: Straße "),
+            for_search("  Éluard’s ŒUVRES: Straße "),
             "eluards oeuvres strasse"
         );
-        assert_eq!(fold("Łódź İstanbul"), "lodz istanbul");
+        assert_eq!(for_search("Łódź İstanbul"), "lodz istanbul");
     }
 
     #[test]
@@ -121,15 +121,15 @@ mod tests {
             ("ﻛﺘﺎﺏ", "کتاب"),
             ("کتـــاب", "کتاب"),
         ] {
-            assert_eq!(fold(a), fold(b), "{a} {b}");
+            assert_eq!(for_search(a), for_search(b), "{a} {b}");
         }
-        assert_ne!(fold("بھی"), fold("بہی"));
-        assert_eq!(fold("کیا؟ ہاں۔"), "کیا ہاں");
+        assert_ne!(for_search("بھی"), for_search("بہی"));
+        assert_eq!(for_search("کیا؟ ہاں۔"), "کیا ہاں");
     }
 
     #[test]
     fn indic_vowels_are_kept() {
-        assert_ne!(fold("কি"), fold("কা"));
+        assert_ne!(for_search("কি"), for_search("কা"));
     }
 
     #[test]

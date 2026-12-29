@@ -1,6 +1,6 @@
 use kashkol_core::mcp::McpServer;
-use kashkol_core::{Error, Proposals};
-use kashkol_library::{BookUpdate, Library};
+use kashkol_core::{Error, Suggestions};
+use kashkol_library::{DetailsChange, Library};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
@@ -52,18 +52,18 @@ fn agents_only_suggest() {
     let (waiting, _) = call(&server, "list_suggestions", json!({}));
     assert_eq!(waiting["suggestions"][0]["book_title"], "Gulistan");
 
-    let proposals = Proposals::new(library.clone());
-    let list = proposals.list().unwrap();
+    let suggestions = Suggestions::new(library.clone());
+    let list = suggestions.list().unwrap();
     assert_eq!(list.len(), 1);
-    let book = proposals.accept(&list[0].id).unwrap();
+    let book = suggestions.accept(&list[0].id).unwrap();
     assert_eq!(
         (book.title.as_str(), book.tags),
         ("گلستان", vec!["Poetry".to_string()])
     );
-    assert!(proposals.list().unwrap().is_empty());
+    assert!(suggestions.list().unwrap().is_empty());
     assert!(matches!(
-        proposals.accept(&list[0].id),
-        Err(Error::ProposalNotFound)
+        suggestions.accept(&list[0].id),
+        Err(Error::SuggestionNotFound)
     ));
 }
 
@@ -80,17 +80,20 @@ fn rejecting_and_bad_suggestions() {
     ] {
         assert!(call(&server, "suggest_changes", bad.clone()).1, "{bad}");
     }
-    let proposals = Proposals::new(library.clone());
-    assert!(proposals.list().unwrap().is_empty());
-    let update = BookUpdate {
+    let suggestions = Suggestions::new(library.clone());
+    assert!(suggestions.list().unwrap().is_empty());
+    let update = DetailsChange {
         title: Some("New".into()),
-        ..BookUpdate::default()
+        ..DetailsChange::default()
     };
-    let added = proposals.add(id, update, "why".into()).unwrap();
-    proposals.reject(&added.id).unwrap();
+    let added = suggestions.add(id, update, "why".into()).unwrap();
+    suggestions.reject(&added.id).unwrap();
     assert_eq!(library.book(id).unwrap().title, "Gulistan");
     for id in ["../library", "", "a/b"] {
-        assert!(matches!(proposals.reject(id), Err(Error::ProposalNotFound)));
+        assert!(matches!(
+            suggestions.reject(id),
+            Err(Error::SuggestionNotFound)
+        ));
     }
 }
 
@@ -198,17 +201,17 @@ fn agents_and_hardcover() {
             json!({"status": "Hardcover is switched off in Kashkol."})
         );
     }
-    assert!(Proposals::new(library.clone()).list().unwrap().is_empty());
+    assert!(Suggestions::new(library.clone()).list().unwrap().is_empty());
 
     library.set_hardcover(true).unwrap();
     let (status, _) = call(&server, "hardcover_status", json!({}));
     assert_eq!(status["signed_in"], false);
     assert!(!call(&server, "suggest_hardcover_book", suggestion).1);
-    assert_eq!(library.hardcover_row(id).unwrap(), None);
+    assert_eq!(library.hardcover_link(id).unwrap(), None);
 
-    let proposals = Proposals::new(library.clone());
-    let list = proposals.list().unwrap();
-    proposals.accept(&list[0].id).unwrap();
+    let suggestions = Suggestions::new(library.clone());
+    let list = suggestions.list().unwrap();
+    suggestions.accept(&list[0].id).unwrap();
     let (book, _) = call(&server, "get_book", json!({"book_id": id}));
     assert_eq!(book["hardcover"]["url"], "https://hardcover.app/id/book/31");
     assert_eq!(library.book(id).unwrap().title, "Gulistan");

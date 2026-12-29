@@ -10,14 +10,14 @@ const QUALITY: u8 = 90;
 const MAX_SIDE: u32 = 10_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ResizeOptions {
+pub struct CoverSizeOptions {
     pub width: u32,
     pub height: u32,
     pub keep_aspect_ratio: bool,
     pub only_shrink: bool,
 }
 
-impl Default for ResizeOptions {
+impl Default for CoverSizeOptions {
     fn default() -> Self {
         Self {
             width: 450,
@@ -50,7 +50,7 @@ pub(crate) fn to_jpeg(image: &DynamicImage) -> Result<Vec<u8>> {
     Ok(ans)
 }
 
-pub fn resize_cover(cover: &[u8], options: &ResizeOptions) -> Result<Option<Vec<u8>>> {
+pub fn resize_cover(cover: &[u8], options: &CoverSizeOptions) -> Result<Option<Vec<u8>>> {
     let (width, height) = (options.width, options.height);
     if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
         return Err(Error::InvalidOption(format!(
@@ -84,7 +84,7 @@ fn kind(data: &[u8]) -> Option<ImageFormat> {
 
 /// The picture to put into a book: as it is if it is a JPEG, PNG or GIF within
 /// the limits, else as a JPEG scaled down to them.
-pub fn book_cover(cover: &[u8]) -> Result<Cow<'_, [u8]>> {
+pub fn cover_for_epub(cover: &[u8]) -> Result<Cow<'_, [u8]>> {
     let usual = matches!(
         kind(cover),
         Some(ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Gif)
@@ -136,7 +136,7 @@ pub fn convert_cover(cover: &[u8], media_type: &str) -> Option<Vec<u8>> {
 /// The picture a book should go on showing instead of the library's `cover`:
 /// its own, if that shows the same and is at least as large, scaled down if it
 /// is over the limits.
-pub fn kept_cover(inside: &[u8], cover: &[u8]) -> Option<Vec<u8>> {
+pub fn cover_to_keep(inside: &[u8], cover: &[u8]) -> Option<Vec<u8>> {
     let pixels = |data: &[u8]| {
         let reader = ImageReader::new(Cursor::new(data)).with_guessed_format();
         let (width, height) = reader.ok()?.into_dimensions().ok()?;
@@ -146,7 +146,7 @@ pub fn kept_cover(inside: &[u8], cover: &[u8]) -> Option<Vec<u8>> {
     if pixels(inside)? * 100 < pixels(cover)? * 98 || !same_picture(inside, cover) {
         return None;
     }
-    book_cover(inside).ok().map(Cow::into_owned)
+    cover_for_epub(inside).ok().map(Cow::into_owned)
 }
 
 /// The width both pictures are brought to before they are compared.
@@ -169,9 +169,9 @@ fn same_picture(one: &[u8], other: &[u8]) -> bool {
         return false;
     };
     // Search for the zoom and shift that lay the second on the first best
-    let mut best = Fit::new(1.0, 0.0, 0.0, &one, &other);
+    let mut best = CoverFit::new(1.0, 0.0, 0.0, &one, &other);
     let height_gap = (one.height() as f32 - other.height() as f32) / 2.0;
-    let start = Fit::new(1.0, 0.0, height_gap, &one, &other);
+    let start = CoverFit::new(1.0, 0.0, height_gap, &one, &other);
     if start.difference < best.difference {
         best = start;
     }
@@ -184,7 +184,8 @@ fn same_picture(one: &[u8], other: &[u8]) -> bool {
         );
         for dx in -4..=4 {
             for dy in -5..=5 {
-                let next = Fit::new(zoom, x + dx as f32 * 2.0, y + dy as f32 * 2.0, &one, &other);
+                let next =
+                    CoverFit::new(zoom, x + dx as f32 * 2.0, y + dy as f32 * 2.0, &one, &other);
                 if next.difference < best.difference {
                     best = next;
                 }
@@ -202,7 +203,7 @@ fn same_picture(one: &[u8], other: &[u8]) -> bool {
                 (0.0, 0.0, step),
                 (0.0, 0.0, -step),
             ] {
-                let next = Fit::new(from.zoom + zoom, from.x + x, from.y + y, &one, &other);
+                let next = CoverFit::new(from.zoom + zoom, from.x + x, from.y + y, &one, &other);
                 if next.difference < best.difference {
                     best = next;
                 }
@@ -217,7 +218,7 @@ fn same_picture(one: &[u8], other: &[u8]) -> bool {
 
 /// How well `other`, zoomed and shifted, lies on `one`.
 #[derive(Clone, Copy)]
-struct Fit {
+struct CoverFit {
     zoom: f32,
     x: f32,
     y: f32,
@@ -227,7 +228,7 @@ struct Fit {
     unlike: f32,
 }
 
-impl Fit {
+impl CoverFit {
     fn new(zoom: f32, x: f32, y: f32, one: &RgbImage, other: &RgbImage) -> Self {
         let (mut sum, mut unlike, mut count, mut all) = (0.0, 0u32, 0u32, 0u32);
         for row in (1..one.height()).step_by(2) {
@@ -293,7 +294,7 @@ pub(crate) mod tests {
         ans.into_inner()
     }
 
-    fn size(options: ResizeOptions, cover: &[u8]) -> Option<(u32, u32)> {
+    fn size(options: CoverSizeOptions, cover: &[u8]) -> Option<(u32, u32)> {
         resize_cover(cover, &options)
             .unwrap()
             .map(|c| decode(&c).unwrap().dimensions())
@@ -302,15 +303,15 @@ pub(crate) mod tests {
     #[test]
     fn sizes() {
         let cover = png(900, 900);
-        let d = ResizeOptions::default;
+        let d = CoverSizeOptions::default;
         assert_eq!(size(d(), &cover), Some((450, 450)));
-        let stretch = ResizeOptions {
+        let stretch = CoverSizeOptions {
             keep_aspect_ratio: false,
             ..d()
         };
         assert_eq!(size(stretch, &cover), Some((450, 680)));
         assert_eq!(size(d(), &png(45, 68)), Some((450, 680)));
-        let shrink = ResizeOptions {
+        let shrink = CoverSizeOptions {
             only_shrink: true,
             ..d()
         };
@@ -320,7 +321,7 @@ pub(crate) mod tests {
 
     #[test]
     fn transparent_becomes_white() {
-        let cover = resize_cover(&png(900, 900), &ResizeOptions::default())
+        let cover = resize_cover(&png(900, 900), &CoverSizeOptions::default())
             .unwrap()
             .unwrap();
         let pixel = decode(&cover).unwrap().get_pixel(10, 10);
@@ -330,16 +331,16 @@ pub(crate) mod tests {
     #[test]
     fn covers_for_books() {
         let small = png(60, 90);
-        assert!(matches!(book_cover(&small).unwrap(), Cow::Borrowed(_)));
-        let wide = book_cover(&png(7000, 100)).unwrap().into_owned();
+        assert!(matches!(cover_for_epub(&small).unwrap(), Cow::Borrowed(_)));
+        let wide = cover_for_epub(&png(7000, 100)).unwrap().into_owned();
         assert_eq!(decode(&wide).unwrap().dimensions().0, 6000);
-        let large = book_cover(&png(3000, 3000)).unwrap().into_owned();
+        let large = cover_for_epub(&png(3000, 3000)).unwrap().into_owned();
         let (width, height) = decode(&large).unwrap().dimensions();
         assert!(
             width * height <= 8_000_000 && width > 2800 && width < 3000,
             "{width}"
         );
-        assert!(book_cover(b"not an image").is_err());
+        assert!(cover_for_epub(b"not an image").is_err());
 
         assert!(convert_cover(&small, "image/svg+xml").is_none());
     }
@@ -375,28 +376,28 @@ pub(crate) mod tests {
         for other in [small.clone(), jpeg(cropped), jpeg(padded)] {
             assert!(same_picture(&large, &other));
             assert!(same_picture(&other, &large));
-            assert_eq!(kept_cover(&large, &other), Some(large.clone()));
-            assert_eq!(kept_cover(&small, &large), None, "the larger wins");
+            assert_eq!(cover_to_keep(&large, &other), Some(large.clone()));
+            assert_eq!(cover_to_keep(&small, &large), None, "the larger wins");
         }
         for other in [jpeg(drawn(400, 600, 9)), png(400, 600)] {
             assert!(!same_picture(&large, &other));
-            assert_eq!(kept_cover(&large, &other), None);
+            assert_eq!(cover_to_keep(&large, &other), None);
         }
         // Over the limits it stays, scaled down, and is then kept as it is
         let huge = jpeg(drawn(2400, 3600, 0));
         let library = jpeg(drawn(2200, 3300, 0));
-        let scaled = kept_cover(&huge, &library).unwrap();
+        let scaled = cover_to_keep(&huge, &library).unwrap();
         assert!(decode(&scaled).unwrap().width() < 2400);
-        let fitted = book_cover(&library).unwrap();
-        assert_eq!(kept_cover(&scaled, &fitted), Some(scaled.clone()));
+        let fitted = cover_for_epub(&library).unwrap();
+        assert_eq!(cover_to_keep(&scaled, &fitted), Some(scaled.clone()));
     }
 
     #[test]
     fn bad_input() {
-        assert!(resize_cover(b"not an image", &ResizeOptions::default()).is_err());
-        let zero = ResizeOptions {
+        assert!(resize_cover(b"not an image", &CoverSizeOptions::default()).is_err());
+        let zero = CoverSizeOptions {
             width: 0,
-            ..ResizeOptions::default()
+            ..CoverSizeOptions::default()
         };
         assert!(matches!(
             resize_cover(&png(9, 9), &zero),

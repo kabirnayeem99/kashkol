@@ -3,7 +3,9 @@
 //!
 //! KOREADER_CALIBRE_PLUGIN=/path/to/calibre.koplugin cargo test -p kashkol-koreader
 
-use kashkol_koreader::{BookToSend, Device, Error, ReadingStatus, Server, ServerConfig};
+use kashkol_koreader::{
+    BookToSend, Error, KoreaderStatus, ServerConfig, WirelessDevice, WirelessServer,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -37,8 +39,8 @@ impl Setup {
         self.dir.join("inbox")
     }
 
-    fn server(&self, password: &str) -> Server {
-        let server = Server::start(ServerConfig {
+    fn server(&self, password: &str) -> WirelessServer {
+        let server = WirelessServer::start(ServerConfig {
             port: Some(0),
             password: password.into(),
             library_name: "Kashkol کشکول".into(),
@@ -54,7 +56,7 @@ impl Setup {
         server
     }
 
-    fn koreader(&self, server: &Server, password: &str, free: u64) -> Child {
+    fn koreader(&self, server: &WirelessServer, password: &str, free: u64) -> Child {
         Command::new("luajit")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/koreader.lua"))
             .args([&self.plugin, &self.inbox()])
@@ -71,7 +73,7 @@ impl Setup {
         fs::write(&file, &contents).unwrap();
         let book = BookToSend {
             file,
-            path_on_device: name.into(),
+            path_on_ereader: name.into(),
             uuid: format!("uuid-{name}"),
             title: name.into(),
             authors: vec!["سعدی".into()],
@@ -81,7 +83,7 @@ impl Setup {
     }
 }
 
-fn send(device: &mut Device, book: &BookToSend) -> Result<(), Error> {
+fn send(device: &mut WirelessDevice, book: &BookToSend) -> Result<(), Error> {
     device.send_book(book, &mut |_, _| {})
 }
 
@@ -101,7 +103,7 @@ fn whole_session() {
     let (urdu, contents) = s.book("گلستان - سعدی.epub", 300_001);
     send(&mut device, &urdu).unwrap();
     assert_eq!(
-        fs::read(s.inbox().join(&urdu.path_on_device)).unwrap(),
+        fs::read(s.inbox().join(&urdu.path_on_ereader)).unwrap(),
         contents
     );
     let (nested, _) = s.book("folder/b.pdf", 1);
@@ -109,18 +111,18 @@ fn whole_session() {
     let (again, contents) = s.book("گلستان - سعدی.epub", 5000);
     send(&mut device, &again).unwrap();
     assert_eq!(
-        fs::read(s.inbox().join(&again.path_on_device)).unwrap(),
+        fs::read(s.inbox().join(&again.path_on_ereader)).unwrap(),
         contents
     );
 
     let books = device.books().unwrap();
     assert_eq!(books.len(), 2);
-    assert_eq!(books[0].path, urdu.path_on_device);
+    assert_eq!(books[0].path, urdu.path_on_ereader);
     assert_eq!(books[0].uuid.as_deref(), Some(urdu.uuid.as_str()));
     assert_eq!(books[0].authors, ["سعدی"]);
     assert_eq!(books[0].size, Some(5000));
 
-    assert_eq!(device.reading_state(&urdu.path_on_device).unwrap(), None);
+    assert_eq!(device.sidecar(&urdu.path_on_ereader).unwrap(), None);
     let sdr = s.inbox().join("گلستان - سعدی.sdr");
     fs::create_dir(&sdr).unwrap();
     let padding = "x".repeat(20_000);
@@ -129,14 +131,14 @@ fn whole_session() {
         format!("return {{ [\"percent_finished\"] = 0.5, [\"summary\"] = {{ [\"status\"] = \"reading\" }}, [\"p\"] = \"{padding}\" }}"),
     )
     .unwrap();
-    let state = device.reading_state(&urdu.path_on_device).unwrap().unwrap();
+    let state = device.sidecar(&urdu.path_on_ereader).unwrap().unwrap();
     assert_eq!(
-        (state.percent, state.status),
-        (Some(50.0), Some(ReadingStatus::Reading))
+        (state.progress, state.status),
+        (Some(50.0), Some(KoreaderStatus::Reading))
     );
 
     device
-        .delete_books(&[nested.path_on_device.clone(), "not there.epub".into()])
+        .delete_books(&[nested.path_on_ereader.clone(), "not there.epub".into()])
         .unwrap();
     assert!(!s.inbox().join("folder/b.pdf").exists());
     device.keep_alive().unwrap();

@@ -2,25 +2,47 @@
 //! `SDCV_URDU_BASE_FORMS=1`. The rules, their order and the limit are those of
 //! KOReader's `2-lookup-fallback.lua` patch, which this replaces.
 
+use std::ops::RangeInclusive;
+
 use crate::unicode;
 
 const MAX_GUESSES: usize = 14;
 /// Two Arabic-script letters; anything shorter is not worth looking up.
 const SHORTEST: usize = 4;
 
+// Code points, by their Unicode names.
+const TEH_MARBUTA: u32 = 0x629;
+const TATWEEL: u32 = 0x640;
+const ARABIC_KAF: u32 = 0x643;
+const ARABIC_HEH: u32 = 0x647;
+const ALEF_MAKSURA: u32 = 0x649;
+const ARABIC_YEH: u32 = 0x64a;
+/// The vowel marks run from fathatan to the wavy hamza below.
+const FATHATAN: u32 = 0x64b;
+const WAVY_HAMZA_BELOW: u32 = 0x65f;
+const SUPERSCRIPT_ALEF: u32 = 0x670;
+const HEH_WITH_YEH_ABOVE: u32 = 0x6c0;
+const TEH_MARBUTA_GOAL: u32 = 0x6c3;
+const ZERO_WIDTH_NON_JOINER: u32 = 0x200c;
+const ZERO_WIDTH_JOINER: u32 = 0x200d;
+
 pub fn has_arabic(word: &[u8]) -> bool {
-    unicode::chars(word).any(|c| (0x600..=0x6ff).contains(&c))
+    const ARABIC_BLOCK: RangeInclusive<u32> = 0x600..=0x6ff;
+    unicode::chars(word).any(|c| ARABIC_BLOCK.contains(&c))
 }
 
 /// Drops vowel marks, tatweel and zero-width joiners, and replaces letters
 /// written the Arabic way by the Urdu ones the dictionary uses. Bytes that
 /// cannot start a character are dropped, as the Lua pattern does.
 fn clean_spelling(word: &[u8]) -> Vec<u8> {
-    let continuation = |byte: &u8| (0x80..=0xbf).contains(byte);
+    const CONTINUATION: RangeInclusive<u8> = 0x80..=0xbf;
+    /// The bytes that can start a character of more than one byte.
+    const LONG_LEADS: RangeInclusive<u8> = 0xc2..=0xf4;
+    let continuation = |byte: &u8| CONTINUATION.contains(byte);
     let mut out = Vec::with_capacity(word.len());
     let mut rest = word;
     while let Some((&lead, tail)) = rest.split_first() {
-        if !(lead < 0x80 || (0xc2..=0xf4).contains(&lead)) {
+        if !(lead.is_ascii() || LONG_LEADS.contains(&lead)) {
             rest = tail;
             continue;
         }
@@ -28,10 +50,16 @@ fn clean_spelling(word: &[u8]) -> Vec<u8> {
         let (character, after) = rest.split_at(length);
         rest = after;
         match unicode::decode(character).0 {
-            0x64b..=0x65f | 0x670 | 0x640 | 0x200c | 0x200d => {}
-            0x64a | 0x649 => out.extend_from_slice("ی".as_bytes()),
-            0x643 => out.extend_from_slice("ک".as_bytes()),
-            0x647 | 0x6c0 | 0x629 | 0x6c3 => out.extend_from_slice("ہ".as_bytes()),
+            FATHATAN..=WAVY_HAMZA_BELOW
+            | SUPERSCRIPT_ALEF
+            | TATWEEL
+            | ZERO_WIDTH_NON_JOINER
+            | ZERO_WIDTH_JOINER => {}
+            ARABIC_YEH | ALEF_MAKSURA => out.extend_from_slice("ی".as_bytes()),
+            ARABIC_KAF => out.extend_from_slice("ک".as_bytes()),
+            ARABIC_HEH | HEH_WITH_YEH_ABOVE | TEH_MARBUTA | TEH_MARBUTA_GOAL => {
+                out.extend_from_slice("ہ".as_bytes())
+            }
             _ => out.extend_from_slice(character),
         }
     }
@@ -73,7 +101,7 @@ pub fn guesses(word: &[u8]) -> Vec<Vec<u8>> {
     let mut bases = vec![clean.as_slice()];
     for prefix in ["بے", "بی"] {
         if let Some(rest) = clean.strip_prefix(prefix.as_bytes())
-            && rest.len() > 4
+            && rest.len() > SHORTEST
         {
             out.add(rest, "");
             bases.push(rest);

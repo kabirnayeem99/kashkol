@@ -15,9 +15,10 @@ fn try_percent_decode(text: &str) -> Option<String> {
             decoded.push(byte);
             continue;
         }
-        let high = char::from(bytes.next()?).to_digit(16)?;
-        let low = char::from(bytes.next()?).to_digit(16)?;
-        let value = (high * 16 + low) as u8;
+        const HEX: u32 = 16;
+        let high = char::from(bytes.next()?).to_digit(HEX)?;
+        let low = char::from(bytes.next()?).to_digit(HEX)?;
+        let value = (high * HEX + low) as u8;
         if value == 0 {
             return None;
         }
@@ -56,23 +57,26 @@ pub(crate) fn combine(base: &str, path: &str) -> String {
         }
     }
 
+    /// The characters of `/../`, and where its last one is.
+    const PARENT_STEP: usize = 4;
+    const PARENT_STEP_END: usize = 3;
     // Remove "directory/.." pairs, one at a time from the left.
     loop {
         let mut element_start = 0;
         let mut removed = false;
-        for at in 0..joined.len().saturating_sub(4) {
+        for at in 0..joined.len().saturating_sub(PARENT_STEP) {
             if joined[at] != separator {
                 continue;
             }
             if joined[at + 1] != '.' {
                 element_start = at + 1;
-            } else if joined[at + 2] == '.' && joined[at + 3] == separator {
-                joined.drain(element_start..at + 4);
+            } else if joined[at + 2] == '.' && joined[at + PARENT_STEP_END] == separator {
+                joined.drain(element_start..at + PARENT_STEP);
                 removed = true;
                 break;
             }
         }
-        if !removed || joined.len() < 4 {
+        if !removed || joined.len() < PARENT_STEP {
             break;
         }
     }

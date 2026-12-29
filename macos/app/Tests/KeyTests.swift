@@ -25,7 +25,7 @@ final class KeyTests: XCTestCase {
         setenv("KASHKOL_LIBRARY", folder.path, 1)
         await model.open(folder, remember: false)
         model.add([URL(fileURLWithPath: try XCTUnwrap(environment["SAMPLES"], "set TEST_RUNNER_SAMPLES"))])
-        try await wait("adding") { model.job == nil && model.books.count == 9 }
+        try await wait("adding") { model.task == nil && model.books.count == 9 }
     }
 
     override func tearDown() async throws {
@@ -213,10 +213,10 @@ final class KeyTests: XCTestCase {
 
     func testReaderKeys() async throws {
         let book = try XCTUnwrap(model.books.first { $0.has("epub") && $0.title.first?.isASCII == true })
-        let session = ReaderSession(book.id, model: model)
-        await session.open()
-        let pages = try XCTUnwrap(session.pages as? EpubPages)
-        let controls = ReaderControls(session: session, pages: pages)
+        let openBook = OpenBook(book.id, model: model)
+        await openBook.open()
+        let pages = try XCTUnwrap(openBook.pages as? EpubPages)
+        let controls = ReaderControls(openBook: openBook, pages: pages)
         let window = show(ReaderView(controls), width: 900, height: 420)
         try await wait("the pages") { pages.pageCount > 1 && window.firstResponder === pages.view }
         controls.find()
@@ -253,15 +253,15 @@ final class KeyTests: XCTestCase {
         // Deleting a highlight can be undone
         let core = try XCTUnwrap(model.core)
         let undo = UndoManager()
-        session.undo = undo
+        openBook.undo = undo
         _ = try core.addHighlight(bookId: book.id, highlight: NewHighlight(
             text: "kept", note: "a note", chapter: nil, page: 1, start: nil, end: nil, rects: nil, color: "blue"))
-        session.updateHighlight(try core.highlights(bookId: book.id)[0].id, color: "green")
-        try await wait("the highlight") { session.highlights.count == 1 }
-        session.deleteHighlight(session.highlights[0].id)
-        try await wait("deleting") { session.highlights.isEmpty }
+        openBook.updateHighlight(try core.highlights(bookId: book.id)[0].id, color: "green")
+        try await wait("the highlight") { openBook.highlights.count == 1 }
+        openBook.deleteHighlight(openBook.highlights[0].id)
+        try await wait("deleting") { openBook.highlights.isEmpty }
         undo.undo()
-        try await wait("undoing") { session.highlights.first?.note == "a note" && session.highlights.first?.color == "green" }
-        session.close()
+        try await wait("undoing") { openBook.highlights.first?.note == "a note" && openBook.highlights.first?.color == "green" }
+        openBook.close()
     }
 }

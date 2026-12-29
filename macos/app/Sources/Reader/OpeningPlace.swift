@@ -2,10 +2,10 @@ struct OpeningPlace {
     let start: Place?
     let offer: Place?
 
-    init(_ places: Places) {
-        start = places.mac ?? places.device
-        if let mac = places.mac, let device = places.device, device.updatedAt > mac.updatedAt, !device.isSameSpot(as: mac) {
-            offer = device
+    init(_ places: SavedPlaces) {
+        start = places.mac ?? places.koreader
+        if let mac = places.mac, let koreader = places.koreader, koreader.updatedAt > mac.updatedAt, !koreader.isSamePlace(as: mac) {
+            offer = koreader
         } else {
             offer = nil
         }
@@ -14,8 +14,8 @@ struct OpeningPlace {
 
 extension Place {
     /// The percentage only counts if nothing else is known, as it also changes with the font
-    func isSameSpot(as other: Place) -> Bool {
-        if place == nil, page == nil, other.place == nil, other.page == nil { return percent == other.percent }
-        return place == other.place && page == other.page
+    func isSamePlace(as other: Place) -> Bool {
+        if xpointer == nil, page == nil, other.xpointer == nil, other.page == nil { return progress == other.progress }
+        return xpointer == other.xpointer && page == other.page
     }
 }

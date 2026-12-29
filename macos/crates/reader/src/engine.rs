@@ -8,7 +8,7 @@ pub struct KkDoc {
 }
 
 #[repr(C)]
-pub struct KkLook {
+pub struct KkAppearance {
     pub font: *const c_char,
     pub fallback_fonts: *const c_char,
     pub width: i32,
@@ -47,10 +47,10 @@ extern "C" {
         css: *const c_char,
         dom_version: i32,
         language: *const c_char,
-        look: *const KkLook,
+        look: *const KkAppearance,
     ) -> *mut KkDoc;
     pub fn kk_close(doc: *mut KkDoc);
-    pub fn kk_set_look(doc: *mut KkDoc, look: *const KkLook);
+    pub fn kk_set_appearance(doc: *mut KkDoc, appearance: *const KkAppearance);
     pub fn kk_page_count(doc: *mut KkDoc) -> i32;
     pub fn kk_page(doc: *mut KkDoc) -> i32;
     pub fn kk_go_to_page(doc: *mut KkDoc, page: i32);

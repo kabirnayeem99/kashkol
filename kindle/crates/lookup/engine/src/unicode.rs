@@ -19,19 +19,35 @@ pub fn stardict_cmp(a: &[u8], b: &[u8]) -> Ordering {
 /// Decodes the first character like `g_utf8_get_char`, never reading past the
 /// end. Returns the code point and the number of bytes it took.
 pub fn decode(s: &[u8]) -> (u32, usize) {
+    // The lead bytes of UTF-8 by the length they announce, and the bits of the
+    // lead that are part of the code point.
+    const LAST_CONTINUATION: u8 = 0xbf;
+    const FIRST_OF_TWO: u8 = 0xc0;
+    const LAST_OF_TWO: u8 = 0xdf;
+    const MASK_OF_TWO: u8 = 0x1f;
+    const FIRST_OF_THREE: u8 = 0xe0;
+    const LAST_OF_THREE: u8 = 0xef;
+    const MASK_OF_THREE: u8 = 0x0f;
+    const THREE: usize = 3;
+    const FIRST_OF_FOUR: u8 = 0xf0;
+    const LAST_OF_FOUR: u8 = 0xf7;
+    const MASK_OF_FOUR: u8 = 0x07;
+    const FOUR: usize = 4;
+    const CONTINUATION_BITS: u32 = 6;
+    const CONTINUATION_MASK: u8 = 0x3f;
     let lead = s[0];
     let (length, mask) = match lead {
-        0x00..=0xbf => (1, 0xff),
-        0xc0..=0xdf => (2, 0x1f),
-        0xe0..=0xef => (3, 0x0f),
-        0xf0..=0xf7 => (4, 0x07),
-        _ => (1, 0xff),
+        0..=LAST_CONTINUATION => (1, u8::MAX),
+        FIRST_OF_TWO..=LAST_OF_TWO => (2, MASK_OF_TWO),
+        FIRST_OF_THREE..=LAST_OF_THREE => (THREE, MASK_OF_THREE),
+        FIRST_OF_FOUR..=LAST_OF_FOUR => (FOUR, MASK_OF_FOUR),
+        _ => (1, u8::MAX),
     };
     let length = length.min(s.len());
     let code = s[1..length]
         .iter()
         .fold(u32::from(lead & mask), |code, &byte| {
-            (code << 6) | u32::from(byte & 0x3f)
+            (code << CONTINUATION_BITS) | u32::from(byte & CONTINUATION_MASK)
         });
     (code, length)
 }
