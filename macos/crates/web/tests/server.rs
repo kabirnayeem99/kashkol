@@ -297,6 +297,21 @@ fn what_cannot_be_asked() {
 }
 
 #[test]
+fn the_scripts_come_without_their_types() {
+    let f = Fixture::new();
+    for (name, holds) in [("app", "requestSubmit"), ("reader", "localStorage")] {
+        let answer = f.get(&format!("/static/{name}.js"));
+        assert_eq!(answer.status, 200);
+        let text = String::from_utf8_lossy(&answer.body);
+        assert!(text.contains(holds), "{name}");
+        for typed in ["interface ", "readonly ", ": string", ": unknown"] {
+            assert!(!text.contains(typed), "{name}: {typed}");
+        }
+        assert_eq!(f.get(&format!("/static/{name}.ts")).status, 404);
+    }
+}
+
+#[test]
 fn no_way_to_other_files() {
     let f = Fixture::new();
     let (book, file) = (f.urdu, f.file_id(f.urdu));

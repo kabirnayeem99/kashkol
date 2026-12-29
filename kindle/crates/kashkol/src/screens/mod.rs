@@ -242,6 +242,17 @@ pub trait Screen {
         None
     }
 
+    /// A finger still down, that came down at `from` and is now at `to`: held
+    /// before it moved or not. `None` if nothing here goes along with it.
+    fn follow(
+        &mut self,
+        _from: (i32, i32),
+        _to: (i32, i32),
+        _context: &mut Context,
+    ) -> Option<ScreenRequest> {
+        None
+    }
+
     /// Told after every event whether the screen is in front, so that a book
     /// can count the time its pages are read.
     fn set_visible(&mut self, _visible: bool, _context: &mut Context) {}

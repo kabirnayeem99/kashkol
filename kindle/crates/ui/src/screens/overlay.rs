@@ -36,7 +36,9 @@ impl Build<'_> {
                 quick::Tap::ClearNotice(i) => Some(Act::Do(Action::ClearNotice(i))),
                 quick::Tap::ClearAll => Some(Act::Do(Action::ClearNotices)),
                 // Where on a bar, the finger tells.
-                quick::Tap::Light(_) | quick::Tap::Warm(_) => Some(Act::Quick(tap)),
+                quick::Tap::Light(_) | quick::Tap::Warm(_) | quick::Tap::LightSwitch => {
+                    Some(Act::Quick(tap))
+                }
                 quick::Tap::Inside => None,
             };
         }

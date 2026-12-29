@@ -91,6 +91,8 @@ pub enum Tap {
     /// To this level, from where on the bar the finger lifted.
     Light(u8),
     LightStep(i8),
+    /// The light off, or on again as bright as it was.
+    LightSwitch,
     Warm(u8),
     WarmStep(i8),
     Sleep,
@@ -343,6 +345,11 @@ fn light_line(
         icons::light(shown, max.into())
     };
     let picture = Rect::new(margin, y, side, tall);
+    if !warm {
+        // From the panel's side up to the minus: wide enough for a finger.
+        let around = Rect::new(0, y, picture.right(), tall);
+        nodes.push(act(Node::new(around, Kind::Fill(WHITE)), Tap::LightSwitch));
+    }
     nodes.push(Node::new(picture, Kind::Icon(icon, side)));
     let step = |by: i8| {
         if warm {

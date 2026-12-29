@@ -1,0 +1,13 @@
+// The checker of the TypeScript itself, as strict as what it checks. Node runs it
+// as it is. check.sh puts the tsc in use beside it as node_modules/typescript.
+{
+  "extends": "../macos/crates/web/scripts/tsconfig.json",
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true
+  },
+  "include": ["*.ts"]
+}

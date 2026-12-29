@@ -18,6 +18,15 @@ percent-encoding = "2"
 serde_json.workspace = true
 thiserror.workspace = true
 
+# Only while building: they make JavaScript from the TypeScript in scripts/
+[build-dependencies]
+oxc_allocator = "0.165"
+oxc_codegen = "0.165"
+oxc_parser = "0.165"
+oxc_semantic = "0.165"
+oxc_span = "0.165"
+oxc_transformer = "0.165"
+
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 roxmltree = "0.21"

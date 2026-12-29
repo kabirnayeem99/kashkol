@@ -2,8 +2,8 @@
 # helper tools for a computer, not a package. check.sh finds the files and names
 # them to the tools, so that no list here can miss a new one.
 #
-# All of it is checked as Python 3.9: the installer, its tests and limits.py must
-# run on macOS's /usr/bin/python3, and the other tools need nothing newer.
+# All of it is checked as Python 3.9: the installer and its tests must run on
+# macOS's /usr/bin/python3, and the other tools need nothing newer.
 #
 # What the tools import from outside the standard library is described by the
 # stubs in typings/. They take the place of whatever is installed, so the result
@@ -20,7 +20,9 @@ extend-exclude = ["vendor", "kindle/crates/mupdf/source"]
 [tool.ruff.lint]
 select = [
     "E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "PTH", "RET", "ARG",
-    "ANN", "D", "TRY", "PL", "S", "RUF",
+    "ANN", "D", "TRY", "PL", "S", "RUF", "ASYNC", "BLE", "C90", "DTZ", "ERA",
+    "EXE", "FA", "FBT", "FLY", "FURB", "G", "ICN", "LOG", "PERF", "PGH", "PIE",
+    "PYI", "Q", "RSE", "SLF", "SLOT", "T10", "TC", "TD", "TID",
 ]
 ignore = [
     "D401", # docstrings here say what a thing is or returns, not only give an order
@@ -28,7 +30,6 @@ ignore = [
     "S607", # ioreg, mount, git and sh are the system's, found on PATH
     "SIM905", # a long list of names is easier to read as one string that is split
     "PLR2004", # a size or a count reads better where it is used
-    "PTH123", # open() is as clear, and a file's name stays the string it was given
     "TRY003", # the message is made where the error is raised: it is what the user reads
     "RUF001", # the fonts' and installer's texts name Bengali letters
     "RUF002",
@@ -42,6 +43,9 @@ convention = "pep257"
 max-args = 8 # as kindle/clippy.toml allows
 max-branches = 14
 
+[tool.ruff.lint.mccabe]
+max-complexity = 14
+
 [tool.ruff.lint.per-file-ignores]
 "typings/*" = [
     "A", "N", "D", # the names are the libraries' own
@@ -49,6 +53,7 @@ max-branches = 14
 "kindle/tests/*" = [
     "D", # the names of the tests say what they test
     "S", # tests run this repository's own scripts, on their own temporary folders
+    "SLF001", # the tests reach into the installer's own search for a Kindle
     "SIM117", # one patch inside another reads as what happens
     "C420", # the tests are kept as they were written
     "PLC0206",
@@ -60,11 +65,23 @@ python_version = "3.9"
 mypy_path = "typings:kindle:kindle/crates/kashkol/pictures:kindle/fonts"
 no_site_packages = true
 warn_unreachable = true
+disallow_any_explicit = true
+disallow_any_unimported = true
+disallow_any_decorated = true
+enable_error_code = [
+    "redundant-expr", "possibly-undefined", "truthy-bool", "truthy-iterable",
+    "ignore-without-code", "unused-awaitable", "mutable-override",
+    "unimported-reveal",
+]
 # So that two scripts without an ending are not both "__main__"
 scripts_are_modules = true
 
 [tool.pyright]
 typeCheckingMode = "strict"
+reportUnnecessaryTypeIgnoreComment = true
+reportPropertyTypeMismatch = true
+reportImportCycles = true
+reportCallInDefaultInitializer = true
 pythonVersion = "3.9"
 pythonPlatform = "All"
 stubPath = "typings"

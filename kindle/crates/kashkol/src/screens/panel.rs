@@ -36,63 +36,22 @@ pub(crate) fn stepped(level: u8, steps: i32) -> u8 {
         .clamp(0, i32::from(LIGHT_MAX)) as u8
 }
 
-/// The light told from a screen other than the panel, in the same way.
-pub(crate) struct LightLine(Option<Sender<Order>>);
-
-impl LightLine {
-    pub(crate) fn open(shared: &Shared) -> LightLine {
-        let tools = shared.tools.clone().unwrap_or_default();
-        let (post, changes) = (shared.post.clone(), shared.changes);
-        let (commands, received) = mpsc::channel();
-        let started = std::thread::Builder::new()
-            .name("light".into())
-            .stack_size(THREAD_STACK)
-            .spawn(move || serve(&tools, &received, &post, changes));
-        LightLine(started.is_ok().then_some(commands))
-    }
-
-    pub(crate) fn set(&self, level: u8) {
-        if let Some(commands) = &self.0 {
-            // The thread only ends when this end is dropped.
-            let _ = commands.send(Order::Light(level));
-        }
-    }
-}
-
 enum Order {
     Wifi(bool),
-    Light(u8),
     Sleep,
 }
 
-/// Does what the panel asks until it is closed, the light read first.
-fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post, changes: u32) {
-    tools.report_light(post, changes);
+/// Does what the panel asks until it is closed.
+fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post) {
     // Set while a network is being joined.
     let mut joining: Option<Instant> = None;
-    let mut waiting = Vec::new();
     loop {
-        let next = if let Some(command) = waiting.pop() {
-            Ok(command)
-        } else if joining.is_some() {
+        let next = if joining.is_some() {
             commands.recv_timeout(Duration::from_secs(1))
         } else {
             commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
         };
         match next {
-            Ok(Order::Light(mut level)) => {
-                // Of several quick taps only the last matters.
-                while let Ok(command) = commands.try_recv() {
-                    match command {
-                        Order::Light(later) => level = later,
-                        other => {
-                            waiting.push(other);
-                            break;
-                        }
-                    }
-                }
-                tools.set(POWERD, "flIntensity", level);
-            }
             Ok(Order::Wifi(on)) => {
                 if on {
                     tools.set("com.lab126.cmd", "wirelessEnable", 1);
@@ -163,10 +122,11 @@ pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
     let changes = context.shared.changes;
     // The Wi-Fi is asked beside the light: neither waits for the other.
     tools.check_wifi(&post, changes);
+    context.shared.ask_light();
     let started = std::thread::Builder::new()
         .name("panel".into())
         .stack_size(THREAD_STACK)
-        .spawn(move || serve(&tools, &received, &post, changes));
+        .spawn(move || serve(&tools, &received, &post));
     QuickPanel {
         panel: Panel {
             time,
@@ -225,7 +185,6 @@ impl QuickPanel {
         }
         self.panel.light.level = Some(level);
         shared.light_set(level);
-        self.tell(Order::Light(level));
         ScreenRequest::Update(Refresh::Partial)
     }
 
@@ -262,6 +221,10 @@ impl QuickPanel {
                     let level = i32::from(level) + i32::from(step);
                     self.set_light(level, context.shared)
                 }
+                None => ScreenRequest::Nothing,
+            },
+            Tap::LightSwitch => match context.shared.light_switched() {
+                Some(level) => self.set_light(level.into(), context.shared),
                 None => ScreenRequest::Nothing,
             },
             Tap::Sleep => {
@@ -336,7 +299,7 @@ impl Screen for QuickPanel {
         }
     }
 
-    /// The light's bar follows where the finger is let go.
+    /// The light's bar goes to where the finger is.
     fn slide(
         &mut self,
         from: (i32, i32),
@@ -347,6 +310,15 @@ impl Screen for QuickPanel {
             Some(Tap::Light(_)) => Some(self.tap(to.0, from.1, context)),
             _ => None,
         }
+    }
+
+    fn follow(
+        &mut self,
+        from: (i32, i32),
+        to: (i32, i32),
+        context: &mut Context,
+    ) -> Option<ScreenRequest> {
+        self.slide(from, to, context)
     }
 
     fn swipe(&mut self, dy: i32, _: &mut Context) -> ScreenRequest {
@@ -372,8 +344,8 @@ impl Screen for QuickPanel {
         if let Some(wifi) = report.wifi {
             self.panel.wifi = wifi;
         }
-        if let Some(level) = report.light {
-            self.panel.light.level = Some(level.min(LIGHT_MAX));
+        if report.light.is_some() {
+            self.panel.light.level = context.shared.light;
         }
         self.late = true;
         ScreenRequest::Update(Refresh::Partial)

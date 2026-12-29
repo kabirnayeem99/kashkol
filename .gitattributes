@@ -5,5 +5,7 @@
 kindle/fonts/build-fonts linguist-detectable=false
 kindle/fonts/build-urdu linguist-detectable=false
 *.pyi linguist-detectable=false
-# Made from the TypeScript in macos/crates/web/scripts
-macos/crates/web/src/assets/*.js linguist-generated
+# Tests that run KOReader's own code
+*.lua linguist-detectable=false
+# A file of one byte is otherwise taken for RenderScript
+*.rs linguist-language=Rust

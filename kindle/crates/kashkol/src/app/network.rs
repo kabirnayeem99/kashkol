@@ -139,7 +139,7 @@ impl App {
 
     /// Asks the Kindle for what screens show of it, off the event loop: after
     /// the first screen and after waking.
-    pub(super) fn ask_kindle(&self) {
+    pub(super) fn ask_kindle(&mut self) {
         let shape = self.metrics.screen;
         self.shared.prepare_sleep(shape.width, shape.height);
         let Some(tools) = self.shared.tools.clone() else {
@@ -149,9 +149,9 @@ impl App {
         let changes = self.shared.changes;
         let data = self.shared.sources.data.clone();
         tools.check_wifi(&post, changes);
+        self.shared.ask_light();
         // Without a thread the screens ask when they open.
         let _ = std::thread::Builder::new().spawn(move || {
-            tools.report_light(&post, changes);
             let place = data.as_deref().unwrap_or(std::path::Path::new("."));
             if let Some(free) = storage_free(place) {
                 post.send(StorageFree(free));

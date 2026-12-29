@@ -1,4 +1,4 @@
-# Unnamed numbers in each file, counted by limits.py numbers. It may only shrink.
+# Unnamed numbers in each file, counted by quality numbers. It may only shrink.
 1 kindle/crates/engine/src/args.rs
 31 kindle/crates/engine/src/lib.rs
 14 kindle/crates/engine/src/page_style.rs
@@ -85,7 +85,7 @@
 4 kindle/crates/reading-data/src/folders.rs
 1 kindle/crates/reading-data/src/import.rs
 12 kindle/crates/reading-data/src/lua.rs
-13 kindle/crates/reading-data/src/settings.rs
+12 kindle/crates/reading-data/src/settings.rs
 4 kindle/crates/reading-data/src/store.rs
 25 kindle/crates/reading-data/src/time.rs
 67 kindle/crates/reading-data/src/zone.rs

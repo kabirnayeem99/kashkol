@@ -18,15 +18,17 @@ import subprocess
 import sys
 import tarfile
 import zipfile
-from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 # release.sh starts Python isolated, which leaves this folder off the path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import install
 import kashkol_package as contents
 from kashkol_package import Problem
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
 
 PROG: Final = "release.sh"
 KINDLE: Final = Path(__file__).resolve().parent
@@ -208,7 +210,7 @@ def write_kpm_package(target: Path, version: str, files: Mapping[str, bytes]) ->
     part = target.with_name(target.name + ".part")
     try:
         with (
-            open(part, "wb") as raw,
+            part.open("wb") as raw,
             gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as zipped,
             tarfile.open(fileobj=zipped, mode="w", format=tarfile.GNU_FORMAT) as archive,
         ):

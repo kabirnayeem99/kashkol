@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
 use crate::screens::Context;
-use crate::screens::panel::{LightLine, stepped};
+use crate::screens::panel::stepped;
 use crate::screens::reading::parts::wake_in;
 use crate::text::Placing;
 
@@ -34,7 +34,6 @@ struct Waiting {
 #[derive(Default)]
 pub(super) struct EdgeLight {
     waiting: Option<Waiting>,
-    line: Option<LightLine>,
     level: Option<(u8, Instant)>,
     /// What the box covers.
     under: Vec<u8>,
@@ -67,10 +66,10 @@ impl EdgeLight {
     /// known how bright the light is, the Kindle is asked and the steps are
     /// kept. Says whether there is a level to show.
     pub(super) fn change(&mut self, steps: i32, page: u32, context: &mut Context) -> bool {
-        let line = self
-            .line
-            .get_or_insert_with(|| LightLine::open(context.shared));
         let Some(was) = context.shared.light else {
+            if self.waiting.is_none() {
+                context.shared.ask_light();
+            }
             self.keep(steps, page);
             wake_in(ANSWER_WAIT, context.shared.post.clone());
             return false;
@@ -78,7 +77,6 @@ impl EdgeLight {
         let level = stepped(was, steps);
         if level != was {
             context.shared.light_set(level);
-            line.set(level);
         }
         self.level = Some((level, Instant::now()));
         self.alone = true;
@@ -111,7 +109,7 @@ impl EdgeLight {
     /// an answer that does not come.
     pub(super) fn expire(&mut self) -> bool {
         if (self.waiting.as_ref()).is_some_and(|w| w.since.elapsed() >= ANSWER_WAIT) {
-            self.drop_waiting();
+            self.waiting = None;
         }
         let over = self.level.is_some_and(|(_, at)| at.elapsed() >= SHOWN);
         if over {
@@ -121,17 +119,10 @@ impl EdgeLight {
         over
     }
 
-    fn drop_waiting(&mut self) {
-        if self.waiting.take().is_some() {
-            // The next swipe asks again.
-            self.line = None;
-        }
-    }
-
     /// Forgets the level and any steps kept, as the page is drawn anew, left
     /// or covered. Says whether the level was shown.
     pub(super) fn forget(&mut self) -> bool {
-        self.drop_waiting();
+        self.waiting = None;
         self.alone = false;
         self.level.take().is_some()
     }

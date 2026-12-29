@@ -19,6 +19,7 @@ pub mod idle;
 pub mod kindle;
 pub mod layout;
 pub mod library;
+mod light;
 pub mod loading;
 pub mod log;
 pub mod model;

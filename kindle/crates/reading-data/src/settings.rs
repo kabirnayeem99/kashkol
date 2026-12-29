@@ -183,6 +183,9 @@ fn book_sources() -> Vec<BookSource> {
     .to_vec()
 }
 
+/// Of 24
+const DEFAULT_LIGHT: u32 = 9;
+
 settings! {
     wifi_off_after_use: bool = "wifi.off_after_use", true;
     wifi_stop_searching: bool = "wifi.stop_searching", true;
@@ -195,7 +198,9 @@ settings! {
     refresh_at_chapter: bool = "display.refresh_at_chapter", true;
     refresh_picture_pages: bool = "display.refresh_picture_pages", true;
     /// 0 to 24
-    light: u32 = "display.light", 9;
+    light: u32 = "display.light", DEFAULT_LIGHT;
+    /// What the light goes back to when it is switched on: 1 to 24
+    light_when_on: u32 = "display.light_when_on", DEFAULT_LIGHT;
     /// 0 to 24; only on a device with a warm light
     warmth: u32 = "display.warmth", 0;
     /// Quicker page turns that may leave faint marks

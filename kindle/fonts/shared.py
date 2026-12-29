@@ -6,15 +6,18 @@ import ctypes
 import importlib.metadata
 import os
 import sys
-from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import freetype
 from fontTools.ttLib import TTFont, TTLibError
-from fontTools.ttLib.tables import otTables
-from fontTools.ttLib.tables._g_l_y_f import Glyph
 from freetype.ft_structs import FT_Outline, FT_Vector
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+    from pathlib import Path
+
+    from fontTools.ttLib.tables import otTables
+    from fontTools.ttLib.tables._g_l_y_f import Glyph
 
 Point = tuple[float, float]
 
@@ -66,7 +69,7 @@ def embolden_glyph(glyph: Glyph, across: int, up: int) -> list[Point]:
     ends = (ctypes.c_short * contours)(*glyph.endPtsOfContours)
     outline = FT_Outline(contours, n, vectors, tags, ends, 0)
     # freetype-py wraps no emboldening: its own handle of the C library.
-    library = freetype.raw._lib  # pyright: ignore[reportPrivateUsage]
+    library = freetype.raw._lib  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
     error = library.FT_Outline_EmboldenXY(
         ctypes.byref(outline), ctypes.c_long(across * 64), ctypes.c_long(up * 64)
     )

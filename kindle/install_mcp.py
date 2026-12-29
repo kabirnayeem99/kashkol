@@ -12,13 +12,15 @@ import argparse
 import json
 import subprocess
 import sys
-from collections.abc import Sequence
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import install
 from kashkol_package import Problem, json_object
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 PROG: Final = "install_mcp.py"
 VERSION: Final = "0.1.0"

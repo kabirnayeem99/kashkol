@@ -9,6 +9,7 @@ use crate::canvas::Rect;
 use crate::idle::Idle;
 use crate::loading::Loading;
 use crate::screens::{Message, Refresh};
+use crate::touch::Gesture;
 
 /// What the main loop keeps from one turn to the next.
 pub(super) struct Run {
@@ -202,7 +203,17 @@ impl App {
             device.wait()?;
             next = events.try_recv().ok();
         }
-        let another = matches!(next, Some(Event::Touch(_)));
+        // A moving finger never stops sending: what goes along with it is shown
+        // all the same, at the latest place.
+        let moves = |next: &Option<Event>| matches!(next, Some(Event::Touch(Gesture::Move { .. })));
+        let following = self.is_following();
+        while following && moves(&next) {
+            let Ok(later) = events.try_recv() else {
+                break;
+            };
+            next = Some(later);
+        }
+        let another = matches!(next, Some(Event::Touch(_))) && !(following && moves(&next));
         *deferred = next;
         if another {
             return Ok(false);

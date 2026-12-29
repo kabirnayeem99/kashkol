@@ -19,9 +19,8 @@ import threading
 import unittest
 import urllib.request
 import zipfile
-from collections.abc import Mapping
 from pathlib import Path
-from typing import IO
+from typing import IO, TYPE_CHECKING
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -36,6 +35,9 @@ from kashkol_package import (
     json_object,
     json_text,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 PROGRAM = {
     "kashkol/bin/kashkol": b"new program",
@@ -438,7 +440,7 @@ class Releases(Case):
             check=False,
         )
 
-    def add(self, version: str, prerelease: bool = False, day: int = 1) -> Path:
+    def add(self, version: str, *, prerelease: bool = False, day: int = 1) -> Path:
         folder = self.web / version
         done = self.make(version, folder)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -539,6 +541,7 @@ class Releases(Case):
         good = "1-copy-to-Kindle-root/kashkol/kashkol.sh"
         link = zipfile.ZipInfo("1-copy-to-Kindle-root/kashkol/bin/link")
         link.external_attr = 0o120777 << 16
+        archive = self.base / "bad.zip"
         for entry in (
             "../x",
             "/etc/x",
@@ -549,7 +552,6 @@ class Releases(Case):
             "3-copy-into-documents/book.sh",
             link,
         ):
-            archive = self.base / "bad.zip"
             with zipfile.ZipFile(archive, "w") as zipped:
                 zipped.writestr(good, b"x")
                 zipped.writestr(entry, b"x")

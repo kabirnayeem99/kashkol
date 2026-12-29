@@ -20,7 +20,7 @@ use crate::canvas::{Canvas, Rect};
 use crate::idle;
 use crate::layout::ScreenMetrics;
 use crate::library::LibraryScanned;
-use crate::screens::hardware::{POWERD, Report};
+use crate::screens::hardware::Report;
 use crate::screens::library_update::{LibraryUpdate, Tick};
 use crate::screens::settings_data::language_of;
 use crate::screens::settings_data::{Facts, LIGHT_MAX, SettingsData, shows, storage_free};
@@ -82,16 +82,6 @@ pub(crate) fn battery() -> Option<(u32, bool)> {
         let charging = read("status").is_some_and(|s| s.trim() == "Charging");
         Some((percent, charging))
     })
-}
-
-/// Sets the front light, without waiting for the answer.
-fn set_light(shared: &mut Shared, level: u32) {
-    let level = level.min(LIGHT_MAX) as u8;
-    shared.light_set(level);
-    if let Some(tools) = shared.tools.clone() {
-        // Without a thread the light stays as it is.
-        let _ = thread::Builder::new().spawn(move || tools.set(POWERD, "flIntensity", level));
-    }
 }
 
 /// What a tap on the time zone leads to: from "Automatic" through the half
@@ -376,7 +366,7 @@ impl Settings {
                 self.keep(context);
                 if key == Key::Light {
                     let level = context.shared.settings.light;
-                    set_light(context.shared, level);
+                    context.shared.light_set(level.min(LIGHT_MAX) as u8);
                 }
                 ScreenRequest::Update(Refresh::Partial)
             }
@@ -526,11 +516,8 @@ pub(crate) fn open_at(context: &mut Context, page: ScreenId) -> Box<dyn Screen> 
     };
     let post = context.shared.post.clone();
     let data = context.shared.sources.data.clone();
-    let (tools, changes) = (context.shared.tools.clone(), context.shared.changes);
+    context.shared.ask_light();
     thread::spawn(move || {
-        if let Some(tools) = tools {
-            tools.report_light(&post, changes);
-        }
         let place = data.as_deref().unwrap_or(Path::new("."));
         if let Some(free) = storage_free(place) {
             post.send(StorageFree(free));

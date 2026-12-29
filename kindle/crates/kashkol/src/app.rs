@@ -13,7 +13,7 @@ use std::io;
 use std::time::{Duration, Instant, SystemTime};
 
 pub use device::{Device, Ended, Event, Limits};
-use gestures::Press;
+use gestures::{Followed, LightFinger, Press};
 
 use crate::backlight::Backlight;
 use crate::canvas::{Canvas, Rect};
@@ -62,6 +62,10 @@ pub struct App {
     press: Option<Press>,
     /// Where it last came down.
     down: Option<(i32, i32)>,
+    /// The light is following the finger now down.
+    light_finger: Option<LightFinger>,
+    /// The screen in front goes along with the finger now down.
+    followed: Option<Followed>,
     /// A book's reading time is being counted.
     timing: bool,
     /// The statistics were looked at for entries to make one.
@@ -131,6 +135,8 @@ impl App {
             dirty: None,
             press: None,
             down: None,
+            light_finger: None,
+            followed: None,
             timing: false,
             tidied: false,
             light: Backlight::default(),

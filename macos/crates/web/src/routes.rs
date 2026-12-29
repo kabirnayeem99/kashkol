@@ -303,8 +303,14 @@ pub(crate) fn download_name(book: &Book, file: &BookFile) -> String {
 fn asset(name: &str) -> Answer {
     let (media_type, content) = match name {
         "style.css" => ("text/css", include_str!("assets/style.css")),
-        "app.js" => ("text/javascript", include_str!("assets/app.js")),
-        "reader.js" => ("text/javascript", include_str!("assets/reader.js")),
+        "app.js" => (
+            "text/javascript",
+            include_str!(concat!(env!("OUT_DIR"), "/app.js")),
+        ),
+        "reader.js" => (
+            "text/javascript",
+            include_str!(concat!(env!("OUT_DIR"), "/reader.js")),
+        ),
         _ => return Err(Failure::NotFound),
     };
     Ok(Response::new(

@@ -1,4 +1,4 @@
-# Where a replaced word of docs/glossary.md is still right, read by words.py. It may only shrink.
+# Where a replaced word of docs/glossary.md is still right, read by quality words. It may only shrink.
 # word  file-or-folder/  name-or-*  reason
 category macos/app/ generalCategory Unicode's general category, a name of Swift's
 device kindle/crates/ Device the Kindle's hardware (screen, touch, power), and the key of its model

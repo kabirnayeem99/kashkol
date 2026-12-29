@@ -15,15 +15,18 @@ import copy
 import itertools
 import shutil
 import sys
-from collections.abc import Sequence
 from pathlib import Path
-from typing import Final, Union
+from typing import TYPE_CHECKING, Final, Union
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from fontTools.ttLib import TTFont
 
 # A tool that is not there is told in one line, not as a Python traceback.
 try:
     import uharfbuzz
     from fontTools import subset
-    from fontTools.ttLib import TTFont
     from fontTools.ttLib.scaleUpem import scale_upem
     from fontTools.ttLib.tables import otTables
     from fontTools.ttLib.tables.otBase import ValueRecord
@@ -301,9 +304,11 @@ def pulls(kind: int, sub: otTables.SubTable) -> list[tuple[ValueRecord | otTable
     if kind == 2 and sub.Format == 1:
         for pairs in sub.PairSet:
             for record in pairs.PairValueRecord:
-                for value in (record.Value1, record.Value2):
-                    if value and getattr(value, "XAdvance", 0) < -PULL_LIMIT:
-                        found.append((value, -PULL_LIMIT))
+                found.extend(
+                    (value, -PULL_LIMIT)
+                    for value in (record.Value1, record.Value2)
+                    if value and getattr(value, "XAdvance", 0) < -PULL_LIMIT
+                )
     elif kind == 1:
         values = sub.Value if isinstance(sub.Value, list) else [sub.Value]
         found = [(value, 0) for value in values if getattr(value, "XAdvance", 0) < 0]

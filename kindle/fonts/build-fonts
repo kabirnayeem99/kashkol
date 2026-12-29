@@ -19,9 +19,14 @@ import math
 import shutil
 import sys
 import tempfile
-from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Final, cast
+from typing import TYPE_CHECKING, Final, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Sequence
+
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.tables._g_l_y_f import Glyph
 
 # A tool that is not there is told in one line, not as a Python traceback.
 try:
@@ -31,10 +36,8 @@ try:
     from fontTools.pens.cu2quPen import Cu2QuPen
     from fontTools.pens.transformPen import TransformPen
     from fontTools.pens.ttGlyphPen import TTGlyphPen
-    from fontTools.ttLib import TTFont
     from fontTools.ttLib.scaleUpem import scale_upem
     from fontTools.ttLib.tables import otTables
-    from fontTools.ttLib.tables._g_l_y_f import Glyph
 
     import shared
     from shared import BuildError, Point, load, unwrapped
@@ -75,10 +78,10 @@ class Style:
 
 
 STYLES: Final = {
-    "Regular": Style("Regular", "Regular", False),
-    "Bold": Style("Bold", "Regular", True),
-    "Italic": Style("Italic", "Italic", False),
-    "BoldItalic": Style("BoldItalic", "Italic", True),
+    "Regular": Style("Regular", "Regular", bold=False),
+    "Bold": Style("Bold", "Regular", bold=True),
+    "Italic": Style("Italic", "Italic", bold=False),
+    "BoldItalic": Style("BoldItalic", "Italic", bold=True),
 }
 
 # Literata has far more than the device shows. Left out: ancient Greek and the
@@ -330,7 +333,7 @@ def heavier(path: pathops.Path, x: int, y: int) -> pathops.Path:
     return out
 
 
-def cut(font: TTFont, part: Part, italic: bool) -> pathops.Path:
+def cut(font: TTFont, part: Part, *, italic: bool) -> pathops.Path:
     """The piece of a glyph that a part keeps, placed where it goes."""
     path = pathops.Path()
     font.getGlyphSet()[part.donor].draw(path.getPen())
@@ -359,7 +362,7 @@ def add_conjuncts(font: TTFont) -> None:
     for name, recipe in CONJUNCTS.items():
         whole = pathops.Path()
         for part in recipe.parts:
-            whole = pathops.op(whole, cut(font, part, italic), pathops.PathOp.UNION)
+            whole = pathops.op(whole, cut(font, part, italic=italic), pathops.PathOp.UNION)
         if recipe.fill:
             whole = pathops.op(whole, polygon(recipe.fill), pathops.PathOp.UNION)
         if italic:
@@ -532,7 +535,7 @@ def move_base_anchors(font: TTFont, dx: int) -> None:
                 move(cursive.ExitAnchor)
 
 
-def bengali_part(path: Path, out: Path, bold: bool) -> None:
+def bengali_part(path: Path, out: Path, *, bold: bool) -> None:
     """Tiro Bangla's Bengali, with what is added and changed."""
     options = subset.Options()
     options.layout_features = ["*"]
@@ -601,14 +604,14 @@ def set_names(font: TTFont, style: str, copyrights: Sequence[str]) -> None:
     shared.set_names(font, names)
 
 
-def build(source: Path, out: Path, style: str, work: Path, keep_glyph_names: bool) -> None:
+def build(source: Path, out: Path, style: str, work: Path, *, keep_glyph_names: bool) -> None:
     """Builds one style into `out`."""
     made = STYLES[style]
     latin_path = source / "literata" / f"Literata-{made.latin}.ttf"
     bengali_path = source / "tirobangla" / f"TiroBangla-{made.bengali}.ttf"
     parts = [work / f"{style}-latin.ttf", work / f"{style}-bengali.ttf"]
     latin_part(latin_path, parts[0])
-    bengali_part(bengali_path, parts[1], made.bold)
+    bengali_part(bengali_path, parts[1], bold=made.bold)
 
     font = Merger().merge([str(p) for p in parts])
     font.recalcTimestamp = False
@@ -650,13 +653,13 @@ def build(source: Path, out: Path, style: str, work: Path, keep_glyph_names: boo
     font.save(out / f"Mutala-{style}.ttf")
 
 
-def build_all(source: Path, out: Path, keep_glyph_names: bool) -> None:
+def build_all(source: Path, out: Path, *, keep_glyph_names: bool) -> None:
     """Builds every style and copies the licences."""
     check_tools()
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         for style in STYLES:
-            build(source, out, style, Path(work), keep_glyph_names)
+            build(source, out, style, Path(work), keep_glyph_names=keep_glyph_names)
     shutil.copyfile(source / "literata" / "OFL.txt", out / "OFL-Literata.txt")
     shutil.copyfile(source / "tirobangla" / "OFL.txt", out / "OFL-TiroBangla.txt")
 
@@ -693,7 +696,7 @@ def main(argv: list[str] | None = None) -> int:
         source: Path = args.source
         out: Path = args.out
         keep_glyph_names: bool = args.keep_glyph_names
-        build_all(source, out, keep_glyph_names)
+        build_all(source, out, keep_glyph_names=keep_glyph_names)
 
     return shared.run(PROG, command)
 

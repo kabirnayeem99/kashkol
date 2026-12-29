@@ -206,6 +206,201 @@ fn nothing_grey_is_shown_in_black_and_white() {
 }
 
 #[test]
+fn a_tap_on_the_sun_switches_the_light_off_and_on_again() {
+    let root = std::env::temp_dir().join(format!("kashkol-panel-sun-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let tools = answering(&root, "sun", 0, "17");
+    let sun = Gesture::Tap { x: 60, y: 364 };
+    let mut last = 0;
+    for (taps, level) in [(1, 0), (2, 17), (3, 0)] {
+        let mut app = knowing(&tools, 17);
+        app.shared.sources.fonts = fonts_folder();
+        app.start_with(Box::new(Page));
+        let mut steps = vec![down_from(20)];
+        steps.extend(std::iter::repeat_n(sun, taps));
+        let shown = play(&mut app, steps);
+        assert_eq!(shown.parts.len(), taps + 1);
+        assert_eq!(app.shared.light, Some(level), "after {taps}");
+        last = app.shared.settings.light_when_on;
+    }
+    assert_eq!(last, 17);
+
+    // Off when Kashkol starts: on to what is in the settings.
+    let tools = answering(&root, "dark", 0, "0");
+    let mut app = knowing(&tools, 0);
+    app.shared.sources.fonts = fonts_folder();
+    app.shared.settings.light_when_on = 6;
+    app.start_with(Box::new(Page));
+    play(&mut app, vec![down_from(20), sun]);
+    assert_eq!(app.shared.light, Some(6));
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Shows pictures as [`Shown`] does, under a finger that has always moved on
+/// by the time the display is free again.
+struct Finger {
+    shown: Shown,
+    sender: Option<mpsc::Sender<Event>>,
+    steps: std::array::IntoIter<Gesture, 4>,
+}
+
+impl Device for Finger {
+    fn show(&mut self, canvas: &Canvas, refresh: Refresh) -> io::Result<()> {
+        self.shown.show(canvas, refresh)
+    }
+
+    fn show_area(&mut self, canvas: &Canvas, area: Rect, refresh: Refresh) -> io::Result<()> {
+        self.shown.show_area(canvas, area, refresh)
+    }
+
+    fn wait(&mut self) -> io::Result<()> {
+        std::thread::sleep(Duration::from_millis(100));
+        let sent = self.steps.next().map(Event::Touch);
+        // Nothing more is shown once the finger is gone.
+        if let (Some(event), Some(sender)) = (sent, &self.sender) {
+            sender.send(event).unwrap();
+        }
+        Ok(())
+    }
+
+    fn grab(&mut self, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The place on the light's bar, and level with it.
+const BAR: (i32, i32) = (800, 364);
+
+#[test]
+fn the_bar_goes_along_with_a_finger_that_never_rests() {
+    let root = std::env::temp_dir().join(format!("kashkol-panel-drag-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let tools = answering(&root, "drag", 0, "22");
+    // Lifted askew, where the last movement says best where it was.
+    let ends = [
+        Gesture::Side {
+            x: BAR.0,
+            y: BAR.1,
+            dx: -500,
+        },
+        Gesture::Swipe {
+            x: BAR.0,
+            y: BAR.1,
+            dy: 600,
+        },
+        Gesture::Slant {
+            x: BAR.0,
+            y: BAR.1,
+            dx: -500,
+            dy: 300,
+        },
+        Gesture::Lift { x: 300, y: 380 },
+    ];
+    for (end, rests) in ends.into_iter().zip([false, false, true, true]) {
+        let mut app = knowing(&tools, 22);
+        app.shared.sources.fonts = fonts_folder();
+        app.start_with(Box::new(Page));
+        let (sender, events) = mpsc::channel();
+        app.shared.post = Post::new(sender.clone());
+        let to = |x| Gesture::Move { x, y: BAR.1 + 20 };
+        let first = to(700);
+        let steps = [600, 500, 400, 300].map(to).into_iter();
+        let mut device = Finger {
+            shown: Shown::default(),
+            sender: Some(sender.clone()),
+            steps,
+        };
+        let player = std::thread::spawn(move || {
+            let touch = |gesture| sender.send(Event::Touch(gesture)).unwrap();
+            touch(down_from(20));
+            std::thread::sleep(Duration::from_millis(400));
+            touch(Gesture::Press { x: BAR.0, y: BAR.1 });
+            // Longer than a finger rests before it counts as held.
+            std::thread::sleep(Duration::from_millis(if rests { 800 } else { 20 }));
+            touch(first);
+            std::thread::sleep(Duration::from_millis(1500));
+            touch(end);
+            std::thread::sleep(Duration::from_millis(300));
+            sender.send(Event::Quit).unwrap();
+        });
+        app.run(
+            &mut device,
+            &events,
+            Limits::default(),
+            Instant::now(),
+            None,
+        )
+        .unwrap();
+        player.join().unwrap();
+        assert_eq!(app.shared.light, Some(3), "{end:?}");
+        // The panel, and then the bar on its way and not only at its end.
+        let shown = device.shown.parts.len();
+        assert!(shown >= 4, "{end:?}: shown {shown} times");
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_level_on_its_way_is_not_overtaken_by_a_question() {
+    let root = std::env::temp_dir().join(format!("kashkol-panel-late-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let kept = root.join("level");
+    fs::write(&kept, "22").unwrap();
+    let kept_at = kept.display();
+    let tools = panel::Tools {
+        get: script(
+            &root,
+            "get",
+            &format!("case $2 in flIntensity) cat '{kept_at}';; *) echo 0;; esac"),
+        ),
+        // A Kindle that takes a moment to change its light.
+        set: script(
+            &root,
+            "set",
+            &format!("sleep 0.5; echo \"$4\" >'{kept_at}'"),
+        ),
+        link: root.join("no-link"),
+        backlight: root.join("brightness"),
+    };
+    let mut app = knowing(&tools, 22);
+    app.shared.sources.fonts = fonts_folder();
+    app.start_with(Box::new(Page));
+    let (sender, events) = mpsc::channel();
+    app.shared.post = Post::new(sender.clone());
+    let player = std::thread::spawn(move || {
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let touch = |gesture| sender.send(Event::Touch(gesture)).unwrap();
+        wait(500);
+        touch(down_from(20));
+        wait(300);
+        // Dimmer, the panel closed, and opened again at once.
+        touch(Gesture::Tap { x: 300, y: BAR.1 });
+        wait(60);
+        touch(Gesture::Tap { x: 500, y: 1300 });
+        touch(down_from(20));
+        wait(1500);
+        sender.send(Event::Quit).unwrap();
+    });
+    let mut device = Shown::default();
+    app.run(
+        &mut device,
+        &events,
+        Limits::default(),
+        Instant::now(),
+        None,
+    )
+    .unwrap();
+    player.join().unwrap();
+    assert_eq!(fs::read_to_string(&kept).unwrap().trim(), "3");
+    assert_eq!(
+        app.shared.light,
+        Some(3),
+        "the bar went back to the old level"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_hung_kindle_program_delays_nothing() {
     let root = std::env::temp_dir().join(format!("kashkol-panel-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
@@ -226,6 +421,7 @@ fn a_hung_kindle_program_delays_nothing() {
         book: None,
     };
     context.shared.sources.fonts = fonts_folder();
+    context.shared.tools = Some(tools.clone());
     let started = Instant::now();
     for _ in 0..200 {
         let mut screen = panel::open_with(&mut context, tools.clone());

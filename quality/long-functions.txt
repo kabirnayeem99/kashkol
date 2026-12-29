@@ -29,6 +29,6 @@ ui too_many_arguments 8 window
 ui too_many_arguments 8 window_large
 ui too_many_arguments 9 window_sized
 ui too_many_lines 172 Sample::new
-ui too_many_lines 110 Ui::tap
+ui too_many_lines 101 Ui::tap
 ui too_many_lines 116 panel
 ui too_many_lines 106 screens_look_as_before

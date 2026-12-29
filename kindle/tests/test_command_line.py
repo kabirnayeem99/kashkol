@@ -14,9 +14,7 @@ import subprocess
 import sys
 import unittest
 import zipfile
-from collections.abc import Callable
-from pathlib import Path
-from typing import IO
+from typing import IO, TYPE_CHECKING
 from unittest import mock
 
 import test_install
@@ -25,6 +23,10 @@ from test_install import OTHERS, PROGRAM, fill, tree
 import install
 import install_mcp
 import make_release
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
 
 
 def command(*argv: str, main: Callable[[list[str]], int] = install.main) -> tuple[int, str, str]:

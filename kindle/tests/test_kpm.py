@@ -12,7 +12,7 @@ import tarfile
 import time
 import unittest
 import zipfile
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import test_install
 from test_install import OTHERS, PROGRAM, fill, tree
@@ -20,6 +20,9 @@ from test_install import OTHERS, PROGRAM, fill, tree
 import kashkol_package
 import make_release
 from kashkol_package import SLEEP_PICTURES, json_array, json_object
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 PICTURE = SLEEP_PICTURES[0]
 # What the owner of the Kindle has in Kashkol's folder.

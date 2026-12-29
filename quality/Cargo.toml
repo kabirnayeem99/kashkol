@@ -1,0 +1,25 @@
+# The repository's own checks, run by check.sh. A workspace of its own, so that
+# building it builds nothing of the apps.
+[workspace]
+
+[package]
+name = "quality"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+regex = "1"
+serde_json = "1"
+
+# As the Kindle's workspace has them
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+excessive_nesting = "allow"
+
+[profile.release]
+strip = true

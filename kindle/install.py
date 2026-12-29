@@ -35,9 +35,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
 from pathlib import Path
-from typing import Final, TypedDict
+from typing import TYPE_CHECKING, Final, TypedDict
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 try:
     from kashkol_package import (
@@ -273,7 +275,7 @@ def check(path: str | None = None) -> Findings:
 def report(result: Findings) -> str:
     """The findings, as text."""
 
-    def yes(found: bool) -> str:
+    def yes(found: object) -> str:
         return "yes" if found else "no"
 
     lines = [
@@ -330,7 +332,7 @@ def walk(base: Path, top: str) -> list[str]:
     return found
 
 
-def installed(root: Path, data: bool) -> list[str]:
+def installed(root: Path, *, data: bool) -> list[str]:
     """Kashkol's files that are on the Kindle."""
     tops = PROGRAM_TREES + PROGRAM_FILES + (DATA_TREES + DATA_FILES if data else ())
     return [f for top in tops for f in walk(root, top)]
@@ -339,7 +341,7 @@ def installed(root: Path, data: bool) -> list[str]:
 def digest(path: Path) -> str:
     """The SHA-256 of the file."""
     total = hashlib.sha256()
-    with open(path, "rb") as file:
+    with path.open("rb") as file:
         while block := file.read(CHUNK):
             total.update(block)
     return total.hexdigest()
@@ -358,7 +360,7 @@ def copy(source: Path, target: Path) -> None:
     if part.is_symlink():
         raise Problem(f"{part.name}: a symbolic link is in the way.")
     try:
-        with open(source, "rb") as read, open(part, "wb") as write:
+        with source.open("rb") as read, part.open("wb") as write:
             shutil.copyfileobj(read, write, CHUNK)
             write.flush()
             os.fsync(write.fileno())
@@ -466,7 +468,7 @@ def write(root: Path, source: Path, files: list[str], changed: Changes) -> None:
 # The commands.
 
 
-def ready(path: str | None, untested_model: bool) -> Path:
+def ready(path: str | None, *, untested_model: bool) -> Path:
     """The Kindle's drive, if Kashkol may be written to it."""
     result = check(path)
     if result["problems"]:
@@ -493,11 +495,11 @@ def install(
     with changes() as changed, tempfile.TemporaryDirectory(prefix="kashkol-") as temporary:
         source = None if package is None else Path(package)
         # Nothing is downloaded for a Kindle that would be refused.
-        root = ready(path, untested_model)
+        root = ready(path, untested_model=untested_model)
         what = f"the package {package}"
         again = "--yes"
         if source is None:
-            tag, source = download(Path(temporary), pre, release)
+            tag, source = download(Path(temporary), release, pre=pre)
             what = f"release {tag}"
             again = f"--yes --release {tag}"
         if source.is_file():
@@ -547,7 +549,7 @@ def restore(
 ) -> str:
     """Plans putting a backup back, and does it with `yes`."""
     held = read_backup(folder)
-    root = ready(path, untested_model)
+    root = ready(path, untested_model=untested_model)
     files = [f for f in held if data or allowed(f)]
     source = Path(folder) / "files"
     need_space(root, source, files)
@@ -613,7 +615,7 @@ def remove(
         for name in ("layout", "kashkol.log", "kashkol.log.old"):
             if (root / "kashkol").is_dir():
                 drop(root, f"kashkol/{name}")
-        left = leftovers(root, data)
+        left = leftovers(root, data=data)
         os.sync()
     kept = "".join(f"\n  {name}" for name in left)
     return f"{plan}\nDone. Backup: {saved}" + (
@@ -621,7 +623,7 @@ def remove(
     )
 
 
-def leftovers(root: Path, data: bool) -> list[str]:
+def leftovers(root: Path, *, data: bool) -> list[str]:
     """What is still in Kashkol's folders, and empty folders go.
 
     Reading data that was to stay is not among what is returned.

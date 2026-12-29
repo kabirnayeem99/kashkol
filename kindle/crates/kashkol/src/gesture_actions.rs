@@ -22,6 +22,11 @@ const CORNER: i32 = 160;
 const LEFT_EDGE: i32 = 96;
 /// The finger's travel for one step of the light.
 const LIGHT_TRAVEL: i32 = 50;
+/// How far it goes, at 300 pixels an inch, before the light follows it.
+const LIGHT_START: i32 = 80;
+/// And how many times further up or down than to the side: a page is turned
+/// along an arc that may begin at the edge.
+const UPRIGHT: i32 = 2;
 
 /// What is in front when a finger touches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +105,7 @@ pub fn movement(
                 && front == InFront::Page
                 && settings.swipe_left_edge_light =>
         {
-            Some(Action::Light(-dy / metrics.scale(LIGHT_TRAVEL).max(1)))
+            Some(Action::Light(light_steps(metrics, dy)))
         }
         Gesture::TwoDown if front == InFront::Page && settings.two_fingers_status => {
             Some(Action::StatusLine)
@@ -110,6 +115,30 @@ pub fn movement(
             let slant = matches!(gesture, Gesture::Slant { .. }) && front == InFront::Page;
             (slant && settings.slant_swipe_refresh).then_some(Action::FullRefresh)
         }
+    }
+}
+
+/// The light's steps for a finger that went `dy` down, or up for less than none.
+pub fn light_steps(metrics: &ScreenMetrics, dy: i32) -> i32 {
+    -dy / metrics.scale(LIGHT_TRAVEL).max(1)
+}
+
+/// The light's steps for a finger still on the glass, from where it came down
+/// to where it is: none before it clearly goes up or down along the left edge.
+pub fn light_while_moving(
+    settings: &AppSettings,
+    metrics: &ScreenMetrics,
+    (x, y): (i32, i32),
+    to: (i32, i32),
+    front: InFront,
+) -> Option<i32> {
+    let (dx, dy) = (to.0 - x, to.1 - y);
+    if dy.abs() < metrics.scale(LIGHT_START) || dy.abs() < dx.abs() * UPRIGHT {
+        return None;
+    }
+    match movement(settings, metrics, Gesture::Swipe { x, y, dy }, front) {
+        Some(Action::Light(steps)) => Some(steps),
+        _ => None,
     }
 }
 
@@ -173,6 +202,27 @@ mod tests {
             s.two_fingers_status = false;
         });
         assert!(status_line_shown(&off));
+    }
+
+    #[test]
+    fn the_light_follows_only_an_upright_finger_at_the_left_edge() {
+        let as_set: Change = |_| {};
+        let no_edge: Change = |s| s.swipe_left_edge_light = false;
+        for (change, from, to, front, steps) in [
+            (as_set, (20, 900), (30, 700), InFront::Page, Some(4)),
+            (as_set, (20, 600), (20, 700), InFront::Page, Some(-2)),
+            (as_set, (20, 900), (20, 830), InFront::Page, None),
+            (as_set, (20, 900), (130, 700), InFront::Page, None),
+            (as_set, (20, 900), (300, 850), InFront::Page, None),
+            (as_set, (96, 900), (96, 700), InFront::Page, None),
+            (as_set, (20, 900), (20, 700), InFront::Other, None),
+            // From the top edge: the quick panel's.
+            (as_set, (20, 20), (20, 500), InFront::Page, None),
+            (no_edge, (20, 900), (20, 700), InFront::Page, None),
+        ] {
+            let got = light_while_moving(&settings(change), &metrics(), from, to, front);
+            assert_eq!(got, steps, "{from:?} to {to:?}");
+        }
     }
 
     #[test]
