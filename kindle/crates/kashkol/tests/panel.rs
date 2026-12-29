@@ -371,6 +371,7 @@ fn a_level_on_its_way_is_not_overtaken_by_a_question() {
     app.start_with(Box::new(Page));
     let (sender, events) = mpsc::channel();
     app.shared.post = Post::new(sender.clone());
+    let changed = kept.clone();
     let player = std::thread::spawn(move || {
         let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
         let touch = |gesture| sender.send(Event::Touch(gesture)).unwrap();
@@ -382,7 +383,14 @@ fn a_level_on_its_way_is_not_overtaken_by_a_question() {
         wait(60);
         touch(Gesture::Tap { x: 500, y: 1300 });
         touch(down_from(20));
-        wait(1500);
+        let started = Instant::now();
+        while fs::read_to_string(&changed).is_ok_and(|level| level.trim() != "3")
+            && started.elapsed() < PATIENCE
+        {
+            wait(20);
+        }
+        // The question that came after it.
+        wait(1000);
         sender.send(Event::Quit).unwrap();
     });
     let mut device = Shown::default();
@@ -439,12 +447,25 @@ fn a_hung_kindle_program_delays_nothing() {
 
 /// Opens the panel over a page, waits, and gives back what was shown of it.
 fn panel_shows(app: &mut App, wait: Duration) -> Vec<Vec<u8>> {
+    panel_shows_when(app, || true, wait)
+}
+
+/// The same, once `ready`, on a busy computer too.
+fn panel_shows_when(
+    app: &mut App,
+    ready: impl Fn() -> bool + Send + 'static,
+    wait: Duration,
+) -> Vec<Vec<u8>> {
     app.shared.sources.fonts = fonts_folder();
     app.start_with(Box::new(Page));
     let (sender, events) = mpsc::channel();
     app.shared.post = Post::new(sender.clone());
     let player = std::thread::spawn(move || {
         // After what is asked at the start, where that is quick.
+        let started = Instant::now();
+        while !ready() && started.elapsed() < PATIENCE {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         std::thread::sleep(Duration::from_millis(500));
         sender.send(Event::Touch(down_from(20))).unwrap();
         std::thread::sleep(wait);
@@ -460,10 +481,16 @@ fn panel_shows(app: &mut App, wait: Duration) -> Vec<Vec<u8>> {
     panel.map(|(_, pixels)| pixels).collect()
 }
 
+/// The most an answer that must come is waited for.
+const PATIENCE: Duration = Duration::from_secs(20);
+
 /// Programs that answer after `seconds`: the light is `light`, Wi-Fi is off.
 fn answering(root: &Path, name: &str, seconds: u32, light: &str) -> Tools {
-    let get =
-        format!("sleep {seconds}\ncase $2 in flIntensity) echo '{light}';; enable) echo 0;; esac");
+    let get = format!(
+        "sleep {seconds}\ncase $2 in flIntensity) echo '{light}';; enable) echo 0;; esac\n\
+         echo $2 >>'{}'",
+        root.join(format!("{name}-answered")).display()
+    );
     Tools {
         get: script(root, name, &get),
         set: script(root, "set", "exit 0"),
@@ -529,7 +556,12 @@ fn the_light_is_asked_after_the_start() {
     let tools = answering(&root, "quick", 0, "9");
     let mut app = app();
     app.shared.tools = Some(tools.clone());
-    let shown = panel_shows(&mut app, Duration::from_millis(500));
+    let answers = root.join("quick-answered");
+    let answered = move || {
+        let said = fs::read_to_string(&answers).unwrap_or_default();
+        said.contains("flIntensity") && said.contains("enable")
+    };
+    let shown = panel_shows_when(&mut app, answered, Duration::from_millis(500));
     assert_eq!(shown.len(), 1, "known before the panel was opened");
     assert_eq!(app.shared.light, Some(9));
     assert!(!app.shared.wifi);

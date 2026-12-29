@@ -305,6 +305,9 @@ impl Shared {
     pub fn light_set(&mut self, level: u8) {
         self.light_line().set(level);
         let was_on = self.light != Some(0);
+        if let Some(before) = self.light {
+            self.remember_light(before);
+        }
         self.light = Some(level);
         self.changes += 1;
         self.remember_light(level);
