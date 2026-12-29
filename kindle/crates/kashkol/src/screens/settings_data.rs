@@ -22,7 +22,6 @@ const NOT_YET: &[Shows] = &[
     // listed yet.
     Shows::Action(Action::ChooseFolder),
     Shows::Group(ScreenId::Unreadable),
-    Shows::Setting(Key::CloseButton),
     // Never: the Kindle always sleeps with its cover and sets its own clock,
     // "Use fonts from books" does what "my look" did, and no page needs its
     // own rule for pictures.
@@ -212,6 +211,7 @@ fn switch(settings: &mut AppSettings, key: Key) -> Option<&mut bool> {
     Some(match key {
         Key::NightMode => &mut settings.night_mode,
         Key::RefreshAtChapter => &mut settings.refresh_at_chapter,
+        Key::Clock24Hours => &mut settings.clock_24_hours,
         Key::RefreshPictures => &mut settings.refresh_picture_pages,
         Key::EdgeSwipeLight => &mut settings.swipe_left_edge_light,
         Key::OwnAppearance => &mut settings.ignore_publisher_style,
@@ -547,6 +547,7 @@ mod tests {
         let switches = [
             Key::NightMode,
             Key::RefreshAtChapter,
+            Key::Clock24Hours,
             Key::RefreshPictures,
             Key::EdgeSwipeLight,
             Key::OwnAppearance,

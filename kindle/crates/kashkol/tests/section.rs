@@ -442,7 +442,7 @@ fn hides_results_over_a_chapter(desk: &mut Desk, real: &Path, slow: &Path) {
         assert_eq!(search.tap(500, 395, context), ScreenRequest::Back);
     });
     drop(search);
-    // The rows of the page, where the bar may lie, are as the book has them.
+    // The rows of the page under the close cross, where the bar may lie, are the book's.
     let bare = |desk: &mut Desk, screen: &mut OpenBook| {
         desk.draw(screen);
         let mut page = vec![255; WIDTH * 1448];
@@ -451,7 +451,7 @@ fn hides_results_over_a_chapter(desk: &mut Desk, real: &Path, slow: &Path) {
         document
             .draw_into(screen.page(), &mut page[..length])
             .unwrap();
-        desk.canvas.pixels[..1300 * WIDTH] == page[..1300 * WIDTH]
+        desk.canvas.pixels[80 * WIDTH..1300 * WIDTH] == page[80 * WIDTH..1300 * WIDTH]
     };
     assert!(!bare(desk, &mut screen), "no bar");
     resize(&mut screen, 4);

@@ -23,7 +23,7 @@ use rustybuzz::{Direction, Feature, UnicodeBuffer, script};
 use unicode_bidi::{BidiInfo, Level};
 
 use crate::canvas::{Canvas, Rect};
-use crate::rich::{BOLD, ITALIC, SUBSCRIPT, SUPERSCRIPT, UNDERLINE};
+use crate::rich::{BOLD, ITALIC, LARGE_URDU, SUBSCRIPT, SUPERSCRIPT, UNDERLINE};
 use outline::rasterize;
 pub use sample::sample;
 
@@ -287,11 +287,12 @@ impl Fonts {
         }
     }
 
-    fn size(script: Script, px: f32) -> f32 {
-        if matches!(script, Script::Arabic | Script::Rare) {
-            px * URDU_SIZE
-        } else {
-            px
+    /// Nastaliq hangs far below its baseline and looks large, so it is set
+    /// smaller; but not as small where the bits ask for [`LARGE_URDU`].
+    fn size(script: Script, px: f32, bits: u8) -> f32 {
+        match script {
+            Script::Arabic | Script::Rare => px * URDU_SIZE * enlarged(bits),
+            Script::Latin | Script::Bengali => px,
         }
     }
 
@@ -309,7 +310,7 @@ impl Fonts {
         let bits = bits_at(spans, offset);
         let face = self.file(kind, style.weight, bits).face();
         let (share, drop) = raised(bits);
-        let px = Self::size(kind, style.px) * share;
+        let px = Self::size(kind, style.px, bits) * share;
         let scale = px / face.units_per_em() as f32;
         let mut buffer = UnicodeBuffer::new();
         buffer.push_str(text);
@@ -349,8 +350,9 @@ impl Fonts {
         // Nastaliq needs more room than a line of the other scripts. The fonts'
         // own line boxes leave far too much, so it is given here.
         if urdu {
-            let ascent = URDU_ABOVE * style.px * share;
-            let descent = URDU_BELOW * style.px * share;
+            let room = style.px * share * enlarged(bits);
+            let ascent = URDU_ABOVE * room;
+            let descent = URDU_BELOW * room;
             let below = (line.height - line.ascent).max(descent);
             line.ascent = line.ascent.max(ascent);
             line.height = line.ascent + below;
@@ -637,7 +639,7 @@ impl Fonts {
         };
         for glyph in &line.glyphs {
             let face = self.file(glyph.script, style.weight, glyph.bits).face();
-            let size = Self::size(glyph.script, style.px) * raised(glyph.bits).0;
+            let size = Self::size(glyph.script, style.px, glyph.bits) * raised(glyph.bits).0;
             let scale = size / face.units_per_em() as f32;
             if glyph.bits & UNDERLINE != 0 {
                 let thick = (style.px * 0.06).round().max(1.0) as i32;
@@ -669,6 +671,19 @@ impl Fonts {
         } else {
             y + 0.32 * line.px.min(style.px)
         }
+    }
+}
+
+/// How much larger the Urdu of a word card is than Urdu of the same size
+/// elsewhere, so that it is as large as on a book's page.
+const URDU_ON_CARD: f32 = 1.33;
+
+/// What the bits make of the size of Urdu.
+fn enlarged(bits: u8) -> f32 {
+    if bits & LARGE_URDU != 0 {
+        URDU_ON_CARD
+    } else {
+        1.0
     }
 }
 

@@ -151,7 +151,7 @@ fn shown(nodes: &[Node]) -> String {
         .filter_map(|node| match &node.kind {
             widgets::Kind::Text { text, .. } => Some(text.clone()),
             widgets::Kind::Button { label, .. } => Some(label.clone()),
-            widgets::Kind::Row(row) => Some(row.title.clone()),
+            widgets::Kind::Strong { label, .. } => Some(label.clone()),
             widgets::Kind::Rich { flat, range, .. } => Some(flat.text[range.clone()].to_owned()),
             _ => None,
         })

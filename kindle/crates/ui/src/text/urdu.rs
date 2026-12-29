@@ -89,7 +89,7 @@ impl Fonts {
             .filter_map(|g| {
                 let face = self.file(g.script, style.weight, g.bits).face();
                 let ink = face.glyph_bounding_box(rustybuzz::ttf_parser::GlyphId(g.id))?;
-                let size = Self::size(g.script, style.px) * raised(g.bits).0;
+                let size = Self::size(g.script, style.px, g.bits) * raised(g.bits).0;
                 let scale = size / face.units_per_em() as f32;
                 Some(g.x + f32::from(ink.x_max) * scale - line.width)
             })

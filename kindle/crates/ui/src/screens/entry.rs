@@ -212,11 +212,13 @@ impl Build<'_> {
                 bold: true,
                 centred: true,
             };
-            let node = Node::new(at, kind).act(Act::Key(Press::Reveal));
+            let node = Node::new(turn(at), kind).act(Act::Key(Press::Reveal));
             self.built.fixed.push(node);
             let thick = self.scaled(4).max(1);
             let divider = Rect::new(right - thick, area.y + thick, thick, area.h - 2 * thick);
-            self.built.fixed.push(Node::new(divider, Kind::Fill(PALE)));
+            self.built
+                .fixed
+                .push(Node::new(turn(divider), Kind::Fill(PALE)));
             right -= thick;
         }
         if !typed.is_empty() {

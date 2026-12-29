@@ -140,6 +140,7 @@ pub enum Key {
     ScreenRefresh,
     RefreshEvery,
     RefreshAtChapter,
+    Clock24Hours,
     RefreshPictures,
     EdgeSwipeLight,
 
@@ -207,7 +208,6 @@ pub enum Key {
     // Time and About.
     SyncClock,
     TimeZone,
-    ClockStyle,
     Version,
     StartedWith,
     /// The app cannot start itself again: leaving does not offer it.
@@ -337,7 +337,6 @@ pub enum Action {
     AllowUsb,
     SetTimeNow,
     ChangeTimeZone,
-    ChangeClockStyle,
     OpenNetwork(usize),
     ScanNetworks,
     ForgetNetwork,

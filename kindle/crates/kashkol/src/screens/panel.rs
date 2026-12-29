@@ -226,7 +226,7 @@ impl QuickPanel {
         self.panel.light.level = Some(level);
         shared.light_set(level);
         self.tell(Order::Light(level));
-        ScreenRequest::Update(Refresh::Fast)
+        ScreenRequest::Update(Refresh::Partial)
     }
 
     fn act(&mut self, tap: Tap, context: &mut Context) -> ScreenRequest {
@@ -247,7 +247,7 @@ impl QuickPanel {
                 };
                 context.shared.changes += 1;
                 self.tell(Order::Wifi(on));
-                ScreenRequest::Update(Refresh::Fast)
+                ScreenRequest::Update(Refresh::Partial)
             }
             Tap::Night => {
                 let on = !context.shared.settings.night_mode;

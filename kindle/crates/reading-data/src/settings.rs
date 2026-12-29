@@ -297,7 +297,9 @@ settings! {
     utc_offset_minutes: i32 = "time.utc_offset_minutes", 360;
     /// The Kindle's own zone instead of the offset above
     time_automatic: bool = "time.automatic", true;
-    clock_24_hours: bool = "time.24_hours", true;
+    /// Off: 2:05 PM. Until this name the setting was "time.24_hours", which
+    /// every file has as true though no page let anyone choose it
+    clock_24_hours: bool = "time.clock_24_hours", false;
 
     library_view: LibraryView = "library.view", LibraryView::Grid;
     /// The series number on a cover of the grid

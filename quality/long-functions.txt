@@ -4,7 +4,7 @@ book-library too_many_lines 110 less
 kashkol cognitive_complexity 26 check
 kashkol cognitive_complexity 30 whole
 kashkol excessive_nesting 1 Sheet::every_segments_word_has_air_on_both_sides
-kashkol too_many_lines 133 BookDetailsScreen::blocks
+kashkol too_many_lines 110 BookDetailsScreen::blocks
 kashkol too_many_lines 106 Highlights::draw
 kashkol too_many_lines 131 Sheet::build
 kashkol too_many_lines 128 a_note_is_typed_kept_changed_and_removed

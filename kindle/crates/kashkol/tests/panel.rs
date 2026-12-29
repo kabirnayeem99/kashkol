@@ -46,7 +46,13 @@ impl Device for Shown {
         Ok(())
     }
 
-    fn show_area(&mut self, canvas: &Canvas, area: Rect, _: Refresh) -> io::Result<()> {
+    fn show_area(&mut self, canvas: &Canvas, area: Rect, refresh: Refresh) -> io::Result<()> {
+        if refresh == Refresh::Fast {
+            let grey = (area.y..area.y + area.h)
+                .flat_map(|y| (area.x..area.x + area.w).map(move |x| (x, y)))
+                .find(|&(x, y)| !matches!(canvas.pixels[(y * canvas.width + x) as usize], 0 | 255));
+            assert_eq!(grey, None, "grey in an area shown in black and white");
+        }
         self.parts.push((area, canvas.pixels.clone()));
         Ok(())
     }
@@ -178,6 +184,25 @@ fn it_opens_from_the_top_edge_and_leaves_the_page_as_it_was() {
     let (closed_area, closed) = shown.parts.last().unwrap();
     assert_eq!(closed_area, area);
     assert_eq!(closed, page);
+}
+
+#[test]
+fn nothing_grey_is_shown_in_black_and_white() {
+    let root = std::env::temp_dir().join(format!("kashkol-panel-du-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let tools = answering(&root, "du", 0, "10");
+    let mut app = knowing(&tools, 10);
+    app.shared.sources.fonts = fonts_folder();
+    app.start_with(Box::new(Page));
+    let tap = |x, y| Gesture::Tap { x, y };
+    // Wi-Fi says "Starting…"; a step of the light, and a place on its bar.
+    let shown = play(
+        &mut app,
+        vec![down_from(20), tap(125, 170), tap(912, 364), tap(800, 364)],
+    );
+    // Opened, and each of the three taps.
+    assert_eq!(shown.parts.len(), 4);
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]

@@ -131,7 +131,7 @@ impl App {
         };
         let lines = opening.draw_lines(&mut self.canvas, &mut context);
         self.fonts.end_screen();
-        self.show_part(device, lines, Refresh::Fast)?;
+        self.show_part(device, lines, Refresh::Partial)?;
         // With nobody to tell it later, it is waited for.
         let patience = if self.shared.post.is_set() {
             opening::UNNOTICED

@@ -17,6 +17,8 @@ pub const ITALIC: u8 = 2;
 pub const UNDERLINE: u8 = 4;
 pub const SUPERSCRIPT: u8 = 8;
 pub const SUBSCRIPT: u8 = 16;
+/// On a word card: Urdu as large as on a page, see [`crate::text`].
+pub const LARGE_URDU: u8 = 32;
 
 /// The size of running text, and of a heading, which is only a little larger.
 const TEXT: i32 = 36;
@@ -320,8 +322,9 @@ pub fn window_large(
     )
 }
 
+/// As [`window`], with text and headings of the sizes given.
 #[allow(clippy::too_many_arguments)]
-fn window_sized(
+pub fn window_sized(
     screen_size: ScreenSize,
     fonts: &mut Fonts,
     paragraphs: &[Paragraph],

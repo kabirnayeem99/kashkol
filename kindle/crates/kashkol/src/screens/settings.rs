@@ -144,7 +144,6 @@ struct Shown {
     clock: String,
     date: String,
     zone: String,
-    style: &'static str,
     folder: String,
     update: LibraryUpdate,
     /// The sleep picture's name and its folder's, as rows say them.
@@ -178,11 +177,6 @@ impl Shown {
             ""
         };
         self.zone = format!("{auto}UTC{sign}{}:{:02}", zone.abs() / 60, zone.abs() % 60);
-        self.style = if shared.clock_24_hours {
-            "24 hours"
-        } else {
-            "12 hours"
-        };
         let battery = self.fixed.map_or_else(battery, |fixed| fixed.battery);
         self.battery = battery.map(|b| b.0);
         self.charging = battery.is_some_and(|b| b.1);
@@ -206,7 +200,6 @@ impl Data for Shown {
             Key::BookLeft => Value::Text("2h 30m"),
             Key::Date => Value::Text(&self.date),
             Key::TimeZone => Value::Text(&self.zone),
-            Key::ClockStyle => Value::Text(self.style),
             Key::Battery => self.battery.map_or(Value::None, |p| Value::Int(p.into())),
             Key::Charging => Value::Bool(self.charging),
             Key::WifiOn => Value::Bool(self.wifi),
@@ -273,7 +266,6 @@ impl Settings {
                 clock: String::new(),
                 date: String::new(),
                 zone: String::new(),
-                style: "",
                 folder,
                 update: LibraryUpdate::default(),
                 picture: Default::default(),
@@ -411,7 +403,6 @@ impl Settings {
                         return ScreenRequest::Update(Refresh::Partial);
                     }
                     Action::ChangeHighlightStyle => self.shown.settings.next_highlight_style(),
-                    Action::ChangeClockStyle => settings.clock_24_hours ^= true,
                     Action::ChangeTimeZone => {
                         let found = zone::ZoneFiles::default().find();
                         let own =
@@ -564,6 +555,7 @@ mod tests {
     const APP: &str = include_str!("../app.rs");
     const STATISTICS: &str = include_str!("statistics.rs");
     const READER: &str = include_str!("reading.rs");
+    const BOOK_PAGE: &str = include_str!("reading/screen.rs");
     const SLEEP: &str = include_str!("sleep.rs");
     const PICTURES: &str = include_str!("../sleep_pictures.rs");
     const APPEARANCE: &str = include_str!("../appearance.rs");
@@ -571,7 +563,7 @@ mod tests {
     const LIBRARY: &str = include_str!("library.rs");
     const ROWS: &str = include_str!("rows.rs");
     const CARD: &str = include_str!("words/card.rs");
-    const PAGE: &str = include_str!("settings.rs");
+    const SETTINGS: &str = include_str!("settings.rs");
     const SSH: &str = include_str!("ssh.rs");
     const SEARCH: &str = include_str!("search.rs");
     const GESTURES: &str = include_str!("../gesture_actions.rs");
@@ -583,9 +575,10 @@ mod tests {
             Key::NightMode => ("night_mode", APP),
             Key::DictionaryOn(_) | Key::BaseForm => ("dictionary_choice", CARD),
             Key::Wikipedia => ("without_wikipedia", CARD),
-            Key::Ssh => ("ssh_switch", PAGE),
+            Key::Ssh => ("ssh_switch", SETTINGS),
             Key::SshStopOnExit => ("ssh_off_on_close", SSH),
             Key::KeyboardLanguageOn(_) => ("KeyboardLanguages::of", SEARCH),
+            Key::CloseButton => ("show_close_button", BOOK_PAGE),
             Key::SleepAfter => ("sleep_after_minutes", APP),
             Key::ShowClock => ("status_clock", READER),
             Key::ShowRead => ("status_read_percent", READER),
@@ -597,6 +590,7 @@ mod tests {
             Key::ShowLowBattery => ("status_low_battery", READER),
             Key::RefreshEvery => ("full_refresh", READER),
             Key::RefreshAtChapter => ("refresh_at_chapter", READER),
+            Key::Clock24Hours => ("clock_24_hours", SETTINGS),
             Key::Gesture(1) => ("swipe_pages", READER),
             Key::Gesture(2) => ("swipe_top_panel", GESTURES),
             Key::Gesture(3) => ("tap_toolbar", GESTURES),
@@ -733,6 +727,7 @@ mod tests {
     #[test]
     fn the_clock_is_shown_in_the_zone_of_the_settings() {
         let mut settings = AppSettings::default();
+        settings.clock_24_hours = true;
         // 2027-01-01 20:05 UTC is Saturday 02:05 six hours east.
         let now = 1_798_833_900;
         assert_eq!(

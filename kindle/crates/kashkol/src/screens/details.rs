@@ -53,8 +53,13 @@ pub struct BookDetailsScreen {
     /// The whole description is shown.
     whole: bool,
     top: usize,
+    /// The description's lines, laid out once for the width given, and
+    /// whether "Read more" goes under them.
+    laid: Option<(i32, Vec<Block>, bool)>,
     heights: Vec<i32>,
     taps: Vec<(Rect, Action)>,
+    /// The triangles of the scroll bar, and the block each moves to the top.
+    arrows: Vec<(Rect, usize)>,
     /// What can be tapped beside the cover, and the height of it all.
     head: Vec<(Rect, Head)>,
     head_height: i32,
@@ -116,8 +121,10 @@ impl BookDetailsScreen {
             about: None,
             whole: false,
             top: 0,
+            laid: None,
             heights: Vec::new(),
             taps: Vec::new(),
+            arrows: Vec::new(),
             head: Vec::new(),
             head_height: 0,
             pills: Vec::new(),
@@ -206,6 +213,57 @@ impl BookDetailsScreen {
         self.head_height = y.max(cover.y + cover.h) + s(30) - body(&metrics).y;
     }
 
+    /// The description's blocks, "Read more" under them if it is cut, and
+    /// the space after; nothing if the book has none.
+    fn description(
+        &mut self,
+        context: &mut Context,
+        screen: ScreenSize,
+        x: i32,
+        width: i32,
+    ) -> Vec<(Block, Option<Action>)> {
+        let metrics = context.metrics;
+        let s = |v| metrics.scale(v);
+        let mut blocks = Vec::new();
+        let about = self.about.get_or_insert_with(Vec::new);
+        if about.is_empty() {
+            return blocks;
+        }
+        let limit = (!self.whole).then_some(SHORT);
+        let laid = self.laid.get_or_insert_with(|| {
+            let (lines, cut) = rich::blocks(screen, context.fonts, about, x, width, limit);
+            (width, lines, cut)
+        });
+        let (lines, cut) = (&laid.1, laid.2);
+        // Only their places: what is drawn of them is copied when seen.
+        blocks.extend(lines.iter().map(|line| {
+            let place = Block {
+                height: line.height,
+                nodes: Vec::new(),
+            };
+            (place, None)
+        }));
+        if cut {
+            let area = ui::canvas::Rect::new(x, s(20), s(260), s(80));
+            let kind = Kind::Button {
+                label: "Read more".into(),
+                filled: false,
+                icon: None,
+            };
+            let block = Block {
+                height: s(124),
+                nodes: vec![Node::new(area, kind)],
+            };
+            blocks.push((block, Some(Action::More)));
+        }
+        let gap = Block {
+            height: s(24),
+            nodes: Vec::new(),
+        };
+        blocks.push((gap, None));
+        blocks
+    }
+
     /// Everything that scrolls, as blocks; the first is the head, which is
     /// drawn apart. With each block, what a tap on it does.
     fn blocks(
@@ -226,30 +284,7 @@ impl BookDetailsScreen {
             },
             None,
         )];
-        let about = self.about.get_or_insert_with(Vec::new);
-        if !about.is_empty() {
-            let limit = (!self.whole).then_some(SHORT);
-            let (lines, cut) = rich::blocks(screen, context.fonts, about, x, width, limit);
-            blocks.extend(lines.into_iter().map(|b| (b, None)));
-            if cut {
-                let area = ui::canvas::Rect::new(x, s(20), s(260), s(80));
-                let kind = Kind::Button {
-                    label: "Read more".into(),
-                    filled: false,
-                    icon: None,
-                };
-                let block = Block {
-                    height: s(124),
-                    nodes: vec![Node::new(area, kind)],
-                };
-                blocks.push((block, Some(Action::More)));
-            }
-            let gap = Block {
-                height: s(24),
-                nodes: Vec::new(),
-            };
-            blocks.push((gap, None));
-        }
+        blocks.extend(self.description(context, screen, x, width));
         // A fact: its name and what it is, under a pale line.
         let fact = |name: &str, value: String| {
             let text = |text: String, at: i32, wide: i32| {
@@ -404,6 +439,7 @@ impl Screen for BookDetailsScreen {
         page_head(canvas, context, "Book details");
         self.pending = false;
         self.taps.clear();
+        self.arrows.clear();
         self.pills.clear();
         let Some(index) = self.index(context) else {
             let style = context.style(36);
@@ -449,10 +485,28 @@ impl Screen for BookDetailsScreen {
         let count = ui::scroll::shown(&self.heights, area.h, self.top);
         let mut y = area.y;
         let mut nodes = Vec::new();
-        for (block, action) in blocks.drain(..).skip(self.top).take(count) {
+        let screen = ScreenSize::new(
+            metrics.screen.width,
+            metrics.screen.height,
+            metrics.screen.dpi,
+        );
+        // Rows end where the column of the triangles begins.
+        let scrolls = self.heights.iter().sum::<i32>() > area.h;
+        let reach = if scrolls {
+            screen.s(ui::scroll::REACH)
+        } else {
+            0
+        };
+        let across = screen.width - reach;
+        let lines = self.laid.as_ref().map_or(&[][..], |laid| &laid.1[..]);
+        for (at, (mut block, action)) in blocks.drain(..).enumerate().skip(self.top).take(count) {
             if let Some(action) = action {
                 self.taps
-                    .push((Rect::new(0, y, metrics.screen.width, block.height), action));
+                    .push((Rect::new(0, y, across, block.height), action));
+            }
+            // The description's lines follow the head.
+            if let Some(line) = at.checked_sub(1).and_then(|at| lines.get(at)) {
+                block.nodes.clone_from(&line.nodes);
             }
             for mut node in block.nodes {
                 node.area.y += y;
@@ -465,20 +519,14 @@ impl Screen for BookDetailsScreen {
             }
             y += block.height;
         }
-        let screen = ScreenSize::new(
-            metrics.screen.width,
-            metrics.screen.height,
-            metrics.screen.dpi,
-        );
-        let wide = screen.s(100);
+        let wide = screen.s(ui::scroll::REACH);
         let column = ui::canvas::Rect::new(screen.width - screen.s(70), area.y, wide, area.h);
-        nodes.extend(ui::scroll::nodes(
-            screen,
-            column,
-            &self.heights,
-            area.h,
-            self.top,
-        ));
+        let bar = ui::scroll::nodes(screen, column, &self.heights, area.h, self.top);
+        let arrows = bar.iter().filter_map(|n| ui::scroll::reach(screen, n));
+        self.arrows.clear();
+        self.arrows
+            .extend(arrows.map(|(a, to)| (Rect::new(a.x, a.y, a.w, a.h), to)));
+        nodes.extend(bar);
         nodes::render(
             &mut Default::default(),
             canvas,
@@ -517,6 +565,11 @@ impl Screen for BookDetailsScreen {
         if y < metrics.scale(STATUS) {
             return ScreenRequest::Open(ScreenName::QuickPanel);
         }
+        // Before all that may lie under them.
+        if let Some(&(_, to)) = self.arrows.iter().find(|a| a.0.contains(x, y)) {
+            self.top = to;
+            return ScreenRequest::Redraw(Refresh::Partial);
+        }
         let Some(index) = self.index(context) else {
             return ScreenRequest::Nothing;
         };
@@ -553,7 +606,10 @@ impl Screen for BookDetailsScreen {
             Some(Action::Highlights) => {
                 return ScreenRequest::Push(highlights::of(self.book.clone()));
             }
-            Some(Action::More) => self.whole = true,
+            Some(Action::More) => {
+                self.whole = true;
+                self.laid = None;
+            }
             Some(Action::Finished) => self.finish(context),
             Some(Action::Delete) => {
                 let title = context.covers.name_only(index);
@@ -706,3 +762,6 @@ fn chevron(canvas: &mut Canvas, context: &mut Context, row: Rect, x: i32) {
         icons::Painter::default().draw(c, Icon(&icons::NEXTP), x, y, side);
     });
 }
+
+#[cfg(test)]
+mod tests;

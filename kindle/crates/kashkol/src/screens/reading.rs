@@ -3,6 +3,7 @@
 //! The place is kept in Kashkol's own data folder.
 
 mod book;
+mod close;
 mod controls;
 mod light;
 mod mark;

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use ui::reading::Tap;
 
+use super::close;
 use super::open::words;
 use super::parts::{ReopenFailed, SETTLE, SectionOnly, WakeUp, memory_is_low, wake_in};
 use super::place::Timed;
@@ -114,6 +115,10 @@ impl Screen for OpenBook {
         if !self.toolbar {
             self.draw_reading_line(canvas, context);
             self.links.draw_back(canvas, context);
+        }
+        // Under what is drawn over the page from here on.
+        if !self.toolbar && context.shared.settings.show_close_button {
+            close::draw(canvas, &metrics);
         }
         if let Some(words) = unshown {
             draw_notice(canvas, context, words);
@@ -319,6 +324,13 @@ impl Screen for OpenBook {
         }
         if let Some(request) = self.found_tap(x, y, context) {
             return request;
+        }
+        // Before words and links under it, but not a selection over it.
+        if !self.words.is_over()
+            && context.shared.settings.show_close_button
+            && close::corner(&metrics, x, y)
+        {
+            return ScreenRequest::Back;
         }
         if let Some(request) = self.ask(|words, book| words.tap(book, x, y, context)) {
             return request;

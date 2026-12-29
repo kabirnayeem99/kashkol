@@ -5,7 +5,7 @@
 use ui::canvas::{BLACK, PALE, Rect as Area, WHITE};
 use ui::icons::{self, Icon, Shape};
 use ui::scroll;
-use ui::widgets::{Act, Kind, Node, Row, ScreenSize, StatusBar};
+use ui::widgets::{Kind, Node, Row, ScreenSize, StatusBar};
 
 use crate::layout::ScreenMetrics;
 use crate::screens::nodes::Build;
@@ -171,14 +171,7 @@ impl List {
         let wide = screen.s(60);
         let column = Area::new(screen.width - wide, screen.s(self.from), wide, view);
         for node in scroll::nodes(screen, column, &heights, view, *top) {
-            if let Some(Act::Scroll { to, .. }) = node.act {
-                // A finger is given more than the narrow margin.
-                let reach = Area::new(
-                    screen.width - screen.s(100),
-                    node.area.y,
-                    screen.s(100),
-                    node.area.h,
-                );
+            if let Some((reach, to)) = scroll::reach(screen, &node) {
                 b.taps.push((reach, scrolled(to)));
             }
             b.nodes.push(node);

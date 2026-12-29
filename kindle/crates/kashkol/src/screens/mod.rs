@@ -74,7 +74,9 @@ pub enum Refresh {
     Page,
     /// Flashing, clears ghosts.
     Full,
-    /// Black and white only, for a pressed button or a progress bar.
+    /// DU: quick, but it can only show black and white, and grey comes out
+    /// broken. Never for an area with grey in it, so never for one with text,
+    /// whose edges are grey.
     Fast,
 }
 

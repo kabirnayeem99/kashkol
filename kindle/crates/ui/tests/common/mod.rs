@@ -95,6 +95,7 @@ impl Sample {
         s.int(Key::RefreshEvery, 1);
         for key in [
             Key::RefreshAtChapter,
+            Key::Clock24Hours,
             Key::RefreshPictures,
             Key::EdgeSwipeLight,
             Key::OwnAppearance,
@@ -155,7 +156,6 @@ impl Sample {
         s.text(Key::PictureName, "heron.png");
         s.text(Key::PictureFolder, "Kashkol's pictures");
         s.text(Key::TimeZone, "UTC +6");
-        s.text(Key::ClockStyle, "24 hour");
         s.text(Key::Version, "0.1");
         s.text(Key::StartedWith, "Start Kashkol (no framework)");
         s.text(Key::Device, "Paperwhite 4");

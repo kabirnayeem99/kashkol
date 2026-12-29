@@ -431,6 +431,8 @@ fn sleeps_over_the_page(sources: &Sources, metrics: &ScreenMetrics, english: &Pa
             covers: Arc::new(|_, _, _, _| {}),
             wake: Arc::new(|| {}),
         }));
+        // The page under the sleep figures has no cross, so none is drawn.
+        app.shared.settings.show_close_button = false;
         let screen = open(english, sources, &app.shared.settings, metrics);
         app.start_with(Box::new(screen));
         let (sender, events) = mpsc::channel();

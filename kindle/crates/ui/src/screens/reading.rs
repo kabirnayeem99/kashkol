@@ -80,6 +80,7 @@ impl Build<'_> {
             Key::EdgeSwipeLight,
             110,
         );
+        self.switch("24-hour clock", "", Key::Clock24Hours, SWITCH_ROW);
     }
 
     pub(super) fn reading_defaults(&mut self) {

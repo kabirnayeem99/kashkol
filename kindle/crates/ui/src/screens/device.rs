@@ -144,8 +144,6 @@ impl Build<'_> {
         self.switch("Set the clock when Wi-Fi connects", "", Key::SyncClock, 110);
         let zone = Act::Do(Action::ChangeTimeZone);
         self.simple("Time zone", d.get(Key::TimeZone).text(), Some(zone));
-        let style = Act::Do(Action::ChangeClockStyle);
-        self.simple("Clock style", d.get(Key::ClockStyle).text(), Some(style));
         self.button(
             "Set the time now",
             false,

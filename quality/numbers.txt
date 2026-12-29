@@ -30,10 +30,10 @@
 51 kindle/crates/kashkol/src/screens/chooser.rs
 34 kindle/crates/kashkol/src/screens/collections.rs
 18 kindle/crates/kashkol/src/screens/contents.rs
-73 kindle/crates/kashkol/src/screens/details.rs
+72 kindle/crates/kashkol/src/screens/details.rs
 3 kindle/crates/kashkol/src/screens/hardware.rs
-25 kindle/crates/kashkol/src/screens/highlights.rs
-28 kindle/crates/kashkol/src/screens/inbook.rs
+24 kindle/crates/kashkol/src/screens/highlights.rs
+26 kindle/crates/kashkol/src/screens/inbook.rs
 1 kindle/crates/kashkol/src/screens/library.rs
 39 kindle/crates/kashkol/src/screens/library/areas.rs
 28 kindle/crates/kashkol/src/screens/library/chips.rs
@@ -109,7 +109,7 @@
 44 kindle/crates/ui/src/screens/overlay.rs
 45 kindle/crates/ui/src/screens/parts.rs
 45 kindle/crates/ui/src/screens/reading.rs
-6 kindle/crates/ui/src/scroll.rs
+5 kindle/crates/ui/src/scroll.rs
 10 kindle/crates/ui/src/text.rs
 2 kindle/crates/ui/src/text/outline.rs
 1 kindle/crates/ui/src/text/sample.rs

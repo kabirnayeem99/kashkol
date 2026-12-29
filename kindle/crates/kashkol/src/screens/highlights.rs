@@ -334,7 +334,8 @@ impl Screen for Highlights {
                 }
             }
         }
-        if x >= metrics.screen.width - metrics.scale(56) && y >= metrics.scale(LIST) {
+        if x >= metrics.screen.width - metrics.scale(ui::scroll::REACH) && y >= metrics.scale(LIST)
+        {
             return self.turn(y > metrics.screen.height / 2, &metrics);
         }
         let Some(at) = self.row_at(y, &metrics) else {
