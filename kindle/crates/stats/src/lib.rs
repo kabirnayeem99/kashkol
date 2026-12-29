@@ -1,10 +1,9 @@
 //! Reading statistics kept in KOReader's `statistics.sqlite3`, so that
 //! KOReader and this reader can be used in turn.
 //!
-//! The rules are those of KOReader's `statistics.koplugin`. Time is recorded
-//! in memory by a [`Session`] and written in one transaction by
-//! [`Statistics::flush`]; the database is never migrated or vacuumed, and one
-//! of an unknown schema version is only read.
+//! Time is recorded in memory by a [`Session`] and written in one transaction
+//! by [`Statistics::flush`]; the database is never migrated or vacuumed, and
+//! one of an unknown schema version is only read.
 //!
 //! Nothing is read or written until it is needed: recording pages needs no
 //! database at all before the first flush.
@@ -44,8 +43,7 @@ pub struct Settings {
     pub min_seconds: u32,
     /// The most that one visit to a page counts.
     pub max_seconds: u32,
-    /// When a day starts, after local midnight (KOReader's day start hour and
-    /// minute, in seconds).
+    /// When a day starts, after local midnight (in seconds).
     pub day_start: u32,
     /// Between two writes of a session.
     pub flush_seconds: u32,
@@ -53,7 +51,6 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        // As KOReader has them.
         const MIN_SECONDS: u32 = 5;
         const MAX_SECONDS: u32 = 120;
         const FLUSH_SECONDS: u32 = 300;
@@ -66,7 +63,7 @@ impl Default for Settings {
     }
 }
 
-/// KOReader's `createDB`.
+/// The tables of a new database.
 const SCHEMA: &str = "
 CREATE TABLE book (
     id integer PRIMARY KEY autoincrement, title text, authors text,
@@ -118,7 +115,7 @@ pub struct Statistics {
     settings: Settings,
 }
 
-/// Opens the database, creating it as KOReader would if there is none.
+/// Opens the database, creating it if there is none.
 fn connect(path: &Path) -> Result<Open, Error> {
     // No URI names: a path is a path.
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE

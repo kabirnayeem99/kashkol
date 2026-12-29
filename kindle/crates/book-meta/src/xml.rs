@@ -1,5 +1,6 @@
-//! A forgiving XML and HTML tokenizer that behaves like crengine's `LVXMLParser`, including
-//! its quirks, because the values KOReader shows come out of them.
+//! A forgiving XML and HTML tokenizer that behaves like crengine's
+//! `LVXMLParser`, including its quirks, so that a book's details agree with its
+//! pages.
 
 use crate::NotSure;
 use html_characters::{decimal, hexadecimal, named, numbered};

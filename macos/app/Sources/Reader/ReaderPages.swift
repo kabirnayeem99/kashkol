@@ -21,7 +21,7 @@ protocol ReaderPages: AnyObject, Observable {
     var pageCount: Int { get }
     /// Counted from 1
     var page: Int { get }
-    /// 0 to 100, counted as KOReader does: the last page is 100
+    /// 0 to 100, the last page is 100
     var progress: Double { get }
     var isAtEnd: Bool { get }
     var place: Place { get }

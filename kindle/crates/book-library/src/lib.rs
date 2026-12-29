@@ -1,5 +1,5 @@
-//! Lists a folder of books as KOReader's file browser does, with as few disk
-//! requests as possible. Nothing is ever written.
+//! Lists a folder of books, with as few disk requests as possible. Nothing is
+//! ever written.
 //!
 //! Memory, for names of `n` bytes: a returned entry takes under 100 bytes plus
 //! its name. While listing and sorting, allow 500 bytes plus `7n` per entry,
@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use luadata::{Table, Value};
 
 pub use fs::{Disk, FileSystem, FileType, ReadSeek, Stat};
-pub use koreader_files::highlight::ReadingStatus;
+pub use reading_records::highlight::ReadingStatus;
 pub use sidecar::MetadataFolder;
 
 use crate::fs::retry;
@@ -76,18 +76,18 @@ impl SortBy {
     }
 }
 
-/// What KOReader's file browser tells of a book and filters by.
+/// What the list tells of a book and filters by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListedStatus {
     /// Never opened.
     New,
     /// What its reading record says.
     Marked(ReadingStatus),
-    /// A status KOReader knows but no filter offers.
+    /// A status that no filter offers.
     Other,
 }
 
-/// What the browser is set to show. The default is KOReader's default.
+/// What the browser is set to show. The default hides nothing that is a book.
 #[derive(Clone, Debug)]
 pub struct Options {
     pub sort: SortBy,
@@ -98,14 +98,14 @@ pub struct Options {
     pub flat: bool,
     pub show_hidden: bool,
     pub show_unsupported: bool,
-    /// KOReader's `DALPHA_SORT_CASE_INSENSITIVE`. Only ASCII letters fold.
+    /// Without regard to case. Only ASCII letters fold.
     pub case_insensitive: bool,
     /// Extensions the user associated with a document viewer.
     pub extra_extensions: Vec<String>,
     /// Only books with one of these statuses, when set.
     pub statuses: Option<Vec<ListedStatus>>,
     pub metadata_folder: MetadataFolder,
-    /// KOReader's data folder, needed for progress files kept away from books.
+    /// The other reader's data folder, needed for progress files kept away from books.
     pub data_folder: Option<PathBuf>,
     /// Report sizes and dates even when the order does not need them.
     pub with_stat: bool,
@@ -167,7 +167,7 @@ pub struct Listing {
     folders: Vec<PathBuf>,
     /// Entries left out because the system could not describe them.
     pub skipped: usize,
-    /// The order contradicted itself, where KOReader raises an error.
+    /// The order contradicted itself.
     pub inconsistent_order: bool,
 }
 
@@ -187,7 +187,7 @@ pub struct Properties {
     pub keywords: Option<Vec<u8>>,
 }
 
-/// Supplies metadata that no progress file holds, which KOReader gets by
+/// Supplies metadata that no progress file holds, which is had by
 /// opening the book.
 pub trait PropertiesSource {
     fn properties(&self, book: &Path) -> Option<Properties>;
@@ -200,7 +200,7 @@ impl PropertiesSource for () {
     }
 }
 
-/// Lists a folder. `folder` should be spelled as KOReader spells it, since
+/// Lists a folder. `folder` should be spelled as in the reading records, since
 /// progress files kept away from books are named after it.
 pub fn list(folder: &Path, options: &Options) -> io::Result<Listing> {
     list_with(&Disk, folder, options, &())
@@ -285,7 +285,7 @@ fn arrange(found: &mut Vec<Found>, sort: SortBy, options: &Options, reverse: boo
 
 fn sort_key(found: &Found, sort: SortBy, case_insensitive: bool) -> Key {
     let entry = &found.entry;
-    // What KOReader compares: folder names carry a slash.
+    // What is compared: folder names carry a slash.
     let name = entry.name.as_bytes();
     let text = match entry.kind {
         Kind::Folder => [name, b"/"].concat(),
@@ -303,7 +303,7 @@ fn sort_key(found: &Found, sort: SortBy, case_insensitive: bool) -> Key {
         modified: 0,
         accessed: 0,
     });
-    // KOReader rounds down to two decimals before comparing.
+    // Rounded down to two decimals before comparing.
     const HUNDREDTHS: f64 = 100.0;
     /// Puts a book set aside before those that were never opened or are at 0.
     const SET_ASIDE_PERCENT: f64 = -0.01;
@@ -441,7 +441,7 @@ impl Scan<'_> {
                     } else if !(is_link && self.loops(stat, path, above)) && above.len() < MAX_DEPTH
                     {
                         above.push(path.to_owned());
-                        // Like KOReader, leave out a subfolder that cannot be read.
+                        // Leave out a subfolder that cannot be read.
                         if self.folder(&child, above).is_err() {
                             self.skipped += 1;
                         }
@@ -683,7 +683,7 @@ fn status_of(opened: bool, summary: Option<&Table>) -> ListedStatus {
         Some(b"all" | b"deleted") => ListedStatus::Other,
         word => ListedStatus::Marked(
             word.and_then(|w| std::str::from_utf8(w).ok())
-                .and_then(ReadingStatus::from_koreader)
+                .and_then(ReadingStatus::from_record)
                 .unwrap_or(ReadingStatus::Reading),
         ),
     }

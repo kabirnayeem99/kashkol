@@ -1,8 +1,7 @@
-//! The selected text, cleaned as KOReader cleans it before a lookup:
-//! `util.cleanupSelectedText` and then `ReaderDictionary:cleanSelection`.
+//! The selected text, cleaned before it is looked up.
 
-/// Punctuation that KOReader's ASCII-only rule leaves but its word selection
-/// never includes: Urdu and Bengali stops, and angle quotes.
+/// Punctuation that is not ASCII and never part of a word: Urdu and Bengali
+/// stops, and angle quotes.
 const MORE_PUNCTUATION: [char; 8] = ['۔', '،', '؛', '؟', '«', '»', '।', '॥'];
 
 /// Lua's `%s` in the C locale.
@@ -14,8 +13,8 @@ fn is_edge_punctuation(c: char) -> bool {
     c.is_ascii_punctuation() || MORE_PUNCTUATION.contains(&c)
 }
 
-/// What KOReader removes wherever it is: its pattern for "general punctuation"
-/// covers U+2000 to U+20FF, the zero-width joiners among them.
+/// What is removed wherever it is: "general punctuation" covers U+2000 to
+/// U+20FF, the zero-width joiners among them.
 fn is_general_punctuation(c: char) -> bool {
     matches!(c, '\u{2000}'..='\u{20ff}')
 }
@@ -28,8 +27,8 @@ fn spaces(text: &str) -> String {
 
 /// The word or phrase to look up; empty if nothing is left.
 pub fn clean(selected: &str) -> String {
-    // A soft hyphen and a byte order mark never reach KOReader's cleaning, as
-    // its engine leaves them out of the selection.
+    // A soft hyphen and a byte order mark never reach the cleaning, as its
+    // engine leaves them out of the selection.
     let selected = selected.replace(['\u{ad}', '\u{feff}'], "");
     let spaced = spaces(&selected.replace('\u{a0}', " ")).replace('\u{2019}', "'");
     // Spaces that only now come to the edges shield the punctuation before

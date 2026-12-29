@@ -4,7 +4,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-/// As KOReader's safe file names, under what FAT allows
+/// Safe file names, under what FAT allows
 const MAX_NAME_BYTES: usize = 240;
 const MAX_DEPTH: usize = 8;
 

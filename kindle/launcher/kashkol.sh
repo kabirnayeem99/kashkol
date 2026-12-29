@@ -1,7 +1,7 @@
 #!/bin/sh
-# Starts Kashkol and puts the Kindle's own interface back however it ends.
-# Follows the order of KOReader's koreader.sh. It changes nothing permanent. Of
-# the firewall it only ever takes out the two rules for Kashkol's SSH port.
+# Starts Kashkol and puts the Kindle's own interface back however it ends. It
+# changes nothing permanent. Of the firewall it only ever takes out the two
+# rules for Kashkol's SSH port.
 #
 #   kashkol.sh                  pause the interface, resume it on exit
 #   kashkol.sh --no-framework   stop the interface, start it again on exit
@@ -23,13 +23,12 @@ exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
 RUN="${KASHKOL_RUN:-/var/tmp/kashkol-run}"
 STATE="${RUN}/state"
 FB="${KASHKOL_FB:-/dev/fb0}"
-# Services KOReader stops to free memory, and the same in reverse.
+# Services that are stopped to free memory, and the same in reverse.
 JOBS="stored webreader kfxreader kfxview todo tmd rcm archive scanner otav3 otaupd"
 JOBS_REVERSED="otaupd otav3 scanner archive rcm tmd todo kfxview kfxreader webreader stored"
 # More of Amazon's services that reading does not need: usage counts, sync,
-# audio, crash dumps. Verso found them (AGPL, github.com/ShaderCompilation/
-# Verso). They go once the first screen is shown, so the start does not wait.
-# Never add juno-acs-helper, whose start switches usage logging on;
+# audio, crash dumps. They go once the first screen is shown, so the start does
+# not wait. Never add juno-acs-helper, whose start switches usage logging on;
 # contentpackd, whose fonts laid out books depend on; or anything of powerd,
 # appmgrd, lipcd, dbus, Wi-Fi, Bluetooth, volumd, blanket and X.
 LATE_JOBS="fastmetrics minerva_service minervad playermgr playermgr_limit phd progressivedownloads whisperstore acedropboxd battstressd ttsorchestrator stackdumpd perfd"
@@ -253,10 +252,10 @@ start_framework() {
 }
 
 # With the framework stopped, the Kindle does not go to sleep unless someone
-# holds the name com.lab126.kaf and answers that the framework has started.
-# KOReader holds it from its own process; a script cannot, so a few lines run
-# by KOReader's luajit, with the Kindle's own liblipclua, hold it as long as
-# the launcher lives. $1 is KOReader's folder.
+# holds the name com.lab126.kaf and answers that the framework has started. A
+# script cannot, so a few lines run by the luajit of the folder koreader, with
+# the Kindle's own liblipclua, hold it as long as the launcher lives. $1 is
+# the folder koreader.
 hold_framework_name() {
     cat >"${RUN}/kaf.lua" <<'END'
 package.cpath = "/usr/lib/lua/?.so;" .. package.cpath
@@ -589,8 +588,8 @@ if bounded "${RUN}/fbink" -e >"${RUN}/height"; then
     mv -f "${RUN}/height.new" "${RUN}/height"
 fi
 
-# A Kindle with ads shows its own sleep screen, and is left to. Told apart as
-# KOReader does it, an unanswered question counting as ads.
+# A Kindle with ads shows its own sleep screen, and is left to. An unanswered
+# question counting as ads.
 ADS_FLAG="--ads"
 if bounded lipc-get-prop com.lab126.blanket load >"${RUN}/blanket"; then
     grep -q ad_screensaver "${RUN}/blanket" || ADS_FLAG=""
@@ -625,7 +624,7 @@ elif status lab126_gui 2>/dev/null | grep -q 'start/running'; then
     DRAWN=""
     usleep 1250000
     trap 'log "terminated"; finish 143' TERM
-    # As KOReader does, so that the splash is not drawn over the app.
+    # So that the splash is not drawn over the app.
     log "unloading the splash and screensaver modules"
     : >"${STATE}/blanket"
     lipc-set-prop com.lab126.blanket unload splash

@@ -1,10 +1,9 @@
 #!/bin/sh
-# Run by KPM, the Kindle package manager, for "kpm launch kashkol".
-# From the search bar the library's script starter is still on the screen: it
-# goes home and ends what it started. So Kashkol starts in a session of its
-# own, once the starter is gone, or after five seconds.
-# After Verso's hook (AGPL, github.com/ShaderCompilation/Verso).
-# KASHKOL_STORAGE exists for the tests.
+# Run by KPM, the Kindle package manager, for "kpm launch kashkol". From the
+# search bar the library's script starter is still on the screen: it goes home
+# and ends what it started. So Kashkol starts in a session of its own, once the
+# starter is gone, or after five seconds. docs/acknowledgements.md says where
+# parts come from. KASHKOL_STORAGE exists for the tests.
 
 PATH="${PATH:-/bin}:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH

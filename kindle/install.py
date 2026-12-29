@@ -74,7 +74,7 @@ except ModuleNotFoundError as missing:  # This file was downloaded alone.
 PROG: Final = "install.py"
 AMAZON: Final = 0x1949
 TARGET_FIRMWARE: Final = "5.18.1"
-# Model codes from the serial number, as in KOReader's device/kindle/device.lua.
+# Model codes from the serial number.
 PAPERWHITE_4: Final = frozenset(
     "0PP 0T1 0T2 0T3 0T4 0T5 0T6 0T7 0TJ 0TK 0TL 0TM 0TN 102 103 16Q 16R 16S 16T 16U 16V".split()
 )

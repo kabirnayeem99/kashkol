@@ -82,7 +82,7 @@ void KkDoc::apply(const KkLook &l) {
         p->setInt((name + ".scale").c_str(), 1);
     }
     view.propsApply(p);
-    // The book's own alignment is overridden as KOReader's style tweaks do it
+    // The book's own alignment is overridden
     std::string sheet = css;
     if (l.align == 1) sheet += "\nbody, p, li { text-align: start !important; }\n";
     if (l.align == 2)

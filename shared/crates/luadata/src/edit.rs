@@ -10,7 +10,7 @@ use std::io::Write;
 
 /// A byte written as a number has at most this many digits
 const MOST_ESCAPE_DIGITS: usize = 3;
-/// The spaces of one level, as KOReader's dump writes them
+/// The spaces of one level
 const INDENT: usize = 4;
 /// The digits of Lua's `%.14g`
 const DIGITS: i32 = 14;

@@ -2,7 +2,7 @@
 name = "kashkol-epub"
 version.workspace = true
 edition.workspace = true
-# Parts follow GPL v3 work of others, named at the top of their files
+# Parts are GPL v3 work of others, named in docs/acknowledgements.md
 license = "AGPL-3.0-only AND GPL-3.0-only"
 publish.workspace = true
 

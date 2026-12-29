@@ -1,4 +1,4 @@
-//! The book's highlights and notes, in KOReader's sidecar format, and
+//! The book's highlights and notes, as the reading record has them, and
 //! their drawing over a laid out page. Drawing changes pixels only, never the
 //! layout. Fields this app does not know stay as they are.
 
@@ -207,7 +207,7 @@ pub fn shade(canvas: &mut Canvas, area: Rect, to: impl Fn(u8) -> u8) {
     }
 }
 
-/// One line of a highlight, in KOReader's ways of drawing them.
+/// One line of a highlight, in the ways there are of drawing them.
 fn paint(canvas: &mut Canvas, area: Rect, drawer: &str, thick: i32) {
     let line = |y| Rect::new(area.x, y, area.w, thick);
     match drawer {
@@ -267,7 +267,7 @@ mod tests {
         let (mut book, file) = book(dir.path());
         let chosen = selection(place(0, 1, 1), place(0, 2, 0));
         let id = highlight(&mut book, &chosen, Some("One"), Some(0), STAMP);
-        // A note as KOReader would have written it
+        // A note as a reading record has it
         book.edit_annotation(&id, STAMP.now, |a| a.set_note(Some("a note")));
         // Again over the same words: nothing is lost
         highlight(&mut book, &chosen, Some("One"), Some(0), STAMP);

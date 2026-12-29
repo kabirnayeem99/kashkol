@@ -389,8 +389,7 @@ impl SettingsData {
             return Some(Value::Bool(on));
         }
         Some(match key {
-            // Ignoring the publisher's style, as KOReader may have been told
-            // to, leaves the book's fonts out too.
+            // Ignoring the publisher's style leaves the book's fonts out too.
             Key::BookFonts => Value::Bool(s.book_fonts && !s.ignore_publisher_style),
             Key::Font(l) => Value::Text(&self.fonts[l as usize]),
             Key::FontCount(_) => Value::Int(FONTS.len() as i64),

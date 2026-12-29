@@ -7,7 +7,7 @@ use crate::kashkol::{self, KashkolRecord};
 use crate::records::{self, Record, Stored, SAMPLES_KIB, SAMPLE_BYTES};
 use crate::sidecar::sidecar_path;
 use crate::{Error, Result};
-use koreader_files::store_layout::{HISTORY, IMPORTED_MARK, RECORDS, STORE_ON_DISK};
+use reading_records::store_layout::{HISTORY, IMPORTED_MARK, RECORDS, STORE_ON_DISK};
 use std::collections::{HashMap, HashSet};
 
 impl SshDevice {

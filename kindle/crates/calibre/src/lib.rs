@@ -1,6 +1,4 @@
-//! Licence: AGPL-3.0-only. Follows (translates) `calibre.koplugin` of
-//! KOReader, which is AGPL-3.0: `metadata.lua` and `wireless.lua`. The other
-//! side of the protocol is calibre's `devices/smart_device_app/driver.py`.
+//! Licence: AGPL-3.0-only. docs/acknowledgements.md says where parts come from.
 //!
 //! Works with calibre in two ways:
 //!
@@ -42,7 +40,7 @@ pub enum Error {
     Files(#[from] std::io::Error),
 }
 
-/// What calibre may send, as KOReader lists the formats it reads
+/// What calibre may send
 pub const EXTENSIONS: &[&str] = &[
     "epub", "kepub", "pdf", "mobi", "azw", "azw3", "prc", "pdb", "fb2", "fb3", "fbz", "djvu",
     "cbz", "cbr", "cbt", "txt", "rtf", "doc", "docx", "html", "htm", "chm", "xps",

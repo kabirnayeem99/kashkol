@@ -1,8 +1,8 @@
 //! Dictionary lookup for a selected word, in the process that asks.
 //!
 //! Dictionaries are StarDict ones, searched by the engine in `engine/`, whose
-//! results are those of `sdcv` as KOReader runs it. Nothing is read until
-//! the first lookup, and [`Dictionaries::release`] gives it all back.
+//! results are those of `sdcv`. Nothing is read until the first lookup, and
+//! [`Dictionaries::release`] gives it all back.
 
 mod choice;
 mod clean;

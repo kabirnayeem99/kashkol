@@ -1,8 +1,7 @@
 //! Page and word counts.
 //!
-//! Pages are counted like calibre's "Count Pages" plugin by Grant Drake (GPL v3) does
-//! by default: its "Paragraphs (APNX accurate)" algorithm, ported from
-//! `_get_page_count_accurate` in `statistics.py`.
+//! Pages are counted by their paragraphs. Parts are GPL v3: see
+//! docs/acknowledgements.md.
 
 use std::path::PathBuf;
 

@@ -3,7 +3,7 @@ name = "kashkol-lookup"
 description = "Dictionary lookup for the e-reader: cleaning as KOReader does, StarDict search, layout blocks"
 version = "0.1.0"
 edition = "2024"
-# Follows KOReader's code (selection cleaning, Urdu base forms).
+# Docs/acknowledgements.md says where parts come from
 license = "AGPL-3.0-only"
 publish = false
 

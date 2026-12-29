@@ -7,8 +7,8 @@ use crate::lua::{self, Key, Table, Value};
 use crate::plain_copy;
 use crate::safe::{self, Existing};
 use crate::spelling::canonical;
-use koreader_files::record;
-use koreader_files::store_layout::{
+use reading_records::record;
+use reading_records::store_layout::{
     COLLECTIONS, FINGERPRINTS, HISTORY, MOVED_NOTE, READ_AGAIN, RECORDS, STATISTICS, STORE,
 };
 use std::collections::HashSet;
@@ -263,8 +263,7 @@ pub fn book_of_fingerprint(data: &Path, md5: &str) -> Option<PathBuf> {
     book.is_file().then_some(book)
 }
 
-/// The books last read, the latest first, with the time in seconds since 1970:
-/// KOReader's `history.lua`
+/// The books last read, the latest first, with the time in seconds since 1970
 pub fn history(data: &Path) -> Vec<(String, i64)> {
     listed(&data.join(STORE).join(HISTORY))
 }

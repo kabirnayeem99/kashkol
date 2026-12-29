@@ -1,6 +1,6 @@
-//! Which names KOReader's file browser shows: `filechooser.lua` and `documentregistry.lua`.
+//! Which names are books, and are shown in the list.
 
-use book_files::format::KOREADER_LISTS;
+use book_files::format::BOOK_ENDINGS;
 
 /// Extension without its dot, empty when there is none.
 pub(crate) fn suffix(name: &[u8]) -> &[u8] {
@@ -12,7 +12,7 @@ pub(crate) fn suffix(name: &[u8]) -> &[u8] {
 pub(crate) fn is_book(name: &[u8], extra: &[String]) -> bool {
     let suffix = suffix(name);
     let is = |known: &str| suffix.eq_ignore_ascii_case(known.as_bytes());
-    KOREADER_LISTS.iter().any(|e| is(e)) || extra.iter().any(|e| is(e))
+    BOOK_ENDINGS.iter().any(|e| is(e)) || extra.iter().any(|e| is(e))
 }
 
 pub(crate) fn is_excluded_folder(name: &[u8]) -> bool {
@@ -59,7 +59,7 @@ pub(crate) fn is_excluded_file(name: &[u8]) -> bool {
         || name.starts_with(b"._")
 }
 
-/// The title KOReader shows for a book without one: `splitFileNameType`.
+/// The title of a book that has none: its file's name.
 pub(crate) fn stem(name: &[u8]) -> &[u8] {
     let split = |name: &[u8]| name.iter().rposition(|&c| c == b'.');
     let Some(dot) = split(name) else { return name };

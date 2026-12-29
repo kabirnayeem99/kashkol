@@ -2,7 +2,7 @@
 //! `bookmarks` and `highlight` tables it used before 2024.
 
 use crate::lua::{self, Key, Table, Value};
-use koreader_files::highlight::{is_automatic_text, same_page};
+use reading_records::highlight::{is_automatic_text, same_page};
 
 /// One entry of `annotations`, with every field kept
 #[derive(Debug, Clone, PartialEq)]
@@ -60,7 +60,7 @@ impl Annotation {
         self.0.get("drawer").is_some()
     }
 
-    /// As KOReader's matching: the kind and the positions
+    /// The same highlight: the kind and the positions
     pub fn id(&self) -> AnnotationId {
         let mut key = Table::default();
         key.set("highlight", Some(self.is_highlight().into()));

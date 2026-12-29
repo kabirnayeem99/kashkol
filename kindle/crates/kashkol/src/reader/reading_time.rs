@@ -19,7 +19,7 @@ const CLOCK_SET: i64 = 1_700_000_000;
 /// The answer of a call: what went wrong, in words for the log.
 pub type Done = Task<Result<(), String>, ()>;
 
-/// What names a book, as KOReader names it.
+/// What names a book in the statistics.
 #[derive(Clone, Debug, Default)]
 pub struct BookDetails {
     pub title: Option<String>,

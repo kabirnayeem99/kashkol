@@ -4,7 +4,7 @@
 //! KOREADER_CALIBRE_PLUGIN=/path/to/calibre.koplugin cargo test -p kashkol-koreader
 
 use kashkol_koreader::{
-    BookToSend, Error, KoreaderStatus, ServerConfig, WirelessDevice, WirelessServer,
+    BookToSend, Error, RecordStatus, ServerConfig, WirelessDevice, WirelessServer,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -134,7 +134,7 @@ fn whole_session() {
     let state = device.sidecar(&urdu.path_on_ereader).unwrap().unwrap();
     assert_eq!(
         (state.progress, state.status),
-        (Some(50.0), Some(KoreaderStatus::Reading))
+        (Some(50.0), Some(RecordStatus::Reading))
     );
 
     device

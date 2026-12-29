@@ -24,9 +24,9 @@ pub struct Appearance {
     pub publisher_styles: Option<bool>,
     pub publisher_fonts: Option<bool>,
     pub hyphenation: Option<bool>,
-    /// KOReader's 0 (off) to 3 (best)
+    /// 0 (off) to 3 (best)
     pub kerning: Option<f64>,
-    /// KOReader's gamma index; 15 is none
+    /// The gamma index; 15 is none
     pub gamma: Option<f64>,
     /// 0 off, 1 native, 2 automatic
     pub hinting: Option<f64>,

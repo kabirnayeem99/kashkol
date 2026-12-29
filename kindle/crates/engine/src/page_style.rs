@@ -17,12 +17,14 @@ pub struct PageStyle {
     pub font_size: u32,
     /// In percent of the normal one
     pub line_spacing: u32,
-    /// The space between words in percent of the font's, and how far of that
-    /// it may be squeezed to fill a line. A little looser than KOReader's 95 and 75
+    /// The space between words in percent of the font's, and how far of that it
+    /// may be squeezed to fill a line. A little looser than the engine's 95 and
+    /// 75
     pub space_width: u32,
     pub min_space: u32,
     pub two_columns: bool,
-    /// KOReader's 0 (none) to 3 (HarfBuzz). Bangla and Arabic are fully shaped whatever it says
+    /// 0 (none) to 3 (HarfBuzz). Bangla and Arabic are fully shaped whatever it
+    /// says
     pub kerning: u32,
     /// The index of a gamma step for the letters' edges; 15 is none
     pub gamma: u32,
@@ -37,7 +39,7 @@ pub struct PageStyle {
     /// text is unreadable without them, see `Document::book_fonts_forced`. Off by default, as some
     /// Bangla books bring a font that puts vowel signs in the wrong place
     pub book_fonts: bool,
-    /// CSS weight of normal text: 400, or heavier or lighter as KOReader does
+    /// CSS weight of normal text: 400, or heavier or lighter
     pub font_weight: u32,
     pub align: Align,
     /// English only, and only with `Setup::hyphenation_folder`

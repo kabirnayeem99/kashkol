@@ -175,7 +175,7 @@ struct ReaderView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let offer = openBook.offer { KoreaderPlaceBar(openBook: openBook, offer: offer) }
+            if let offer = openBook.offer { OtherPlaceBar(openBook: openBook, offer: offer) }
             PagesView(view: pages.makeView(), keyView: pages.keyView)
                 .overlay(alignment: .topLeading) { ReaderMenu(controls: controls) }
                 .clipped()

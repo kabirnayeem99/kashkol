@@ -1,8 +1,8 @@
 //! How much of a book Kashkol says is read, when the reader leaves the notes at
 //! its end out
 
-/// Two shares of a book closer than this are the same place: KOReader writes
-/// 14 digits
+/// Two shares of a book closer than this are the same place: 14 digits are
+/// written
 const SAME_SHARE: f64 = 1e-9;
 
 /// The share without notes, from the record's `kashkol.without_notes` table:

@@ -309,8 +309,8 @@ impl DictionarySet {
     }
 
     /// Searches every plain word, `None` standing for the other queries. If
-    /// none has a result, as KOReader counts a miss when it passes several
-    /// forms, each Urdu word gets the results of its first base form found.
+    /// none has a result, each Urdu word gets the results of its first base
+    /// form found.
     pub fn search_with_base_forms(&mut self, words: &[Vec<u8>]) -> Vec<Option<Vec<Hit>>> {
         let mut results: Vec<Option<Vec<Hit>>> = words
             .iter()

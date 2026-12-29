@@ -1,5 +1,5 @@
 /// How much of a book is read, in thousandths: the coarse form that lists keep
-/// and show. A reading record keeps it as KOReader does, from 0 to 1.
+/// and show. A reading record keeps it from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Progress(pub u16);
 

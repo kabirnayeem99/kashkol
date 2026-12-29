@@ -1,4 +1,4 @@
-//! KOReader's `util.partialMD5`, which names a book by samples of its file.
+//! A partial MD5, which names a book by samples of its file.
 
 use md5::{Digest, Md5};
 use std::io::{self, Read, Seek, SeekFrom};

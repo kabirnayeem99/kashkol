@@ -1,6 +1,5 @@
-//! Reads EPUB, FB2 and MOBI books with CREngine, the engine of KOReader, so
-//! that places in a book mean the same on both. Books are only read, never
-//! changed.
+//! Reads EPUB, FB2 and MOBI books with CREngine so that places in a book mean
+//! the same on both. Books are only read, never changed.
 
 mod engine;
 

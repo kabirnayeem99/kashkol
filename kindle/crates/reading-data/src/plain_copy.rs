@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use koreader_files::plain_names;
+use reading_records::plain_names;
 
 use crate::error::Result;
 use crate::folders::{self, Folders, RecordFolders};

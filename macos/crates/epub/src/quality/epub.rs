@@ -1,4 +1,4 @@
-//! The checks follow calibre's "Quality Check" plugin by Grant Drake, GPL v3.
+//! Parts are GPL v3: see docs/acknowledgements.md.
 
 use std::path::PathBuf;
 

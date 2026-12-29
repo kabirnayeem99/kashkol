@@ -6,13 +6,13 @@ pub const LIBRARY_FORMATS: [&str; 11] = [
     "epub", KEPUB, "pdf", "mobi", "azw", "azw3", "kfx", "fb2", "djvu", "cbz", "cbr",
 ];
 
-/// What KOReader opens of the files it lists, as KOReader has it
-pub const KOREADER_OPENS: [&str; 9] = [
+/// The kinds of files that can be read, the best first
+pub const READABLE: [&str; 9] = [
     "epub", "pdf", "mobi", "azw3", "azw", "fb2", "djvu", "cbz", "cbr",
 ];
 
-/// What KOReader's file browser shows: the endings it has a program for
-pub const KOREADER_LISTS: &[&str] = &[
+/// The endings of files that are books
+pub const BOOK_ENDINGS: &[&str] = &[
     "azw", "cbr", "cbt", "cbz", "cfb", "chm", "djv", "djvu", "doc", "docm", "docx", "epub",
     "epub3", "fb2", "fb3", "gif", "hdp", "htm", "html", "htmlz", "j2k", "jp2", "jpeg", "jpg",
     "jxr", "log", "md", "mobi", "odt", "pam", "pbm", "pdb", "pdf", "pgm", "png", "pnm", "ppm",
@@ -20,8 +20,8 @@ pub const KOREADER_LISTS: &[&str] = &[
     "xhtml", "xlsx", "xml", "xps", "zip",
 ];
 
-/// What Kashkol on the Kindle shows as well: a KEPUB and an FB2 packed as a ZIP,
-/// which calibre may send
+/// What the Kindle app shows as well: a KEPUB and an FB2 packed as a ZIP, which
+/// calibre may send
 pub const KASHKOL_LISTS_TOO: [&str; 2] = [KEPUB, "fbz"];
 
 /// What the reader of the Mac app opens
@@ -180,7 +180,7 @@ mod tests {
         assert_eq!(rank("a.pdf", &APP_READS), Some(2));
         assert_eq!(rank("a.azw3", &APP_READS), None);
         // KOReader takes the double ending for an EPUB, not the single one
-        assert_eq!(rank("a.kepub.epub", &KOREADER_OPENS), Some(1));
-        assert_eq!(rank("a.kepub", &KOREADER_OPENS), None);
+        assert_eq!(rank("a.kepub.epub", &READABLE), Some(1));
+        assert_eq!(rank("a.kepub", &READABLE), None);
     }
 }

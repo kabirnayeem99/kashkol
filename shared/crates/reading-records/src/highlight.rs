@@ -13,7 +13,7 @@ pub enum ReadingStatus {
 }
 
 impl ReadingStatus {
-    pub fn from_koreader(word: &str) -> Option<Self> {
+    pub fn from_record(word: &str) -> Option<Self> {
         match word {
             "reading" => Some(Self::Reading),
             "complete" => Some(Self::Finished),
@@ -22,7 +22,7 @@ impl ReadingStatus {
         }
     }
 
-    pub fn koreader_word(self) -> &'static str {
+    pub fn record_word(self) -> &'static str {
         match self {
             Self::Reading => "reading",
             Self::Finished => "complete",

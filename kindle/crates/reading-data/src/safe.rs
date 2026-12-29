@@ -1,7 +1,7 @@
 //! Replacing a file so that power loss or an error at any step leaves a
 //! complete one: written beside it, synced, then renamed over it. FAT has no
-//! hard links, so the old file is kept by renaming it to `.old` first, as
-//! KOReader does; readers fall back to that name.
+//! hard links, so the old file is kept by renaming it to `.old` first; readers
+//! fall back to that name.
 
 use crate::error::{IoContext, Result};
 use std::fs::{self, File};
@@ -13,8 +13,8 @@ use replace_file::{sync_folder, write_temporary, Failed, Safety};
 
 pub(crate) use replace_file::with_suffix;
 
-/// As KOReader: a file younger than this does not become the `.old` one, so
-/// that the backup stays from before this reading session
+/// A file younger than this does not become the `.old` one, so that the backup
+/// stays from before this reading session
 const BACKUP_AGE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, PartialEq)]

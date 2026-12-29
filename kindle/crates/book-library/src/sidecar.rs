@@ -1,4 +1,4 @@
-//! Where KOReader keeps a book's progress and which file wins: `docsettings.lua`.
+//! Where a book's progress is kept, and which file wins.
 //!
 //! Names already read from a folder rule out most files without a request.
 
@@ -9,12 +9,12 @@ use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use koreader_files::{checksum, record};
+use reading_records::{checksum, record};
 use luadata::{Limits, Table};
 
 use crate::fs::{FileSystem, FileType, retry};
 
-/// KOReader's `document_metadata_folder` setting.
+/// The `document_metadata_folder` setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MetadataFolder {
     #[default]
@@ -33,7 +33,7 @@ enum RecordFolder {
 }
 
 /// Names matched ignoring case, because FAT does. A match only means the file
-/// may exist: the request that follows uses KOReader's exact path.
+/// may exist: the request that follows uses the exact path.
 #[derive(Default)]
 pub(crate) struct Names(HashSet<Box<[u8]>>);
 
@@ -166,8 +166,8 @@ impl<'a> Sidecars<'a> {
 
     /// The `.sdr` folder of a book at a location, or `None` if it cannot exist.
     fn sdr(&self, folder: &Folder, book: &Book, location: RecordFolder) -> Option<PathBuf> {
-        // Like KOReader, drop the last suffix of the whole path, even one that
-        // belongs to a parent folder.
+        // Drop the last suffix of the whole path, even one that belongs to a
+        // parent folder.
         let path = book.path.as_os_str().as_bytes();
         let dot = path.iter().rposition(|&c| c == b'.');
         let stem = &path[..dot.unwrap_or(path.len())];
@@ -223,7 +223,7 @@ impl<'a> Sidecars<'a> {
         retry(|| self.fs.stat(path)).is_ok_and(|s| s.file_type == FileType::File)
     }
 
-    /// `hasSidecarFile`: what makes KOReader call a book opened.
+    /// Whether the book was ever opened.
     pub(crate) fn has_been_opened(&self, folder: &Folder, book: &Book) -> bool {
         let metadata = metadata_name(book);
         let beside = self.locations().any(|location| {
@@ -339,7 +339,7 @@ impl<'a> Sidecars<'a> {
         found.into_iter().map(|(_, path)| path).collect()
     }
 
-    /// `Ok(None)` for a file KOReader would reject: empty, damaged or without entries.
+    /// `Ok(None)` for a file that cannot be used: empty, damaged or without entries.
     fn read(&mut self, path: &Path, keys: &[&str]) -> io::Result<Option<Table>> {
         let limits = Limits::default();
         let mut file = retry(|| self.fs.open(path))?;
@@ -354,7 +354,7 @@ impl<'a> Sidecars<'a> {
             .map(|document| document.table))
     }
 
-    /// The custom metadata file KOReader would read for a book.
+    /// The file with a book's details set by hand.
     pub(crate) fn custom_metadata(
         &mut self,
         folder: &Folder,

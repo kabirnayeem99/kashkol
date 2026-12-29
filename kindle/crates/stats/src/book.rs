@@ -4,12 +4,12 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-use koreader_files::checksum;
+use reading_records::checksum;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::merge;
 
-/// A document, described as KOReader describes it.
+/// A document, as the statistics describe it.
 #[derive(Clone, Debug, Default)]
 pub struct Book {
     /// The metadata title, else the file name without its extension.
@@ -25,7 +25,7 @@ pub struct Book {
     pub paged: bool,
 }
 
-/// KOReader's `util.partialMD5`: of 1 KiB samples at growing offsets.
+/// A partial MD5: of 1 KiB samples at growing offsets.
 pub fn partial_md5(path: &Path) -> io::Result<String> {
     checksum::partial_md5(&mut File::open(path)?)
 }

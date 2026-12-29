@@ -31,7 +31,7 @@ pub struct Exported {
     pub failed: Vec<String>,
 }
 
-/// A name for the export of one book that FAT accepts, as KOReader makes them
+/// A name for the export of one book that FAT accepts
 pub fn file_name(title: &str, format: Format) -> String {
     const MAX_BYTES: usize = 200;
     let mut name: String = title

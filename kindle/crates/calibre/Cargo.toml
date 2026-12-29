@@ -2,7 +2,7 @@
 name = "kashkol-calibre"
 version = "0.1.0"
 edition = "2021"
-# Follows KOReader's calibre plugin (AGPL-3.0), see src/lib.rs
+# Docs/acknowledgements.md says where parts come from
 license = "AGPL-3.0-only"
 publish = false
 

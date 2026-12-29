@@ -35,7 +35,7 @@ pub(crate) fn read(tree: &Tree) -> Package {
         .unwrap_or_default();
     let named = |name: &'static str| metadata.iter().copied().filter(move |n| n.name() == name);
     let first = |name| named(name).next().map(Node::text).unwrap_or_default();
-    // Joined with newlines, keeping empty values, as KOReader receives them.
+    // Joined with newlines, keeping empty values.
     let all = |name| {
         let values: Vec<String> = named(name)
             .map(|node| xml::trim(&node.text()).to_owned())

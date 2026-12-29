@@ -35,7 +35,7 @@ impl BookLanguage for Language {
 
 /// What a scale of a language may be, in percent
 const SCALE_LIMITS: (u32, u32) = (50, 250);
-// What the engine and KOReader take, past what the controls offer
+// What the engine takes, past what the controls offer
 const SIZE_LIMITS: (f32, f32) = (12.0, 255.0);
 const WEIGHT_LIMITS: (f32, f32) = (-3.0, 5.5);
 const LINE_LIMITS: (u32, u32) = (50, 200);
@@ -47,7 +47,7 @@ const MOST_GAMMA: u32 = GAMMAS[GAMMAS.len() - 1].0;
 const LIGHT_HINTING: u32 = 2;
 /// The margin above and below a book has none of its own
 const DEFAULT_VERTICAL_MARGIN: u32 = 60;
-// KOReader's CSS weight of 0, and what one step of its weight adds to it
+// The CSS weight of 0, and what one step of the weight adds to it
 const REGULAR_WEIGHT: f32 = 400.0;
 const WEIGHT_STEP: f32 = 100.0;
 // The engine draws the size 28 at 100 percent 40 pixels tall
@@ -172,14 +172,14 @@ pub fn spacing_percent(spacing: Spacing) -> u32 {
     }
 }
 
-/// The steps of the weight control, in KOReader's numbers: 0 is normal, and
-/// each 1 is a hundred of CSS weight.
+/// The steps of the weight control: 0 is normal, and each 1 is a hundred of CSS
+/// weight.
 pub const WEIGHTS: [f32; 7] = [-1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 3.0];
 
 /// The "Bold" steps of the settings, 1 to 5, as weights.
 const BOLD: [f32; 5] = [0.0, 0.5, 1.0, 2.0, 3.0];
 
-/// KOReader's contrast steps: the engine's gamma index and what it is called.
+/// The contrast steps: the engine's gamma index and what it is called.
 pub const GAMMAS: [(u32, &str); 8] = [
     (10, "0.8"),
     (15, "1.0"),
@@ -223,7 +223,7 @@ pub enum Value {
 }
 
 impl Value {
-    /// Within what the engine and KOReader take.
+    /// Within what the engine takes.
     pub fn clamped(self) -> Value {
         match self {
             Value::Size(v) => Value::Size(v.clamp(SIZE_LIMITS.0, SIZE_LIMITS.1)),
@@ -241,7 +241,7 @@ impl Value {
         }
     }
 
-    /// The name in the settings, the name KOReader has for it, and the number.
+    /// The name in the settings, the name in the record, and the number.
     fn names(self) -> (&'static str, &'static str, f32) {
         let n = |v: u32| v as f32;
         match self {
@@ -461,7 +461,7 @@ pub fn choice(settings: &AppSettings, language: Language, book: &Appearance) -> 
         .map(|size| own_size(size, exact("copt_font_size")))
         .or_else(|| default("size"))
         .unwrap_or(face.size as f32);
-    // KOReader keeps a book's weight as hundreds over normal.
+    // A book's weight is saved as hundreds over normal.
     let weight = book
         .font_weight
         .map(|over| own_weight(over, exact("copt_font_base_weight")))

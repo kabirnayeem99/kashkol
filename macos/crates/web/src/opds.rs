@@ -1,4 +1,4 @@
-//! The catalogue for e-reader apps, OPDS 1.2, laid out as calibre's
+//! The catalogue for e-reader apps, OPDS 1.2
 
 use crate::http::{Request, Response};
 use crate::pages::book_count;

@@ -1,8 +1,7 @@
-// Whether a link is to a footnote, and the footnote's text. The rules are those
-// of KOReader's isLinkToFootnote (koreader-base, cre.cpp, AGPL v3), with the
-// flags its reader sets when it is not asked to show more links as notes.
-// Two differences: Bangla and Arabic digits count as digits, and the text is
-// given unformatted.
+// Whether a link is to a footnote, and the footnote's text.
+// docs/acknowledgements.md says where the rules come from. Of their own are
+// two: Bangla and Arabic digits count as digits, and the text is given
+// unformatted.
 #pragma once
 
 #include "cssdef.h"

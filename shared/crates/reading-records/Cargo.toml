@@ -1,9 +1,9 @@
 [package]
-name = "koreader-files"
+name = "reading-records"
 description = "Where KOReader keeps what it knows about a book, after its own code"
 version.workspace = true
 edition.workspace = true
-# Follows KOReader's code (AGPL-3.0), named at the top of each file
+# Docs/acknowledgements.md says where parts come from
 license.workspace = true
 publish.workspace = true
 

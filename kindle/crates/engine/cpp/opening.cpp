@@ -124,8 +124,8 @@ KkDoc *kk_open(const char *path, const char *css, int32_t dom_version, const cha
         CRPropRef p = LVCreatePropsContainer();
         p->setInt(PROP_REQUESTED_DOM_VERSION, dom_version);
         int flags = BLOCK_RENDERING_FULL_FEATURED;
-        // As in KOReader: these put more elements around text, which breaks places
-        // from before they were made independent of that
+        // These put more elements around text, which breaks places from before
+        // they were made independent of that
         if (dom_version < DOM_VERSION_WITH_NORMALIZED_XPOINTERS)
             flags &= ~(BLOCK_RENDERING_BOX_INLINE_BLOCKS | BLOCK_RENDERING_COMPLETE_INCOMPLETE_TABLES);
         p->setInt(PROP_RENDER_BLOCK_RENDERING_FLAGS, flags);

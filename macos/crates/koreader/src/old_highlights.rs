@@ -1,12 +1,11 @@
 //! The highlights of a record from before KOReader 2024.07, made the way the
-//! Kindle app makes them: after KOReader's `migrateToAnnotations`. Then the
-//! highlighted text was in `notes`, `text` was the user's note or an automatic
-//! description that starts with the page, and how it is drawn was in another
-//! table, by page.
+//! Kindle app makes them. Then the highlighted text was in `notes`, `text` was
+//! the user's note or an automatic description that starts with the page, and
+//! how it is drawn was in another table, by page.
 
 use crate::lua::Lua;
 use crate::sidecar::{boxes, text, SidecarHighlight};
-use koreader_files::highlight::{is_automatic_text, same_page};
+use reading_records::highlight::{is_automatic_text, same_page};
 
 /// The style of a highlight whose drawing was lost
 const USUAL_STYLE: &str = "lighten";

@@ -1,5 +1,4 @@
-//! Follows `modify.py` and `container.py` of calibre's "Modify ePub" plugin by
-//! Grant Drake, GPL v3.
+//! Parts are GPL v3: see docs/acknowledgements.md.
 
 use std::collections::HashSet;
 

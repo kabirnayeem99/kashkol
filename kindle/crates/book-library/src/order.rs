@@ -1,4 +1,4 @@
-//! KOReader's sort orders: `booklist.lua`, `sort.lua` and Lua's `table.sort`.
+//! The orders a list can be sorted in.
 
 /// `table.sort` as LuaJIT implements it, so that ties and inconsistent
 /// comparisons end up in the same places. Returns `false` where Lua would raise

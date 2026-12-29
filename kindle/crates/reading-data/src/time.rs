@@ -27,8 +27,8 @@ pub const MONTHS_PER_YEAR: i64 = 12;
 /// The months of a year that begins with March, before January
 pub const MONTHS_FROM_MARCH_TO_DECEMBER: i64 = MONTHS_PER_YEAR - MARCH + 1;
 
-/// `YYYY-MM-DD HH:MM:SS` as KOReader writes dates, in the local time that is
-/// `offset_minutes` from UTC.
+/// `YYYY-MM-DD HH:MM:SS` as reading records have dates, in the local time that
+/// is `offset_minutes` from UTC.
 pub fn format_datetime(unix_seconds: i64, offset_minutes: i32) -> String {
     let local = unix_seconds.saturating_add(i64::from(offset_minutes) * SECONDS_PER_MINUTE);
     let (days, seconds) = (

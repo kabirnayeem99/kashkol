@@ -1,9 +1,9 @@
 #!/bin/sh
 # Run by KPM, the Kindle package manager, in the folder it unpacked the package
-# to: without arguments the first time, with "upgrade" after that.
-# Copies the files that files.txt names from payload/ to the Kindle's storage.
-# After Verso's hook (AGPL, github.com/ShaderCompilation/Verso).
-# KASHKOL_STORAGE exists for the tests.
+# to: without arguments the first time, with "upgrade" after that. Copies the
+# files that files.txt names from payload/ to the Kindle's storage.
+# docs/acknowledgements.md says where parts come from. KASHKOL_STORAGE exists
+# for the tests.
 set -eu
 
 PATH="${PATH:-/bin}:/usr/sbin:/usr/bin:/sbin:/bin"

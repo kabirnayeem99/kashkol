@@ -1,6 +1,5 @@
 //! Likely dictionary forms of an Urdu word that has no entry, tried when
-//! `SDCV_URDU_BASE_FORMS=1`. The rules, their order and the limit are those of
-//! KOReader's `2-lookup-fallback.lua` patch, which this replaces.
+//! `SDCV_URDU_BASE_FORMS=1`. The rules are tried in order, up to a limit.
 
 use std::ops::RangeInclusive;
 

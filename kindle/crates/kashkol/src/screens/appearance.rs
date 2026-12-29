@@ -286,7 +286,7 @@ impl Sheetful {
         );
     }
 
-    /// The rest of KOReader's options. Bangla and Urdu are always fully
+    /// The rest of the options. Bangla and Urdu are always fully
     /// shaped and never letter spaced, so they are not asked about that. A
     /// language's defaults have no alignment or hyphenation of their own.
     fn text_tab(&mut self, chosen: &ResolvedAppearance, language: Language, book: bool, y: i32) {
@@ -367,7 +367,7 @@ fn shares(labels: &[&str], wide: i32) -> Vec<i32> {
         .collect()
 }
 
-/// A weight as KOReader writes it.
+/// A weight as it is saved.
 fn signed(weight: f32) -> String {
     if weight > 0.0 {
         format!("+{weight}")

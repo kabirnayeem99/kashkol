@@ -24,7 +24,7 @@ pub(crate) struct Bookmark {
 #[derive(Clone, Copy)]
 pub(crate) enum PlaceFinder<'a> {
     Laid(&'a Document),
-    /// The place of a fixed page is its number from 1, as KOReader keeps it.
+    /// The place of a fixed page is its number from 1.
     Fixed,
 }
 

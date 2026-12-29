@@ -1,5 +1,5 @@
-//! Reads a book's details and cover from an EPUB, giving the values that KOReader and its
-//! Project: Title plugin show. Only the ZIP directory and the few entries needed are read.
+//! Reads a book's details and cover from an EPUB, giving the values the library
+//! shows. Only the ZIP directory and the few entries needed are read.
 //!
 //! Whenever the answer might differ from the book engine's, the result is [`NotSure`], and
 //! the caller should ask the engine instead.
@@ -38,8 +38,8 @@ pub const MAX_XML_DEPTH: usize = xml::MAX_DEPTH;
 
 const OPF_MEDIA_TYPE: &str = "application/oebps-package+xml";
 
-/// A book's details. Text is exactly as KOReader holds it, so it may carry spaces at
-/// either end; a missing or empty value is `None`.
+/// A book's details. Text is not trimmed, so it may carry spaces at either end;
+/// a missing or empty value is `None`.
 #[derive(Debug, Default, PartialEq)]
 pub struct Book {
     pub title: Option<String>,
@@ -141,7 +141,7 @@ pub fn read(source: impl Read + Seek, file_name: &str) -> Result<Book, NotSure> 
     let package = opf::read(&Tree::parse(&opf)?);
     let pages = pages::from_file_name(file_name).or_else(|| {
         pages::is_epub(file_name)
-            .then(|| calibre_pages(&mut archive, opf_index, &opf))
+            .then(|| noted_pages(&mut archive, opf_index, &opf))
             .flatten()
     });
     drop(opf);
@@ -257,7 +257,7 @@ fn check_encryption<R: Read + Seek>(archive: &mut Archive<R>) -> Result<(), NotS
 
 /// The plugin reads `#pages` from the first `.opf` in the ZIP, which it names to `unzip`
 /// by the last word of its path. Any failure just means no page count.
-fn calibre_pages<R: Read + Seek>(
+fn noted_pages<R: Read + Seek>(
     archive: &mut Archive<R>,
     opf_index: usize,
     opf: &[u8],
@@ -354,8 +354,8 @@ fn first_page_cover<R: Read + Seek>(
     try_cover(archive, &image)
 }
 
-/// Joins name and number as crengine does, then splits them as KOReader does, so that a
-/// `#` in either behaves the same way.
+/// Joins name and number as crengine does, then splits them, so that a `#` in
+/// either behaves the same way.
 fn series(name: &str, number: &str) -> (Option<String>, Option<f64>) {
     if name.is_empty() {
         return (None, None);

@@ -29,12 +29,12 @@ pub enum Place {
 pub struct SavedPlace {
     pub xpointer: Option<String>,
     pub page: Option<PageNumber>,
-    /// 0 to 1, as KOReader stores it
+    /// 0 to 1
     pub fraction: Option<f64>,
 }
 
-/// Two shares of a book closer than this are the same place: KOReader writes
-/// 14 digits.
+/// Two shares of a book closer than this are the same place: 14 digits are
+/// written.
 const SAME_SHARE: f64 = 1e-9;
 
 /// The line where the reader stopped, marked in the margin beside it
@@ -197,7 +197,7 @@ impl ReadingRecord {
     }
 
     pub fn status(&self) -> Option<ReadingStatus> {
-        ReadingStatus::from_koreader(&self.table.table("summary")?.str("status")?)
+        ReadingStatus::from_record(&self.table.table("summary")?.str("status")?)
     }
 
     /// `today` is `YYYY-MM-DD`
@@ -205,7 +205,7 @@ impl ReadingRecord {
         if self.status() == Some(status) {
             return;
         }
-        let name = status.koreader_word();
+        let name = status.record_word();
         let mut summary = self.table.table("summary").cloned().unwrap_or_default();
         summary.set("status", Some(name.into()));
         summary.set("modified", Some(today.into()));
@@ -276,7 +276,7 @@ impl ReadingRecord {
     }
 
     fn set_annotations(&mut self, list: Vec<Annotation>) {
-        // The counts KOReader shows in its book lists
+        // The counts shown in book lists
         if let Some(mut stats) = self.table.table("stats").cloned() {
             let highlights = list.iter().filter(|a| a.is_highlight());
             let notes = highlights

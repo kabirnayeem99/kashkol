@@ -1,13 +1,13 @@
 //! Where KOReader keeps the record of a book, and which of the copies it takes
-//! when it opens the book, as its `docsettings.lua` does. Only ever read.
+//! when it opens the book. Only ever read.
 
 use crate::lua::{self, Lua};
 use crate::sidecar::{parse_sidecar, Sidecar};
 use crate::Result;
-use koreader_files::record;
+use reading_records::record;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub(crate) use koreader_files::checksum::{digest, partial_md5, SAMPLES_KIB, SAMPLE_BYTES};
+pub(crate) use reading_records::checksum::{digest, partial_md5, SAMPLES_KIB, SAMPLE_BYTES};
 pub(crate) use record::{BY_HASH, BY_PATH};
 
 /// One copy of a record as found, and when it was last changed
@@ -22,7 +22,7 @@ pub(crate) struct Record {
     pub(crate) modified: i64,
 }
 
-pub(crate) use book_files::format::KOREADER_OPENS as FORMATS;
+pub(crate) use book_files::format::READABLE as FORMATS;
 
 pub(crate) fn is_book(name: &str) -> bool {
     name.rsplit_once('.')

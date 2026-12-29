@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct KoreaderPlaceBar: View {
+struct OtherPlaceBar: View {
     let openBook: OpenBook
     let offer: Place
 

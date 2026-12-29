@@ -666,7 +666,7 @@ fn reading() {
     assert!(refused(&gone, &sources, &desk.shared.settings, &metrics).contains("no longer there"));
     let kind = root.join("scan.djvu");
     fs::write(&kind, b"AT&TFORM").unwrap();
-    assert!(refused(&kind, &sources, &desk.shared.settings, &metrics).contains("KOReader"));
+    assert!(refused(&kind, &sources, &desk.shared.settings, &metrics).contains("another reader"));
     for name in ["a.EPUB", "a.kepub", "a.fbz", "a.fb2.zip", "a.odt", "a.PDF"] {
         assert!(openable(Path::new(name)), "{name}");
     }

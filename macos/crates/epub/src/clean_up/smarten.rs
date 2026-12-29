@@ -1,8 +1,6 @@
 //! Typographic punctuation.
 //!
-//! The rules are ported from calibre's `smartypants.py` (SmartyPants by John Gruber,
-//! Python port by Chad Miller, maintained by Kovid Goyal; GPL v3), which the plugin calls.
-//! Differences:
+//! Parts are GPL v3: see docs/acknowledgements.md. Of its own are these:
 //! - quotes see the text around inline tags, so `<i>Yes</i>", she said` closes;
 //! - blocks with right-to-left text are left alone: whether a curly quote opens or
 //!   closes in Urdu and Arabic depends on the font and convention, so a guess would

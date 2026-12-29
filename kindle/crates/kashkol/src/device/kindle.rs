@@ -89,7 +89,7 @@ pub struct Kindle {
     /// Set when the launcher paused the window manager.
     awesome: bool,
     /// A Kindle with ads, which draws its own sleep screen. Only there is the
-    /// window manager let run during sleep, as KOReader does it.
+    /// window manager let run during sleep.
     ads: bool,
 }
 

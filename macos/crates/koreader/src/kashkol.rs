@@ -6,10 +6,10 @@ use crate::disk::{read, DISK, MAX_BOOKS, MAX_DEPTH};
 use crate::lua;
 use crate::sidecar::{parse_sidecar, sidecar_path, Sidecar};
 use crate::Result;
-use koreader_files::plain_names;
-use koreader_files::record;
-use koreader_files::share::share_without_notes;
-use koreader_files::store_layout::{
+use reading_records::plain_names;
+use reading_records::record;
+use reading_records::share::share_without_notes;
+use reading_records::store_layout::{
     HISTORY, IMPORTED_MARK, IMPORTED_VERSION, RECORDS, STORE_ON_DISK,
 };
 use std::borrow::Cow;

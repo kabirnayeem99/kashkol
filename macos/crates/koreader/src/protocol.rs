@@ -1,4 +1,4 @@
-//! Follows calibre's `devices/smart_device_app/driver.py` by Kovid Goyal, GPL v3.
+//! Parts are GPL v3: see docs/acknowledgements.md.
 
 use crate::{Error, Result};
 use calibre_protocol::{command, Limits, ReadError};

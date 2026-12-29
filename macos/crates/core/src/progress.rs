@@ -1,7 +1,7 @@
 use crate::ereader::EReaderListing;
 use crate::identify::{identify, Fingerprints, Hashes};
 use crate::Result;
-use kashkol_koreader::{EReaderBook, EReaderConnection, KashkolRecord, KoreaderStatus, Sidecar};
+use kashkol_koreader::{EReaderBook, EReaderConnection, KashkolRecord, RecordStatus, Sidecar};
 use kashkol_library::{
     title_and_authors, Book, Highlight, KoreaderStars, Library, MadeBy, Place, Progress,
     ReadingStatus, ReadingSummary,
@@ -59,9 +59,9 @@ fn status(old: &ReadingSummary, new: &Sidecar, stale: bool, chosen: Option<&str>
         return old.status;
     }
     match theirs {
-        KoreaderStatus::Reading => ReadingStatus::Reading,
-        KoreaderStatus::Finished => ReadingStatus::Finished,
-        KoreaderStatus::SetAside => ReadingStatus::SetAside,
+        RecordStatus::Reading => ReadingStatus::Reading,
+        RecordStatus::Finished => ReadingStatus::Finished,
+        RecordStatus::SetAside => ReadingStatus::SetAside,
     }
 }
 

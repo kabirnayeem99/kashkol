@@ -1,5 +1,5 @@
-//! Runs the k2pdfopt program, which has to be installed separately. The options
-//! are those of the K2pdfopt calibre plugin (GPLv3, Ahmed Zaki).
+//! Runs the k2pdfopt program, which has to be installed separately. Parts are
+//! GPL v3: see docs/acknowledgements.md.
 
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};

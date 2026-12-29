@@ -14,7 +14,8 @@ use reading_data::record;
 
 /// Longest title or author list kept.
 pub(crate) const MAX_TEXT: usize = 600;
-/// `O_NOATIME` on ARM, so that reading a book does not change KOReader's "last read" order.
+/// `O_NOATIME` on ARM, so that reading a book does not change when it was last
+/// read.
 #[cfg(target_os = "linux")]
 const O_NOATIME: i32 = 0o1000000;
 

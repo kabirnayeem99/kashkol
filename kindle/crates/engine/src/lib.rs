@@ -1,5 +1,6 @@
-//! Reads EPUB books with CREngine, the engine of KOReader, so that places in a book mean the same
-//! on both. Pages are grey pictures, one byte for each pixel. Books are only read, never changed.
+//! Reads EPUB books with CREngine so that places in a book mean the same on
+//! both. Pages are grey pictures, one byte for each pixel. Books are only read,
+//! never changed.
 
 mod args;
 mod contents;

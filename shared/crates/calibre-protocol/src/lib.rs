@@ -1,7 +1,6 @@
-//! A message of calibre's wireless connection is `<length>[command,{argument}]`,
-//! with books as bare bytes between messages. Follows calibre's
-//! `devices/smart_device_app/driver.py` by Kovid Goyal (GPL v3) and KOReader's
-//! `calibre.koplugin/wireless.lua` (AGPL-3.0).
+//! A message of calibre's wireless connection is
+//! `<length>[command,{argument}]`, with books as bare bytes between messages.
+//! docs/acknowledgements.md says where parts come from.
 //!
 //! Who asks and who answers, and what a failure means, is each side's own.
 

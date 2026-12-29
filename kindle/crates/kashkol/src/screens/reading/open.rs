@@ -37,7 +37,7 @@ pub fn openable(path: &Path) -> bool {
     name.is_some_and(|n| OPENABLE.iter().any(|kind| n.ends_with(kind)))
 }
 
-pub const NOT_OPENABLE: &str = "Kashkol cannot open this kind of book yet. Open it in KOReader.";
+pub const NOT_OPENABLE: &str = "Kashkol cannot open this kind of book yet. Open it in another reader.";
 
 /// Laid out books are kept up to this size, those made ahead among them.
 pub const LAYOUT_CACHE: u32 = 64 << 20;

@@ -19,7 +19,7 @@ On the Kindle, Kashkol opens these files:
 - **PDF**
 - **TXT**, **HTML**, **HTM**, **RTF**, **DOCX** and **ODT**
 
-For any other file it says: "Kashkol cannot open this kind of book yet. Open it in KOReader."
+For any other file it says: "Kashkol cannot open this kind of book yet. Open it in another reader."
 
 A PDF opens as its own pages. The **Aa** sheet of a PDF is called **Page view**. It chooses **Whole page** or **Page width**, and has the switch **Cut white margins**.
 

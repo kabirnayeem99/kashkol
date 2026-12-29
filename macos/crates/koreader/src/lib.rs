@@ -1,8 +1,7 @@
 //! Talks to KOReader over Wi-Fi, using the calibre "smart device" protocol that
 //! KOReader's built-in calibre plugin speaks, so nothing changes on the e-reader.
 //!
-//! The protocol follows calibre's `devices/smart_device_app/driver.py` (GPLv3,
-//! Kovid Goyal) and KOReader's `calibre.koplugin/wireless.lua`.
+//! Parts are GPL v3: see docs/acknowledgements.md.
 
 mod device;
 mod disk;
@@ -24,5 +23,5 @@ pub use error::{Error, Result};
 pub use kashkol::KashkolRecord;
 pub use link::{EReaderConnection, KoreaderFile};
 pub use server::{ServerConfig, WirelessServer, WirelessStopper};
-pub use sidecar::{parse_sidecar, sidecar_path, KoreaderStatus, PdfBox, Sidecar, SidecarHighlight};
+pub use sidecar::{parse_sidecar, sidecar_path, RecordStatus, PdfBox, Sidecar, SidecarHighlight};
 pub use ssh::{make_key, SshConfig, SshDevice, SshStopper};

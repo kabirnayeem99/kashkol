@@ -1,5 +1,5 @@
-//! Finding problems without changing anything. The checks follow calibre's "Quality
-//! Check" plugin by Grant Drake (GPL v3).
+//! Finding problems without changing anything. Parts are GPL v3: see
+//! docs/acknowledgements.md.
 
 mod epub;
 mod metadata;

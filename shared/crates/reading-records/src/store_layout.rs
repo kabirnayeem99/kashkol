@@ -19,7 +19,7 @@ pub const IMPORTED_MARK: &str = "done";
 /// What it holds. A store marked otherwise is of a version this does not know.
 pub const IMPORTED_VERSION: &str = "version 1\n";
 
-/// The books last read, as KOReader's file of that name
+/// The books last read
 pub const HISTORY: &str = "history.lua";
 /// KOReader's collections
 pub const COLLECTIONS: &str = "collection.lua";

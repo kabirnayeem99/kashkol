@@ -3,7 +3,7 @@ name = "calibre-protocol"
 description = "The commands of calibre's wireless connection, and how a message is packed and read"
 version.workspace = true
 edition.workspace = true
-# Follows calibre's driver.py (GPL v3) and KOReader's wireless.lua (AGPL-3.0)
+# Docs/acknowledgements.md says where parts come from
 license.workspace = true
 publish.workspace = true
 

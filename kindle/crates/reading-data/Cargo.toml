@@ -2,7 +2,7 @@
 name = "kashkol-reading-data"
 version = "0.1.0"
 edition = "2021"
-# Follows KOReader's code (AGPL-3.0), see src/lib.rs
+# Docs/acknowledgements.md says where parts come from
 license = "AGPL-3.0-only"
 publish = false
 
@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 book-files = { path = "../../../shared/crates/book-files" }
-koreader-files = { path = "../../../shared/crates/koreader-files" }
+reading-records = { path = "../../../shared/crates/reading-records" }
 replace-file = { path = "../replace-file" }
 rustix = { version = "1", features = ["fs"] }
 thiserror = "2"

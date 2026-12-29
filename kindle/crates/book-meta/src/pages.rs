@@ -1,4 +1,5 @@
-//! Project: Title's two sources of a page count: the file name, then calibre's `#pages`.
+//! The two sources of a page count: the file name, then the book's `#pages`
+//! field.
 
 /// `P(123)` anywhere in the file name, without its suffix.
 pub(crate) fn from_file_name(name: &str) -> Option<u32> {
@@ -15,8 +16,8 @@ pub(crate) fn is_epub(name: &str) -> bool {
         .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("epub"))
 }
 
-/// Scans the OPF line by line for calibre's custom `#pages` column, in the same order as
-/// the plugin: on the line that names it, or on a later line of the multi-line form.
+/// Scans the OPF line by line for the custom `#pages` column: on the line that
+/// names it, or on a later line of the multi-line form.
 pub(crate) fn from_opf(opf: &[u8]) -> Option<u32> {
     let mut lines = opf.split(|&b| b == b'\n');
     let named = lines.find(|line| position(line, b"#pages").is_some())?;

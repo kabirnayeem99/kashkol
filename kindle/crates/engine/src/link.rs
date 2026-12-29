@@ -60,8 +60,8 @@ impl Document {
             .collect()
     }
 
-    /// Where a link of `links` leads. None for one that leaves the book. A
-    /// note is one by the rules KOReader goes by.
+    /// Where a link of `links` leads. None for one that leaves the book. The
+    /// rules for notes are in `footnote.h`.
     pub fn follow(&self, link: &Link) -> Option<Target> {
         if !link.href.starts_with('#') {
             return None;

@@ -1,5 +1,4 @@
-//! The wireless device connection, this side being the device: KOReader's
-//! `wireless.lua`.
+//! The wireless device connection, this side being the device.
 
 use crate::proto::{self, network, op};
 use crate::{path, CalibreList, Error, ListedBook, Result};
@@ -19,7 +18,7 @@ const BROADCAST_PORTS: [u16; 5] = [54982, 48123, 39001, 44044, 59678];
 /// Where calibre's answer to the search arrives
 pub const DISCOVERY_PORT: u16 = 8134;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// As KOReader: calibre is gone if it is silent this long
+/// calibre is gone if it is silent this long
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(90);
 const PACKET: usize = 4096;
@@ -370,7 +369,7 @@ impl Session<'_> {
                         self.ok(json!({}))?;
                     }
                 }
-                // As KOReader, others such as the booklists are not answered
+                // Others such as the booklists are not answered
                 _ => {}
             }
         }
@@ -389,7 +388,7 @@ impl Session<'_> {
             _ => String::new(),
         };
         let extensions = &self.config.extensions;
-        // Calibre's limit on path lengths, the number KOReader gives
+        // Calibre's limit on path lengths, in bytes
         const PATH_LENGTH_LIMIT: u64 = 37;
         let lengths: Map<String, Value> = extensions
             .iter()

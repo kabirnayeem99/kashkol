@@ -3,7 +3,7 @@
 //! All is written to `store.new` in the data folder, synced, and renamed to
 //! `store` with the mark `done` in it. Cut off at any point, it starts again.
 
-use book_files::format::KOREADER_LISTS;
+use book_files::format::BOOK_ENDINGS;
 
 use crate::error::{IoContext, Result};
 use crate::folders::{self, Folders, MetadataFolder, RecordFolders};
@@ -11,8 +11,8 @@ use crate::lua;
 use crate::settings::{AppSettings, FullRefresh, Loaded};
 use crate::spelling::{self, canonical};
 use crate::store;
-use koreader_files::record;
-use koreader_files::store_layout::{
+use reading_records::record;
+use reading_records::store_layout::{
     COLLECTIONS, HISTORY, IMPORTED_MARK, IMPORTED_VERSION, STATISTICS, STORE, STORE_ASIDE,
     STORE_BEING_IMPORTED,
 };
@@ -109,7 +109,7 @@ fn find_books(folder: &Path, found: &mut Vec<PathBuf>, depth: u32) -> io::Result
                 // A folder that cannot be read does not stop the rest
                 let _ = find_books(&path, found, depth + 1);
             }
-        } else if KOREADER_LISTS
+        } else if BOOK_ENDINGS
             .iter()
             .any(|b| extension.eq_ignore_ascii_case(b))
         {

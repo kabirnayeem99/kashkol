@@ -1,12 +1,11 @@
-//! Time per page while one book is open, by KOReader's rules. Turning a page
-//! touches memory only.
+//! Time per page while one book is open. Turning a page touches memory only.
 
 use kashkol_reading_data::Progress;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::{Book, Error, Settings, Statistics, merge};
 
-/// Page turns after which a write is due, as in KOReader.
+/// Page turns after which a write is due.
 const PAGES_PER_FLUSH: u32 = 50;
 /// Visits kept while writing fails; beyond this the oldest are lost.
 const MAX_VISITS: usize = 5000;

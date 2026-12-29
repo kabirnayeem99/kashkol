@@ -1,6 +1,5 @@
-//! `metadata.calibre` and `driveinfo.calibre`, as KOReader's `metadata.lua`
-//! keeps them. Records are kept as the text they were, so unknown fields are
-//! never changed.
+//! `metadata.calibre` and `driveinfo.calibre`. Records are kept as the text
+//! they were, so unknown fields are never changed.
 
 use crate::{files, path, Error, Result};
 use serde_json::value::RawValue;
@@ -12,7 +11,7 @@ use std::path::{Path, PathBuf};
 const MAX_LIST_BYTES: u64 = 32 << 20;
 const MAX_DRIVE_BYTES: u64 = 1 << 20;
 
-/// What KOReader keeps of the metadata calibre sends
+/// What is kept of the metadata calibre sends
 const KEPT: [&str; 10] = [
     "uuid",
     "lpath",
@@ -66,7 +65,7 @@ pub struct CalibreList {
     dirty: bool,
 }
 
-/// `name` if there is such a file, else `.name`, as KOReader looks for them
+/// `name` if there is such a file, else `.name`
 fn calibre_file(folder: &Path, name: &str) -> PathBuf {
     let plain = folder.join(name);
     if plain.is_file() {

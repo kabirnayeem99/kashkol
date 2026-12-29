@@ -2,7 +2,7 @@
 
 use crate::lua::{Key, Table, Value};
 use crate::Annotation;
-pub use koreader_files::highlight::{Highlight, PageBox, ReadingStatus};
+pub use reading_records::highlight::{Highlight, PageBox, ReadingStatus};
 
 fn text(table: &Table, name: &str) -> Option<String> {
     table

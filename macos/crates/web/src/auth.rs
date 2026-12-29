@@ -1,6 +1,5 @@
-//! HTTP Digest (RFC 7616 with MD5, as calibre does) and Basic (all that
-//! KOReader's catalogue browser speaks). The library is on a home network
-//! without encryption.
+//! HTTP Digest (RFC 7616 with MD5) and Basic (all that KOReader's catalogue
+//! browser speaks). The library is on a home network without encryption.
 
 use crate::http::{Request, Response};
 use crate::text::{decode_base64, hex};

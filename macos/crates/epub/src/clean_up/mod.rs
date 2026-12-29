@@ -1,9 +1,7 @@
 //! Cleaning up a book.
 //!
-//! What each action means and the order they run in come from calibre's "Modify ePub"
-//! plugin by Grant Drake (GPL v3), mainly `modify.py` and `container.py`. The plugin
-//! rewrites files through an XML library and regular expressions; here only the
-//! affected ranges of the original text change.
+//! Parts are GPL v3: see docs/acknowledgements.md. No file is rewritten whole:
+//! only the affected ranges of the original text change.
 
 mod files;
 mod html;

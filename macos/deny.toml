@@ -20,7 +20,7 @@ private = { ignore = true }
 
 [bans]
 multiple-versions = "allow"
-# The Mac app must not link MuPDF, or the Kindle's crates that follow KOReader
+# The Mac app must not link MuPDF, nor any crate that needs it
 deny = [
     "mupdf",
     "mupdf-sys",

@@ -1,6 +1,6 @@
 //! Prints a listing, one tab-separated line per entry.
 //!
-//! `list [options] FOLDER`, with options named after KOReader's settings.
+//! `list [options] FOLDER`.
 
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;

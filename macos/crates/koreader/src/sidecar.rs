@@ -3,8 +3,8 @@ use crate::old_highlights;
 use crate::Result;
 use serde::{Deserialize, Serialize};
 
-pub use koreader_files::highlight::{
-    Highlight as SidecarHighlight, PageBox as PdfBox, ReadingStatus as KoreaderStatus,
+pub use reading_records::highlight::{
+    Highlight as SidecarHighlight, PageBox as PdfBox, ReadingStatus as RecordStatus,
 };
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -19,7 +19,7 @@ pub struct Sidecar {
     /// The version of CREngine's DOM all xpointers here were made with. If there
     /// are xpointers but no version, KOReader takes the oldest.
     pub dom_version: Option<u32>,
-    pub status: Option<KoreaderStatus>,
+    pub status: Option<RecordStatus>,
     /// 1 to 5
     pub rating: Option<u8>,
     pub review: Option<String>,
@@ -126,7 +126,7 @@ pub fn parse_sidecar(contents: &[u8]) -> Result<Sidecar> {
         dom_version: root.number("cre_dom_version").and_then(whole),
         status: summary
             .str("status")
-            .and_then(KoreaderStatus::from_koreader),
+            .and_then(RecordStatus::from_record),
         rating: summary
             .number("rating")
             .filter(|r| (1.0..=5.0).contains(r))
@@ -146,9 +146,9 @@ mod tests {
     #[test]
     fn statuses_are_stored_as_before() {
         for (status, name) in [
-            (KoreaderStatus::Reading, "reading"),
-            (KoreaderStatus::Finished, "finished"),
-            (KoreaderStatus::SetAside, "on_hold"),
+            (RecordStatus::Reading, "reading"),
+            (RecordStatus::Finished, "finished"),
+            (RecordStatus::SetAside, "on_hold"),
         ] {
             assert_eq!(serde_json::to_value(status).unwrap(), name);
         }
@@ -180,7 +180,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.progress, Some(42.5));
-        assert_eq!(s.status, Some(KoreaderStatus::Finished));
+        assert_eq!(s.status, Some(RecordStatus::Finished));
         assert_eq!((s.rating, s.review.as_deref()), (Some(4), Some("good")));
         assert_eq!(s.highlights.len(), 1);
         assert_eq!(s.highlights[0].text, "متن");

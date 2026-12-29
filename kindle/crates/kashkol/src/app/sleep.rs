@@ -18,12 +18,12 @@ use crate::log::clock;
 use crate::reader::reading_time;
 
 /// After waking on a Kindle with ads, when its screen may still be drawn over
-/// the app's: the page is drawn once more, as KOReader does.
+/// the app's: the page is drawn once more.
 const DRAWN_AGAIN: Duration = Duration::from_secs(3);
 
-/// A Kindle asleep longer than this has hibernated, and its "waking up"
-/// banner may be left at the bottom of the page: that part is shown once more,
-/// this long after waking, as KOReader does.
+/// A Kindle asleep longer than this has hibernated, and its "waking up" banner
+/// may be left at the bottom of the page: that part is shown once more, this
+/// long after waking.
 const HIBERNATED: Duration = Duration::from_secs(3600);
 const BANNER_GONE: Duration = Duration::from_millis(1500);
 

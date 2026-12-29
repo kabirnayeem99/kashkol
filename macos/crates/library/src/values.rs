@@ -61,8 +61,7 @@ impl fmt::Display for Progress {
     }
 }
 
-/// A rating in the library, in half stars up to 10, as calibre keeps it. 0 is
-/// no rating.
+/// A rating in the library, in half stars up to 10. 0 is no rating.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 pub struct HalfStars(pub u8);
 

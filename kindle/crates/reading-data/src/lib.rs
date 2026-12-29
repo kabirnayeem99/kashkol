@@ -1,7 +1,4 @@
-//! Licence: AGPL-3.0-only. Parts follow (translate) KOReader's code, which
-//! is AGPL-3.0: `frontend/docsettings.lua`, `luasettings.lua`, `dump.lua`,
-//! `util.lua` (partialMD5, file names) and `readerannotation.lua`. The table
-//! parser follows the `luadata` crate of the KOReader fork.
+//! Licence: AGPL-3.0-only. docs/acknowledgements.md says where parts come from.
 //!
 //! The data of the Kashkol e-reader app, in KOReader's formats, in Kashkol's
 //! own folder ([`RecordFolders::own`]). KOReader's data is read once, by
@@ -42,7 +39,7 @@ pub use book::{Place, ReadingMark, ReadingRecord, Saved, SavedPlace};
 pub use error::{Error, Result};
 pub use folders::{MetadataFolder, RecordFolders};
 pub use highlight::{Highlight, PageBox, ReadingStatus};
-pub use koreader_files::{record, store_layout};
+pub use reading_records::{record, store_layout};
 pub use page::PageNumber;
 pub use progress::Progress;
 pub use searches::{forget_searches, keep_search, searches, Searches};

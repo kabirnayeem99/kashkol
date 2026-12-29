@@ -1,7 +1,7 @@
 //! The checksum and the choice of a record against KOReader's own code. Runs
 //! when `KOREADER_SOURCE` names a KOReader folder, and needs `luajit`.
 
-use koreader_files::{checksum, record};
+use reading_records::{checksum, record};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;

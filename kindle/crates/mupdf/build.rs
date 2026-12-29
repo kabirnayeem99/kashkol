@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! MuPDF 1.27.2 as KOReader patches it, with only PDF and pictures, and the
-//! libwebp 1.6.0 it uses for WebP. FreeType is the one the book engine builds.
+//! MuPDF 1.27.2 with the patches in patches/, with only PDF and pictures, and
+//! the libwebp 1.6.0 it uses for WebP. FreeType is the one the book engine
+//! builds.
 
 use std::path::{Path, PathBuf};
 

@@ -1,5 +1,4 @@
-//! Reads and writes the tables KOReader saves with `dump.lua`
-//! (`return { ... }`).
+//! Reads and writes saved tables (`return { ... }`).
 //!
 //! Nothing is ever executed: only literals are accepted, so a hand-written file
 //! that computes its values is rejected. Input size, nesting and the number of

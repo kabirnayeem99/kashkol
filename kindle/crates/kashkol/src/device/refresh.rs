@@ -1,11 +1,9 @@
-//! Which waveform the display is asked for, as KOReader chooses them in
-//! `ffi/framebuffer_mxcfb.lua`: REAGL for a turned page, AUTO for the
-//! interface, a flashing GC16 to clear the screen.
+//! Which waveform the display is asked for: REAGL for a turned page, AUTO for
+//! the interface, a flashing GC16 to clear the screen.
 //!
-//! KOReader sends REAGL, day and night (GLKW16), as a full update, which does
-//! not flash. `fbink` (the commit KOReader v2026.07.1 builds, `92e12700`,
-//! `refresh_kindle_rex`) does not promote either by itself: the update is full
-//! only with `-f`. So it is asked for here.
+//! REAGL, day and night (GLKW16), is sent as a full update, which does not
+//! flash. `fbink` does not do so by itself: the update is full only with `-f`.
+//! So it is asked for here.
 //!
 //! That is "Clean", the default. "Faster" in the settings leaves those turns
 //! as partial updates; the full refresh every few pages stays in both.
@@ -42,7 +40,7 @@ pub(crate) fn black_and_white(canvas: &Canvas, area: Rect) -> bool {
 /// The waveform's name as `fbink -W` takes it, and whether the update is full.
 pub fn mode(refresh: Refresh, reagl: bool, night: bool, faster: bool) -> (&'static str, bool) {
     match refresh {
-        // KOReader's night waveforms for this platform.
+        // The night waveforms of this platform.
         Refresh::Partial | Refresh::Page if night && reagl => ("GLKW16", !faster),
         Refresh::Full if night && reagl => ("GCK16", true),
         Refresh::Partial => ("AUTO", false),

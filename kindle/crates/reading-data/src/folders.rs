@@ -1,9 +1,9 @@
-//! Where KOReader keeps a book's record, after `docsettings.lua`.
+//! Where a book's record is kept.
 
 use crate::error::{IoContext, Result};
 use crate::lua::{self, Table};
 use crate::safe;
-use koreader_files::{checksum, record};
+use reading_records::{checksum, record};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

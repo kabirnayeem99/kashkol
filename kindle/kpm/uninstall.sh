@@ -1,9 +1,9 @@
 #!/bin/sh
-# Run by KPM, the Kindle package manager: without arguments to take Kashkol
-# off, with "upgrade" before a new version is installed over the old one.
-# Reading data, settings, SSH keys, sleep pictures and the owner's own fonts
-# stay. After Verso's hook (AGPL, github.com/ShaderCompilation/Verso).
-# KASHKOL_STORAGE exists for the tests.
+# Run by KPM, the Kindle package manager: without arguments to take Kashkol off,
+# with "upgrade" before a new version is installed over the old one. Reading
+# data, settings, SSH keys, sleep pictures and the owner's own fonts stay.
+# docs/acknowledgements.md says where parts come from. KASHKOL_STORAGE exists
+# for the tests.
 set -eu
 
 PATH="${PATH:-/bin}:/usr/sbin:/usr/bin:/sbin:/bin"

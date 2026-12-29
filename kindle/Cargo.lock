@@ -110,8 +110,8 @@ name = "book-library"
 version = "0.1.0"
 dependencies = [
  "book-files",
- "koreader-files",
  "luadata",
+ "reading-records",
 ]
 
 [[package]]
@@ -473,7 +473,7 @@ version = "0.1.0"
 dependencies = [
  "book-files",
  "calibre-protocol",
- "koreader-files",
+ "reading-records",
  "serde",
  "serde_json",
  "sha1",
@@ -502,8 +502,8 @@ name = "kashkol-reading-data"
 version = "0.1.0"
 dependencies = [
  "book-files",
- "koreader-files",
  "luadata",
+ "reading-records",
  "replace-file",
  "rustix",
  "tempfile",
@@ -535,7 +535,7 @@ name = "kashkol-stats"
 version = "0.1.0"
 dependencies = [
  "kashkol-reading-data",
- "koreader-files",
+ "reading-records",
  "replace-file",
  "rusqlite",
 ]
@@ -565,14 +565,6 @@ dependencies = [
  "languages",
  "tempfile",
  "ui",
-]
-
-[[package]]
-name = "koreader-files"
-version = "0.1.0"
-dependencies = [
- "md-5",
- "serde",
 ]
 
 [[package]]
@@ -834,6 +826,14 @@ dependencies = [
  "time",
  "x509-parser",
  "yasna",
+]
+
+[[package]]
+name = "reading-records"
+version = "0.1.0"
+dependencies = [
+ "md-5",
+ "serde",
 ]
 
 [[package]]

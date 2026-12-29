@@ -3,12 +3,12 @@ name = "kashkol-stats"
 description = "Reading statistics in KOReader's statistics.sqlite3, by KOReader's rules"
 version = "0.1.0"
 edition = "2024"
-# Follows KOReader's statistics plugin.
+# Docs/acknowledgements.md says where parts come from
 license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
-koreader-files = { path = "../../../shared/crates/koreader-files" }
+reading-records = { path = "../../../shared/crates/reading-records" }
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "functions"] }
 kashkol-reading-data = { path = "../reading-data" }
 replace-file = { path = "../replace-file" }

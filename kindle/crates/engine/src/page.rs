@@ -95,7 +95,7 @@ impl Document {
         })
     }
 
-    /// Where a page starts, as KOReader's xpointer
+    /// Where a page starts, as an xpointer
     pub fn place(&self, page: u32) -> Result<String> {
         Ok(self.own_place(self.raw_place(page)?))
     }

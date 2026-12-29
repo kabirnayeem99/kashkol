@@ -1,5 +1,5 @@
-/// A page counted from 1, as KOReader's records and statistics count. The app
-/// and the engine count from 0, in a plain number.
+/// A page counted from 1, as reading records and statistics count. The app and
+/// the engine count from 0, in a plain number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PageNumber(pub u32);
 

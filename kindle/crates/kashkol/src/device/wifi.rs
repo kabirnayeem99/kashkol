@@ -1,7 +1,7 @@
 //! Looking for, joining and forgetting Wi-Fi networks through the Kindle's own
-//! Wi-Fi service, with the calls KOReader makes (`device/kindle/device.lua`):
-//! `scan`, `scanList`, `profileData`, `currentEssid`, `createProfile` and
-//! `ensureConnection`. The hash arrays among them go through `lipc-hash-prop`.
+//! Wi-Fi service, with its calls `scan`, `scanList`, `profileData`,
+//! `currentEssid`, `createProfile` and `ensureConnection`. The hash arrays
+//! among them go through `lipc-hash-prop`.
 //!
 //! A password never leaves this process: what the service is given is the key
 //! made of it and the network's name, on the tool's standard input, as
@@ -478,7 +478,7 @@ impl Radio {
         })
     }
 
-    /// Turns Wi-Fi on or off, airplane mode with it, as KOReader does.
+    /// Turns Wi-Fi on or off, airplane mode with it.
     pub fn switch(&self, on: bool, cancel: &AtomicBool) {
         if on {
             self.set(CMD, "wirelessEnable", "1", cancel);
@@ -562,7 +562,7 @@ impl Radio {
             Some(key) => {
                 input.push_str(", secured = \"yes\", psk = ");
                 quoted(&mut input, key);
-                // Tells Amazon not to keep the password, as KOReader does.
+                // Tells Amazon not to keep the password.
                 input.push_str(", store_nw_user_pref = (0)}\n");
             }
             None => input.push_str(", secured = \"no\"}\n"),

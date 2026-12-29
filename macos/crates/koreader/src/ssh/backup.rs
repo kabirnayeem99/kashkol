@@ -5,7 +5,7 @@ use super::SshDevice;
 use crate::ereader_folder::{disk_of, files_listed, KEPT};
 use crate::link::KoreaderFile;
 use crate::{Error, Result};
-use koreader_files::store_layout::STORE_ON_DISK;
+use reading_records::store_layout::STORE_ON_DISK;
 
 impl SshDevice {
     pub(super) fn backup_list(&self) -> Result<Vec<KoreaderFile>> {
