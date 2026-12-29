@@ -32,7 +32,7 @@ pub fn clean(selected: &str) -> String {
     let selected = selected.replace(['\u{ad}', '\u{feff}'], "");
     let spaced = spaces(&selected.replace('\u{a0}', " ")).replace('\u{2019}', "'");
     // Spaces that only now come to the edges shield the punctuation before
-    // them, in KOReader as here.
+    // them.
     let kept: String = spaced
         .chars()
         .filter(|&c| !is_general_punctuation(c))

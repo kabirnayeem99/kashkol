@@ -166,10 +166,13 @@ fn panel_of(d: &dyn Data) -> quick::Panel {
     } else {
         toggle(d.get(Key::Ssh).on())
     };
-    let warm = matches!(d.get(Key::Warmth), Value::Int(_)).then(|| quick::Light {
-        level: Some(small(Key::Warmth)),
-        max: small(Key::WarmthMax),
-    });
+    // A device without one has no level of it to say.
+    let light = |key, max| {
+        matches!(d.get(key), Value::Int(_)).then(|| quick::Light {
+            level: Some(small(key)),
+            max: small(max),
+        })
+    };
     let count = d.get(Key::NoticeCount).count().min(quick::NOTICES);
     let notices = (0..count)
         .map(|i| quick::Notice {
@@ -189,11 +192,8 @@ fn panel_of(d: &dyn Data) -> quick::Panel {
         charging: d.get(Key::Charging).on(),
         wifi,
         night: toggle(d.get(Key::NightMode).on()),
-        light: quick::Light {
-            level: Some(small(Key::Light)),
-            max: small(Key::LightMax),
-        },
-        warm,
+        light: light(Key::Light, Key::LightMax),
+        warm: light(Key::Warmth, Key::WarmthMax),
         ssh: Some(ssh),
         usb: Some(quick::Toggle::Off),
         notices,

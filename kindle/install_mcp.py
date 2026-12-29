@@ -27,7 +27,10 @@ VERSION: Final = "0.1.0"
 PROTOCOL: Final = "2025-06-18"
 ASK: Final = (
     "First call it without confirm: it then changes nothing and returns the plan. "
-    "Show the plan to the person, ask them, and set confirm=true only after their clear yes."
+    "Always show the person the plan and the model that was found, and ask them to confirm "
+    "that model, also for a Paperwhite 4. Say if it is experimental. Set confirm=true and "
+    "model to that name only after their clear yes. If the model is not known, ask the "
+    "person which one it is: never guess."
 )
 
 
@@ -47,7 +50,9 @@ def described(kind: str, text: str) -> dict[str, object]:
 
 
 YES: Final = described("boolean", "The person has agreed to the plan.")
-UNTESTED: Final = described("boolean", "The person accepts a Kindle that is not tested.")
+MODEL: Final = described(
+    "string", "With confirm: the exact model name that the person confirmed, as kindle_check says."
+)
 TOOLS: Final = (
     {
         "name": "kindle_check",
@@ -67,7 +72,7 @@ TOOLS: Final = (
                 "release": described("string", "With confirm: the release the plan named."),
                 "pre": described("boolean", "Take pre-releases too."),
                 "confirm": YES,
-                "untested_model": UNTESTED,
+                "model": MODEL,
             }
         ),
     },
@@ -80,7 +85,7 @@ TOOLS: Final = (
                 "backup": described("string", "The backup folder."),
                 "confirm": YES,
                 "data": {"type": "boolean"},
-                "untested_model": UNTESTED,
+                "model": MODEL,
             },
             ["backup"],
         ),
@@ -98,6 +103,15 @@ def call(name: object, arguments: dict[str, object]) -> str:
     def text(key: str) -> str | None:
         return str(arguments[key]) if arguments.get(key) else None
 
+    def model() -> str | None:
+        confirmed = text("model")
+        if flag("confirm") and confirmed is None:
+            raise Problem(
+                "Ask the person to confirm the model that kindle_check found, then pass its "
+                "exact name as model. Nothing was changed."
+            )
+        return confirmed
+
     if name == "kindle_check":
         return install.report(install.check())
     if name == "kindle_install":
@@ -106,14 +120,14 @@ def call(name: object, arguments: dict[str, object]) -> str:
             yes=flag("confirm"),
             pre=flag("pre"),
             release=text("release"),
-            untested_model=flag("untested_model"),
+            model=model(),
         )
     if name == "kindle_restore":
         return install.restore(
             str(arguments["backup"]),
             yes=flag("confirm"),
             data=flag("data"),
-            untested_model=flag("untested_model"),
+            model=model(),
         )
     raise Problem(f"There is no tool {name}.")
 

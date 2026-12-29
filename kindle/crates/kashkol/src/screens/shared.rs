@@ -19,6 +19,7 @@ use crate::canvas::{Canvas, Rect};
 use crate::device::events::Post;
 use crate::device::hardware::{Report, Tools};
 use crate::device::light_line::LightLine;
+use crate::device::model::Lights;
 use crate::screens::pages::BookPageFit;
 use crate::screens::settings_data::LIGHT_MAX;
 use crate::settings::Writer;
@@ -114,12 +115,17 @@ pub struct Shared {
     pub koreader: Option<PathBuf>,
     /// The sleep picture made ready.
     pub next_sleep: PreparedSleepPicture,
-    /// The light, the Wi-Fi and the free space as last known.
+    /// The lights this Kindle has.
+    pub lights: Lights,
+    /// The model's name, where it is known.
+    pub model_name: Option<&'static str>,
+    /// The light, its warmth, the Wi-Fi and the free space as last known.
     pub light: Option<u8>,
+    pub warm: Option<u8>,
     light_line: Option<LightLine>,
     pub wifi_state: Option<Wifi>,
     pub storage_free: Option<String>,
-    /// How often the light or the Wi-Fi was chosen here: an answer to a
+    /// How often the light, its warmth or the Wi-Fi was chosen here: an answer to a
     /// question asked before that is out of date.
     pub changes: u32,
     /// Set when Wi-Fi was switched on from Kashkol: when the network was last
@@ -280,6 +286,9 @@ impl Shared {
             self.light = Some(light);
             self.remember_light(light);
         }
+        if let Some(warm) = report.warm {
+            self.warm = Some(warm.min(LIGHT_MAX as u8));
+        }
         if let Some(Wifi::Connected { bars, .. }) = report.wifi {
             self.wifi_bars = bars;
         }
@@ -304,8 +313,17 @@ impl Shared {
         }
     }
 
-    /// Asks the Kindle how bright the light is; a [`Report`] says it.
+    pub fn warm_set(&mut self, level: u8) {
+        self.light_line().set_warm(level);
+        self.warm = Some(level);
+        self.changes += 1;
+    }
+
+    /// Asks the Kindle how bright and warm the light is; a [`Report`] says it.
     pub(crate) fn ask_light(&mut self) {
+        if self.lights == Lights::None {
+            return;
+        }
         let changes = self.changes;
         self.light_line().ask(changes);
     }

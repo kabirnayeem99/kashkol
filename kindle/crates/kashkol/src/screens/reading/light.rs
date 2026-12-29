@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
+use crate::device::model::Lights;
 use crate::screens::Context;
 use crate::screens::panel::stepped;
 use crate::screens::reading::parts::wake_in;
@@ -64,8 +65,11 @@ fn rows(canvas: &mut Canvas, area: Rect, kept: &mut [u8], put_back: bool) {
 impl EdgeLight {
     /// Changes the light by `steps`, swiped on `page`. Where it is not yet
     /// known how bright the light is, the Kindle is asked and the steps are
-    /// kept. Says whether there is a level to show.
+    /// kept. Says whether there is a level to show: never without a light.
     pub(super) fn change(&mut self, steps: i32, page: u32, context: &mut Context) -> bool {
+        if context.shared.lights == Lights::None {
+            return false;
+        }
         let Some(was) = context.shared.light else {
             if self.waiting.is_none() {
                 context.shared.ask_light();

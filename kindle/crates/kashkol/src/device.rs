@@ -11,6 +11,7 @@ pub mod kindle;
 pub mod light;
 pub(crate) mod light_line;
 pub mod model;
+pub mod page_buttons;
 pub mod refresh;
 pub mod screen_info;
 pub mod touch;
@@ -28,7 +29,8 @@ pub trait Device {
     fn show_area(&mut self, canvas: &Canvas, _area: Rect, refresh: Refresh) -> io::Result<()> {
         self.show(canvas, refresh)
     }
-    /// Takes the touchscreen for the app alone, or gives it back.
+    /// Takes the touchscreen and the page buttons for the app alone, or gives
+    /// them back.
     fn grab(&mut self, on: bool) -> io::Result<()>;
     /// Called when going to sleep and, before anything is drawn, after waking.
     fn sleeping(&mut self, _on: bool) {}

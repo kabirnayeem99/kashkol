@@ -1,9 +1,10 @@
 #!/bin/sh
 # Run by KPM, the Kindle package manager, in the folder it unpacked the package
 # to: without arguments the first time, with "upgrade" after that. Copies the
-# files that files.txt names from payload/ to the Kindle's storage.
-# docs/acknowledgements.md says where parts come from. KASHKOL_STORAGE exists
-# for the tests.
+# files that files.txt names from payload/ to the Kindle's storage. The program
+# is built for one processor, so codes.txt names the models it may go on.
+# docs/acknowledgements.md says where parts come from. KASHKOL_STORAGE and
+# KASHKOL_USID exist for the tests.
 set -eu
 
 PATH="${PATH:-/bin}:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -18,8 +19,22 @@ fail() {
 if pidof kashkol >/dev/null 2>&1; then
     fail "Kashkol is running. Close it and try again."
 fi
-if [ ! -f "${package}/files.txt" ] || [ ! -d "${package}/payload" ]; then
+if [ ! -f "${package}/files.txt" ] || [ ! -f "${package}/codes.txt" ] ||
+    [ ! -d "${package}/payload" ]; then
     fail "the package is not complete"
+fi
+# The serial number names the model. It is not shown or kept.
+serial="$(cat "${KASHKOL_USID:-/proc/usid}" 2>/dev/null)" || serial=""
+case "${serial}" in
+    B* | 9*) code="$(printf '%s' "${serial}" | cut -c 3-4)" ;;
+    *) code="$(printf '%s' "${serial}" | cut -c 4-6)" ;;
+esac
+if [ "${#serial}" -lt 6 ]; then
+    fail "cannot read the model of this Kindle. Nothing was changed. Install with a computer."
+fi
+if ! grep -qx -e "${code}" "${package}/codes.txt"; then
+    fail "this package is not for this Kindle (model code ${code}). Nothing was changed." \
+        "Take the package with your model in its name."
 fi
 # Nothing is copied if a file is missing or is not Kashkol's to write.
 while IFS= read -r name; do

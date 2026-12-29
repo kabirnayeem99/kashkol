@@ -17,6 +17,15 @@ const WORDS: i32 = 40;
 #[derive(Default)]
 pub struct Untested;
 
+/// What is said, with the model's name where it is known.
+fn words(model: Option<&str>) -> String {
+    let name = model.map_or_else(String::new, |name| format!(": {name}"));
+    format!(
+        "Kashkol is experimental on this Kindle{name}.\n\
+         Tap Continue to try it, or Exit to go back."
+    )
+}
+
 pub fn continue_area(metrics: &ScreenMetrics) -> Rect {
     let (width, height) = (metrics.scale(BUTTON.0), metrics.scale(BUTTON.1));
     Rect::new(
@@ -34,10 +43,13 @@ impl Screen for Untested {
         let style = context.style(WORDS);
         context.fonts.paragraph(
             canvas,
-            "Kashkol has not been tested on this Kindle.\nTap Continue to try it, or Exit to go back.",
+            &words(context.shared.model_name),
             style,
             (metrics.margin(), metrics.screen.height / WORDS_DOWN),
-            (metrics.screen.width - 2 * metrics.margin(), continue_area(&metrics).y),
+            (
+                metrics.screen.width - 2 * metrics.margin(),
+                continue_area(&metrics).y,
+            ),
             true,
         );
         let go = button_node(continue_area(&metrics), "Continue", false);

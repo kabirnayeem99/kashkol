@@ -136,9 +136,9 @@ impl App {
         self.log.line(&format!("wake at {}", clock()));
         run.asleep = false;
         device.sleeping(false);
-        // Touches made on the sleep screen are not for the app.
+        // Touches and presses made on the sleep screen are not for the app.
         let mut next = events.try_recv();
-        while matches!(next, Ok(Event::Touch(_))) {
+        while next.as_ref().is_ok_and(Event::is_input) {
             next = events.try_recv();
         }
         match next {

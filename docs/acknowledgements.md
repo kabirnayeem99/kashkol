@@ -2,38 +2,6 @@
 
 **[KOReader](https://koreader.rocks)**: Reading, places, highlights, dictionaries
 
-## Code from other projects
-
-These parts are translated from the code of others, or follow it. Kashkol is a new program in Rust, but it owes these parts to them.
-
-| Project, author, licence | What comes from it | Where it is |
-|---|---|---|
-| [KOReader](https://github.com/koreader/koreader), the KOReader contributors, AGPL-3.0 | The list of a folder of books and the details of a book, as its file browser does them | `kindle/crates/book-library`, `kindle/crates/book-meta`, `shared/crates/book-files` |
-| KOReader | Reading records, places, highlights, notes, bookmarks, settings, history and export: `docsettings.lua`, `luasettings.lua`, `dump.lua`, `util.lua` and `readerannotation.lua`. The table parser follows the `luadata` crate of the KOReader fork | `kindle/crates/reading-data`, `shared/crates/reading-records`, `shared/crates/luadata`, `macos/crates/koreader` |
-| KOReader | Reading statistics: the rules of `statistics.koplugin` | `kindle/crates/stats` |
-| KOReader | Books from calibre: `calibre.koplugin` (`metadata.lua` and `wireless.lua`) | `kindle/crates/calibre`, `shared/crates/calibre-protocol`, `macos/crates/koreader` |
-| KOReader | Dictionary lookup: the cleaning of the selected words, the results as it shows them, and the rules of the patch `2-lookup-fallback.lua` for Urdu base forms | `kindle/crates/lookup` |
-| KOReader | Which links are footnotes: `isLinkToFootnote` in `cre.cpp` of koreader-base | `kindle/crates/engine/cpp/footnote.h` |
-| KOReader | Text alignment, weights and engine settings, so that a place in a book stays the same | `kindle/crates/engine` |
-| KOReader | How MuPDF is built, and its patches (koreader-base `6e4bc81a`) | `kindle/crates/mupdf` |
-| KOReader | The choice of screen refreshes: `framebuffer_mxcfb.lua` | `kindle/crates/kashkol/src/device` |
-| KOReader | Wi-Fi, sleep and waking: `device/kindle/device.lua` | `kindle/crates/kashkol/src/device`, `kindle/crates/kashkol/src/app` |
-| KOReader | The order in which the start script stops and starts the Kindle's parts: `koreader.sh` | `kindle/launcher/kashkol.sh` |
-| KOReader | Facts about each Kindle: lights, page buttons, rotation, touch, areas beside the page sensors, the settings that switch those sensors on | `kindle/crates/kashkol/src/device`, `kindle/launcher/kashkol.sh` |
-| [sdcv](https://github.com/Dushistov/sdcv), its authors, GPL-2.0-or-later | The search in StarDict dictionaries, with the same results, written again in Rust | `kindle/crates/lookup/engine` |
-| [Verso](https://github.com/ShaderCompilation/Verso), ShaderCompilation, AGPL-3.0 | Which books to lay out before they are opened, and the idea to do so | `kindle/crates/kashkol/src/ahead.rs` |
-| Verso | Which Kindle services can rest | `kindle/launcher/kashkol.sh` |
-| Verso | The scripts for the Kindle package manager, after its hook | `kindle/kpm` |
-| Verso | The table of Kindle models, touch and page keys, refreshes of the newer displays, the page sensors and the automatic light | `kindle/crates/kashkol/src/device`, `kindle/launcher/kashkol.sh` |
-| [FBInk](https://github.com/NiLuJe/FBInk), NiLuJe, GPL-3.0-or-later | The model numbers that a serial number stands for, and the platform of each model, which decides its processor | `kindle/kashkol_models.py`, `kindle/crates/kashkol/src/device/model.rs` |
-| [calibre](https://github.com/kovidgoyal/calibre), Kovid Goyal, GPL-3.0 | The wireless connection: `devices/smart_device_app/driver.py` | `shared/crates/calibre-protocol`, `macos/crates/koreader` |
-| [Modify ePub](https://github.com/kiwidude68/calibre_plugins), a calibre plugin by Grant Drake, GPL-3.0 | The clean-up of EPUB books | `macos/crates/epub` |
-| [Quality Check](https://github.com/kiwidude68/calibre_plugins), a calibre plugin by Grant Drake, GPL-3.0 | The checks that find problems in books | `macos/crates/epub/src/quality` |
-| [Count Pages](https://github.com/kiwidude68/calibre_plugins), a calibre plugin by Grant Drake, GPL-3.0 | The count of pages | `macos/crates/epub/src/stats.rs` |
-| [SmartyPants](https://daringfireball.net/projects/smartypants/), John Gruber; Python port by Chad Miller, kept in calibre by Kovid Goyal, GPL-3.0 | Curly quotes and dashes | `macos/crates/epub/src/clean_up/smarten.rs` |
-| K2pdfopt calibre plugin, Ahmed Zaki, GPL-3.0 | The options given to K2pdfopt | `macos/crates/tools/src/k2pdfopt.rs` |
-| [crengine](https://github.com/koreader/crengine), Vadim Lopatin, CoolReader and KOReader contributors, GPL-2.0-or-later | The book engine itself, changed by `kindle/patches`. The reading of book details follows its rules | `vendor/crengine`, `kindle/crates/book-meta` |
-
 ## Book engine and pictures
 
 - [crengine](https://github.com/koreader/crengine): Lays out book pages
@@ -114,6 +82,38 @@ These parts are translated from the code of others, or follow it. Kashkol is a n
 - [soco-st: Coffee](https://www.svgrepo.com/svg/493206/coffee): Model for the cup, drawn anew
 - [joypixels: Emoji One](https://www.svgrepo.com/svg/404298/watermelon): Watermelon slice, changed
 - [Lantern 1](https://www.svgrepo.com/svg/479842/lantern-1): Lantern, changed
+
+## Code from other projects
+
+These parts are translated from the code of others, or follow it. Kashkol is a new program in Rust, but it owes these parts to them.
+
+| Project, author, licence | What comes from it | Where it is |
+|---|---|---|
+| [KOReader](https://github.com/koreader/koreader), the KOReader contributors, AGPL-3.0 | The list of a folder of books and the details of a book, as its file browser does them | `kindle/crates/book-library`, `kindle/crates/book-meta`, `shared/crates/book-files` |
+| KOReader | Reading records, places, highlights, notes, bookmarks, settings, history and export: `docsettings.lua`, `luasettings.lua`, `dump.lua`, `util.lua` and `readerannotation.lua`. The table parser follows the `luadata` crate of the KOReader fork | `kindle/crates/reading-data`, `shared/crates/reading-records`, `shared/crates/luadata`, `macos/crates/koreader` |
+| KOReader | Reading statistics: the rules of `statistics.koplugin` | `kindle/crates/stats` |
+| KOReader | Books from calibre: `calibre.koplugin` (`metadata.lua` and `wireless.lua`) | `kindle/crates/calibre`, `shared/crates/calibre-protocol`, `macos/crates/koreader` |
+| KOReader | Dictionary lookup: the cleaning of the selected words, the results as it shows them, and the rules of the patch `2-lookup-fallback.lua` for Urdu base forms | `kindle/crates/lookup` |
+| KOReader | Which links are footnotes: `isLinkToFootnote` in `cre.cpp` of koreader-base | `kindle/crates/engine/cpp/footnote.h` |
+| KOReader | Text alignment, weights and engine settings, so that a place in a book stays the same | `kindle/crates/engine` |
+| KOReader | How MuPDF is built, and its patches (koreader-base `6e4bc81a`) | `kindle/crates/mupdf` |
+| KOReader | The choice of screen refreshes: `framebuffer_mxcfb.lua` | `kindle/crates/kashkol/src/device` |
+| KOReader | Wi-Fi, sleep and waking: `device/kindle/device.lua` | `kindle/crates/kashkol/src/device`, `kindle/crates/kashkol/src/app` |
+| KOReader | The order in which the start script stops and starts the Kindle's parts: `koreader.sh` | `kindle/launcher/kashkol.sh` |
+| KOReader | Facts about each Kindle: lights, page buttons, rotation, touch, areas beside the page sensors, the settings that switch those sensors on | `kindle/crates/kashkol/src/device`, `kindle/launcher/kashkol.sh` |
+| [sdcv](https://github.com/Dushistov/sdcv), its authors, GPL-2.0-or-later | The search in StarDict dictionaries, with the same results, written again in Rust | `kindle/crates/lookup/engine` |
+| [Verso](https://github.com/ShaderCompilation/Verso), ShaderCompilation, AGPL-3.0 | Which books to lay out before they are opened, and the idea to do so | `kindle/crates/kashkol/src/ahead.rs` |
+| Verso | Which Kindle services can rest | `kindle/launcher/kashkol.sh` |
+| Verso | The scripts for the Kindle package manager, after its hook | `kindle/kpm` |
+| Verso | The table of Kindle models, touch and page keys, refreshes of the newer displays, the page sensors and the automatic light | `kindle/crates/kashkol/src/device`, `kindle/launcher/kashkol.sh` |
+| [FBInk](https://github.com/NiLuJe/FBInk), NiLuJe, GPL-3.0-or-later | The model numbers that a serial number stands for, and the platform of each model, which decides its processor | `kindle/kashkol_models.py`, `kindle/crates/kashkol/src/device/model.rs` |
+| [calibre](https://github.com/kovidgoyal/calibre), Kovid Goyal, GPL-3.0 | The wireless connection: `devices/smart_device_app/driver.py` | `shared/crates/calibre-protocol`, `macos/crates/koreader` |
+| [Modify ePub](https://github.com/kiwidude68/calibre_plugins), a calibre plugin by Grant Drake, GPL-3.0 | The clean-up of EPUB books | `macos/crates/epub` |
+| [Quality Check](https://github.com/kiwidude68/calibre_plugins), a calibre plugin by Grant Drake, GPL-3.0 | The checks that find problems in books | `macos/crates/epub/src/quality` |
+| [Count Pages](https://github.com/kiwidude68/calibre_plugins), a calibre plugin by Grant Drake, GPL-3.0 | The count of pages | `macos/crates/epub/src/stats.rs` |
+| [SmartyPants](https://daringfireball.net/projects/smartypants/), John Gruber; Python port by Chad Miller, kept in calibre by Kovid Goyal, GPL-3.0 | Curly quotes and dashes | `macos/crates/epub/src/clean_up/smarten.rs` |
+| K2pdfopt calibre plugin, Ahmed Zaki, GPL-3.0 | The options given to K2pdfopt | `macos/crates/tools/src/k2pdfopt.rs` |
+| [crengine](https://github.com/koreader/crengine), Vadim Lopatin, CoolReader and KOReader contributors, GPL-2.0-or-later | The book engine itself, changed by `kindle/patches`. The reading of book details follows its rules | `vendor/crengine`, `kindle/crates/book-meta` |
 
 ## Licences
 

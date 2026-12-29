@@ -83,20 +83,29 @@ To build the package, you need rustup, zig, `cargo-zigbuild` and llvm. The scrip
 
     kindle/package.sh dist
 
+The program is built for one processor. Add `--processor` for a model that is not in the first group:
+
+| `--processor` | Kindle models |
+|---|---|
+| `cortex-a9` (default) | Paperwhite 2, 3 and 4, Voyage, Oasis 1, Basic (2014), Basic 2 and 3 |
+| `cortex-a7` | Oasis 2 and 3 |
+| `cortex-a53` | Paperwhite 5, 6 and 7, Basic 4 and 5, all Scribes and Colorsofts |
+
+`cortex-a7` and `cortex-a53` use the hardware division and the fused multiply-add of these processors. All three are 32-bit static programs. Each has its own folder below `kindle/target`, so one build does not undo another. `check-cpu.sh` checks each result.
+
 To test:
 
     (cd kindle && cargo test --workspace)
     python3 -m unittest discover -s kindle/tests
 
-To release, `kindle/release.sh VERSION PACKAGE OUT` makes these files from a package:
+To release, build one package for each processor. Then run `kindle/release.sh VERSION dist-a9 dist-a7 dist-a53 --out OUT`. For each package, it makes these files, with the models in their names:
 
 - the zip for `install.py`
 - a zip to unpack onto the Kindle
 - a `.kpkg` for KPM
-- `kpm.json`, the list that `kpm add-repo` reads (not for a pre-release)
-- `SHA256SUMS`
+- `kpm-PROCESSOR.json`, the list that `kpm add-repo` reads (not for a pre-release)
 
-The same package gives the same files. The scripts that KPM runs are in `kindle/kpm`. It prints the `gh release create` command and does not run it.
+It also makes `SHA256SUMS`. The same packages give the same files. The scripts that KPM runs are in `kindle/kpm`. It prints the `gh release create` command and does not run it.
 
 More on the Kindle tests:
 

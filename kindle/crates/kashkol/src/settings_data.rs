@@ -136,16 +136,33 @@ const GESTURE_EDGE_LIGHT: usize = 7;
 const GESTURE_TWO_FINGERS: usize = 8;
 const GESTURE_SLANT: usize = 9;
 
+/// The one model Kashkol was tried on, as the table of models names it, and
+/// what About calls it.
+const TRIED_MODEL: &str = "Paperwhite 4 (2018)";
+const TRIED_KINDLE: &str = "Kindle PaperWhite 4";
+
+/// What About calls this Kindle, and whether Kashkol was never tried on it.
+pub(crate) fn kindle_words(model: Option<&str>) -> (String, bool) {
+    match model {
+        Some(name) if name != TRIED_MODEL => (format!("Kindle {name}"), true),
+        _ => (TRIED_KINDLE.to_owned(), false),
+    }
+}
+
 /// What About shows and the hardware has to say.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
     pub started_with: String,
     pub device: String,
+    /// Kashkol was never tried on this model.
+    pub experimental: bool,
     pub identity: Identity,
     pub screen: String,
     /// Empty until known; see [`crate::device::hardware::storage_free`].
     pub storage_free: String,
     pub books: usize,
+    /// A device with no front light has no rows about it.
+    pub no_light: bool,
     /// Only a device with a warm light has one.
     pub warm_light: bool,
     /// See `Device::system_sleeps`.
@@ -323,10 +340,13 @@ pub(crate) fn light_level(chosen: u32) -> u8 {
     chosen.min(LIGHT_MAX) as u8
 }
 
-/// The slider starts where the light is, as last known.
-pub(crate) fn follow_light(settings: &mut AppSettings, light: Option<u8>) {
+/// The sliders start where the lights are, as last known.
+pub(crate) fn follow_light(settings: &mut AppSettings, light: Option<u8>, warm: Option<u8>) {
     if let Some(level) = light {
         settings.light = level.into();
+    }
+    if let Some(level) = warm {
+        settings.warmth = level.into();
     }
 }
 
@@ -412,6 +432,7 @@ impl SettingsData {
             Key::Boldness => int(s.boldness.clamp(1, BOLDEST) - 1),
             Key::LibraryView => int((s.library_view == LibraryView::List).into()),
             Key::Alignment => int((s.alignment == TextAlignment::Left).into()),
+            Key::Light if self.facts.no_light => Value::None,
             Key::Light => int(s.light.min(LIGHT_MAX)),
             Key::LightMax => int(LIGHT_MAX),
             Key::Warmth if self.facts.warm_light => int(s.warmth.min(LIGHT_MAX)),
@@ -450,6 +471,8 @@ impl SettingsData {
             Key::StartedWith => Value::Text(&self.facts.started_with),
             Key::HasTestPage => Value::Bool(true),
             Key::Device => Value::Text(&self.facts.device),
+            Key::ModelNote if self.facts.experimental => Value::Text("Experimental"),
+            Key::ModelNote => Value::Text(""),
             Key::Firmware => Value::Text(&self.facts.identity.firmware),
             Key::SerialNumber => Value::Text(&self.facts.identity.serial_number),
             Key::WifiAddress => Value::Text(&self.facts.identity.wifi_address),
@@ -477,6 +500,15 @@ impl SettingsData {
             }
             _ => {}
         }
+    }
+
+    /// Whether a part of the settings is to be seen on this device.
+    pub fn shows(&self, what: Shows) -> bool {
+        let of_the_light = matches!(
+            what,
+            Shows::Setting(Key::EdgeSwipeLight) | Shows::Gesture(GESTURE_EDGE_LIGHT)
+        );
+        shows(what) && !(of_the_light && self.facts.no_light)
     }
 
     /// Takes a change a screen made. False if the key is not a setting.
@@ -671,6 +703,31 @@ mod tests {
             data.get(Key::UrduAppearance),
             Some(Value::Text("Mutala Nastaliq 28 · 110%"))
         );
+    }
+
+    #[test]
+    fn there_is_no_light_row_without_a_light() {
+        let mut data = data();
+        let rows = [
+            Shows::Setting(Key::EdgeSwipeLight),
+            Shows::Gesture(GESTURE_EDGE_LIGHT),
+        ];
+        assert!(rows.iter().all(|&row| data.shows(row)));
+        data.facts.no_light = true;
+        assert!(!rows.iter().any(|&row| data.shows(row)));
+        assert_eq!(data.get(Key::Light), Some(Value::None));
+        assert!(data.shows(Shows::Gesture(GESTURE_PAGES)));
+    }
+
+    #[test]
+    fn only_the_tried_model_is_not_experimental() {
+        let tried = crate::device::model::of(0x2F7).expect("the Paperwhite 4");
+        assert_eq!(tried.name, TRIED_MODEL);
+        for name in [None, Some(TRIED_MODEL)] {
+            assert_eq!(kindle_words(name), (TRIED_KINDLE.to_owned(), false));
+        }
+        let other = kindle_words(Some("Oasis 3 (2019)"));
+        assert_eq!(other, ("Kindle Oasis 3 (2019)".to_owned(), true));
     }
 
     #[test]

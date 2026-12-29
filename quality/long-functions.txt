@@ -9,8 +9,8 @@ kashkol too_many_lines 128 a_note_is_typed_kept_changed_and_removed
 kashkol too_many_lines 107 check
 kashkol too_many_lines 118 choice
 kashkol too_many_lines 121 past_searches_are_shown_searched_and_forgotten
-kashkol too_many_lines 235 reading
-kashkol too_many_lines 121 run
+kashkol too_many_lines 226 reading
+kashkol too_many_lines 120 run
 kashkol too_many_lines 105 scan
 lookup/engine excessive_nesting 1 DictionarySet::full_text
 mupdf too_many_arguments 8 Doc::draw

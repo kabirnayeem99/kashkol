@@ -23,7 +23,7 @@ use kashkol::log::Log;
 use kashkol::reader::appearance::{BookLanguage, Language, page_style};
 use kashkol::screens::library::cover_area;
 use kashkol::screens::opening;
-use kashkol::screens::reading::{OpenBook, openable};
+use kashkol::screens::reading::OpenBook;
 use kashkol::screens::{
     Context, Screen, ScreenName, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
 };
@@ -170,6 +170,28 @@ fn refused(
         Ok(_) => panic!("{} was opened", path.display()),
         Err(why) => why,
     }
+}
+
+/// On the second page. The page buttons turn as the taps do, but not under the
+/// toolbar, and a sideways swipe does nothing until it is switched on.
+fn other_ways_to_turn(desk: &mut Desk, screen: &mut OpenBook) {
+    let turned = ScreenRequest::Redraw(Refresh::Page);
+    for (toolbar, forward, page) in [(false, false, 0), (false, true, 1), (true, true, 1)] {
+        if toolbar {
+            desk.with(|_, context| screen.tap(536, 724, context));
+        }
+        let got = desk.with(|_, context| screen.page_button(forward, context));
+        let asked = if toolbar {
+            &ScreenRequest::Nothing
+        } else {
+            &turned
+        };
+        assert_eq!((&got, screen.page()), (asked, page));
+    }
+    desk.with(|_, context| screen.tap(536, 724, context));
+    let side = desk.with(|_, context| screen.swipe_sideways(-500, context));
+    assert_eq!((side, screen.page()), (ScreenRequest::Nothing, 1));
+    desk.draw(screen);
 }
 
 /// What is drawn over and beside the page, and what it says.
@@ -575,9 +597,7 @@ fn reading() {
     assert_eq!(desk.tap(&mut screen, 900), turned);
     assert_eq!(desk.draw(&mut screen), prepared);
 
-    // A sideways swipe does nothing until it is switched on.
-    let side = desk.with(|_, context| screen.swipe_sideways(-500, context));
-    assert_eq!((side, screen.page()), (ScreenRequest::Nothing, 1));
+    other_ways_to_turn(&mut desk, &mut screen);
 
     // Flashes: every twelfth page and at a new chapter.
     let mut flashes = Vec::new();
@@ -667,14 +687,6 @@ fn reading() {
     let kind = root.join("scan.djvu");
     fs::write(&kind, b"AT&TFORM").unwrap();
     assert!(refused(&kind, &sources, &desk.shared.settings, &metrics).contains("another reader"));
-    for name in ["a.EPUB", "a.kepub", "a.fbz", "a.fb2.zip", "a.odt", "a.PDF"] {
-        assert!(openable(Path::new(name)), "{name}");
-    }
-    for name in [
-        "a.cbz", "a.cbr", "a.djvu", "a.chm", "a.doc", "a.zip", "epub",
-    ] {
-        assert!(!openable(Path::new(name)), "{name}");
-    }
     // Opening and closing without a turn writes nothing over the saved place,
     // which is what an opening given up with Back does.
     let sidecar = reading_data::RecordFolders::own(&root.join("data"))

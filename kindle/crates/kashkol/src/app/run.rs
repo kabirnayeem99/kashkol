@@ -219,7 +219,7 @@ impl App {
             };
             next = Some(later);
         }
-        let another = matches!(next, Some(Event::Touch(_))) && !(following && moves(&next));
+        let another = next.as_ref().is_some_and(Event::is_input) && !(following && moves(&next));
         *deferred = next;
         if another {
             return Ok(false);
@@ -411,9 +411,13 @@ impl App {
                 return self.deliver(&message, device, events, &mut run.deferred);
             }
             // Nothing on screen yet to have touched.
-            Event::Touch(_) if self.loading.as_ref().is_some_and(|l| !l.shown) => {}
+            Event::Touch(_) | Event::PageButton { .. }
+                if self.loading.as_ref().is_some_and(|l| !l.shown) => {}
             Event::Touch(gesture) if !run.asleep => {
                 return self.touch(gesture, device, events, run);
+            }
+            Event::PageButton { forward } if !run.asleep => {
+                return self.page_button(forward, device, events, run);
             }
             _ => {}
         }

@@ -1,5 +1,4 @@
-//! Making and taking away highlights in a book's reading record, in
-//! KOReader's sidecar format. Fields this app does not know stay as they are.
+//! Making and taking away highlights in a book's reading record. Fields this app does not know stay as they are.
 
 use std::path::Path;
 

@@ -1,4 +1,5 @@
-//! Touches: taps, swipes and a finger that is held.
+//! Touches: taps, swipes and a finger that is held. And the page buttons,
+//! which count as the reader's doing in the same way.
 
 use super::SLEEP_WAIT_PART;
 use std::io;
@@ -329,7 +330,7 @@ impl App {
         }
         while deferred.is_none() {
             match events.try_recv() {
-                Ok(Event::Touch(_)) => {}
+                Ok(event) if event.is_input() => {}
                 Ok(other) => *deferred = Some(other),
                 Err(_) => break,
             }
@@ -345,6 +346,34 @@ impl App {
         events: &Receiver<Event>,
         run: &mut Run,
     ) -> io::Result<Option<Ended>> {
+        self.input(device, events, run, |app, device| {
+            app.gesture(gesture, device)
+        })
+    }
+
+    /// A page button, while awake.
+    pub(super) fn page_button(
+        &mut self,
+        forward: bool,
+        device: &mut dyn Device,
+        events: &Receiver<Event>,
+        run: &mut Run,
+    ) -> io::Result<Option<Ended>> {
+        self.input(device, events, run, |app, device| {
+            let request = app.with_screen(|s, _, context| s.page_button(forward, context));
+            app.apply(request, device)
+        })
+    }
+
+    /// Something the reader did, and what is done with it: `act` says whether
+    /// the app is to end.
+    fn input(
+        &mut self,
+        device: &mut dyn Device,
+        events: &Receiver<Event>,
+        run: &mut Run,
+        act: impl FnOnce(&mut App, &mut dyn Device) -> io::Result<bool>,
+    ) -> io::Result<Option<Ended>> {
         run.touched = Instant::now();
         self.idle.touched(run.touched);
         self.shared.ahead.touched();
@@ -352,7 +381,7 @@ impl App {
         // Touched while waiting for sleep: lit again at once.
         self.light.back();
         self.closing = false;
-        if self.gesture(gesture, device)? {
+        if act(self, device)? {
             return Ok(Some(Ended::Exit));
         }
         if std::mem::take(&mut self.shared.sleep_asked) {

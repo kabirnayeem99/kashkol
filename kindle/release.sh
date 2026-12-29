@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the files of a release from a package of package.sh: it starts
+# Makes the files of a release from packages of package.sh: it starts
 # make_release.py. "release.sh --help" says how. Docs: docs/build.md.
 set -eu
 

@@ -77,16 +77,33 @@ You need:
 
 | Kindle | Status |
 |---|---|
-| **Paperwhite 4** | **Tested and verified** |
-| **Paperwhite 5 and 6** | Experimental |
-| **Basic**, 10th generation and later | Experimental |
-| **Oasis 2 and 3** | Experimental |
-| **Scribe** | Experimental |
-| **Paperwhite 2 and 3**, **Voyage**, **Oasis 1**, **Basic** 7th and 8th generation | Experimental, may not start |
+| Paperwhite 4 (2018) | **Tested** |
+| Paperwhite 2 (2013) | Experimental (old system, may not start) |
+| Paperwhite 3 (2015) | Experimental (old system, may not start) |
+| Voyage (2014) | Experimental (old system, may not start) |
+| Oasis (2016), the first Oasis | Experimental (old system, may not start) |
+| Basic (2014), 7th generation | Experimental (old system, may not start) |
+| Basic 2 (2016), 8th generation | Experimental (old system, may not start) |
+| Basic 3 (2019), 10th generation | Experimental |
+| Oasis 2 (2017) | Experimental |
+| Oasis 3 (2019) | Experimental |
+| Paperwhite 5 (2021), also Signature Edition | Experimental |
+| Paperwhite 6 (2024), also Signature Edition | Experimental |
+| Paperwhite 7 (2026) | Experimental |
+| Basic 4 (2022), 11th generation | Experimental |
+| Basic 5 (2024) | Experimental |
+| Scribe (2022) | Experimental |
+| Scribe 2 (2024) | Experimental |
+| Scribe 3 (2025) | Experimental |
+| Scribe Colorsoft (2025) | Experimental |
+| Colorsoft (2024), also Signature Edition | Experimental |
+| Colorsoft 2 (2026) | Experimental |
 
-Experimental means that we did not test it on that Kindle. Kashkol tells you this at the start. Then you continue or exit. Page buttons, rotation and warm light do not work yet.
+**Experimental** means that the code for the model is there, but nobody has tried it on that model. If Kashkol does not start, hold the power button for about 40 seconds. The Kindle restarts and nothing permanent is changed.
 
-It does not run on the Colorsoft and Scribe Colorsoft yet, nor on the Touch, Paperwhite 1, Kindle 4 and older.
+Each release has a file for each group of models, with the models in its name. Take the one for yours. The [install guide](docs/install.md#supported-kindles) lists them.
+
+It does not run on the Touch, the first Paperwhite, the Kindle 4, the Kindle Keyboard, the DX and older Kindles.
 
 **Have an experimental one?** You can help: [open an issue](https://github.com/kabirnayeem99/kashkol/issues) with the model, the firmware and what worked. Please leave out the serial number.
 
@@ -102,7 +119,7 @@ The Mac app reads EPUB, FB2, MOBI and PDF. It searches inside all your books at 
 
 ## What comes next
 
-- Support for more Kindles
+- Tests on more Kindles
 - A finer Mac app
 - Native apps for Linux and Windows
 - Android, later

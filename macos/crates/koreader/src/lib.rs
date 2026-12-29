@@ -23,5 +23,5 @@ pub use error::{Error, Result};
 pub use kashkol::KashkolRecord;
 pub use link::{EReaderConnection, KoreaderFile};
 pub use server::{ServerConfig, WirelessServer, WirelessStopper};
-pub use sidecar::{parse_sidecar, sidecar_path, RecordStatus, PdfBox, Sidecar, SidecarHighlight};
+pub use sidecar::{parse_sidecar, sidecar_path, PdfBox, RecordStatus, Sidecar, SidecarHighlight};
 pub use ssh::{make_key, SshConfig, SshDevice, SshStopper};

@@ -124,9 +124,7 @@ pub fn parse_sidecar(contents: &[u8]) -> Result<Sidecar> {
         xpointer: text(&root, "last_xpointer"),
         page: root.number("last_page").and_then(whole),
         dom_version: root.number("cre_dom_version").and_then(whole),
-        status: summary
-            .str("status")
-            .and_then(RecordStatus::from_record),
+        status: summary.str("status").and_then(RecordStatus::from_record),
         rating: summary
             .number("rating")
             .filter(|r| (1.0..=5.0).contains(r))

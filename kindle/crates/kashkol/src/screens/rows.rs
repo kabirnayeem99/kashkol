@@ -19,9 +19,9 @@ const SHADOW: u8 = 0x99;
 /// The line between two books of the list.
 const RULE: u8 = 0xaa;
 
-/// From one row of the grid to the next, the room above its covers and the
+/// What a row of the grid has beside its cover, the room above the covers and the
 /// room of a title under them.
-const GRID_ROW: i32 = 386;
+const GRID_UNDER_COVER: i32 = 92;
 const GRID_PAD: i32 = 8;
 const TITLE_ROOM: i32 = 56;
 /// A row of the list and its cover.
@@ -75,7 +75,7 @@ const LINE_URDU: (i32, i32) = (24, 40);
 
 /// From one row of the grid to the next, whatever is above the grid.
 pub(super) fn grid_row(metrics: &ScreenMetrics) -> i32 {
-    metrics.scale(GRID_ROW)
+    metrics.grid_cover().1 + metrics.scale(GRID_UNDER_COVER)
 }
 
 /// Above the covers of a row.
@@ -542,4 +542,31 @@ pub(super) fn folder_row(
     ];
     row_words(canvas, context, row, &lines, None);
     rule(canvas, context, row);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::ScreenShape;
+
+    #[test]
+    fn a_row_has_room_for_its_covers_and_their_titles_on_every_screen() {
+        assert_eq!(grid_row(&ScreenMetrics::compute(ScreenShape::PW4)), 386);
+        for (width, height, dpi) in [
+            (600, 800, 167),
+            (1080, 1440, 300),
+            (1236, 1648, 300),
+            (1264, 1680, 300),
+            (1860, 2480, 300),
+            (1980, 2640, 300),
+        ] {
+            let metrics = ScreenMetrics::compute(ScreenShape {
+                width,
+                height,
+                dpi,
+                rotation: 0,
+            });
+            assert!(grid_slack(&metrics) >= 0, "{width}x{height}");
+        }
+    }
 }

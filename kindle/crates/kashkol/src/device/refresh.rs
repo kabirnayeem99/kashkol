@@ -1,14 +1,14 @@
-//! Which waveform the display is asked for: REAGL for a turned page, AUTO for
-//! the interface, a flashing GC16 to clear the screen.
+//! Which waveform the display is asked for, by what its panel knows.
 //!
-//! REAGL, day and night (GLKW16), is sent as a full update, which does not
-//! flash. `fbink` does not do so by itself: the update is full only with `-f`.
-//! So it is asked for here.
+//! REAGL, its colour kind (GLRC16) and its night kind (GLKW16) are sent as full
+//! updates, which do not flash. `fbink` does not do so by itself: the update
+//! is full only with `-f`. So it is asked for here.
 //!
 //! That is "Clean", the default. "Faster" in the settings leaves those turns
 //! as partial updates; the full refresh every few pages stays in both.
 
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
+use crate::device::model::Panel;
 
 /// How the panel should show a new picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,16 +38,49 @@ pub(crate) fn black_and_white(canvas: &Canvas, area: Rect) -> bool {
 }
 
 /// The waveform's name as `fbink -W` takes it, and whether the update is full.
-pub fn mode(refresh: Refresh, reagl: bool, night: bool, faster: bool) -> (&'static str, bool) {
+/// Without a panel that is known, the driver is left to choose.
+pub fn mode(
+    refresh: Refresh,
+    panel: Option<Panel>,
+    night: bool,
+    faster: bool,
+) -> (&'static str, bool) {
+    if refresh == Refresh::Fast {
+        return ("DU", false);
+    }
+    match panel {
+        Some(Panel::ImxNight) => imx_night(refresh, night, faster),
+        // Night is inverted by the app, so it needs a waveform for any grey.
+        Some(Panel::Imx) if night => match refresh {
+            Refresh::Full => ("GC16", true),
+            _ => ("GL16", false),
+        },
+        Some(Panel::Imx) => imx_night(refresh, false, faster),
+        Some(Panel::Mediatek) => match refresh {
+            Refresh::Page => ("REAGL", !faster),
+            Refresh::Full => ("GC16", true),
+            _ => ("GL16", false),
+        },
+        Some(Panel::MediatekColour) => match refresh {
+            Refresh::Page => ("GLRC16", !faster),
+            Refresh::Full => ("GCC16", true),
+            _ => ("GL16", false),
+        },
+        None => match refresh {
+            Refresh::Full => ("GC16", true),
+            _ => ("AUTO", false),
+        },
+    }
+}
+
+/// With the night waveforms of this platform.
+fn imx_night(refresh: Refresh, night: bool, faster: bool) -> (&'static str, bool) {
     match refresh {
-        // The night waveforms of this platform.
-        Refresh::Partial | Refresh::Page if night && reagl => ("GLKW16", !faster),
-        Refresh::Full if night && reagl => ("GCK16", true),
+        Refresh::Partial | Refresh::Page if night => ("GLKW16", !faster),
+        Refresh::Full if night => ("GCK16", true),
         Refresh::Partial => ("AUTO", false),
         Refresh::Fast => ("DU", false),
-        // The Paperwhite 4's platform. On a Kindle not tried, the driver chooses.
-        Refresh::Page if reagl => ("REAGL", !faster),
-        Refresh::Page => ("AUTO", false),
+        Refresh::Page => ("REAGL", !faster),
         Refresh::Full => ("GC16", true),
     }
 }
@@ -59,17 +92,18 @@ mod tests {
     /// What the display is asked for over a few page turns, the last of them
     /// the full refresh that comes every few pages, then a change on screen.
     fn reading(night: bool, faster: bool) -> Vec<(&'static str, bool)> {
+        on(Some(Panel::ImxNight), night, faster)
+    }
+
+    fn on(panel: Option<Panel>, night: bool, faster: bool) -> Vec<(&'static str, bool)> {
         use Refresh::{Fast, Full, Page, Partial};
         [Page, Page, Full, Partial, Fast]
-            .map(|refresh| mode(refresh, true, night, faster))
+            .map(|refresh| mode(refresh, panel, night, faster))
             .into()
     }
 
     #[test]
-    fn clean_is_what_koreader_does() {
-        // From framebuffer_mxcfb.lua for Rex: waveform_partial is GLR16
-        // (REAGL), waveform_ui AUTO, waveform_full GC16 with a full update,
-        // and waveform_night and waveform_flashnight.
+    fn clean_turns_with_full_updates_that_do_not_flash() {
         assert_eq!(
             reading(false, false),
             [
@@ -114,9 +148,66 @@ mod tests {
                 ("DU", false)
             ]
         );
-        // A Kindle not tried is left to its driver either way.
+    }
+
+    #[test]
+    fn older_panels_are_inverted_at_night_and_turn_as_the_others_by_day() {
         for faster in [false, true] {
-            assert_eq!(mode(Refresh::Page, false, false, faster), ("AUTO", false));
+            assert_eq!(on(Some(Panel::Imx), false, faster), reading(false, faster));
+            assert_eq!(
+                on(Some(Panel::Imx), true, faster),
+                [
+                    ("GL16", false),
+                    ("GL16", false),
+                    ("GC16", true),
+                    ("GL16", false),
+                    ("DU", false)
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn mediatek_panels_refresh_the_same_by_day_and_night() {
+        for night in [false, true] {
+            for faster in [false, true] {
+                assert_eq!(
+                    on(Some(Panel::Mediatek), night, faster),
+                    [
+                        ("REAGL", !faster),
+                        ("REAGL", !faster),
+                        ("GC16", true),
+                        ("GL16", false),
+                        ("DU", false)
+                    ]
+                );
+                assert_eq!(
+                    on(Some(Panel::MediatekColour), night, faster),
+                    [
+                        ("GLRC16", !faster),
+                        ("GLRC16", !faster),
+                        ("GCC16", true),
+                        ("GL16", false),
+                        ("DU", false)
+                    ]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_panel_is_left_to_its_driver() {
+        for night in [false, true] {
+            assert_eq!(
+                on(None, night, false),
+                [
+                    ("AUTO", false),
+                    ("AUTO", false),
+                    ("GC16", true),
+                    ("AUTO", false),
+                    ("DU", false)
+                ]
+            );
         }
     }
 }

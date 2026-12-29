@@ -3,9 +3,6 @@
 //! at a time, in the same low priority process as a book's own first opening.
 //! It halts while the screen is touched, and goes when a book is opened or the
 //! Kindle sleeps.
-//!
-//! The idea, and which books to choose, come from Verso (AGPL,
-//! github.com/ShaderCompilation/Verso).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

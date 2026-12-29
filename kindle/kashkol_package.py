@@ -31,7 +31,12 @@ REPOSITORY: Final = "kabirnayeem99/kashkol"
 API: Final = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=30"
 SCHEMES: Final = ("https",)
 AGENT: Final = "kashkol-installer"
-ASSET: Final = re.compile(r"kashkol-kindle-[0-9][0-9A-Za-z.+-]*\.zip")
+# A release has a zip for each processor, with the models in its name. The first
+# betas had one zip with no model in its name, for the Paperwhite 4 only.
+VERSION_PART: Final = r"[0-9][0-9A-Za-z.+-]*"
+OLD_ASSET: Final = re.compile(rf"kashkol-kindle-{VERSION_PART}\.zip")
+# Names, in the package, the processor the program in it is built for.
+PACKAGE_NOTE: Final = "kashkol/package.txt"
 MAX_ZIP: Final = 150 * 1024 * 1024
 MAX_UNPACKED: Final = 300 * 1024 * 1024
 MAX_FILES: Final = 500
@@ -49,6 +54,7 @@ ZIP_NOTE: Final = "INSTALL.txt"
 PROGRAM_TREES: Final = ("kashkol/bin", "kashkol/fonts", "kashkol/licences", "kashkol/hyph")
 PROGRAM_FILES: Final = (
     "kashkol/kashkol.sh",
+    PACKAGE_NOTE,
     "kashkol/icon-line.png",
     # The cover of older versions: removed by an install, kept in backups.
     "kashkol/icon.png",
@@ -362,8 +368,29 @@ def _published(release: dict[str, object]) -> str:
     return json_text(release.get("published_at") or "")
 
 
-def newest_release(tag: str | None = None, *, pre: bool = False) -> Release:
-    """The release of `tag`, or the newest one."""
+def processor_of(source: Path) -> str | None:
+    """The processor a package is for. None: a package from before they said."""
+    note = source / PACKAGE_NOTE
+    if not note.is_file():
+        return None
+    for line in note.read_text(encoding="utf-8", errors="replace").splitlines():
+        key, _, value = line.partition("=")
+        if key == "processor":
+            return value.strip()
+    raise Problem(f"{PACKAGE_NOTE} names no processor. Nothing was changed.")
+
+
+def asset_of(listed: list[str], slug: str, *, old: bool) -> str | None:
+    """The zip for these models. With `old`, the one of the first betas too."""
+    wanted = re.compile(rf"kashkol-{VERSION_PART}-kindle-{re.escape(slug)}\.zip")
+    found = [n for n in listed if wanted.fullmatch(n)]
+    if not found and old:
+        found = [n for n in listed if OLD_ASSET.fullmatch(n)]
+    return found[0] if len(found) == 1 else None
+
+
+def newest_release(slug: str, tag: str | None = None, *, pre: bool, old: bool) -> Release:
+    """The release of `tag`, or the newest one, that has the zip for these models."""
     try:
         answer: object = json.loads(fetch(API, 4 * 1024 * 1024))
         releases = [json_object(r) for r in json_array(answer)]
@@ -378,23 +405,23 @@ def newest_release(tag: str | None = None, *, pre: bool = False) -> Release:
                 json_text(a["name"]): json_text(a["browser_download_url"])
                 for a in map(json_object, json_array(release.get("assets", [])))
             }
-            names = [n for n in assets if ASSET.fullmatch(n)]
-            if len(names) == 1 and "SHA256SUMS" in assets:
+            name = asset_of(list(assets), slug, old=old)
+            if name is not None and "SHA256SUMS" in assets:
                 found = json_text(release["tag_name"])
-                return Release(found, names[0], assets[names[0]], assets["SHA256SUMS"])
+                return Release(found, name, assets[name], assets["SHA256SUMS"])
     except (ValueError, KeyError) as error:
         raise Problem("GitHub's answer was not understood. Nothing was changed.") from error
     if tag is not None:
-        raise Problem(f"There is no release {tag}. Nothing was changed.")
+        raise Problem(f"There is no release {tag} for this Kindle. Nothing was changed.")
     raise Problem(
-        "There is no release of Kashkol yet, so there is nothing to download. "
+        "There is no release of Kashkol for this Kindle yet, so there is nothing to download. "
         "Nothing was changed. You can build the package, see docs/build.md."
     )
 
 
-def download(folder: Path, tag: str | None, *, pre: bool) -> tuple[str, Path]:
+def download(folder: Path, slug: str, tag: str | None, *, pre: bool, old: bool) -> tuple[str, Path]:
     """The tag and the zip of a release, checked against its checksum."""
-    found, name, address, sums = newest_release(tag, pre=pre)
+    found, name, address, sums = newest_release(slug, tag, pre=pre, old=old)
     wanted = None
     for line in fetch(sums, 64 * 1024).decode("ascii", "replace").splitlines():
         words = line.split()

@@ -318,6 +318,51 @@ light_back() {
     rm -f "${note}"
 }
 
+# The Voyage's page sensors answer only while these are on, and outside the
+# Kindle's own reader some are off.
+PAGE_KEYS="fsrkeypadEnable fsrkeypadPrevEnable fsrkeypadNextEnable"
+
+# Only a Kindle with the sensors is asked. Each setting that is off is noted,
+# then switched on.
+page_keys_on() {
+    grep -q fsr_keypad "${KASHKOL_PROC:-/proc}/bus/input/devices" 2>/dev/null || return 0
+    for key in ${PAGE_KEYS}; do
+        [ "$(bounded lipc-get-prop com.lab126.deviced "${key}" 2>/dev/null)" = 0 ] || continue
+        log "switching on ${key}"
+        : >"${STATE}/${key}"
+        bounded lipc-set-prop -i com.lab126.deviced "${key}" 1
+    done
+}
+
+page_keys_back() {
+    for key in ${PAGE_KEYS}; do
+        if [ -e "${STATE}/${key}" ]; then
+            log "switching off ${key} again"
+            bounded lipc-set-prop -i com.lab126.deviced "${key}" 0
+            rm -f "${STATE}/${key}"
+        fi
+    done
+}
+
+# The automatic light of a Kindle with a sensor would change the light that
+# Kashkol sets. The Kindle keeps this setting over a restart, so the note is
+# kept over one too.
+AUTO_LIGHT_NOTE="${KASHKOL_HOME}/data/auto-light-off"
+
+auto_light_off() {
+    [ "$(bounded lipc-get-prop com.lab126.powerd flAuto 2>/dev/null)" = 1 ] || return 0
+    log "switching the automatic light off"
+    mkdir -p "${AUTO_LIGHT_NOTE%/*}" && : >"${AUTO_LIGHT_NOTE}" || return 0
+    bounded lipc-set-prop -i com.lab126.powerd flAuto 0
+}
+
+auto_light_back() {
+    [ -e "${AUTO_LIGHT_NOTE}" ] || return 0
+    log "switching the automatic light on again"
+    bounded lipc-set-prop -i com.lab126.powerd flAuto 1
+    rm -f "${AUTO_LIGHT_NOTE}"
+}
+
 is_running_job() {
     status "$1" 2>/dev/null | grep -q 'start/running'
 }
@@ -366,6 +411,8 @@ restore() {
     end_process "${RUN}/power.pid" lipc-wait-event
     # Before the framework is started again: it takes the same name.
     end_process "${RUN}/kaf.pid" luajit
+    page_keys_back
+    auto_light_back
     if [ -e "${STATE}/volumd" ]; then
         log "resuming volumd"
         killall -CONT volumd
@@ -537,14 +584,13 @@ if ! { cp -f "${KASHKOL_HOME}/bin/kashkol" "${RUN}/kashkol" &&
 fi
 # A screen it does not understand is left exactly as it is.
 if ! "${RUN}/kashkol" --check-screen "${RUN}/fbink"; then
-    log "this screen is not supported, nothing was changed"
-    clean_up
-    exit 1
+    refuse "This screen is not supported. Hold the Kindle upright and start again."
 fi
 mkdir -p "${STATE}" || refuse "Cannot write to /var/tmp."
 # Left by a run that a restart of the Kindle ended: that lit it anew.
 wifi_back
 rm -f "${KASHKOL_HOME}/data/light-out"
+auto_light_back
 # Left open by a server that is gone.
 [ -n "$(ssh_processes)" ] || close_ssh_port
 
@@ -582,7 +628,12 @@ fi
 usleep 250000
 log "memory before: $(memory)"
 
+# The Paperwhite 4 has no light sensor, so it is not asked about one.
+AUTO_LIGHT=yes
 if bounded "${RUN}/fbink" -e >"${RUN}/height"; then
+    if grep -q "deviceCodename='Moonshine'" "${RUN}/height"; then
+        AUTO_LIGHT=""
+    fi
     sed -n 's/.*screenWidth=\([0-9]*\).*/\1/p' "${RUN}/height" >"${RUN}/width"
     sed -n 's/.*screenHeight=\([0-9]*\).*/\1/p' "${RUN}/height" >"${RUN}/height.new"
     mv -f "${RUN}/height.new" "${RUN}/height"
@@ -636,6 +687,8 @@ if [ -e "${KASHKOL_UPSTART:-/etc/upstart}/volumd.conf" ]; then
     killall -STOP volumd
 fi
 log "memory after stopping: $(memory)"
+page_keys_on
+[ -z "${AUTO_LIGHT}" ] || auto_light_off
 # Before the app, which listens for the Kindle's going to sleep.
 NOTICE=""
 if [ "${MODE}" != "normal" ]; then

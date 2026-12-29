@@ -20,11 +20,9 @@ pub fn write(fbink: &Path, framebuffer: &Path, fonts: &Path, night: bool) -> io:
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()?;
-    let Geometry {
-        screen: key,
-        stride,
-        ..
-    } = parse(&String::from_utf8_lossy(&asked.stdout)).map_err(io::Error::other)?;
+    let geometry: Geometry =
+        parse(&String::from_utf8_lossy(&asked.stdout)).map_err(io::Error::other)?;
+    let key = geometry.screen;
     let cannot = || io::Error::other("the drawing cannot be made");
     let mut fonts = Fonts::open(fonts).map_err(|_| cannot())?;
     let mut canvas = Canvas::new(key.width, key.height);
@@ -34,12 +32,11 @@ pub fn write(fbink: &Path, framebuffer: &Path, fonts: &Path, night: bool) -> io:
     let framebuffer = OpenOptions::new().write(true).open(framebuffer)?;
     let (top, bottom) = rows_drawn(key);
     let width = key.width as usize;
+    let mut buffer = Vec::new();
     for y in top..bottom.min(key.height) {
-        let mut row = canvas.pixels[y as usize * width..][..width].to_vec();
-        if night {
-            row.iter_mut().for_each(|v| *v = !*v);
-        }
-        framebuffer.write_all_at(&row, y as u64 * u64::from(stride))?;
+        let greys = &canvas.pixels[y as usize * width..][..width];
+        let row = geometry.row(greys, night, &mut buffer);
+        framebuffer.write_all_at(row, y as u64 * u64::from(geometry.stride))?;
     }
     Ok(())
 }

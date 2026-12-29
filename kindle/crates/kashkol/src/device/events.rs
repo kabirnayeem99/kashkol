@@ -9,6 +9,10 @@ use crate::device::touch::Gesture;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event {
     Touch(Gesture),
+    /// A page button was pressed: on, or back.
+    PageButton {
+        forward: bool,
+    },
     Sleep,
     Wake,
     /// The book list has been read.
@@ -19,6 +23,13 @@ pub enum Event {
     Message(Message),
     /// The desktop script has ended.
     Quit,
+}
+
+impl Event {
+    /// Whether the reader did it: by a finger or a button.
+    pub fn is_input(&self) -> bool {
+        matches!(self, Event::Touch(_) | Event::PageButton { .. })
+    }
 }
 
 /// A result from another thread, given to the screens.

@@ -26,9 +26,14 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import install
 import install_mcp
+import kashkol_models
 import kashkol_package
+from kashkol_models import CORTEX_A9 as A9
+from kashkol_models import CORTEX_A53 as A53
+from kashkol_models import Support
 from kashkol_package import (
     OLD_FONTS,
+    PACKAGE_NOTE,
     SLEEP_PICTURES,
     Problem,
     json_array,
@@ -73,6 +78,12 @@ def tree(base: Path) -> dict[str, bytes]:
     }
 
 
+def note_of(group: kashkol_models.Group) -> bytes:
+    """The package's note as a release writes it."""
+    names = "".join(f"models={m.name}\n" for m in kashkol_models.models_of(group))
+    return f"processor={group.processor}\n{names}".encode()
+
+
 def ask(method: str, params: object) -> dict[str, object]:
     """What the MCP server replies to a request."""
     reply = install_mcp.answer({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
@@ -99,10 +110,12 @@ class Case(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def install(self, *, yes: bool = False, untested_model: bool = False) -> str:
-        return install.install(
-            str(self.package), yes=yes, untested_model=untested_model, backups=self.backups
-        )
+    def install(self, *, yes: bool = False, model: str | None = None) -> str:
+        return install.install(str(self.package), yes=yes, model=model, backups=self.backups)
+
+    def built_for(self, processor: str) -> None:
+        """The package says which processor it is for."""
+        fill(self.package, {PACKAGE_NOTE: f"processor={processor}\n".encode()})
 
     def saved(self) -> list[Path]:
         return sorted(self.backups.iterdir())
@@ -116,25 +129,32 @@ class Check(Case):
     def test_target_kindle(self) -> None:
         before = tree(self.root)
         result = install.check()
-        self.assertEqual(result["support"], install.MAIN)
+        self.assertEqual(result["support"], Support.TESTED)
+        self.assertEqual(result["model"], "Paperwhite 4 (2018)")
         self.assertEqual(result["problems"], [])
         self.assertFalse(result["kashkol_installed"])
         self.assertEqual(tree(self.root), before)
 
     def test_states(self) -> None:
-        self.kindle.model_code = "2BJ"
-        self.assertEqual(install.check()["support"], install.NOT_TESTED)
-        self.kindle.model_code = None
-        self.assertEqual(install.check()["support"], install.NOT_TESTED)
-        self.kindle.model_code = "3H2"
-        self.assertEqual(install.check()["support"], install.NOT_SUPPORTED)
+        for code, support in (
+            ("2BJ", Support.EXPERIMENTAL),
+            ("3H2", Support.EXPERIMENTAL),
+            ("D4", Support.EXPERIMENTAL),
+            ("0F", Support.NOT_SUPPORTED),
+            ("24", Support.NOT_SUPPORTED),
+            ("ZZZ", Support.UNKNOWN),
+            (None, Support.UNKNOWN),
+        ):
+            self.kindle.model_code = code
+            self.assertEqual(install.check()["support"], support, code)
+        self.assertIn("Paperwhite 2 (2013)", install.report(install.check()))
         self.kindle.model_code = "0PP"
         (self.root / "system/version.txt").write_text("Kindle 5.16.2.1.1")
-        self.assertEqual(install.check()["support"], install.NOT_TESTED)
+        self.assertEqual(install.check()["support"], Support.EXPERIMENTAL)
 
     def test_model_code_is_all_that_is_kept_of_a_serial(self) -> None:
-        self.assertEqual(install.model_code("G000PP0000000000"), "0PP")
-        self.assertEqual(install.model_code("B0D4000000000000"), "D4")
+        self.assertEqual(kashkol_models.model_code("G000PP0000000000"), "0PP")
+        self.assertEqual(kashkol_models.model_code("B0D4000000000000"), "D4")
 
     def test_without_kual_or_koreader(self) -> None:
         shutil.rmtree(self.root / "extensions")
@@ -246,19 +266,6 @@ class Install(Case):
         self.assertEqual((self.root / "kashkol/fonts/Mine.ttf").read_bytes(), b"the owner's own")
         self.assertIn("kashkol/fonts/Mine.ttf", install.remove(yes=True, backups=self.backups))
         self.assertEqual(tree(self.root), {**OTHERS, **mine})
-
-    def test_other_model_needs_the_word(self) -> None:
-        self.kindle.model_code = "2BJ"
-        with self.assertRaises(Problem):
-            self.install(yes=True)
-        self.install(yes=True, untested_model=True)
-        self.assertIn("kashkol/bin/kashkol", tree(self.root))
-
-    def test_colour_is_refused_even_with_the_word(self) -> None:
-        self.kindle.model_code = "3H2"
-        with self.assertRaises(Problem):
-            self.install(yes=True, untested_model=True)
-        self.assertFalse((self.root / "kashkol").exists())
 
     def test_package_with_a_foreign_file(self) -> None:
         for name in (
@@ -452,9 +459,11 @@ class Releases(Case):
         self.releases: list[dict[str, object]] = []
         self.publish()
 
-    def make(self, version: str, out: Path) -> subprocess.CompletedProcess[str]:
+    def make(self, version: str, out: Path, *more: Path) -> subprocess.CompletedProcess[str]:
+        if not (self.package / PACKAGE_NOTE).is_file():
+            self.built_for("cortex-a9")
         return subprocess.run(
-            ["sh", str(RELEASE), version, str(self.package), str(out)],
+            ["sh", str(RELEASE), version, str(self.package), *map(str, more), "--out", str(out)],
             capture_output=True,
             text=True,
             timeout=60,
@@ -465,10 +474,14 @@ class Releases(Case):
         folder = self.web / version
         done = self.make(version, folder)
         self.assertEqual(done.returncode, 0, done.stderr)
-        assets = [
-            {"name": n, "browser_download_url": f"{self.url}/{version}/{n}"}
-            for n in (f"kashkol-kindle-{version}.zip", "SHA256SUMS")
-        ]
+        name = f"kashkol-{version}-kindle-{A9.slug}.zip"
+        self.list_release(version, [name, "SHA256SUMS"], prerelease=prerelease, day=day)
+        return folder / name
+
+    def list_release(
+        self, version: str, names: list[str], *, prerelease: bool = False, day: int = 1
+    ) -> None:
+        assets = [{"name": n, "browser_download_url": f"{self.url}/{version}/{n}"} for n in names]
         self.releases.append(
             {
                 "tag_name": f"v{version}",
@@ -479,7 +492,6 @@ class Releases(Case):
             }
         )
         self.publish()
-        return folder / f"kashkol-kindle-{version}.zip"
 
     def publish(self) -> None:
         (self.web / "releases.json").write_text(json.dumps(self.releases))
@@ -514,7 +526,7 @@ class Releases(Case):
         self.assertFalse((self.base / "out").exists())
 
     def test_no_release_yet(self) -> None:
-        with self.assertRaisesRegex(Problem, "no release of Kashkol yet"):
+        with self.assertRaisesRegex(Problem, "no release of Kashkol for this Kindle yet"):
             self.fetched(yes=True)
         self.assertEqual(tree(self.root), OTHERS)
 
@@ -531,13 +543,46 @@ class Releases(Case):
             self.assertNotIn("Cookie", headers)
             self.assertNotIn("Authorization", headers)
         self.fetched(yes=True, release="v0.2.0")
-        self.assertEqual(tree(self.root), {**OTHERS, **PROGRAM})
+        self.assertEqual(tree(self.root), {**OTHERS, **PROGRAM, PACKAGE_NOTE: note_of(A9)})
         self.assertIn("v0.3.0-beta", self.fetched(pre=True))
 
     def test_zip_file(self) -> None:
         archive = self.add("0.1.0")
         install.install(str(archive), yes=True, backups=self.backups)
-        self.assertEqual(tree(self.root), {**OTHERS, **PROGRAM})
+        self.assertEqual(tree(self.root), {**OTHERS, **PROGRAM, PACKAGE_NOTE: note_of(A9)})
+
+    def test_each_processor_has_its_zip(self) -> None:
+        a53 = self.base / "a53"
+        fill(a53, {**PROGRAM, PACKAGE_NOTE: b"processor=cortex-a53\n"})
+        a53_program = {"kashkol/bin/kashkol": b"a53 program"}
+        fill(a53, a53_program)
+        folder = self.web / "0.1.0"
+        done = self.make("0.1.0", folder, a53)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("no package for cortex-a7", done.stdout)
+        zips = [f"kashkol-0.1.0-kindle-{g.slug}.zip" for g in (A9, A53)]
+        self.list_release("0.1.0", [*zips, "SHA256SUMS"])
+        self.kindle.model_code = "2BJ"
+        install.install(yes=True, model="Paperwhite 5 (2021)", backups=self.backups)
+        self.assertEqual((self.root / "kashkol/bin/kashkol").read_bytes(), b"a53 program")
+        self.kindle.model_code = "11M"
+        with self.assertRaisesRegex(Problem, "for this Kindle"):
+            install.install(yes=True, model="Oasis 3 (2019)", backups=self.backups)
+
+    def test_the_first_betas_zip_is_for_the_paperwhite_4_only(self) -> None:
+        folder = self.web / "0.1.0"
+        done = self.make("0.1.0", folder)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        new = folder / f"kashkol-0.1.0-kindle-{A9.slug}.zip"
+        old = "kashkol-kindle-0.1.0.zip"
+        new.rename(folder / old)
+        sums = (folder / "SHA256SUMS").read_text().replace(new.name, old)
+        (folder / "SHA256SUMS").write_text(sums)
+        self.list_release("0.1.0", [old, "SHA256SUMS"])
+        self.assertIn(old, self.fetched())
+        self.kindle.model_code = "0G1"
+        with self.assertRaisesRegex(Problem, "no release"):
+            self.fetched()
 
     def test_wrong_checksum(self) -> None:
         archive = self.add("0.1.0")
@@ -625,7 +670,19 @@ class Mcp(Case):
         with mock.patch.object(
             install.install, "__kwdefaults__", {**defaults, "backups": self.backups}
         ):
-            result = self.call("kindle_install", package=str(self.package), confirm=True)
+            # Also for the tested model, the confirmed name must be given.
+            for model in (None, "Paperwhite 3 (2015)"):
+                result = self.call(
+                    "kindle_install", package=str(self.package), confirm=True, model=model
+                )
+                self.assertTrue(result["isError"], result)
+            self.assertEqual(tree(self.root), OTHERS)
+            result = self.call(
+                "kindle_install",
+                package=str(self.package),
+                confirm=True,
+                model="Paperwhite 4 (2018)",
+            )
         self.assertFalse(result["isError"], result)
         self.assertEqual(tree(self.root), {**OTHERS, **PROGRAM})
 

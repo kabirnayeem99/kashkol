@@ -18,6 +18,7 @@ use kashkol::device::Device;
 use kashkol::device::events::Event;
 use kashkol::device::events::Post;
 use kashkol::device::hardware::Tools;
+use kashkol::device::model::Lights;
 use kashkol::device::refresh::Refresh;
 use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
@@ -230,6 +231,7 @@ fn tools(root: &Path) -> Tools {
         set: script(root, "set", &set),
         link: root.join("link"),
         backlight: root.join("brightness"),
+        ..Tools::default()
     }
 }
 
@@ -262,6 +264,18 @@ fn edge_light(path: &Path, root: &Path) {
     let (player, app) = play_steps(path, off, lit, &[Some(up)]);
     assert_eq!(app.shared.light, Some(3));
     assert_eq!(picture(&player, 1), picture(&player, 0));
+
+    // A Kindle without a light: nothing is shown, set or asked.
+    let dark = |app: &mut App| {
+        app.shared.tools = Some(tools.clone());
+        app.shared.lights = Lights::None;
+    };
+    let set = fs::read_to_string(root.join("levels")).unwrap();
+    let (player, app) = play_steps(path, |_| {}, dark, &[Some(up)]);
+    assert_eq!(app.shared.light, None);
+    assert_eq!(picture(&player, 1), picture(&player, 0));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(fs::read_to_string(root.join("levels")).unwrap(), set);
 }
 
 /// The light follows a finger that stays on the left edge, and the end of it

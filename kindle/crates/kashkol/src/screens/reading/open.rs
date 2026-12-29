@@ -37,7 +37,8 @@ pub fn openable(path: &Path) -> bool {
     name.is_some_and(|n| OPENABLE.iter().any(|kind| n.ends_with(kind)))
 }
 
-pub const NOT_OPENABLE: &str = "Kashkol cannot open this kind of book yet. Open it in another reader.";
+pub const NOT_OPENABLE: &str =
+    "Kashkol cannot open this kind of book yet. Open it in another reader.";
 
 /// Laid out books are kept up to this size, those made ahead among them.
 pub const LAYOUT_CACHE: u32 = 64 << 20;
@@ -520,6 +521,23 @@ impl OpenBook {
             }
             // Nowhere to remember it.
             None => self.toast = Some(FORCED_FONTS),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kinds_of_book_that_open() {
+        for name in ["a.EPUB", "a.kepub", "a.fbz", "a.fb2.zip", "a.odt", "a.PDF"] {
+            assert!(openable(Path::new(name)), "{name}");
+        }
+        for name in [
+            "a.cbz", "a.cbr", "a.djvu", "a.chm", "a.doc", "a.zip", "epub",
+        ] {
+            assert!(!openable(Path::new(name)), "{name}");
         }
     }
 }

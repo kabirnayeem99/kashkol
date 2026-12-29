@@ -58,7 +58,7 @@ class CommandLine(test_install.Case):
             ["remove", "folder"],
             ["check", "--yes"],
             ["install", "--data"],
-            ["remove", "--untested-model"],
+            ["remove", "--model", "Voyage (2014)"],
             ["--yes", "remove"],
         ):
             status, out, err = command(*argv)
@@ -175,14 +175,15 @@ class CommandLine(test_install.Case):
         self.assertEqual((status, err), (0, ""))
         self.assertIn("usage: release.sh", out)
         out_folder = str(self.base / "out")
-        for argv in ([], ["0.1.0"], ["0.1.0", str(self.package), out_folder, "more"], ["--bogus"]):
+        for argv in ([], ["0.1.0"], ["0.1.0", str(self.package), "--out"], ["--bogus"]):
             status, out, err = command(*argv, main=main)
             self.assertEqual((status, out), (2, ""), argv)
-        status, out, err = command("one", str(self.package), out_folder, main=main)
+        self.built_for("cortex-a9")
+        status, out, err = command("one", str(self.package), "--out", out_folder, main=main)
         self.assertEqual((status, out), (1, ""))
         self.assertIn("release.sh: no release was made", err)
         with mock.patch.object(zipfile.ZipFile, "writestr", side_effect=KeyboardInterrupt):
-            argv = ["0.1.0", str(self.package), out_folder]
+            argv = ["0.1.0", str(self.package), "--out", out_folder]
             self.assertEqual(command(*argv, main=main), (130, "", ""))
         self.assertEqual(tree(self.base / "out"), {})
 

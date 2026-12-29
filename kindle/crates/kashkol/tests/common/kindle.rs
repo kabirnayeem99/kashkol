@@ -26,6 +26,8 @@ pub const STUBS: &[(&str, &str)] = &[
     (
         "lipc-set-prop",
         r#"
+# A setting that a test has made up.
+if [ "$1" = -i ] && [ -e "$SYS/prop-$3" ]; then echo "$4" >"$SYS/prop-$3"; fi
 case "$1 $3" in
 "com.lab126.pillow disable") rm -f "$SYS/pillow" ;;
 "com.lab126.pillow enable") : >"$SYS/pillow" ;;
@@ -39,6 +41,7 @@ esac
     (
         "lipc-get-prop",
         r#"
+if [ -e "$SYS/prop-$2" ]; then cat "$SYS/prop-$2"; exit 0; fi
 if [ -e "$SYS/blanket" ]; then cat "$SYS/blanket"; else echo "screensaver splash"; fi
 "#,
     ),
@@ -104,7 +107,9 @@ hang) exec sleep 30 ;;
 fail) exit 1 ;;
 no-truetype) case "$*" in *regular=*) exit 1 ;; esac ;;
 esac
-if [ "$1" = -e ]; then echo "screenWidth=1072;screenHeight=1448;"; fi
+if [ "$1" = -e ]; then
+    echo "screenWidth=1072;screenHeight=1448;deviceCodename='${CODENAME:-}';"
+fi
 "#;
 
 /// KOReader's luajit, running the script that holds the framework's name.

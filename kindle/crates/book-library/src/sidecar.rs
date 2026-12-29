@@ -9,8 +9,8 @@ use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use reading_records::{checksum, record};
 use luadata::{Limits, Table};
+use reading_records::{checksum, record};
 
 use crate::fs::{FileSystem, FileType, retry};
 

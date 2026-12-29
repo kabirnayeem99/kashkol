@@ -1,17 +1,18 @@
-//! The front light, set and asked for on one thread. In one line behind each
+//! The front light and its warmth, set and asked for on one thread. In one line behind each
 //! other, a question never overtakes a level still on its way, whose old value
 //! would then be taken for the present one.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::device::events::Post;
-use crate::device::hardware::{LIGHT_PROPERTY, POWERD, Tools};
+use crate::device::hardware::{LIGHT_PROPERTY, POWERD, Tools, WARM_PROPERTY};
 
 /// The stack of a thread that only starts programs.
 const THREAD_STACK: usize = 128 << 10;
 
 enum Order {
     Set(u8),
+    Warm(u8),
     /// Asked after so many choices made here, so that whoever gets the answer
     /// can tell whether a later choice has overtaken it.
     Ask(u32),
@@ -35,6 +36,10 @@ impl LightLine {
         self.tell(Order::Set(level));
     }
 
+    pub(crate) fn set_warm(&self, level: u8) {
+        self.tell(Order::Warm(level));
+    }
+
     pub(crate) fn ask(&self, changes: u32) {
         self.tell(Order::Ask(changes));
     }
@@ -50,15 +55,19 @@ impl LightLine {
 fn serve(tools: &Tools, orders: &Receiver<Order>, post: &Post) {
     while let Ok(first) = orders.recv() {
         // Of several levels only the last matters, and it goes first.
-        let (mut level, mut asked) = (None, None);
+        let (mut level, mut warm, mut asked) = (None, None, None);
         for order in std::iter::once(first).chain(orders.try_iter()) {
             match order {
                 Order::Set(to) => level = Some(to),
+                Order::Warm(to) => warm = Some(to),
                 Order::Ask(changes) => asked = Some(changes),
             }
         }
         if let Some(level) = level {
             tools.set(POWERD, LIGHT_PROPERTY, level);
+        }
+        if let Some(warm) = warm {
+            tools.set(POWERD, WARM_PROPERTY, warm);
         }
         if let Some(changes) = asked {
             tools.report_light(post, changes);
@@ -73,11 +82,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn of_quick_light_taps_only_the_last_is_set() {
+    fn of_quick_light_taps_only_the_last_of_each_is_set() {
         let folder = tempfile::tempdir().expect("a folder");
         let log = folder.path().join("log");
         let set = folder.path().join("set");
-        let script = format!("#!/bin/sh\necho \"$4\" >> '{}'\n", log.display());
+        let script = format!("#!/bin/sh\necho \"$3 $4\" >> '{}'\n", log.display());
         std::fs::write(&set, script).expect("a program");
         std::fs::set_permissions(&set, std::fs::Permissions::from_mode(0o755)).expect("to run");
         let tools = Tools {
@@ -85,14 +94,19 @@ mod tests {
             set,
             link: folder.path().join("link"),
             backlight: folder.path().join("backlight"),
+            warm: true,
         };
         let (commands, received) = mpsc::channel();
         for level in [3, 4, 9] {
             commands.send(Order::Set(level)).expect("sent");
+            commands.send(Order::Warm(level + 1)).expect("sent");
         }
         drop(commands);
         serve(&tools, &received, &Post::default());
         let set = std::fs::read_to_string(log).expect("the log");
-        assert_eq!(set.lines().collect::<Vec<_>>(), ["9"]);
+        assert_eq!(
+            set.lines().collect::<Vec<_>>(),
+            ["flIntensity 9", "currentAmberLevel 10"]
+        );
     }
 }

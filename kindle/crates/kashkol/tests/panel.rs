@@ -364,6 +364,7 @@ fn a_level_on_its_way_is_not_overtaken_by_a_question() {
         ),
         link: root.join("no-link"),
         backlight: root.join("brightness"),
+        ..Tools::default()
     };
     let mut app = knowing(&tools, 22);
     app.shared.sources.fonts = fonts_folder();
@@ -413,6 +414,7 @@ fn a_hung_kindle_program_delays_nothing() {
         set: hangs,
         link: root.join("link"),
         backlight: root.join("brightness"),
+        ..Tools::default()
     };
     let app = &mut app();
     let mut context = Context {
@@ -467,6 +469,7 @@ fn answering(root: &Path, name: &str, seconds: u32, light: &str) -> Tools {
         set: script(root, "set", "exit 0"),
         link: root.join("no-link"),
         backlight: root.join("brightness"),
+        ..Tools::default()
     }
 }
 

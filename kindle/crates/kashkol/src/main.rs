@@ -12,6 +12,7 @@ use kashkol::device::Device;
 use kashkol::device::desktop::{self, Pictures};
 use kashkol::device::events::Event;
 use kashkol::device::events::Post;
+use kashkol::device::model::{self, Lights, Model};
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::loading;
 use kashkol::log::Log;
@@ -53,6 +54,8 @@ struct Arguments {
     /// The size the desktop pictures pretend to be.
     screen: Option<ScreenShape>,
     untested: bool,
+    /// The model the desktop pictures stand for.
+    model: Option<u16>,
     power_pid: Option<PathBuf>,
     pictures: Option<PathBuf>,
     script: String,
@@ -90,6 +93,7 @@ fn arguments() -> Option<Arguments> {
             "--busy" => parsed.busy = Some(rest.next()?.into()),
             "--screen" => parsed.screen = Some(screen_size(rest.next()?.to_str()?)?),
             "--untested" => parsed.untested = true,
+            "--model" => parsed.model = Some(model_number(rest.next()?.to_str()?)?),
             "--power-pid" => parsed.power_pid = Some(rest.next()?.into()),
             "--pictures" => parsed.pictures = Some(rest.next()?.into()),
             "--script" => parsed.script = rest.next()?.into_string().ok()?,
@@ -111,6 +115,45 @@ fn screen_size(text: &str) -> Option<ScreenShape> {
         dpi: dpi.parse().ok()?,
         rotation: 0,
     })
+}
+
+/// The base of the models' numbers, as `model.rs` writes them
+const HEX: u32 = 16;
+
+/// A model's number.
+fn model_number(text: &str) -> Option<u16> {
+    u16::from_str_radix(text.trim_start_matches("0x"), HEX).ok()
+}
+
+/// A line for the log and the report about the screen.
+#[cfg(target_os = "linux")]
+fn describe(geometry: &kashkol::device::screen_info::Geometry) -> String {
+    let shape = geometry.screen;
+    let name = geometry.model.map_or(model::NOT_KNOWN, |m| m.name);
+    let not_tried = if geometry.tested { "" } else { ", not tried" };
+    format!(
+        "{}x{}, {} ppi, line {}, rotation {}, {name}{not_tried}",
+        shape.width, shape.height, shape.dpi, geometry.stride, shape.rotation
+    )
+}
+
+/// On a real Kindle: its own programs answer too, and an unknown model is
+/// called that.
+#[cfg(target_os = "linux")]
+fn tell_kindle(app: &mut App, model: Option<&'static Model>) {
+    tell_model(app, model);
+    app.shared.model_name.get_or_insert(model::NOT_KNOWN);
+    app.shared.tools = Some(kashkol::device::hardware::Tools {
+        warm: model.is_some_and(|m| m.lights == Lights::Warm),
+        ..Default::default()
+    });
+}
+
+/// What the screens are told of the Kindle they run on. A model that is not
+/// known is taken to have a white light.
+fn tell_model(app: &mut App, model: Option<&'static Model>) {
+    app.shared.lights = model.map_or(Lights::White, |m| m.lights);
+    app.shared.model_name = model.map(|m| m.name);
 }
 
 /// The app for a screen. The book list is read on the side: if it is there
@@ -273,6 +316,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         let files = (arguments.books, arguments.cache, arguments.layout);
         let mut app = app(files, import, shape, fonts, facts, log, sender.clone());
         places(&mut app);
+        tell_model(&mut app, arguments.model.and_then(model::of));
         app.shared.sources.preparer = arguments.preparer;
         let player = std::thread::spawn(move || desktop::play(script, sender));
         app.facts.screen = "desktop pictures".into();
@@ -301,17 +345,15 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         )?;
         let geometry = &device.geometry;
         let (shape, tested) = (geometry.screen, geometry.tested);
-        let screen = format!(
-            "{}x{}, {} ppi, line {}, rotation {}",
-            shape.width, shape.height, shape.dpi, geometry.stride, shape.rotation
-        );
+        let model = geometry.model;
+        let screen = describe(geometry);
         log.line(&screen);
         let _power = PowerEvents::start(sender.clone(), arguments.power_pid.as_deref(), &log);
         let files = (arguments.books, arguments.cache, arguments.layout);
         let mut app = app(files, import, shape, fonts, facts, log, sender);
         places(&mut app);
         app.shared.sources.preparer = std::env::current_exe().ok();
-        app.shared.tools = Some(kashkol::device::hardware::Tools::default());
+        tell_kindle(&mut app, model);
         app.facts.screen = screen;
         if !tested {
             app.warn_untested();

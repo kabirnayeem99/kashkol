@@ -23,21 +23,26 @@ trap 'exit 143' TERM
 
 usage() {
     cat <<EOF
-Usage: $SCRIPT_NAME [-h | --help] [--] OUT_FOLDER
+Usage: $SCRIPT_NAME [-h | --help] [--processor NAME] [--] OUT_FOLDER
 
 Build the program for the Kindle and lay out in OUT_FOLDER what is copied to
-the Kindle's storage.
+the Kindle's storage. Each processor has its own build, for these models:
+  cortex-a9   Paperwhite 2, 3 and 4, Voyage, Oasis 1, Basic 1, 2 and 3 (default)
+  cortex-a7   Oasis 2 and 3
+  cortex-a53  Paperwhite 5, 6 and 7, Basic 4 and 5, all Scribes and Colorsofts
 Needs rustup, zig, cargo-zigbuild and llvm (llvm-objdump and llvm-strip).
 
 Options:
-  -h, --help  show this help
+      --processor NAME  cortex-a9, cortex-a7 or cortex-a53
+  -h, --help            show this help
 
 Example:
-  kindle/$SCRIPT_NAME dist
+  kindle/$SCRIPT_NAME --processor cortex-a53 dist-a53
 EOF
 }
 
 OUT_ARG=""
+PROCESSOR=cortex-a9
 
 parse_args() {
     local operands=() is_options=true
@@ -47,6 +52,17 @@ parse_args() {
                 -h | --help)
                     usage
                     exit 0
+                    ;;
+                --processor)
+                    (($# > 1)) || usage_error "--processor needs a name"
+                    PROCESSOR="$2"
+                    shift 2
+                    continue
+                    ;;
+                --processor=*)
+                    PROCESSOR="${1#*=}"
+                    shift
+                    continue
                     ;;
                 --)
                     is_options=false
@@ -60,6 +76,10 @@ parse_args() {
         operands+=("$1")
         shift
     done
+    case "$PROCESSOR" in
+        cortex-a9 | cortex-a7 | cortex-a53) ;;
+        *) usage_error "unknown processor: $PROCESSOR" ;;
+    esac
     ((${#operands[@]} == 1)) || usage_error "one OUT_FOLDER is needed"
     OUT_ARG="${operands[0]}"
 }
@@ -91,13 +111,25 @@ build() {
     RUSTC="$(rustup which --toolchain "$TOOLCHAIN" rustc)"
     export RUSTC
     sysroot="$("$RUSTC" --print sysroot)"
-    # Built for the Paperwhite 4's processor, as crates/engine/build.sh does, with
-    # this machine's folder names kept out of the program.
-    local rust_flags=(-C target-cpu=cortex-a9 -C "target-feature=+crt-static,+neon"
+    # target-cpu alone switches on what the processor has: division and fused
+    # multiply-add on the A7 and A53. The A53's encryption instructions are
+    # optional in that processor, so they stay off.
+    local features="+crt-static,+neon" cpu_flags=("-mcpu=${PROCESSOR/-/_}")
+    if [[ $PROCESSOR == cortex-a53 ]]; then
+        features+=",-aes,-sha2"
+        cpu_flags+=(-Xclang -target-feature -Xclang -aes -Xclang -target-feature -Xclang -sha2)
+    fi
+    # A folder for each processor, so that one build does not undo another. The
+    # first stays where it always was.
+    if [[ $PROCESSOR != cortex-a9 ]]; then
+        export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/${PROCESSOR}"
+    fi
+    # This machine's folder names are kept out of the program.
+    local rust_flags=(-C "target-cpu=${PROCESSOR}" -C "target-feature=${features}"
         "--remap-path-prefix=${cargo_home}=cargo"
         "--remap-path-prefix=${sysroot}=rust"
         "--remap-path-prefix=${repo}=.")
-    local c_flags=(-mcpu=cortex_a9 "-ffile-prefix-map=${repo}=."
+    local c_flags=("${cpu_flags[@]}" "-ffile-prefix-map=${repo}=."
         "-ffile-prefix-map=${cargo_home}=cargo")
     export RUSTFLAGS="${rust_flags[*]}"
     export CFLAGS_armv7_unknown_linux_musleabihf="${c_flags[*]}"
@@ -106,7 +138,7 @@ build() {
     # The symbols stay for the check of the instructions, and are taken off after.
     CARGO_PROFILE_RELEASE_STRIP=false "$cargo" zigbuild --release --locked --target "$TARGET" -p kashkol
     BUILT="${CARGO_TARGET_DIR:-target}/${TARGET}/release/kashkol"
-    crates/engine/check-cpu.sh "$BUILT"
+    crates/engine/check-cpu.sh --cpu "$PROCESSOR" "$BUILT"
 }
 
 # The app's licence, and those of the libraries built into it
@@ -134,6 +166,8 @@ lay_out() {
         die "the program names a folder of this machine"
     fi
     cp launcher/kashkol.sh "$out/kashkol/"
+    # The installers refuse a package on a Kindle with another processor.
+    printf 'processor=%s\n' "$PROCESSOR" >"$out/kashkol/package.txt"
     cp fonts/Mutala-Regular.ttf fonts/Mutala-Bold.ttf \
         fonts/Mutala-Italic.ttf fonts/Mutala-BoldItalic.ttf \
         fonts/MutalaNastaliq-Regular.ttf fonts/MutalaNastaliq-Bold.ttf \

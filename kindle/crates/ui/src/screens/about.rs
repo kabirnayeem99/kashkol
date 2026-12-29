@@ -93,7 +93,11 @@ impl Build<'_> {
                 _ => false,
             };
             if self.has(key) && !unknown {
-                self.row(row(title, value), None, ROW);
+                let mut row = row(title, value);
+                if key == Key::Device {
+                    row.sub = d.get(Key::ModelNote).text().into();
+                }
+                self.row(row, None, ROW);
             }
         }
         if d.get(Key::HasTestPage).on() {

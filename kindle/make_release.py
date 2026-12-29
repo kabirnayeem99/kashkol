@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Makes the files of a release from a package of package.sh: a zip and a KPM package.
+"""Makes the files of a release from packages of package.sh.
+
+For each processor's package: zips and a KPM package, with the models in their names.
 
 It publishes nothing: it prints the command that would. release.sh starts this.
 Docs: docs/build.md.
@@ -24,6 +26,7 @@ from typing import TYPE_CHECKING, Final
 # release.sh starts Python isolated, which leaves this folder off the path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import install
+import kashkol_models as models
 import kashkol_package as contents
 from kashkol_package import Problem
 
@@ -51,15 +54,19 @@ KPM_NEEDS: Final[Mapping[str, list[str]]] = {
     "supported_platforms": ["kindlehf"],
 }
 KPM_SCRIPTS: Final = ("install.sh", "launch.sh", "uninstall.sh")
-KPM_REPOSITORY: Final = "kpm.json"
+# The list `kpm add-repo` reads. KPM cannot tell processors apart, so there is one each.
+KPM_REPOSITORY: Final = "kpm-{processor}.json"
 
 # In the zip that is unpacked onto the Kindle. {version} is filled in.
 UNPACK_NOTE: Final = """Kashkol for Kindle {version}
 
+This zip is for these Kindles only:
+{models}
+
 Unpack this zip onto the Kindle's drive, so that its folders join the ones that
 are there. On a Mac or Linux, in a terminal:
 
-    unzip -o kashkol-unpack-{version}.zip -d /Volumes/Kindle
+    unzip -o {archive} -d /Volumes/Kindle
 
 On Windows: right-click the zip, "Extract All", and choose the Kindle's drive.
 
@@ -73,14 +80,23 @@ Then eject the Kindle and open "Kashkol" in the library or in KUAL.
 # INSTALL.txt of the zip. {repository} and {version} are filled in.
 NOTE: Final = """Kashkol for Kindle {version}
 
+This zip is for these Kindles only:
+{models}
+To find your model, open Settings, Device Options, Device Info.
+
+Only the Paperwhite 4 is tested. The other models are experimental: nobody has
+tried Kashkol on them. If it does not start, hold the power button for about
+40 seconds. The Kindle restarts. Nothing permanent is changed.
+
 Your Kindle must be jailbroken. You also need KUAL and KOReader.
 Use Kashkol at your own risk.
 
 INSTALL WITH THE SCRIPT (safe, also for updates)
 
-Get these two files into one folder:
+Get these three files into one folder:
 https://raw.githubusercontent.com/{repository}/main/kindle/install.py
 https://raw.githubusercontent.com/{repository}/main/kindle/kashkol_package.py
+https://raw.githubusercontent.com/{repository}/main/kindle/kashkol_models.py
 Connect the Kindle. Then run:
     python3 install.py check
     python3 install.py install
@@ -122,13 +138,36 @@ class Options(argparse.Namespace):
     """What the command line says."""
 
     version: str = ""
-    package: str = ""
+    packages: list[str]
     out: str = "."
 
 
-def note(version: str) -> str:
+def model_lines(group: models.Group) -> str:
+    """The models of a build, one on a line."""
+    return "\n".join(f"  {m.name}" for m in models.models_of(group))
+
+
+def note(version: str, group: models.Group) -> str:
     """The text of INSTALL.txt."""
-    return NOTE.format(repository=contents.REPOSITORY, version=version)
+    return NOTE.format(repository=contents.REPOSITORY, version=version, models=model_lines(group))
+
+
+def group_of_package(package: str) -> models.Group:
+    """The build that package.sh says it made."""
+    processor = contents.processor_of(Path(package))
+    group = None if processor is None else models.group_of(processor)
+    if group is None:
+        raise Problem(
+            f"{package}: {contents.PACKAGE_NOTE} names no known processor. "
+            "Make the package with kindle/package.sh."
+        )
+    return group
+
+
+def manifest_note(group: models.Group) -> bytes:
+    """The package's own note: its processor and the models it is for."""
+    names = "".join(f"models={m.name}\n" for m in models.models_of(group))
+    return f"processor={group.processor}\n{names}".encode()
 
 
 def place_in_zip(relative: str) -> str:
@@ -191,12 +230,26 @@ def as_json(value: Mapping[str, object]) -> bytes:
     return (json.dumps(value, indent=2) + "\n").encode()
 
 
-def write_kpm_package(target: Path, version: str, files: Mapping[str, bytes]) -> None:
+def about(group: models.Group) -> dict[str, str]:
+    """What KPM shows of the package, with the models it is for."""
+    names = ", ".join(m.name for m in models.models_of(group))
+    return {**KPM_ABOUT, "description": f"{KPM_ABOUT['description']}. For {names}."}
+
+
+def serial_codes(group: models.Group) -> bytes:
+    """The codes of the serial numbers that install.sh lets in, one on a line."""
+    codes = (models.serial_code(i) for m in models.models_of(group) for i in m.ids)
+    return "".join(f"{code}\n" for code in codes).encode()
+
+
+def write_kpm_package(
+    target: Path, version: str, group: models.Group, files: Mapping[str, bytes]
+) -> None:
     """Writes the KPM package, a tar.gz that is the same from one run to the next."""
     manifest = {
         "manifest_version": KPM_FORMAT,
         "id": KPM_ID,
-        **KPM_ABOUT,
+        **about(group),
         "version": kpm_version(version),
         **KPM_NEEDS,
     }
@@ -204,6 +257,7 @@ def write_kpm_package(target: Path, version: str, files: Mapping[str, bytes]) ->
     entries = {
         "manifest.json": as_json(manifest),
         "files.txt": "".join(f"{name}\n" for name in files).encode(),
+        "codes.txt": serial_codes(group),
         **{name: (KINDLE / "kpm" / name).read_bytes() for name in KPM_SCRIPTS},
         **{f"payload/{name}": data for name, data in files.items()},
     }
@@ -224,7 +278,7 @@ def write_kpm_package(target: Path, version: str, files: Mapping[str, bytes]) ->
         part.unlink(missing_ok=True)
 
 
-def kpm_repository(version: str, package: str) -> bytes:
+def kpm_repository(version: str, group: models.Group, package: str) -> bytes:
     """The list of packages that `kpm add-repo` reads, with this release's only."""
     address = f"https://github.com/{contents.REPOSITORY}/releases/download/v{version}/{package}"
     release = {"url": address, "version": kpm_version(version), **KPM_NEEDS}
@@ -234,7 +288,7 @@ def kpm_repository(version: str, package: str) -> bytes:
             "id": KPM_ID,
             "name": KPM_ABOUT["name"],
             "description": "Releases of Kashkol",
-            "packages": {KPM_ID: {**KPM_ABOUT, "artifacts": [release]}},
+            "packages": {KPM_ID: {**about(group), "artifacts": [release]}},
         }
     )
 
@@ -255,49 +309,70 @@ def publish_command(version: str, made: Sequence[Path]) -> str:
         f"gh release create v{version} {attached} "
         f"--repo {contents.REPOSITORY} --target {git('rev-parse', 'HEAD') or 'COMMIT'} "
         f"--title 'Kashkol for Kindle {version}' "
-        f"--notes 'INSTALL.txt in the zip says how to install.'{pre}"
+        "--notes 'Take the zip with your Kindle model in its name. INSTALL.txt in it says how. "
+        f"Only the Paperwhite 4 is tested.'{pre}"
     )
 
 
-def make_release(version: str, package: str, out: str) -> str:
-    """Writes the release into `out`, and says what was made."""
-    # Refuses a wrong version before anything is written.
-    kpm_version(version)
-    files = read_files(package)
-    folder = Path(out)
-    folder.mkdir(parents=True, exist_ok=True)
-    archive = folder / f"kashkol-kindle-{version}.zip"
+def make_group(
+    version: str, group: models.Group, files: Mapping[str, bytes], folder: Path
+) -> list[Path]:
+    """Writes the zips and the KPM files of one build."""
+    stem = f"{version}-kindle-{group.slug}"
+    files = {**files, contents.PACKAGE_NOTE: manifest_note(group)}
+    archive = folder / f"kashkol-{stem}.zip"
     write_zip(
         archive,
         {
-            contents.ZIP_NOTE: note(version).encode(),
+            contents.ZIP_NOTE: note(version, group).encode(),
             **{place_in_zip(name): data for name, data in files.items()},
         },
     )
     # Not named as the first zip: install.py must never take this one.
-    unpack = folder / f"kashkol-unpack-{version}.zip"
-    write_zip(
-        unpack, {"kashkol/INSTALL.txt": UNPACK_NOTE.format(version=version).encode(), **files}
-    )
-    kpm = folder / f"kashkol-kindle-{version}.kpkg"
-    write_kpm_package(kpm, version, files)
+    unpack = folder / f"kashkol-unpack-{stem}.zip"
+    text = UNPACK_NOTE.format(version=version, models=model_lines(group), archive=unpack.name)
+    write_zip(unpack, {"kashkol/INSTALL.txt": text.encode(), **files})
+    kpm = folder / f"kashkol-{stem}.kpkg"
+    write_kpm_package(kpm, version, group, files)
     made = [archive, unpack, kpm]
-    repository = folder / KPM_REPOSITORY
+    repository = folder / KPM_REPOSITORY.format(processor=group.processor)
     if "-" in version:
         # One of an earlier release would be published with this one.
         repository.unlink(missing_ok=True)
     else:
-        repository.write_bytes(kpm_repository(version, kpm.name))
+        repository.write_bytes(kpm_repository(version, group, kpm.name))
         made.append(repository)
+    return made
+
+
+def make_release(version: str, packages: Sequence[str], out: str) -> str:
+    """Writes the release into `out`, and says what was made."""
+    # Refuses a wrong version or package before anything is written.
+    kpm_version(version)
+    builds: dict[models.Group, dict[str, bytes]] = {}
+    for package in packages:
+        files = read_files(package)
+        group = group_of_package(package)
+        if group in builds:
+            raise Problem(f"Two packages are for {group.processor}.")
+        builds[group] = files
+    folder = Path(out)
+    folder.mkdir(parents=True, exist_ok=True)
+    made: list[Path] = []
+    for group in models.GROUPS:
+        if group in builds:
+            made += make_group(version, group, builds[group], folder)
     checksums = folder / "SHA256SUMS"
     checksums.write_text(
         "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in made)
     )
     made.append(checksums)
-    names = "".join(f"\n  {path}" for path in made)
+    listed = "".join(f"\n  {path}" for path in made)
+    missing = [g.processor for g in models.GROUPS if g not in builds]
+    warning = f"\nWARNING: there is no package for {', '.join(missing)}." if missing else ""
     return (
-        f"Made from {len(files)} files:{names}\n"
-        "\nCheck that the package was built from this commit and that it is pushed. "
+        f"Made from {len(builds)} packages:{listed}{warning}\n"
+        "\nCheck that the packages were built from this commit and that it is pushed. "
         f"Then run:\n\n{publish_command(version, made)}"
     )
 
@@ -308,18 +383,18 @@ def command_line() -> argparse.ArgumentParser:
         prog=PROG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            "Make a release from PACKAGE, a folder made by package.sh. OUT_FOLDER gets\n"
-            "kashkol-kindle-VERSION.zip for install.py, kashkol-unpack-VERSION.zip to unpack onto\n"
-            "the Kindle, a .kpkg for KPM, kpm.json (not for a pre-release) and SHA256SUMS.\n"
-            "The same package gives the same files.\n"
+            "Make a release from PACKAGEs, folders made by package.sh, one for each processor.\n"
+            "For each, OUT_FOLDER gets a zip for install.py, a zip to unpack onto the Kindle,\n"
+            "a .kpkg for KPM and kpm-PROCESSOR.json (not for a pre-release). The names say the\n"
+            "models. Also SHA256SUMS. The same packages give the same files.\n"
             "Nothing is published: the command that would is printed."
         ),
-        epilog=f"example: kindle/{PROG} 0.1.0 dist release",
+        epilog=f"example: kindle/{PROG} 0.1.0 dist-a9 dist-a7 dist-a53 --out release",
     )
     parser.add_argument("version", metavar="VERSION", help="for example 0.1.0 or 0.1.0-beta.1")
-    parser.add_argument("package", metavar="PACKAGE", help="a folder made by package.sh")
+    parser.add_argument("packages", metavar="PACKAGE", nargs="+", help="folders made by package.sh")
     parser.add_argument(
-        "out", metavar="OUT_FOLDER", nargs="?", help="where to put them (default: here)"
+        "--out", "-o", metavar="OUT_FOLDER", help="where to put them (default: here)"
     )
     return parser
 
@@ -328,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
     """Runs the command line and returns the exit status."""
     options = command_line().parse_args(argv, Options())
     try:
-        done = make_release(options.version, options.package, options.out or ".")
+        done = make_release(options.version, options.packages, options.out or ".")
     except KeyboardInterrupt:
         return 130
     except (Problem, OSError) as error:

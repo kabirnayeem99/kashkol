@@ -1,5 +1,5 @@
 //! The quick panel's state and what its taps do: what is known when it opens,
-//! the thread that asks and tells the Kindle, and the light's steps.
+//! the thread that asks and tells the Kindle, and the lights' steps.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -10,6 +10,7 @@ use crate::clock::{clock_and_date, now};
 use crate::device::events::Post;
 use crate::device::hardware::{CONNECTED, POWERD, Report, Tools, WIFID, battery};
 use crate::device::light::LIGHT_MAX;
+use crate::device::model::Lights;
 use crate::screens::Shared;
 
 /// The stack of a thread that only starts programs.
@@ -46,6 +47,14 @@ fn night(on: bool) -> Toggle {
     if on { Toggle::On } else { Toggle::Off }
 }
 
+/// A light's bar at this level.
+fn bar(level: Option<u8>) -> Light {
+    Light {
+        level,
+        max: LIGHT_MAX,
+    }
+}
+
 /// The panel as it opens, with what is known at once, and the way to the thread
 /// that asks and tells the Kindle; it ends once this is dropped.
 pub(crate) fn opened(shared: &mut Shared, tools: Tools) -> (Panel, Option<Sender<Order>>) {
@@ -80,10 +89,8 @@ pub(crate) fn opened(shared: &mut Shared, tools: Tools) -> (Panel, Option<Sender
         } else {
             Wifi::Unknown
         }),
-        light: Light {
-            level: shared.light,
-            max: LIGHT_MAX,
-        },
+        light: (shared.lights != Lights::None).then(|| bar(shared.light)),
+        warm: (shared.lights == Lights::Warm).then(|| bar(shared.warm)),
         usb: Some(Toggle::Off),
         ssh,
         ..Panel::default()
@@ -114,11 +121,29 @@ pub(crate) fn night_tapped(panel: &mut Panel, shared: &mut Shared) {
 /// Sets the light as near to `level` as it goes. False if it is there already.
 pub(crate) fn light_to(panel: &mut Panel, shared: &mut Shared, level: i32) -> bool {
     let level = stepped(0, level);
-    if panel.light.level == Some(level) {
+    if !moved(panel.light.as_mut(), level) {
         return false;
     }
-    panel.light.level = Some(level);
     shared.light_set(level);
+    true
+}
+
+/// The same for the warmth.
+pub(crate) fn warm_to(panel: &mut Panel, shared: &mut Shared, level: i32) -> bool {
+    let level = stepped(0, level);
+    if !moved(panel.warm.as_mut(), level) {
+        return false;
+    }
+    shared.warm_set(level);
+    true
+}
+
+/// Takes a bar to `level`. False if there is none, or it is there already.
+fn moved(bar: Option<&mut Light>, level: u8) -> bool {
+    let Some(bar) = bar.filter(|bar| bar.level != Some(level)) else {
+        return false;
+    };
+    bar.level = Some(level);
     true
 }
 
@@ -131,8 +156,11 @@ pub(crate) fn answered(panel: &mut Panel, shared: &Shared, report: &Report) -> b
     if let Some(wifi) = report.wifi {
         panel.wifi = wifi;
     }
-    if report.light.is_some() {
-        panel.light.level = shared.light;
+    if let Some(light) = panel.light.as_mut().filter(|_| report.light.is_some()) {
+        light.level = shared.light;
+    }
+    if let Some(warm) = panel.warm.as_mut().filter(|_| report.warm.is_some()) {
+        warm.level = shared.warm;
     }
     true
 }
@@ -179,6 +207,7 @@ fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screens::Sources;
 
     #[test]
     fn a_tap_turns_the_wifi_the_other_way() {
@@ -200,6 +229,7 @@ mod tests {
             wifi: Some(Wifi::Off),
             asked: Some(shared.changes),
             light: None,
+            warm: None,
         };
         assert!(matches!(
             wifi_tapped(&mut panel, &mut shared),
@@ -209,6 +239,55 @@ mod tests {
         assert_eq!(panel.wifi, Wifi::TurningOn);
         assert!(wifi_tapped(&mut panel, &mut shared).is_some());
         assert!(wifi_tapped(&mut panel, &mut shared).is_none(), "stopping");
+    }
+
+    #[test]
+    fn a_warmth_answer_older_than_a_choice_is_not_taken() {
+        let mut shared = Shared::new(Sources::default());
+        shared.lights = Lights::Warm;
+        shared.tools = Some(Tools {
+            get: "/usr/bin/false".into(),
+            set: "/usr/bin/true".into(),
+            ..Tools::default()
+        });
+        let mut panel = Panel {
+            warm: Some(bar(Some(3))),
+            ..Panel::default()
+        };
+        let old = Report {
+            wifi: None,
+            light: None,
+            warm: Some(3),
+            asked: Some(shared.changes),
+        };
+        assert!(warm_to(&mut panel, &mut shared, 9));
+        shared.note(&old);
+        assert!(!answered(&mut panel, &shared, &old));
+        assert_eq!(shared.warm, Some(9));
+        assert_eq!(panel.warm, Some(bar(Some(9))));
+    }
+
+    #[test]
+    fn there_is_a_bar_only_for_a_light_that_is_there() {
+        for (lights, light, warm) in [
+            (Lights::None, false, false),
+            (Lights::White, true, false),
+            (Lights::Warm, true, true),
+        ] {
+            let mut shared = Shared::new(Sources::default());
+            shared.lights = lights;
+            let tools = Tools {
+                get: "/usr/bin/false".into(),
+                set: "/usr/bin/false".into(),
+                ..Tools::default()
+            };
+            let (panel, _commands) = opened(&mut shared, tools);
+            assert_eq!(
+                (panel.light.is_some(), panel.warm.is_some()),
+                (light, warm),
+                "{lights:?}"
+            );
+        }
     }
 
     #[test]

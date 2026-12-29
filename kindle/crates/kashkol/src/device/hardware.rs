@@ -24,6 +24,8 @@ const BYTES_A_KIB: u64 = 1024;
 const PRESSED: Duration = Duration::from_secs(3);
 pub(crate) const POWERD: &str = "com.lab126.powerd";
 pub(crate) const LIGHT_PROPERTY: &str = "flIntensity";
+/// The warm light, as bright as the white one goes.
+pub(crate) const WARM_PROPERTY: &str = "currentAmberLevel";
 pub(crate) const WIFID: &str = "com.lab126.wifid";
 pub(crate) const CONNECTED: Wifi = Wifi::Connected {
     bars: FULL_BARS,
@@ -39,6 +41,8 @@ pub struct Tools {
     pub link: PathBuf,
     /// The kernel's file holding the frontlight's brightness.
     pub backlight: PathBuf,
+    /// Whether the warm light is asked for too: only some Kindles have one.
+    pub warm: bool,
 }
 
 impl Default for Tools {
@@ -48,6 +52,7 @@ impl Default for Tools {
             set: "lipc-set-prop".into(),
             link: "/sys/class/net/wlan0/operstate".into(),
             backlight: "/sys/class/backlight/bl/brightness".into(),
+            warm: false,
         }
     }
 }
@@ -88,6 +93,7 @@ pub(crate) fn ask_space(data: Option<PathBuf>, post: Post) {
 pub struct Report {
     pub(crate) wifi: Option<Wifi>,
     pub(crate) light: Option<u8>,
+    pub(crate) warm: Option<u8>,
     /// For a question, the number of choices made when it was asked; none for
     /// what came of a choice.
     pub(crate) asked: Option<u32>,
@@ -98,6 +104,7 @@ impl Report {
         Report {
             wifi: Some(wifi),
             light: None,
+            warm: None,
             asked: None,
         }
     }
@@ -197,8 +204,8 @@ impl Tools {
         })
     }
 
-    fn light(&self) -> Option<u8> {
-        self.get(POWERD, LIGHT_PROPERTY)?.parse().ok()
+    fn level(&self, property: &str) -> Option<u8> {
+        self.get(POWERD, property)?.parse().ok()
     }
 
     /// Whether the link is up, from one small file: for the first picture.
@@ -206,12 +213,16 @@ impl Tools {
         std::fs::read_to_string(&self.link).is_ok_and(|s| s.trim() == "up")
     }
 
-    /// Asks for the light and tells what it is, if it can be told.
+    /// Asks for the light, and the warmth where there is one, and tells what
+    /// can be told.
     pub(crate) fn report_light(&self, post: &Post, asked: u32) {
-        if let Some(light) = self.light() {
+        let light = self.level(LIGHT_PROPERTY);
+        let warm = self.warm.then(|| self.level(WARM_PROPERTY)).flatten();
+        if light.is_some() || warm.is_some() {
             post.send(Report {
                 wifi: None,
-                light: Some(light),
+                light,
+                warm,
                 asked: Some(asked),
             });
         }
@@ -222,6 +233,7 @@ impl Tools {
             post.send(Report {
                 wifi: Some(wifi),
                 light: None,
+                warm: None,
                 asked: Some(asked),
             });
         }
@@ -261,6 +273,7 @@ mod tests {
             set: "/usr/bin/true".into(),
             link: folder.join("link"),
             backlight: folder.join("backlight"),
+            warm: false,
         }
     }
 
@@ -330,6 +343,23 @@ mod tests {
         let report = report.0.downcast_ref::<Report>().expect("a report");
         assert_eq!((report.light, report.asked), (Some(7), Some(3)));
         assert!(next().0.downcast_ref::<StorageFree>().is_some());
+    }
+
+    #[test]
+    fn the_warmth_is_asked_for_only_where_there_is_one() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let properties = [("flIntensity", "7"), ("currentAmberLevel", "11")];
+        let mut tools = tools(folder.path(), &properties);
+        for (warm, told) in [(false, None), (true, Some(11))] {
+            tools.warm = warm;
+            let (events, received) = std::sync::mpsc::channel();
+            tools.report_light(&Post::new(events), 0);
+            let Ok(Event::Message(message)) = received.try_recv() else {
+                panic!("no answer");
+            };
+            let report = message.0.downcast_ref::<Report>().expect("a report");
+            assert_eq!((report.light, report.warm), (Some(7), told));
+        }
     }
 
     #[test]

@@ -213,6 +213,7 @@ fn a_book_list_that_arrives_during_sleep_asks_the_kindle_nothing() {
         set: root.join("set"),
         link: root.join("link"),
         backlight: root.join("brightness"),
+        ..Tools::default()
     });
     let (deliver, done) = mpsc::channel();
     app.wait_for_books(Loading::new(done, Arc::new(AtomicUsize::new(0))));

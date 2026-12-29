@@ -19,14 +19,15 @@ use crate::device::hardware::{self, Report};
 use crate::device::hardware::{StorageFree, battery};
 use crate::device::identity::Identity;
 use crate::device::idle;
+use crate::device::model::Lights;
 use crate::device::refresh::Refresh;
 use crate::font_samples;
 use crate::layout::ScreenMetrics;
 use crate::library::LibraryScanned;
 use crate::screens::library_update::{LibraryUpdate, Tick};
 use crate::screens::settings_data::{
-    Facts, SettingsData, follow_light, light_level, look_for_dictionaries, next_zone,
-    picture_words, shows, zone_words,
+    Facts, SettingsData, follow_light, kindle_words, light_level, look_for_dictionaries, next_zone,
+    picture_words, zone_words,
 };
 use crate::screens::ssh::SshShown;
 use crate::screens::test_page::TestPage;
@@ -86,7 +87,7 @@ impl Shown {
 
 impl Data for Shown {
     fn shows(&self, what: Shows) -> bool {
-        shows(what)
+        self.settings.shows(what)
     }
 
     fn get(&self, key: Key) -> Value<'_> {
@@ -252,9 +253,16 @@ impl Settings {
             }
             Reply::Changed(key) => {
                 self.keep(context);
-                if key == Key::Light {
-                    let level = light_level(context.shared.settings.light);
-                    context.shared.light_set(level);
+                match key {
+                    Key::Light => {
+                        let level = light_level(context.shared.settings.light);
+                        context.shared.light_set(level);
+                    }
+                    Key::Warmth => {
+                        let level = light_level(context.shared.settings.warmth);
+                        context.shared.warm_set(level);
+                    }
+                    _ => {}
                 }
                 ScreenRequest::Update(Refresh::Partial)
             }
@@ -349,7 +357,8 @@ impl Screen for Settings {
         }
         if event.is::<Report>() {
             // For the slider and the status line; the Kindle is left alone.
-            follow_light(&mut context.shared.settings, context.shared.light);
+            let shared = &mut context.shared;
+            follow_light(&mut shared.settings, shared.light, shared.warm);
             (self.shown.wifi, self.shown.bars) = (context.shared.wifi, context.shared.bars());
             self.shown.load(&context.shared.settings);
             return ScreenRequest::Update(Refresh::Partial);
@@ -386,21 +395,25 @@ pub(crate) fn open_at(context: &mut Context, page: ScreenId) -> Box<dyn Screen> 
     let shape = context.metrics.screen;
     let books = context.covers.books.len();
     let folder = context.covers.library.folder().display().to_string();
+    let (device, experimental) = kindle_words(context.shared.model_name);
     let facts = Facts {
         started_with: context.facts.mode.clone(),
-        device: "Kindle PaperWhite 4".into(),
+        device,
+        experimental,
         identity: Identity::read(Path::new("/")),
         screen: format!("{} × {}, {} ppi", shape.width, shape.height, shape.dpi),
         storage_free: context.shared.storage_free.clone().unwrap_or_default(),
         books,
-        warm_light: false,
+        no_light: context.shared.lights == Lights::None,
+        warm_light: context.shared.lights == Lights::Warm,
         system_sleeps: context.shared.system_sleeps,
     };
     let post = context.shared.post.clone();
     let data = context.shared.sources.data.clone();
     context.shared.ask_light();
     hardware::ask_space(data, post);
-    follow_light(&mut context.shared.settings, context.shared.light);
+    let shared = &mut context.shared;
+    follow_light(&mut shared.settings, shared.light, shared.warm);
     let settings = &context.shared.settings;
     let mut screen = Settings::new(context.metrics, page, facts, folder, settings);
     screen.shown.own = sleep_pictures::own_folder(context.shared.sources.settings.as_deref());

@@ -6,17 +6,41 @@ The first download is a beta, on the [releases page](https://github.com/kabirnay
 
 ## Supported Kindles
 
-| Kindle | Support |
-|---|---|
-| Paperwhite 4 (2018, 10th generation), firmware 5.18.1 | **Main device.** Tested. |
-| Paperwhite 5, 5 Signature Edition and 6, Basic (10th generation and later), Oasis 2 and 3, Scribe | **Experimental, not tried yet.** Should start. Page buttons, rotation and warm light do not work yet. |
-| Paperwhite 2 and 3, Voyage, Oasis 1, Basic (7th and 8th generation) | **Experimental, not tried yet.** May not start, because the system on them is older than the program expects. |
-| Colorsoft, Scribe Colorsoft | **Not supported yet.** Kashkol does not start and changes nothing. |
-| Touch, Paperwhite 1, Kindle 4, Kindle Keyboard, DX and older | **Not supported.** The system or processor is too old. |
+To find your model, open **Settings**, then **Device Options**, then **Device Info**.
 
-Experimental means that it may be unstable. Kashkol says so at the start and lets you continue or exit.
+| Kindle | Status | The file name ends in |
+|---|---|---|
+| Paperwhite 4 (2018) | **Tested** | `paperwhite-2-3-4-voyage-oasis-1-basic-1-2-3` |
+| Paperwhite 2 (2013) | Experimental (old system, may not start) | `paperwhite-2-3-4-voyage-oasis-1-basic-1-2-3` |
+| Paperwhite 3 (2015) | Experimental (old system, may not start) | `paperwhite-2-3-4-voyage-oasis-1-basic-1-2-3` |
+| Voyage (2014) | Experimental (old system, may not start) | `paperwhite-2-3-4-voyage-oasis-1-basic-1-2-3` |
+| Oasis (2016), the first Oasis | Experimental (old system, may not start) | `paperwhite-2-3-4-voyage-oasis-1-basic-1-2-3` |
+| Basic (2014), 7th generation | Experimental (old system, may not start) | `paperwhite-2-3-4-voyage-oasis-1-basic-1-2-3` |
+| Basic 2 (2016), 8th generation | Experimental (old system, may not start) | `paperwhite-2-3-4-voyage-oasis-1-basic-1-2-3` |
+| Basic 3 (2019), 10th generation | Experimental | `paperwhite-2-3-4-voyage-oasis-1-basic-1-2-3` |
+| Oasis 2 (2017) | Experimental | `oasis-2-3` |
+| Oasis 3 (2019) | Experimental | `oasis-2-3` |
+| Paperwhite 5 (2021), also Signature Edition | Experimental | `paperwhite-5-6-7-basic-4-5-scribe-colorsoft` |
+| Paperwhite 6 (2024), also Signature Edition | Experimental | `paperwhite-5-6-7-basic-4-5-scribe-colorsoft` |
+| Paperwhite 7 (2026) | Experimental | `paperwhite-5-6-7-basic-4-5-scribe-colorsoft` |
+| Basic 4 (2022), 11th generation | Experimental | `paperwhite-5-6-7-basic-4-5-scribe-colorsoft` |
+| Basic 5 (2024) | Experimental | `paperwhite-5-6-7-basic-4-5-scribe-colorsoft` |
+| Scribe (2022) | Experimental | `paperwhite-5-6-7-basic-4-5-scribe-colorsoft` |
+| Scribe 2 (2024) | Experimental | `paperwhite-5-6-7-basic-4-5-scribe-colorsoft` |
+| Scribe 3 (2025) | Experimental | `paperwhite-5-6-7-basic-4-5-scribe-colorsoft` |
+| Scribe Colorsoft (2025) | Experimental | `paperwhite-5-6-7-basic-4-5-scribe-colorsoft` |
+| Colorsoft (2024), also Signature Edition | Experimental | `paperwhite-5-6-7-basic-4-5-scribe-colorsoft` |
+| Colorsoft 2 (2026) | Experimental | `paperwhite-5-6-7-basic-4-5-scribe-colorsoft` |
 
-A Paperwhite 4 with other firmware is also not tested, but Kashkol shows no warning there. If you try another Kindle, [open an issue](https://github.com/kabirnayeem99/kashkol/issues) with the model, the firmware and what worked. Do not send the serial number.
+**Tested** means that we use Kashkol on this Kindle.
+
+**Experimental** means that the code for this model is there, but nobody has tried it on this model. It can show the screen wrongly, miss touches or not start. If it does not start or the screen hangs, hold the power button for about 40 seconds. The Kindle restarts. Kashkol changes nothing permanent.
+
+Kashkol does not run on the Touch, the first Paperwhite, the Kindle 4, the Kindle Keyboard, the DX and older Kindles.
+
+Each release has one zip for each of the three file names, for example `kashkol-VERSION-kindle-oasis-2-3.zip`. Take only the file with your model in its name. The program is built for the processor of these models, and it does not run on another one. The first betas have one file, `kashkol-kindle-VERSION.zip`. It is for the Paperwhite 4 only.
+
+A Paperwhite 4 with firmware other than 5.18.1 is not tested. If you try another Kindle, [open an issue](https://github.com/kabirnayeem99/kashkol/issues) with the model, the firmware and what worked. Do not send the serial number.
 
 ## Three ways to have it
 
@@ -36,15 +60,17 @@ Each way to install adds the entries for the library and for KUAL.
     python3 kindle/install.py install dist             # shows the plan
     python3 kindle/install.py install dist --yes       # installs
 
-The script is two files, `kindle/install.py` and `kindle/kashkol_package.py`. If you download them without the source, keep them in one folder. `python3 kindle/install.py install --help` shows the options of a command.
+The script is three files, `kindle/install.py`, `kindle/kashkol_package.py` and `kindle/kashkol_models.py`. If you download them without the source, keep them in one folder. `python3 kindle/install.py install --help` shows the options of a command.
 
-`dist` is a [package that you built](build.md). A release zip works in its place. Without either, `install` downloads the newest release. So far there is only a beta, so add `--pre`.
+`dist` is a [package that you built](build.md) for your model's processor. A release zip works in its place. Without either, `install` downloads the newest release. So far there is only a beta, so add `--pre`.
 
 - A download is checked against its checksum. The script sends nothing about you or the Kindle. Add `--pre` for a pre-release.
 - `check` reads the model code from the USB serial number. It does not keep or print the number.
 - With `--yes`, it copies Kashkol's files and reading data to `~/kashkol-backups`. Then it copies each file, reads it back and compares it.
 - macOS cannot open some file names on a Kindle: those with the Bengali letters য়, ড় or ঢ় as one character (U+09DF, U+09DC, U+09DD). The script lists the names it cannot read and marks the backup incomplete. It continues only if the command does not replace or delete that data.
-- Add `--untested-model` for a Kindle that is not the main device.
+- The script reads your model and picks the file for it. It refuses a package for another processor.
+- For an experimental Kindle, first check the model that the plan names. Then add `--model` with that exact name, for example `--model "Paperwhite 5 (2021)"`.
+- If the script cannot read the model, it lists the models. Add `--model` with yours. It does not guess.
 - It writes only `kashkol/`, `extensions/kashkol/`, `documents/kashkol.sh` and `documents/kashkol-no-framework.sh`.
 - It does not eject the Kindle and starts nothing.
 - If a copy stops in the middle, connect the Kindle again and repeat the command.
@@ -54,9 +80,9 @@ The script is two files, `kindle/install.py` and `kindle/kashkol_package.py`. If
 
 **Do not drag the folder `documents` or `extensions` to the Kindle, and do not choose "Replace".** macOS replaces the whole folder. `documents` holds your books. Use this way only for the first installation.
 
-A release zip has numbered folders that name the target. Its `INSTALL.txt` gives the steps. For a package that you built:
+First find your model (see Supported Kindles) and take the zip with that model in its name. A release zip has numbered folders that name the target. Its `INSTALL.txt` gives the steps. For a package that you built:
 
-1. Build the package.
+1. Build the package [for your model](build.md#kindle-app).
 2. Connect the Kindle.
 3. If the Kindle has a folder `kashkol`, stop. Use the script.
 4. Copy the folder `dist/kashkol` to the root of the Kindle.
@@ -66,9 +92,9 @@ A release zip has numbered folders that name the target. Its `INSTALL.txt` gives
 
 ## With one zip
 
-`kashkol-unpack-VERSION.zip` is unpacked straight onto the Kindle, for the first installation and for updates. Your reading data is not in it, so it stays as it is. Connect the Kindle. On a Mac or Linux, with the folder where the Kindle appears:
+`kashkol-unpack-VERSION-kindle-MODELS.zip` is unpacked straight onto the Kindle, for the first installation and for updates. Your reading data is not in it, so it stays as it is. Connect the Kindle. On a Mac or Linux, with the folder where the Kindle appears:
 
-    unzip -o kashkol-unpack-VERSION.zip -d /Volumes/Kindle
+    unzip -o kashkol-unpack-VERSION-kindle-MODELS.zip -d /Volumes/Kindle
 
 On Windows, right-click the zip, choose "Extract All" and then the Kindle's drive. Eject the Kindle and open Kashkol.
 
@@ -78,9 +104,11 @@ On Windows, right-click the zip, choose "Extract All" and then the Kindle's driv
 
 **This way does not work yet.** It does not get betas, and there is only a beta so far. We did not test it on a real Kindle. [KPM](https://github.com/KindleModding/KPM) is the package manager of the Kindle Modding community. The package needs firmware 5.16.3 or later. You still need KOReader.
 
+Each processor has its own list. Use `cortex-a9` for the file names that end in `paperwhite-2-3-4-voyage-oasis-1-basic-1-2-3`, `cortex-a7` for `oasis-2-3` and `cortex-a53` for `paperwhite-5-6-7-basic-4-5-scribe-colorsoft`. The package checks the model when it installs. On a wrong model it stops and changes nothing.
+
 In a terminal on the Kindle (kTerm or SSH), once:
 
-    kpm add-repo https://github.com/kabirnayeem99/kashkol/releases/latest/download/kpm.json
+    kpm add-repo https://github.com/kabirnayeem99/kashkol/releases/latest/download/kpm-cortex-a9.json
     kpm install kashkol
 
 After that:
@@ -94,6 +122,8 @@ In the Kindle's search bar, put `;` before a command: `;kpm launch kashkol`. The
 Close Kashkol first: KPM changes nothing while it runs. `uninstall` keeps your reading data, settings, SSH keys, sleep pictures and your own fonts in the folder `kashkol`. It makes no backup.
 
 ## With an AI agent
+
+The agent shows you the model that it found, and asks you to confirm it before it installs. This is also so for the Paperwhite 4.
 
 Paste this line into your AI agent:
 

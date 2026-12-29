@@ -87,7 +87,7 @@ Choose a new word in this order:
 | **Highlight** | Marked text, with or without a note. | both | Highlight |
 | **Note** | The person's own words on a highlight. | both | Note |
 | **Bookmark** | A marked place without marked text. | Kindle | Bookmark |
-| **Annotation** | A highlight or bookmark as KOReader stores it. | both | (not shown) |
+| **Annotation** | A highlight or bookmark in a reading record. | both | (not shown) |
 | **Selection** | The words held now, before anything is done with them. | both | (not shown) |
 | **Link / Footnote** | A link on a page. A footnote is a link that shows a note. | both | Go to note |
 | **Book search** | Search inside the open book. | both | Search in book |
@@ -165,7 +165,7 @@ The check `words` (`./check.sh words`) reads this table. It refuses these words 
 | Metadata | KOReader's, calibre's and EPUB's own files and fields. For all else, use "book details". |
 | Device | hardware and protocols. People read books on an e-reader. |
 | Source | a book source |
-| xpointer | KOReader's text form of a place |
+| xpointer | The engine's text form of a place |
 | Layout | a book's laid-out pages |
 
 Names in saved files, settings, databases, KOReader's records, command-line options, JSON, MCP tools and web addresses do not follow this list. They stay as they are, so that old data can still be read.

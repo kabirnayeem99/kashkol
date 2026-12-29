@@ -1,5 +1,6 @@
 //! The Kindle: positioned writes to the framebuffer, refreshes through `fbink`,
-//! touches read from the input device, power events from `lipc-wait-event`.
+//! touches and page buttons read from the input devices, power events from
+//! `lipc-wait-event`.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read};
@@ -15,6 +16,8 @@ use crate::device::events::Event;
 use crate::device::hardware::Tools;
 use crate::device::hardware::battery;
 use crate::device::model;
+use crate::device::model::PageButtons;
+use crate::device::page_buttons;
 use crate::device::refresh;
 use crate::device::refresh::Refresh;
 use crate::device::screen_info::{Geometry, parse};
@@ -29,7 +32,7 @@ const MOST_ANSWER: u64 = 1 << 16;
 // Stacks of the threads that only read, and of the one that runs a program
 const READER_STACK: usize = 64 << 10;
 const SLEEP_STACK: usize = 128 << 10;
-/// The input event files looked at for the touchscreen
+/// The input event files looked at for the touchscreen and the page buttons
 const EVENT_FILES: u32 = 16;
 /// After this long without a touch a half-seen one is forgotten
 const TOUCH_FORGOTTEN: Duration = Duration::from_secs(10);
@@ -86,6 +89,8 @@ pub struct Kindle {
     refreshing: Option<Child>,
     pub geometry: Geometry,
     touch: evdev::Device,
+    /// The devices with page buttons that may be taken along with it.
+    buttons: Vec<evdev::Device>,
     /// Set when the launcher paused the window manager.
     awesome: bool,
     /// A Kindle with ads, which draws its own sleep screen. Only there is the
@@ -111,7 +116,8 @@ impl Kindle {
     ) -> io::Result<Kindle> {
         let geometry = screen(&fbink)?;
         let framebuffer = OpenOptions::new().write(true).open(framebuffer)?;
-        let (path, input) = find_touch()?;
+        let tried = geometry.model.is_some_and(|m| m.tested);
+        let (path, input) = find_touch(!tried)?;
         let touch = evdev::Device::from_fd(input.try_clone()?.into())?;
         let sensor = touch_sensor(&touch, &geometry);
         // The log has always called this `Panel`.
@@ -120,7 +126,11 @@ impl Kindle {
         std::thread::Builder::new()
             .name("touch".into())
             .stack_size(READER_STACK)
-            .spawn(move || read_touches(input, sensor, &events))?;
+            .spawn({
+                let events = events.clone();
+                move || read_touches(input, sensor, &events)
+            })?;
+        let buttons = open_buttons(&path, &geometry, &events)?;
         Ok(Kindle {
             framebuffer,
             fbink,
@@ -132,6 +142,7 @@ impl Kindle {
             faster: false,
             geometry,
             touch,
+            buttons,
             awesome,
             ads,
         })
@@ -154,20 +165,33 @@ fn is_touchscreen(device: &evdev::Device) -> bool {
     })
 }
 
-/// A touchscreen by what it reports, preferring the known name.
-fn find_touch() -> io::Result<(PathBuf, File)> {
-    let mut found = None;
-    for number in 0..EVENT_FILES {
+/// The input devices that can be opened, with their event files.
+fn input_devices() -> impl Iterator<Item = (PathBuf, File, evdev::Device)> {
+    (0..EVENT_FILES).filter_map(|number| {
         let path = PathBuf::from(format!("/dev/input/event{number}"));
-        let Ok(file) = File::open(&path) else {
-            continue;
-        };
-        let Ok(device) = file
-            .try_clone()
-            .and_then(|f| evdev::Device::from_fd(f.into()))
-        else {
-            continue;
-        };
+        let (file, device) = open_input(&path)?;
+        Some((path, file, device))
+    })
+}
+
+fn open_input(path: &Path) -> Option<(File, evdev::Device)> {
+    let file = File::open(path).ok()?;
+    let device = evdev::Device::from_fd(file.try_clone().ok()?.into()).ok()?;
+    Some((file, device))
+}
+
+/// A touchscreen by what it reports. With `linked`, the one the Kindle itself
+/// names comes first (some have a pen as well), and then the known name.
+fn find_touch(linked: bool) -> io::Result<(PathBuf, File)> {
+    let link = Path::new(model::TOUCH_LINK);
+    if linked
+        && let Some((file, device)) = open_input(link)
+        && is_touchscreen(&device)
+    {
+        return Ok((link.into(), file));
+    }
+    let mut found = None;
+    for (path, file, device) in input_devices() {
         if is_touchscreen(&device) {
             let preferred = device.name() == Some(model::TOUCH_NAME);
             if preferred || found.is_none() {
@@ -187,12 +211,80 @@ fn find_touch() -> io::Result<(PathBuf, File)> {
     }
 }
 
+fn has_key(device: &evdev::Device, code: u16) -> bool {
+    device
+        .supported_keys()
+        .is_some_and(|keys| keys.contains(evdev::KeyCode::new(code)))
+}
+
+/// The device of the power button is never taken for the app alone.
+fn may_grab(device: &evdev::Device) -> bool {
+    !has_key(device, page_buttons::KEY_POWER)
+}
+
+/// Reads every device with page buttons, other than the touchscreen, each on a
+/// thread of its own. Returns those that may be grabbed. On a model that is not
+/// known, the buttons are taken to turn as their names say.
+fn open_buttons(
+    touch: &Path,
+    geometry: &Geometry,
+    events: &Sender<Event>,
+) -> io::Result<Vec<evdev::Device>> {
+    let layout = geometry.model.map_or(PageButtons::AsNamed, |m| m.buttons);
+    let mut grabbed = Vec::new();
+    if layout == PageButtons::None {
+        return Ok(grabbed);
+    }
+    let touch = std::fs::canonicalize(touch).ok();
+    let turned = geometry.turned();
+    for (path, input, device) in input_devices() {
+        let has_buttons = page_buttons::KEYS.iter().any(|&k| has_key(&device, k));
+        if !has_buttons || std::fs::canonicalize(&path).ok() == touch {
+            continue;
+        }
+        eprintln!("page buttons: {}, {layout:?}", path.display());
+        let events = events.clone();
+        std::thread::Builder::new()
+            .name("buttons".into())
+            .stack_size(READER_STACK)
+            .spawn(move || read_buttons(input, layout, turned, &events))?;
+        if may_grab(&device) {
+            grabbed.push(device);
+        }
+    }
+    Ok(grabbed)
+}
+
+/// Without page buttons the screen still turns the pages, so an end here ends
+/// nothing else.
+fn read_buttons(mut input: File, layout: PageButtons, turned: bool, events: &Sender<Event>) {
+    let mut record = [0; RECORD];
+    while input.read_exact(&mut record).is_ok() {
+        if let Some(forward) = page_buttons::record(layout, turned, &record)
+            && events.send(Event::PageButton { forward }).is_err()
+        {
+            return;
+        }
+    }
+}
+
 /// How the touchscreen's figures map to the screen. Without a range they are
 /// taken to be pixels already.
 fn touch_sensor(device: &evdev::Device, geometry: &Geometry) -> TouchSensor {
+    let pixels = |pixels| Axis {
+        min: 0,
+        max: 0,
+        pixels,
+    };
     let mut sensor = TouchSensor {
+        x: pixels(geometry.screen.width),
+        y: pixels(geometry.screen.height),
         dpi: geometry.screen.dpi,
-        ..TouchSensor::default()
+        slotted: device
+            .supported_absolute_axes()
+            .is_some_and(|axes| axes.contains(evdev::AbsoluteAxisCode::ABS_MT_SLOT)),
+        turned: geometry.turned(),
+        dead_spots: geometry.model.map(|m| m.dead_spots).unwrap_or_default(),
     };
     if let Ok(axes) = device.get_absinfo() {
         for (code, info) in axes {
@@ -235,14 +327,10 @@ impl Kindle {
     fn write_rows(&self, canvas: &Canvas, rows: std::ops::Range<i32>) -> io::Result<()> {
         let stride = self.geometry.stride as u64;
         let width = canvas.width as usize;
-        let mut inverted = Vec::new();
+        let mut buffer = Vec::new();
         for y in rows.start.max(0)..rows.end.min(canvas.height) {
-            let mut row = &canvas.pixels[y as usize * width..][..width];
-            if self.night {
-                inverted.clear();
-                inverted.extend(row.iter().map(|&v| !v));
-                row = &inverted;
-            }
+            let greys = &canvas.pixels[y as usize * width..][..width];
+            let row = self.geometry.row(greys, self.night, &mut buffer);
             self.framebuffer.write_all_at(row, y as u64 * stride)?;
         }
         Ok(())
@@ -269,8 +357,8 @@ impl Kindle {
 
     /// Starts a refresh and does not wait for it. The one before must be over.
     fn refresh(&mut self, kind: Refresh, region: Option<&str>) -> io::Result<()> {
-        // The tried Kindle is the one with REAGL.
-        let (waveform, full) = refresh::mode(kind, self.geometry.tested, self.night, self.faster);
+        let panel = self.geometry.model.map(|m| m.panel);
+        let (waveform, full) = refresh::mode(kind, panel, self.night, self.faster);
         let mut arguments = vec!["-q", "-W", waveform, "-w", "-s"];
         arguments.extend(region);
         if full {
@@ -355,10 +443,19 @@ impl Device for Kindle {
     }
 
     fn grab(&mut self, on: bool) -> io::Result<()> {
-        if on {
+        for buttons in &mut self.buttons {
+            let done = if on { buttons.grab() } else { buttons.ungrab() };
+            // The app works without them.
+            if let Err(error) = done {
+                eprintln!("page buttons: {error}");
+            }
+        }
+        if !on {
+            self.touch.ungrab()
+        } else if may_grab(&self.touch) {
             self.touch.grab()
         } else {
-            self.touch.ungrab()
+            Ok(())
         }
     }
 
@@ -384,7 +481,7 @@ impl Drop for Kindle {
             let _ = child.wait();
         }
         // The kernel does the same when the process dies.
-        let _ = self.touch.ungrab();
+        let _ = self.grab(false);
     }
 }
 

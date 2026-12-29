@@ -2,7 +2,7 @@
 
 [Contents](readme.md) · Next: [2. Library](02-library.md)
 
-The steps to install are in [Install Kashkol on a Kindle](../install.md). You need a jailbroken Kindle, KUAL and KOReader. This page tells you what you see after the installation.
+The steps to install are in [Install Kashkol on a Kindle](../install.md). You need a jailbroken Kindle, KUAL and KOReader. There is one file for each group of Kindle models: take the one with your model in its name. This page tells you what you see after the installation.
 
 ## Start Kashkol
 

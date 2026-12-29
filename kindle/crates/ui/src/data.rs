@@ -219,6 +219,8 @@ pub enum Key {
     /// The app has a page of measured figures, linked from About.
     HasTestPage,
     Device,
+    /// A word under "Device", as for a model that was never tried; or empty.
+    ModelNote,
     Firmware,
     SerialNumber,
     WifiAddress,

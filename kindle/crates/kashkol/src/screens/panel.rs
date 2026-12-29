@@ -1,4 +1,4 @@
-//! The quick panel, over whatever is open: Wi-Fi, night, the light, sleep and
+//! The quick panel, over whatever is open: Wi-Fi, night, the lights, sleep and
 //! the settings. It opens with what is known at once; the Kindle is asked and
 //! told on a thread of its own, which ends soon after the panel closes.
 
@@ -16,7 +16,7 @@ use crate::device::hardware::Tools;
 use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
 pub(crate) use crate::quick_panel::stepped;
-use crate::quick_panel::{Order, answered, light_to, night_tapped, opened, wifi_tapped};
+use crate::quick_panel::{Order, answered, light_to, night_tapped, opened, warm_to, wifi_tapped};
 use crate::screens::settings;
 use crate::screens::ssh::PanelTap;
 use crate::screens::{
@@ -81,6 +81,14 @@ impl QuickPanel {
         }
     }
 
+    fn set_warm(&mut self, level: i32, shared: &mut Shared) -> ScreenRequest {
+        if warm_to(&mut self.panel, shared, level) {
+            ScreenRequest::Update(Refresh::Partial)
+        } else {
+            ScreenRequest::Nothing
+        }
+    }
+
     fn act(&mut self, tap: Tap, context: &mut Context) -> ScreenRequest {
         match tap {
             Tap::Close => ScreenRequest::Back,
@@ -96,10 +104,18 @@ impl QuickPanel {
                 ScreenRequest::Redraw(Refresh::Full)
             }
             Tap::Light(level) => self.set_light(i32::from(level), context.shared),
-            Tap::LightStep(step) => match self.panel.light.level {
+            Tap::LightStep(step) => match self.panel.light.and_then(|light| light.level) {
                 Some(level) => {
                     let level = i32::from(level) + i32::from(step);
                     self.set_light(level, context.shared)
+                }
+                None => ScreenRequest::Nothing,
+            },
+            Tap::Warm(level) => self.set_warm(i32::from(level), context.shared),
+            Tap::WarmStep(step) => match self.panel.warm.and_then(|warm| warm.level) {
+                Some(level) => {
+                    let level = i32::from(level) + i32::from(step);
+                    self.set_warm(level, context.shared)
                 }
                 None => ScreenRequest::Nothing,
             },
@@ -126,9 +142,7 @@ impl QuickPanel {
                 }
             },
             // Not shown, or nothing to do.
-            Tap::Warm(_) | Tap::WarmStep(_) | Tap::ClearNotice(_) | Tap::ClearAll | Tap::Inside => {
-                ScreenRequest::Nothing
-            }
+            Tap::ClearNotice(_) | Tap::ClearAll | Tap::Inside => ScreenRequest::Nothing,
         }
     }
 }
@@ -179,7 +193,7 @@ impl Screen for QuickPanel {
         }
     }
 
-    /// The light's bar goes to where the finger is.
+    /// A light's bar goes to where the finger is.
     fn slide(
         &mut self,
         from: (i32, i32),
@@ -187,7 +201,7 @@ impl Screen for QuickPanel {
         context: &mut Context,
     ) -> Option<ScreenRequest> {
         match quick::hit(&self.nodes, from.0, from.1) {
-            Some(Tap::Light(_)) => Some(self.tap(to.0, from.1, context)),
+            Some(Tap::Light(_) | Tap::Warm(_)) => Some(self.tap(to.0, from.1, context)),
             _ => None,
         }
     }

@@ -241,6 +241,7 @@ fn lipc(name: &str, state: Option<&str>, deaf: bool) -> (Tools, PathBuf) {
         set,
         link: folder.join("link"),
         backlight: folder.join("brightness"),
+        ..Tools::default()
     };
     (tools, folder)
 }

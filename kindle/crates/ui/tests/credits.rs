@@ -209,7 +209,9 @@ fn the_acknowledgements_are_the_credits() {
     }
     let path = here().join("../../../docs/acknowledgements.md");
     let kept = std::fs::read_to_string(&path).expect("the file");
-    let at = kept.find("\n## Licences").expect("the licences");
+    let at = kept
+        .find("\n## Code from other projects")
+        .expect("the code");
     if std::env::var_os("KASHKOL_BLESS").is_some() {
         std::fs::write(&path, wanted + &kept[at..]).expect("written");
         return;

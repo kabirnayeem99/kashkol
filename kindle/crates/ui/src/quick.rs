@@ -113,7 +113,8 @@ pub struct Panel {
     pub charging: bool,
     pub wifi: Wifi,
     pub night: Toggle,
-    pub light: Light,
+    /// None where there is no front light: no row.
+    pub light: Option<Light>,
     /// None where there is no warm light: no row.
     pub warm: Option<Light>,
     /// None leaves the button out, and the row spreads over the rest.
@@ -146,8 +147,8 @@ pub enum Tap {
     Inside,
 }
 
-/// How far down the panel reaches. It depends only on whether there is a warm
-/// light and on the number of notices, not on any state.
+/// How far down the panel reaches. It depends only on which lights there are
+/// and on the number of notices, not on any state.
 pub fn height(screen_size: ScreenSize, panel: &Panel) -> i32 {
     let s = |v| screen_size.s(v);
     let count = panel.notices.len().min(NOTICES) as i32;
@@ -162,12 +163,12 @@ pub fn height(screen_size: ScreenSize, panel: &Panel) -> i32 {
                 0
             }
     };
-    let warm = if panel.warm.is_some() { s(ROW) } else { 0 };
-    // Status, buttons, rule, light, handle, border.
+    let lights = panel.light.iter().chain(&panel.warm).count() as i32 * s(ROW);
+    // Status, buttons, rule, handle, border.
     let top = s(STATUS_HIGH) + s(BUTTONS_HIGH) + s(RULE) + s(GAP);
-    let foot = s(ROW) + s(GAP) + s(ROW) + s(BORDER);
+    let foot = s(GAP) + s(ROW) + s(BORDER);
     let fixed = top + foot;
-    (fixed + warm + notices).min(screen_size.height)
+    (fixed + lights + notices).min(screen_size.height)
 }
 
 fn act(node: Node, tap: Tap) -> Node {
@@ -334,7 +335,7 @@ pub fn panel(screen_size: ScreenSize, fonts: &mut Fonts, panel: &Panel) -> Vec<N
     nodes.push(rule(s(BUTTONS_RULE)));
     let mut y = s(BUTTONS_RULE) + s(RULE) + s(GAP);
     let lights = [
-        Some((panel.light, false)),
+        panel.light.map(|light| (light, false)),
         panel.warm.map(|warm| (warm, true)),
     ];
     for (light, warm) in lights.into_iter().flatten() {

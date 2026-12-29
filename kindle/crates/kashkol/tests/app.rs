@@ -206,6 +206,23 @@ fn scrolling_moves_whole_rows_and_stops_at_the_ends() {
 }
 
 #[test]
+fn page_buttons_turn_like_half_a_screen_and_do_nothing_asleep() {
+    let folder = Folder::new("buttons");
+    for i in 0..20 {
+        folder.book(&format!("Book {i:02}.pdf"));
+    }
+    let on = || Event::PageButton { forward: true };
+    let mut app = folder.app();
+    drive(&mut app, then_exit(vec![on()]), Limits::default());
+    assert_eq!(app.top_row(), 2);
+    // Pressed on the sleep screen.
+    let back = Event::PageButton { forward: false };
+    let events = vec![Event::Sleep, back, TEST, Event::Wake];
+    drive(&mut app, then_exit(events), Limits::default());
+    assert_eq!(app.top_row(), 2);
+}
+
+#[test]
 fn what_comes_right_after_waking_is_not_lost() {
     let folder = Folder::new("wake");
     folder.book("A Book.pdf");

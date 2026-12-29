@@ -8,14 +8,18 @@
     install.py restore BACKUP        put back what a backup holds
     install.py remove                take Kashkol off the Kindle
 
+The model comes from the Kindle's serial number. Only the Paperwhite 4 is
+tested: another one is written to only with --model and its exact name. The
+program is built for each processor, and only the right build is installed.
+
 install, restore and remove only show their plan until --yes is given. Each
 first copies Kashkol's files and reading data to the computer. Only Kashkol's
 own paths are written: nothing of KOReader, no books. The script never ejects
 the Kindle, never starts anything and never jailbreaks. A download asks GitHub
 for the releases of Kashkol and sends nothing about you or the Kindle.
 
-macOS and Linux, Python 3.9 or later, no other modules. kashkol_package.py
-must be in the same folder.
+macOS and Linux, Python 3.9 or later, no other modules. kashkol_package.py and
+kashkol_models.py must be in the same folder.
 """
 
 from __future__ import annotations
@@ -23,7 +27,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
-import enum
 import json
 import os
 import plistlib
@@ -40,6 +43,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 try:
+    from kashkol_models import (
+        Model,
+        Support,
+        Verdict,
+        choices,
+        confirmed,
+        group_of,
+        judge,
+        model_code,
+        models_of,
+    )
     from kashkol_package import (
         CHUNK,
         DATA_FILES,
@@ -60,6 +74,7 @@ try:
         json_text,
         left_unread,
         names,
+        processor_of,
         rank,
         read_backup,
         read_package,
@@ -69,32 +84,13 @@ try:
         walk,
     )
 except ModuleNotFoundError as missing:  # This file was downloaded alone.
-    sys.exit(f"install.py: it needs kashkol_package.py beside it, from the same place. ({missing})")
+    sys.exit(
+        "install.py: it needs kashkol_package.py and kashkol_models.py beside it, "
+        f"from the same place. ({missing})"
+    )
 
 PROG: Final = "install.py"
 AMAZON: Final = 0x1949
-TARGET_FIRMWARE: Final = "5.18.1"
-# Model codes from the serial number.
-PAPERWHITE_4: Final = frozenset(
-    "0PP 0T1 0T2 0T3 0T4 0T5 0T6 0T7 0TJ 0TK 0TL 0TM 0TN 102 103 16Q 16R 16S 16T 16U 16V".split()
-)
-COLOUR: Final = frozenset(
-    "3H2 3H4 3H6 3H7 3H9 3JT 3J6 455 456 4EP 34X 3HB 4VX 4PF 4PH 4F9 4FB 46P".split()
-)
-
-
-class Support(enum.Enum):
-    """How well a Kindle is supported, in the words shown."""
-
-    MAIN = "Main device"
-    NOT_TESTED = "Not tested. Kashkol says so at the start and lets you continue or exit."
-    NOT_SUPPORTED = "Not supported. Kashkol does not start and changes nothing."
-
-
-MAIN: Final = Support.MAIN
-NOT_TESTED: Final = Support.NOT_TESTED
-NOT_SUPPORTED: Final = Support.NOT_SUPPORTED
-
 SPARE: Final = 20 * 1024 * 1024
 DEFAULT_BACKUPS: Final = Path.home() / "kashkol-backups"
 
@@ -107,14 +103,6 @@ class Kindle:
     # Three characters of the serial number that name the model. The serial
     # number itself is not kept.
     model_code: str | None = None
-
-
-def model_code(serial: str) -> str | None:
-    """The characters of a serial number that name the model."""
-    serial = serial.strip().upper()
-    if len(serial) < 6:
-        return None
-    return serial[2:4] if serial[0] in "B9" else serial[3:6]
 
 
 # Finding the Kindle. Only a USB drive of Amazon's counts.
@@ -209,6 +197,8 @@ class Findings(TypedDict):
     kindle: str
     support: Support
     reason: str
+    model: str | None
+    processor: str | None
     firmware: str | None
     kual_folder: bool
     kual_book_seen: bool
@@ -228,29 +218,17 @@ def firmware(root: Path) -> str | None:
     return match[0] if match else None
 
 
-def support(kindle: Kindle) -> tuple[Support, str]:
-    """The state, and why."""
-    version = firmware(kindle.root)
-    code = kindle.model_code
-    if code in COLOUR:
-        return NOT_SUPPORTED, "This is a colour Kindle."
-    if code in PAPERWHITE_4:
-        if version and version.split(".")[:3] == TARGET_FIRMWARE.split("."):
-            return MAIN, f"Paperwhite 4, firmware {version}."
-        return NOT_TESTED, (
-            f"Paperwhite 4, firmware {version or 'unknown'}, not {TARGET_FIRMWARE}. "
-            "On this model Kashkol shows no warning of its own."
-        )
-    if code is None:
-        return NOT_TESTED, "The model could not be read."
-    return NOT_TESTED, f"Model code {code}, not a Paperwhite 4."
+def verdict_of(kindle: Kindle) -> Verdict:
+    """What is known of this Kindle."""
+    return judge(kindle.model_code, firmware(kindle.root))
 
 
 def check(path: str | None = None) -> Findings:
     """Looks at the Kindle and changes nothing."""
     kindle = the_kindle(path)
     root = kindle.root
-    state, reason = support(kindle)
+    verdict = verdict_of(kindle)
+    model = verdict.model
     documents = root / "documents"
     kual_file = any("kual" in p.name.lower() for p in documents.iterdir())
     problems: list[str] = []
@@ -260,12 +238,14 @@ def check(path: str | None = None) -> Findings:
         )
     if not (root / "koreader" / "fbink").is_file():
         problems.append("KOReader is not there (koreader/fbink is missing).")
-    if state == NOT_SUPPORTED:
-        problems.append(NOT_SUPPORTED.value)
+    if verdict.support == Support.NOT_SUPPORTED:
+        problems.append(f"{verdict.support.value} {verdict.reason}")
     return {
         "kindle": str(root),
-        "support": state,
-        "reason": reason,
+        "support": verdict.support,
+        "reason": verdict.reason,
+        "model": None if model is None else model.name,
+        "processor": None if model is None else model.group.processor,
         "firmware": firmware(root),
         "kual_folder": (root / "extensions").is_dir(),
         "kual_book_seen": kual_file,
@@ -284,6 +264,7 @@ def report(result: Findings) -> str:
 
     lines = [
         f"Kindle: {result['kindle']}",
+        f"Model found: {result['model'] or 'not known'}",
         f"Support: {result['support'].value}",
         f"  {result['reason']}",
         f"KUAL 'extensions' folder: {yes(result['kual_folder'])}",
@@ -292,6 +273,8 @@ def report(result: Findings) -> str:
         f"Free space: {result['free_bytes'] // (1024 * 1024)} MB",
         f"Kashkol already there: {yes(result['kashkol_installed'])}",
     ]
+    if result["support"] == Support.UNKNOWN:
+        lines.append(f"The models are:{choices()}")
     lines += [f"PROBLEM: {p}" for p in result["problems"]]
     lines.append("This check cannot prove that the jailbreak works. Nothing was changed.")
     return "\n".join(lines)
@@ -439,24 +422,43 @@ def write(root: Path, source: Path, files: list[str], changed: Changes) -> None:
 # The commands.
 
 
-def ready(path: str | None, *, untested_model: bool) -> Path:
-    """The Kindle's drive, if Kashkol may be written to it."""
+def ready(path: str | None, name: str | None, *, writes: bool) -> tuple[Path, Model]:
+    """The Kindle's drive and model, if Kashkol may be written to it."""
     result = check(path)
     if result["problems"]:
         raise Problem(" ".join(result["problems"]) + " Nothing was changed.")
-    if result["support"] != MAIN and not untested_model:
+    verdict = verdict_of(the_kindle(path))
+    return Path(result["kindle"]), confirmed(verdict, name, writes=writes)
+
+
+def fits(source: Path, model: Model, *, old_allowed: bool) -> None:
+    """Refuses a program that is built for another processor.
+
+    A package that names no processor is from the first betas, which were for
+    the Paperwhite 4. `old_allowed` lets a backup of such a one go back.
+    """
+    processor = processor_of(source)
+    if processor is None:
+        if old_allowed or model.tested:
+            return
         raise Problem(
-            f"{result['support'].value} {result['reason']} "
-            "Use --untested-model to install anyway. Nothing was changed."
+            "This package names no processor. It is an old one, for the Paperwhite 4 only. "
+            "Nothing was changed."
         )
-    return Path(result["kindle"])
+    if processor != model.group.processor:
+        group = group_of(processor)
+        made_for = ", ".join(m.name for m in models_of(group)) if group else "unknown models"
+        raise Problem(
+            f"This package is built for {processor} ({made_for}). {model.name} needs the "
+            f"{model.group.processor} package. Nothing was changed."
+        )
 
 
 def install(
     package: str | None = None,
     *,
     yes: bool = False,
-    untested_model: bool = False,
+    model: str | None = None,
     path: str | None = None,
     backups: Path = DEFAULT_BACKUPS,
     pre: bool = False,
@@ -466,18 +468,23 @@ def install(
     with changes() as changed, tempfile.TemporaryDirectory(prefix="kashkol-") as temporary:
         source = None if package is None else Path(package)
         # Nothing is downloaded for a Kindle that would be refused.
-        root = ready(path, untested_model=untested_model)
+        root, found = ready(path, model, writes=yes)
         what = f"the package {package}"
         again = "--yes"
         if source is None:
-            tag, source = download(Path(temporary), release, pre=pre)
-            what = f"release {tag}"
+            tag, source = download(
+                Path(temporary), found.group.slug, release, pre=pre, old=found.tested
+            )
+            what = f"release {tag}, file {source.name}"
             again = f"--yes --release {tag}"
+        if not found.tested or model is not None:
+            again += f' --model "{found.name}"'
         if source.is_file():
             unpacked = Path(temporary) / "unpacked"
             unpack(source, unpacked)
             source = unpacked
         files = read_package(str(source))
+        fits(source, found, old_allowed=False)
         files = [f for f in files if f not in SLEEP_PICTURES or not safe_path(root, f).exists()]
         need_space(root, source, files)
         # Of the fonts an update takes away the old font's files and no other.
@@ -486,8 +493,10 @@ def install(
             for f in installed(root, data=False)
             if f not in files and (not f.startswith("kashkol/fonts/") or f in OLD_FONTS)
         ]
+        tried = "tested" if found.tested else "EXPERIMENTAL: nobody has tried it on this model"
         plan = (
             f"Kindle: {root}\n"
+            f"Model: {found.name} ({tried})\n"
             f"Kashkol: {what}\n"
             f"1. Back up Kashkol's present files and reading data to {backups}.\n"
             f"2. Write {len(files)} files: kashkol/, extensions/kashkol/, documents/kashkol*.sh.\n"
@@ -495,7 +504,10 @@ def install(
             "Reading data, books and KOReader are not changed."
         )
         if not yes:
-            return f"{plan}\nNothing was changed. Add {again} to do this."
+            return (
+                f"{plan}\nNothing was changed. Check that the Kindle is a {found.name}. "
+                f"Add {again} to do this."
+            )
         unread: list[str] = []
         # An update writes and deletes program files only, so reading data may be unread.
         saved = backup(root, backups, tolerated=reading, unread=unread)
@@ -517,19 +529,21 @@ def restore(
     *,
     yes: bool = False,
     data: bool = False,
-    untested_model: bool = False,
+    model: str | None = None,
     path: str | None = None,
     backups: Path = DEFAULT_BACKUPS,
 ) -> str:
     """Plans putting a backup back, and does it with `yes`."""
     held, lacking = read_backup(folder)
-    root = ready(path, untested_model=untested_model)
+    root, found = ready(path, model, writes=yes)
     files = [f for f in held if data or allowed(f)]
     source = Path(folder) / "files"
+    fits(source, found, old_allowed=True)
     need_space(root, source, files)
     extra = [f for f in installed(root, data=False) if f not in held and not owners(f)]
     plan = (
         f"Kindle: {root}\n"
+        f"Model: {found.name}\n"
         f"1. Back up what is there now to {backups}.\n"
         f"2. Write {len(files)} files from {folder}.\n"
         f"3. Delete {len(extra)} program files that the backup does not have.\n"
@@ -545,7 +559,7 @@ def restore(
             f"deleted or overwritten:{names(lacking)}"
         )
     if not yes:
-        return plan + "\nNothing was changed. Add --yes to do this."
+        return f'{plan}\nNothing was changed. Add --yes --model "{found.name}" to do this.'
 
     def untouched(name: str) -> bool:
         within = name if name.endswith("/") else f"{name}/"
@@ -643,7 +657,7 @@ class Options(argparse.Namespace):
     source: str | None = None
     kindle: str | None = None
     yes: bool = False
-    untested_model: bool = False
+    model: str | None = None
     data: bool = False
     pre: bool = False
     release: str | None = None
@@ -694,7 +708,7 @@ def command_line() -> argparse.ArgumentParser:
             option("--yes", action="store_true", help="do it, not only show the plan")
             option("--backups", metavar="FOLDER", type=Path, help="where backups go")
         if name in ("install", "restore"):
-            option("--untested-model", action="store_true", help="a Kindle that is not tested")
+            option("--model", metavar="NAME", help="the Kindle's exact name, if it is not tested")
         if name in ("restore", "remove"):
             option("--data", action="store_true", help="reading data and settings too")
     return parser
@@ -710,7 +724,7 @@ def run(options: Options) -> int:
         done = install(
             options.source,
             yes=options.yes,
-            untested_model=options.untested_model,
+            model=options.model,
             path=options.kindle,
             backups=options.backups,
             pre=options.pre,
@@ -721,7 +735,7 @@ def run(options: Options) -> int:
             options.source or "",
             yes=options.yes,
             data=options.data,
-            untested_model=options.untested_model,
+            model=options.model,
             path=options.kindle,
             backups=options.backups,
         )

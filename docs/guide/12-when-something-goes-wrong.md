@@ -8,11 +8,11 @@ This page lists the messages of Kashkol and what to do. Find your message in the
 
 | What you see | What to do |
 |---|---|
-| "Kashkol cannot open this kind of book yet. Open it in another reader." | Open the book in KOReader. Kashkol cannot open its file type yet. See [page 11](11-models-formats-limits.md). |
+| "Kashkol cannot open this kind of book yet. Open it in another reader." | Open the book in another reader. Kashkol cannot open its file type yet. See [page 11](11-models-formats-limits.md). |
 | "This book is copy-protected and cannot be opened here." | Kashkol cannot open this book. |
 | "This book cannot be opened. It may be damaged." | Copy the book again from where you got it, and try again. |
 | "Kashkol's fonts cannot be read." | Install Kashkol again, as [docs/install.md](../install.md) says. |
-| "Kashkol could not show this book." | Try the book again. If it still fails, open it in KOReader. |
+| "Kashkol could not show this book." | Try the book again. If it still fails, open it in another reader. |
 | "Opening the book was stopped." | Tap the book again. |
 | "The book is still being prepared." | Wait a moment, then tap the book again. |
 | "This book is no longer there." | The file was moved or deleted. Update the library (see [page 2](02-library.md)). |

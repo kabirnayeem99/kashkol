@@ -278,6 +278,13 @@ pub trait Screen {
         ScreenRequest::Nothing
     }
 
+    /// A page button was pressed. It turns by half the screen, as a swipe
+    /// that far would, unless the screen has pages of its own to turn.
+    fn page_button(&mut self, forward: bool, context: &mut Context) -> ScreenRequest {
+        let half = context.metrics.screen.height / 2;
+        self.swipe(if forward { -half } else { half }, context)
+    }
+
     /// A result from another thread: see [`crate::device::events::Post`] and
     /// [`WorkerAnswered`]. Screens below the top one get it too, but what they
     /// ask for is ignored.

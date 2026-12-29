@@ -38,7 +38,7 @@ fn panel() -> Panel {
             no_internet: false,
         },
         night: Toggle::Off,
-        light: light(9),
+        light: Some(light(9)),
         ssh: Some(Toggle::Off),
         usb: Some(Toggle::Off),
         notices: vec![
@@ -93,10 +93,10 @@ fn states() -> Vec<(&'static str, Panel)> {
         time: "10:42".into(),
         date: "Friday, 25 June".into(),
         battery: 76,
-        light: Light {
+        light: Some(Light {
             level: None,
             max: 24,
-        },
+        }),
         ssh: None,
         usb: None,
         ..Panel::default()
@@ -163,7 +163,10 @@ fn it_draws_only_its_own_rectangle_and_the_same_each_time() {
     let mut later = panel();
     let before = quick::height(ScreenSize::PW4, &later);
     later.wifi = Wifi::Unknown;
-    later.light.level = None;
+    later.light = Some(Light {
+        level: None,
+        ..light(0)
+    });
     assert_eq!(quick::height(ScreenSize::PW4, &later), before);
 }
 
@@ -204,7 +207,7 @@ fn one_change_redraws_one_small_part() {
     assert!(damage[0].w <= 170 && damage[0].h <= 164, "{damage:?}");
 
     let mut brighter = from.clone();
-    brighter.light = light(20);
+    brighter.light = Some(light(20));
     let damage = changes(&mut fonts, &from, &brighter);
     assert!(damage.iter().all(|a| a.h <= 106), "{damage:?}");
 
@@ -262,4 +265,24 @@ fn every_control_answers() {
         assert_eq!(quick::hit(&nodes, 1, tall), None);
         assert_eq!(quick::hit(&nodes, 1, 1), Some(Tap::Inside));
     }
+}
+
+#[test]
+fn without_a_light_there_is_no_row_and_the_panel_is_shorter() {
+    let mut fonts = fonts();
+    let with = panel();
+    let without = Panel {
+        light: None,
+        ..with.clone()
+    };
+    let screen_size = ScreenSize::PW4;
+    let row = quick::height(screen_size, &with) - quick::height(screen_size, &without);
+    assert_eq!(row, screen_size.s(ui::size::height::TOUCH));
+    let nodes = quick::panel(screen_size, &mut fonts, &without);
+    assert!(!nodes.iter().any(|n| matches!(
+        n.act,
+        Some(Act::Quick(
+            Tap::Light(_) | Tap::LightStep(_) | Tap::LightSwitch
+        ))
+    )));
 }

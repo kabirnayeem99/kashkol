@@ -377,18 +377,10 @@ fn it_refuses_to_start_and_changes_nothing() {
         assert_refused(&kindle, mode, "unrunnable", "Kashkol's program cannot run.");
         kindle.assert_as_before("unrunnable");
 
-        // A screen that is not understood: nothing is drawn or paused.
+        // A screen that is not understood: only that is said, nothing is paused.
         let kindle = Kindle::new(&format!("screen{m}"));
-        assert_eq!(run(&kindle, mode, "strange-screen").code(), Some(1));
-        let drew_or_changed = ["fbink", "eips", "lipc", "killall", "stop ", "start "];
-        assert!(
-            !kindle
-                .calls()
-                .iter()
-                .any(|c| drew_or_changed.iter().any(|d| c.starts_with(d))),
-            "{:#?}",
-            kindle.calls()
-        );
+        let said = "Hold the Kindle upright and start again.";
+        assert_refused(&kindle, mode, "strange-screen", said);
         kindle.assert_as_before("strange screen");
 
         let kindle = Kindle::new(&format!("fbink{m}"));

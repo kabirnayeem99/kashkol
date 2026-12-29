@@ -33,6 +33,15 @@ impl OpenBook {
             * (metrics.screen.height - reading_line_height(metrics)) as usize
     }
 
+    /// Turns the words of a note over the page, if there are more of them.
+    fn scroll_card(&mut self, forward: bool) -> ScreenRequest {
+        if self.links.swipe(forward) {
+            ScreenRequest::Update(Refresh::Partial)
+        } else {
+            ScreenRequest::Nothing
+        }
+    }
+
     /// A star in the empty foot of a chapter's last page.
     fn star(&self, page: u32, pixels: &mut [u8], metrics: &ScreenMetrics) {
         let last = page + 1 == self.pages || self.chapters.iter().any(|c| c.0 == page + 1);
@@ -395,10 +404,17 @@ impl Screen for OpenBook {
 
     fn swipe(&mut self, dy: i32, context: &mut Context) -> ScreenRequest {
         self.record_touch(&context.shared.post);
-        if self.links.swipe(dy < 0) {
-            ScreenRequest::Update(Refresh::Partial)
-        } else {
+        self.scroll_card(dy < 0)
+    }
+
+    fn page_button(&mut self, forward: bool, context: &mut Context) -> ScreenRequest {
+        self.record_touch(&context.shared.post);
+        if self.toolbar {
             ScreenRequest::Nothing
+        } else if self.links.is_over() {
+            self.scroll_card(forward)
+        } else {
+            self.turn_and_wake(forward, context)
         }
     }
 
