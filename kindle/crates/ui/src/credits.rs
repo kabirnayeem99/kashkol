@@ -420,6 +420,10 @@ pub const GROUPS: [(&str, &[Entry]); 9] = [
 /// Where the source is, shown on About.
 pub const SOURCE: &str = "github.com/kabirnayeem99/kashkol";
 
+/// Who makes Kashkol, and where to find them.
+pub const DEVELOPER: &str = "Naimul Kabir";
+pub const DEVELOPER_SITE: &str = "kabirnayeem99.github.io";
+
 /// What the licences ask to be said, under their list.
 pub const CLOSING: &str =
     "This software is based in part on the work of the Independent JPEG Group.";

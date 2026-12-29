@@ -273,7 +273,7 @@ pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
     let bookmarks = book.record().map(|s| bookmarks::all(s)).unwrap_or_default();
     let mut screen = Contents {
         title: crate::cover_cache::title(book.path()),
-        rtl: inbook::right_to_left(book.language()),
+        rtl: languages::is_right_to_left(book.language()),
         chapters,
         current,
         top: 0,

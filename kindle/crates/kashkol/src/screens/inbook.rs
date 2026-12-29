@@ -10,7 +10,6 @@ use ui::widgets::{Kind, Node, Row, ScreenSize, StatusBar};
 use crate::layout::ScreenMetrics;
 use crate::screens::nodes::Build;
 use crate::screens::settings::{battery, clock_and_date, now};
-use crate::screens::toolbar::RIGHT_TO_LEFT;
 use crate::screens::{Context, STATUS};
 
 /// Heights in the design's measure.
@@ -21,11 +20,6 @@ const WORDS: [(i32, i32); 3] = [(60, 182), (293, 216), (560, 202)];
 /// Where a list starts under the title, and under the tabs.
 pub(super) const UNDER_TITLE: i32 = STATUS + TITLE;
 pub(super) const UNDER_TABS: i32 = UNDER_TITLE + TABS;
-
-pub(super) fn right_to_left(language: &str) -> bool {
-    let language = language.split(['-', '_']).next().unwrap_or_default();
-    RIGHT_TO_LEFT.contains(&language)
-}
 
 pub(super) fn screen_size(metrics: &ScreenMetrics) -> ScreenSize {
     let shape = metrics.screen;

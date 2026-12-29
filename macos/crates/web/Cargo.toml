@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+languages = { path = "../../../shared/crates/languages" }
 kashkol-epub = { path = "../epub" }
 kashkol-library = { path = "../library" }
 kashkol-tools = { path = "../tools" }

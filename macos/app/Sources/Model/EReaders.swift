@@ -13,11 +13,21 @@ enum EReaderKind {
         return nil
     }
 
+    /// Where new books go
     func booksFolder(on root: URL) -> URL {
         switch self {
-        case .kindle: root.appending(path: "documents")
+        // Kashkol reads only this folder, the Kindle's own reader only the other
+        case .kindle: root.appending(path: isFolder(root, "kashkol") && isFolder(root, "books") ? "books" : "documents")
         case .kobo: root
         case .pocketBook, .other: ["Books", "books"].first { isFolder(root, $0) }.map { root.appending(path: $0) } ?? root
+        }
+    }
+
+    /// Everywhere books may already be
+    func bookFolders(on root: URL) -> [URL] {
+        switch self {
+        case .kindle: ["books", "documents"].filter { isFolder(root, $0) }.map { root.appending(path: $0) }
+        case .kobo, .pocketBook, .other: [booksFolder(on: root)]
         }
     }
 
@@ -79,8 +89,11 @@ struct VolumeTraits: Equatable {
 
 struct EReaderBook: Identifiable, Equatable, Sendable {
     let url: URL
-    let size: Int64
+    /// None if macOS lists the file but cannot open it, as with some Bengali names on a Kindle
+    let size: Int64?
     var id: URL { url }
+    /// Its place on the e-reader's disk
+    let path: String
     var title: String { url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: ".kepub", with: "") }
     var format: String { url.lastPathComponent.lowercased().hasSuffix(".kepub.epub") ? "kepub" : url.pathExtension.lowercased() }
 }
@@ -102,6 +115,14 @@ struct EReader: Identifiable, Equatable, Sendable {
     var id: URL { root }
     var booksFolder: URL { kind.booksFolder(on: root) }
 
+    /// More than a person has; a damaged disk could seem to hold endless books
+    private static let maxBooks = 5000
+
+    /// What is known of the books before the library was asked about them
+    var plainListings: [EReaderListing] {
+        books.map { EReaderListing(path: $0.path, title: $0.title, authors: [], size: $0.size.map(UInt64.init), bookId: nil, cover: nil) }
+    }
+
     /// Reads the disk, so not for the main thread
     static func read(_ root: URL, name: String, kind: EReaderKind) -> EReader? {
         guard let device = EReaderCopy.deviceID(root) else { return nil }
@@ -111,15 +132,19 @@ struct EReader: Identifiable, Equatable, Sendable {
         var system = statfs()
         if statfs(root.path, &system) == 0 { ereader.freeSpace = Int64(system.f_bavail) * Int64(system.f_bsize) }
         let formats = Set(bookFormats())
-        let files = FileManager.default.enumerator(
-            at: ereader.booksFolder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants])
-        while let url = files?.nextObject() as? URL, ereader.books.count < 5000 {
-            // Kindles keep notes about each book in a .sdr folder
-            if url.pathExtension == "sdr" { files?.skipDescendants() }
-            guard formats.contains(url.pathExtension.lowercased()),
-                  let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), values.isRegularFile == true else { continue }
-            ereader.books.append(EReaderBook(url: url, size: Int64(values.fileSize ?? 0)))
+        for folder in kind.bookFolders(on: root) {
+            let files = FileManager.default.enumerator(
+                at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+                options: [.skipsHiddenFiles, .skipsPackageDescendants, .producesRelativePathURLs])
+            let start = folder.path == root.path ? "" : folder.lastPathComponent + "/"
+            while let url = files?.nextObject() as? URL, ereader.books.count < maxBooks {
+                // Kindles keep notes about each book in a .sdr folder
+                if url.pathExtension == "sdr" { files?.skipDescendants() }
+                guard formats.contains(url.pathExtension.lowercased()) else { continue }
+                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+                if values?.isRegularFile == false { continue }
+                ereader.books.append(EReaderBook(url: url.absoluteURL, size: values?.fileSize.map(Int64.init), path: start + url.relativePath))
+            }
         }
         ereader.books.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         return ereader

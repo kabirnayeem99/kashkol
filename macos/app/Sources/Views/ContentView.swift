@@ -143,23 +143,30 @@ struct Sidebar: View {
                 if !model.duplicateIDs.isEmpty {
                     Label("Duplicates", systemImage: "square.on.square").badge(model.duplicateIDs.count).tag(LibraryFilter.duplicates)
                 }
-            }
-            Section("E-readers") {
-                KOReaderRow()
-                    .badge(model.connection?.books.count ?? 0)
-                    .tag(LibraryFilter.koreader)
-                    .dropDestination(for: BookID.self) { dropped, _ in
-                        model.send(dropped.map(\.id))
-                        return true
-                    }
-                EReaderRows()
                 Label("AI Suggestions", systemImage: "sparkles").badge(model.suggestions.count).tag(LibraryFilter.suggestions)
+            }
+            if hasEReaders {
+                Section("E-readers") {
+                    if showsKOReader {
+                        Label(model.connection?.name ?? "KOReader", systemImage: "ipad.landscape")
+                            .badge(model.connection?.books.count ?? 0)
+                            .tag(LibraryFilter.koreader)
+                            .dropDestination(for: BookID.self) { dropped, _ in
+                                model.send(dropped.map(\.id))
+                                return true
+                            }
+                    }
+                    EReaderRows()
+                }
             }
             groupSection("Authors", model.authors, $authorsOpen, "person") { .author($0) }
             groupSection("Series", model.series, $seriesOpen, "square.stack") { .series($0) }
             groupSection("Tags", model.tags, $tagsOpen, "tag") { .tag($0) }
         }
     }
+
+    private var showsKOReader: Bool { model.ereaderIsPresent || model.filter == .koreader }
+    private var hasEReaders: Bool { showsKOReader || !model.ereaders.list.isEmpty }
 
     private func count(_ status: ReadingStatus) -> Int { model.books.count { $0.status == status } }
 
@@ -209,29 +216,9 @@ struct MainToolbar: ToolbarContent {
     }
 }
 
-/// With a button, where the e-reader can be reached from here
-struct KOReaderRow: View {
-    @Environment(AppModel.self) private var model
-    @AppStorage("sshHost") private var host = ""
-
-    var body: some View {
-        HStack {
-            Label(model.connection?.name ?? "KOReader", systemImage: "ipad.landscape")
-            if model.connection == nil, !host.isEmpty {
-                Spacer()
-                Button("Connect") {
-                    model.filter = .koreader
-                    Task { await model.startSSH() }
-                }
-                .controlSize(.small)
-                .help("Connect to the e-reader by SSH")
-            }
-        }
-    }
-}
-
 struct WirelessButton: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("sshHost") private var host = ""
 
     private var symbol: String {
         if model.connection == nil { return "wifi.slash" }
@@ -245,17 +232,25 @@ struct WirelessButton: View {
     }
 
     var body: some View {
-        Button("Wireless", systemImage: symbol) {
-            Task {
-                if model.connection == nil {
-                    await model.startWireless()
-                    model.filter = .koreader
-                } else {
-                    await model.stopEreader()
-                }
+        if model.connection == nil, !host.isEmpty {
+            Menu("Wireless", systemImage: symbol) {
+                Button("Connect by SSH") { connect { await model.startSSH() } }
+                Button("Switch On Wireless") { connect { await model.startWireless() } }
             }
+            .help("Connect to KOReader by SSH, or let it connect")
+        } else {
+            Button("Wireless", systemImage: symbol) {
+                if model.connection == nil { connect { await model.startWireless() } } else { Task { await model.stopEreader() } }
+            }
+            .help(status)
         }
-        .help(status)
+    }
+
+    private func connect(_ start: @escaping () async -> Void) {
+        Task {
+            await start()
+            model.filter = .koreader
+        }
     }
 }
 

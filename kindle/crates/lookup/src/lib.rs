@@ -36,11 +36,10 @@ pub enum Language {
 impl Language {
     /// From a book's language tag, such as `en-GB`, `bn` or `urd`.
     pub fn from_tag(tag: &str) -> Self {
-        let first = tag.split(['-', '_']).next().unwrap_or_default();
-        match first.to_ascii_lowercase().as_str() {
-            "en" | "eng" | "english" => Self::English,
-            "bn" | "ben" | "bengali" => Self::Bangla,
-            "ur" | "urd" | "urdu" => Self::Urdu,
+        match languages::two_letter_code(tag).as_str() {
+            "en" | "english" => Self::English,
+            "bn" | "bengali" => Self::Bangla,
+            "ur" | "urdu" => Self::Urdu,
             _ => Self::Other,
         }
     }

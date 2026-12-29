@@ -2,6 +2,8 @@ import SwiftUI
 
 struct EReaderView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("showAsList") private var showAsList = false
+    @State private var selection: Set<String> = []
     let root: URL
 
     var body: some View {
@@ -19,8 +21,7 @@ struct EReaderView: View {
     }
 
     private func connected(_ ereader: EReader) -> some View {
-        // The same size and format as a file of the library is as good as the same file
-        let library = Set(model.books.flatMap(\.files).map { "\($0.format) \($0.size)" })
+        let books = model.usbListings[ereader.root] ?? ereader.plainListings
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text(ereader.books.isEmpty ? "No books yet" : "\(amount(ereader.books.count)) on \(ereader.name)").lineLimit(1)
@@ -37,12 +38,7 @@ struct EReaderView: View {
                 if ereader.books.isEmpty {
                     ContentUnavailableView("Drag Books Here", systemImage: "books.vertical", description: Text("Or choose Send to \(ereader.name) in the Book menu."))
                 } else {
-                    Table(ereader.books) {
-                        TableColumn("Title") { Text($0.title).help($0.url.lastPathComponent) }
-                        TableColumn("Format") { Text($0.format.uppercased()) }.width(70)
-                        TableColumn("Size") { Text($0.size.formatted(.byteCount(style: .file))) }.width(80)
-                        TableColumn("In Library") { Image(systemName: library.contains("\($0.format) \($0.size)") ? "checkmark" : "minus") }.width(70)
-                    }
+                    EReaderBooks(books: books, showAsList: showAsList, selection: $selection, root: ereader.root)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -51,6 +47,7 @@ struct EReaderView: View {
                 return true
             }
         }
+        .task(id: ereader.books) { await model.identifyBooks(on: ereader) }
     }
 }
 

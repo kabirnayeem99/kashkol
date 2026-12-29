@@ -1051,6 +1051,7 @@ dependencies = [
  "encoding_rs",
  "html-escape",
  "icu_segmenter",
+ "languages",
  "percent-encoding",
  "roxmltree",
  "serde",
@@ -1104,7 +1105,7 @@ name = "kashkol-library"
 version = "0.1.0"
 dependencies = [
  "clap",
- "kashkol-epub",
+ "languages",
  "quick-xml",
  "rusqlite",
  "rustix",
@@ -1148,6 +1149,7 @@ dependencies = [
  "kashkol-epub",
  "kashkol-library",
  "kashkol-tools",
+ "languages",
  "md-5 0.10.6",
  "oxc_allocator",
  "oxc_codegen",
@@ -1170,6 +1172,10 @@ dependencies = [
  "md-5 0.10.6",
  "serde",
 ]
+
+[[package]]
+name = "languages"
+version = "0.1.0"
 
 [[package]]
 name = "libc"

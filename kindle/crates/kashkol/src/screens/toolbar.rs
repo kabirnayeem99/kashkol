@@ -10,7 +10,6 @@ use crate::canvas::{Canvas, Rect};
 use crate::layout::ScreenMetrics;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::{Context, draw_with_ui};
-pub(super) use crate::toolbar_state::RIGHT_TO_LEFT;
 pub use crate::toolbar_state::ToolbarState;
 
 fn screen_size(metrics: &ScreenMetrics) -> ScreenSize {

@@ -23,11 +23,9 @@ impl Language {
 
     /// From a book's language code; anything unknown reads as English.
     pub fn of(code: &str) -> Language {
-        let code = code.trim().to_ascii_lowercase();
-        let base = code.split(['-', '_']).next().unwrap_or_default();
-        match base {
-            "bn" | "ben" => Language::Bangla,
-            "ur" | "urd" => Language::Urdu,
+        match languages::two_letter_code(code).as_str() {
+            "bn" => Language::Bangla,
+            "ur" => Language::Urdu,
             _ => Language::English,
         }
     }

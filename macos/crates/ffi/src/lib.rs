@@ -407,6 +407,13 @@ impl LibraryCore {
         self.with_ereader(|d| d.delete_books(paths))
     }
 
+    /// The books at `paths` on an e-reader that is a disk at `root`. Nothing on
+    /// it is changed.
+    pub fn list_usb_books(&self, root: String, paths: Vec<String>) -> Result<Vec<EReaderListing>> {
+        let books = kashkol_core::list_usb_books(&self.library, root.as_ref(), paths)?;
+        Ok(books.into_iter().map(EReaderListing::from).collect())
+    }
+
     /// Takes over what Kashkol and KOReader noted about books on a Kindle that
     /// is a disk at `root`. Nothing on it is changed.
     pub fn read_progress_from_usb(&self, root: String) -> Result<ProgressReport> {
@@ -458,6 +465,12 @@ pub fn clean_up_actions() -> Vec<CleanUpAction> {
 #[uniffi::export]
 pub fn book_formats() -> Vec<String> {
     BOOK_FORMATS.iter().map(|f| (*f).to_owned()).collect()
+}
+
+/// The cover inside the file of a book that is in no library
+#[uniffi::export]
+pub fn cover_in_file(path: String) -> Option<Vec<u8>> {
+    kashkol_core::library::cover_in_file(path.as_ref())
 }
 
 #[uniffi::export]

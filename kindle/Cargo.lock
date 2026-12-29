@@ -393,6 +393,7 @@ dependencies = [
  "kashkol-services",
  "kashkol-stats",
  "kashkol-word-card",
+ "languages",
  "luadata",
  "ornament",
  "png",
@@ -455,6 +456,7 @@ name = "kashkol-lookup"
 version = "0.1.0"
 dependencies = [
  "kashkol-sdcv-engine",
+ "languages",
 ]
 
 [[package]]
@@ -537,6 +539,10 @@ dependencies = [
  "md-5",
  "serde",
 ]
+
+[[package]]
+name = "languages"
+version = "0.1.0"
 
 [[package]]
 name = "lazy_static"

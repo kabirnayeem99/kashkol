@@ -245,6 +245,9 @@ settings! {
     ignore_publisher_style: bool = "reading.ignore_publisher_style", false;
     highlight_style: HighlightStyle = "reading.highlight_style", HighlightStyle::Underline;
     highlight_color: String = "reading.highlight_color", "gray".to_owned();
+    /// The bar of choices comes when text was marked; without it the text is
+    /// highlighted at once
+    highlight_menu: bool = "reading.highlight_menu", true;
     show_close_button: bool = "reading.close_button", true;
 
     status_line: bool = "status.shown", true;

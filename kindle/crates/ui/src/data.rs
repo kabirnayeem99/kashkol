@@ -150,6 +150,7 @@ pub enum Key {
     UrduAppearance,
     OwnAppearance,
     CloseButton,
+    HighlightMenu,
     HighlightStyle,
     Hyphenation,
     /// How heavy the letters are, `Int` 0 to 4 for the steps 1 to 5.
@@ -215,6 +216,9 @@ pub enum Key {
     /// The app has a page of measured figures, linked from About.
     HasTestPage,
     Device,
+    Firmware,
+    SerialNumber,
+    WifiAddress,
     Screen,
     StorageFree,
     Books,

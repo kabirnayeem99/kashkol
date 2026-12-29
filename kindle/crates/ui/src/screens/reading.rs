@@ -126,6 +126,8 @@ impl Build<'_> {
             row.value = d.get(Key::HighlightStyle).text().into();
             self.row(row, Some(act), 100);
         }
+        let without = "Off: marked text is highlighted at once";
+        self.switch("Highlight menu", without, Key::HighlightMenu, ROW);
         self.switch("Hyphenation", "English books", Key::Hyphenation, 100);
         if self.has(Key::Boldness) {
             self.heading("Bold");

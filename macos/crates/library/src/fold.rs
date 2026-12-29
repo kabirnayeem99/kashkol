@@ -1,3 +1,4 @@
+use languages::{alphabetical, title_key};
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 /// What searches compare: without case, accents and the variants of a letter
@@ -55,29 +56,8 @@ fn is_ignored(c: char) -> bool {
         | '\'' | '’' | '‘' | '`' | 'ʼ' | 'ʻ' | 'ʿ' | 'ʾ')
 }
 
-/// The order of the Urdu alphabet. Code points put پ, ٹ, چ and others after ی.
-const URDU_ORDER: &str = "ابپتٹثجچحخدڈذرڑزژسشصضطظعغفقکگلمنںوہھءیے";
-
-fn sort_key(folded: &str) -> String {
-    folded
-        .chars()
-        .map(|c| {
-            URDU_ORDER
-                .chars()
-                .position(|u| u == c)
-                .and_then(|i| char::from_u32(0xE000 + i as u32))
-                .unwrap_or(c)
-        })
-        .collect()
-}
-
 pub(crate) fn title_sort(title: &str) -> String {
-    let folded = for_search(title);
-    let bare = ["the ", "an ", "a "]
-        .iter()
-        .find_map(|article| folded.strip_prefix(article))
-        .unwrap_or(&folded);
-    sort_key(bare)
+    title_key(&for_search(title))
 }
 
 pub(crate) fn author_sort(authors: &[String]) -> String {
@@ -87,7 +67,7 @@ pub(crate) fn author_sort(authors: &[String]) -> String {
     let folded = for_search(name);
     match folded.rsplit_once(' ') {
         Some((first, last)) if !name.contains(',') && last.is_ascii() => format!("{last} {first}"),
-        _ => sort_key(&folded),
+        _ => alphabetical(&folded),
     }
 }
 

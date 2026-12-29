@@ -1,6 +1,6 @@
 //! A Kindle that is a disk, with KOReader and no Kashkol
 
-use kashkol_core::{read_progress_from_usb, ProgressReport};
+use kashkol_core::{list_usb_books, read_progress_from_usb, ProgressReport};
 use kashkol_library::{Library, ReadingStatus};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -158,4 +158,41 @@ fn contents_that_two_books_share_tell_nothing() {
     let report = read_progress_from_usb(&kindle.library, &kindle.disk()).unwrap();
     assert_eq!((report.updated.len(), report.unknown), (0, 1), "{report:?}");
     assert_eq!(ids.map(|id| kindle.progress_of(id)), [None, None]);
+}
+
+#[test]
+fn books_on_the_disk_are_known_by_name_or_contents() {
+    let kindle = Kindle::new();
+    let by_name = kindle.book("A - X.epub", "x");
+    let by_contents = kindle.book("B - Y.pdf", "the same words");
+    kindle.put("books/A - X.epub", "changed since");
+    kindle.put("documents/renamed.pdf", "the same words");
+    kindle.put("books/New - Someone.pdf", "not in the library");
+    let before = all_of(&kindle.disk());
+    let paths = [
+        "books/A - X.epub",
+        "documents/renamed.pdf",
+        "books/New - Someone.pdf",
+        "books/Unreadable - Z.epub",
+    ];
+    let found = list_usb_books(
+        &kindle.library,
+        &kindle.disk(),
+        paths.map(str::to_owned).into(),
+    )
+    .unwrap();
+    let ids: Vec<_> = found.iter().map(|b| b.book_id).collect();
+    assert_eq!(ids, [Some(by_name), Some(by_contents), None, None]);
+    let titles: Vec<_> = found.iter().map(|b| b.title.as_str()).collect();
+    assert_eq!(titles, ["A", "B", "New", "Unreadable"]);
+    assert_eq!(found[2].authors, ["Someone"]);
+    assert_eq!(
+        (found[3].size, found[3].authors.as_slice()),
+        (None, &["Z".to_owned()][..])
+    );
+    assert_eq!(
+        all_of(&kindle.disk()),
+        before,
+        "nothing on the disk is changed"
+    );
 }

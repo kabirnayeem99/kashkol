@@ -2,7 +2,7 @@
 
 **Your Kindle must be jailbroken.** Kashkol does not jailbreak a Kindle and gives no instructions for it. See the [Kindle Modding Wiki](https://kindlemodding.org/). You also need KUAL and KOReader, and the device passcode off. Use Kashkol at your own risk. KOReader stays as it is.
 
-There is no download yet. The first download will be on the [releases page](https://github.com/kabirnayeem99/kashkol/releases). Until then, [build the package](build.md) yourself.
+The first download is a beta, on the [releases page](https://github.com/kabirnayeem99/kashkol/releases). You can also [build the package](build.md) yourself.
 
 ## Supported Kindles
 
@@ -38,7 +38,7 @@ The script, the zips and the KPM package all put in the entries for the library 
 
 The script is two files, `kindle/install.py` and `kindle/kashkol_package.py`. If you download them without the source, keep them in one folder. `python3 kindle/install.py install --help` shows the options of a command.
 
-`dist` is a [package that you built](build.md). A release zip works in its place. Without either, `install` downloads the newest release, when there is one.
+`dist` is a [package that you built](build.md). A release zip works in its place. Without either, `install` downloads the newest release. So far there is only a beta, so add `--pre`.
 
 - A download is checked against its checksum. The script sends nothing about you or the Kindle. Add `--pre` for a pre-release.
 - `check` reads the model code from the USB serial number. It does not keep or print the number.
@@ -75,7 +75,7 @@ On Windows, right-click the zip, choose "Extract All" and then the Kindle's driv
 
 ## With KPM
 
-**Not tried on a real Kindle yet, and there is no release to get yet.** [KPM](https://github.com/KindleModding/KPM) is the package manager of the Kindle Modding community. The package needs firmware 5.16.3 or later. You still need KOReader.
+**Not tried on a real Kindle yet, and this way does not get betas, so it finds nothing yet.** [KPM](https://github.com/KindleModding/KPM) is the package manager of the Kindle Modding community. The package needs firmware 5.16.3 or later. You still need KOReader.
 
 In a terminal on the Kindle (kTerm or SSH), once:
 

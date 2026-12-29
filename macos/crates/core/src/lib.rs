@@ -17,7 +17,7 @@ pub use ereader::{
 };
 pub use error::{Error, Result};
 pub use fulltext::index_epub;
-pub use progress::{library_book_for, read_progress_from_usb, ProgressReport};
+pub use progress::{library_book_for, list_usb_books, read_progress_from_usb, ProgressReport};
 pub use suggestions::{HardcoverChoice, Suggestion, Suggestions};
 pub use tools::BookTools;
 pub use write_details::{write_problem, WriteProblem, WrittenDetails};

@@ -81,17 +81,20 @@ struct CoverView: View {
     let cover: String?
     var version: Int64 = 0
     var pixels = 400
+    /// The file of a book in no library, whose cover is taken from inside it
+    var file: URL?
     @State private var image: NSImage?
 
     init(book: Book, pixels: Int = 400) {
         self.init(title: book.title, cover: book.cover, version: book.modifiedAt, pixels: pixels)
     }
 
-    init(title: String, cover: String?, version: Int64 = 0, pixels: Int = 400) {
+    init(title: String, cover: String?, version: Int64 = 0, pixels: Int = 400, file: URL? = nil) {
         self.title = title
         self.cover = cover
         self.version = version
         self.pixels = pixels
+        self.file = file
     }
 
     var body: some View {
@@ -108,8 +111,11 @@ struct CoverView: View {
                     }
             }
         }
-        .task(id: "\(cover ?? "")\(version)") {
-            guard let cover else { image = nil; return }
+        .task(id: "\(cover ?? file?.path ?? "")\(version)") {
+            guard let cover else {
+                image = if let file { await Covers.shared.image(inside: file, pixels: pixels) } else { nil }
+                return
+            }
             image = await Covers.shared.image(cover, version: version, pixels: pixels)
         }
         .accessibilityLabel(Text("Cover of \(title)"))
@@ -117,6 +123,7 @@ struct CoverView: View {
 }
 
 struct BookGrid: View {
+    static let coverHeight: CGFloat = 190
     @Environment(AppModel.self) private var model
     let books: [Book]
     @AppStorage("showWear") private var showWear = true
@@ -131,7 +138,7 @@ struct BookGrid: View {
 
     private func cell(_ book: Book) -> some View {
         VStack(spacing: 6) {
-            CoverView(book: book).wear(book, in: showWear ? model.folder : nil).modifier(OnShelf(book: book)).frame(height: 190, alignment: .bottom)
+            CoverView(book: book).wear(book, in: showWear ? model.folder : nil).modifier(OnShelf(book: book)).frame(height: Self.coverHeight, alignment: .bottom)
             VStack(spacing: 1) {
                 Text(book.title).font(.callout.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
                 Text(book.authorText).font(.caption).foregroundStyle(.secondary).lineLimit(1)

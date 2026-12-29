@@ -50,7 +50,7 @@
 34 kindle/crates/ui/src/reading.rs
 14 kindle/crates/ui/src/rich.rs
 2 kindle/crates/ui/src/screens.rs
-51 kindle/crates/ui/src/screens/about.rs
+47 kindle/crates/ui/src/screens/about.rs
 18 kindle/crates/ui/src/screens/device.rs
 71 kindle/crates/ui/src/screens/entry.rs
 24 kindle/crates/ui/src/screens/library.rs
@@ -86,7 +86,6 @@
 7 macos/app/Sources/Model/AppModel.swift
 1 macos/app/Sources/Model/Description.swift
 6 macos/app/Sources/Model/EReaderCopy.swift
-1 macos/app/Sources/Model/EReaders.swift
 5 macos/app/Sources/Model/ProgressBoat.swift
 9 macos/app/Sources/Model/SearchIndexer.swift
 3 macos/app/Sources/Model/SearchInsideBooks.swift
@@ -109,11 +108,11 @@
 17 macos/app/Sources/Reader/ReaderStrip.swift
 12 macos/app/Sources/Reader/ReaderView.swift
 14 macos/app/Sources/Views/BookFacts.swift
-24 macos/app/Sources/Views/BrowserView.swift
+23 macos/app/Sources/Views/BrowserView.swift
 22 macos/app/Sources/Views/ContentView.swift
 17 macos/app/Sources/Views/DetailsView.swift
-20 macos/app/Sources/Views/EReaderConnectionView.swift
-5 macos/app/Sources/Views/EReaderView.swift
+16 macos/app/Sources/Views/EReaderConnectionView.swift
+2 macos/app/Sources/Views/EReaderView.swift
 12 macos/app/Sources/Views/EditView.swift
 4 macos/app/Sources/Views/HardcoverSettings.swift
 13 macos/app/Sources/Views/InsideView.swift
@@ -156,7 +155,7 @@
 1 macos/crates/library/src/calibre/snapshot.rs
 1 macos/crates/library/src/changes.rs
 12 macos/crates/library/src/epub.rs
-2 macos/crates/library/src/fold.rs
+1 macos/crates/library/src/fold.rs
 4 macos/crates/library/src/fsops.rs
 6 macos/crates/library/src/fulltext.rs
 14 macos/crates/library/src/hardcover.rs

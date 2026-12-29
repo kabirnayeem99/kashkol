@@ -655,6 +655,19 @@ pub struct EReaderListing {
     pub cover: Option<String>,
 }
 
+impl From<core::EReaderListing> for EReaderListing {
+    fn from(b: core::EReaderListing) -> Self {
+        Self {
+            path: b.path,
+            title: b.title,
+            authors: b.authors,
+            size: b.size,
+            book_id: b.book_id,
+            cover: b.cover.as_deref().map(path_string),
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ProgressReport {
     pub updated: Vec<String>,
@@ -727,18 +740,7 @@ impl From<core::ConnectionState> for ConnectionState {
             address: s.ereader.as_ref().map(|d| d.address.clone()),
             name: s.ereader.map(|d| d.name),
             free_space: s.free_space,
-            books: s
-                .books
-                .into_iter()
-                .map(|b| EReaderListing {
-                    path: b.path,
-                    title: b.title,
-                    authors: b.authors,
-                    size: b.size,
-                    book_id: b.book_id,
-                    cover: b.cover.as_deref().map(path_string),
-                })
-                .collect(),
+            books: s.books.into_iter().map(EReaderListing::from).collect(),
             activity: s.activity,
             progress: s.progress,
             sending: s.sending.map(|b| Sending {

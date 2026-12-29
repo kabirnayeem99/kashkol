@@ -123,7 +123,7 @@ fn calibre_list_entry(
 }
 
 /// As calibre's list tells of it, else as its file is named
-fn ereader_book(path: String, size: u64, entry: Option<&serde_json::Value>) -> EReaderBook {
+fn ereader_book(path: String, size: Option<u64>, entry: Option<&serde_json::Value>) -> EReaderBook {
     let text = |key: &str| Some(entry?[key].as_str()?.to_owned());
     let name = path.rsplit('/').next().unwrap_or(&path);
     EReaderBook {
@@ -136,9 +136,24 @@ fn ereader_book(path: String, size: u64, entry: Option<&serde_json::Value>) -> E
             .flatten()
             .filter_map(|a| a.as_str().map(str::to_owned))
             .collect(),
-        size: Some(size),
+        size,
         path,
     }
+}
+
+/// The books at `paths` on the disk at `root`, as calibre's list or their files'
+/// names tell of them. macOS lists files on a Kindle whose names have certain
+/// Bengali letters, but cannot open them: those are known by name only.
+pub fn books_on_disk(root: &Path, paths: Vec<String>) -> Vec<EReaderBook> {
+    let mut lists = HashMap::new();
+    paths
+        .into_iter()
+        .map(|path| {
+            let size = fs::metadata(root.join(&path)).ok().map(|m| m.len());
+            let entry = calibre_list_entry(root, &path, &mut lists);
+            ereader_book(path, size, entry.as_ref())
+        })
+        .collect()
 }
 
 /// The books on the Kindle at `root` that KOReader or Kashkol noted something
@@ -173,7 +188,7 @@ pub fn read_kindle_disk(root: &Path) -> Vec<UsbBook> {
         }
         let entry = calibre_list_entry(root, &path, &mut lists);
         books.push(UsbBook {
-            book: ereader_book(path, size, entry.as_ref()),
+            book: ereader_book(path, Some(size), entry.as_ref()),
             koreader: koreader.map(|r| r.sidecar),
             kashkol,
         });

@@ -7,6 +7,7 @@ use crate::model::{
     AddKind, AddResult, Book, BookDetails, BookGroup, BookGroupCount, CustomColumn, CustomValue,
     DeletedBook, DetailsChange, ScanReport, SearchQuery, SearchResults,
 };
+use crate::outside::{details_from_name, holds_details};
 use crate::store::{self, FileRow, NewBook};
 use crate::{names, scan, schema, search};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -763,17 +764,8 @@ struct FileContents {
 }
 
 fn describe(path: &Path, stem: &str, format: &str) -> FileContents {
-    let (title, authors) = names::parse_stem(stem);
-    let mut from_name = BookDetails {
-        title,
-        authors,
-        ..BookDetails::default()
-    };
-    from_name.tidy();
-    if from_name.title.is_empty() {
-        from_name.title = "Untitled".to_owned();
-    }
-    if !matches!(format, "epub" | "kepub") {
+    let from_name = details_from_name(stem);
+    if !holds_details(format) {
         return FileContents {
             details: from_name,
             cover: None,

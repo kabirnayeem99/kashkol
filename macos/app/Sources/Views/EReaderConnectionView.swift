@@ -102,7 +102,10 @@ struct EReaderConnectionView: View {
             }
             Divider()
             Group {
-                if showAsList { table(connection.books) } else { EReaderGrid(books: connection.books, selection: $selection, open: open) }
+                EReaderBooks(books: connection.books, showAsList: showAsList, selection: $selection) {
+                    selection = $0
+                    confirmDelete = true
+                }
             }
             .onDeleteCommand { if !selection.isEmpty, connection.phase != .busy { confirmDelete = true } }
             .dropDestination(for: BookID.self) { dropped, _ in
@@ -140,32 +143,6 @@ struct EReaderConnectionView: View {
         .help("KOReader’s settings, reading progress, highlights and statistics, copied to this Mac once a day")
     }
 
-    private func table(_ books: [EReaderListing]) -> some View {
-        Table(of: EReaderListing.self, selection: $selection) {
-            TableColumn("Title") { Text($0.title) }
-            TableColumn("Authors") { Text($0.authors.joined(separator: ", ")) }
-            TableColumn("Size") { Text($0.size.map { Int64($0).formatted(.byteCount(style: .file)) } ?? "") }.width(ideal: 70)
-            TableColumn("In Library") { Image(systemName: $0.bookId == nil ? "minus" : "checkmark") }.width(70)
-        } rows: {
-            ForEach(books) { TableRow($0) }
-        }
-        .contextMenu(forSelectionType: String.self) { paths in
-            Button("Remove from E-reader…") {
-                selection = paths
-                confirmDelete = true
-            }
-            .disabled(paths.isEmpty)
-        } primaryAction: { paths in
-            open(books.filter { paths.contains($0.id) })
-        }
-    }
-
-    /// The library's own copy, where there is one
-    private func open(_ books: [EReaderListing]) {
-        let ids = Set(books.compactMap(\.bookId))
-        model.openFromShelf(model.books.filter { ids.contains($0.id) })
-    }
-
     private func summary(_ report: ProgressReport) -> String {
         var parts = ["\(amount(report.updated.count)) with new progress"]
         if report.withoutProgress > 0 { parts.append("\(report.withoutProgress) not opened yet") }
@@ -174,32 +151,6 @@ struct EReaderConnectionView: View {
         return parts.joined(separator: ", ")
     }
 }
-
-private struct EReaderGrid: View {
-    let books: [EReaderListing]
-    @Binding var selection: Set<String>
-    let open: ([EReaderListing]) -> Void
-    @FocusState private var hasFocus: Bool
-
-    var body: some View {
-        KeyedGrid(items: books, selection: $selection, focus: $hasFocus, title: \.title, open: open) { cell($0) }
-    }
-
-    private func cell(_ book: EReaderListing) -> some View {
-        VStack(spacing: 6) {
-            CoverView(title: book.title, cover: book.cover).frame(height: 190, alignment: .bottom)
-            VStack(spacing: 1) {
-                Text(book.title).font(.callout.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
-                Text(book.authors.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            if book.bookId == nil {
-                Label("Not in library", systemImage: "questionmark.circle").font(.caption2).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-extension EReaderListing: Identifiable { public var id: String { path } }
 
 struct SuggestionsView: View {
     @Environment(AppModel.self) private var model

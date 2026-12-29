@@ -6,7 +6,7 @@
 //! as obfuscated fonts depend on it, and no page is added, as that would move
 //! the places and highlights that reading apps have saved.
 
-use crate::language::two_letter_code;
+use languages::two_letter_code;
 use std::collections::HashSet;
 use std::path::Path;
 

@@ -69,6 +69,8 @@ final class SendTests: XCTestCase {
         let kindle = folder.appending(path: "kindle")
         XCTAssertEqual(EReaderKind.kindle.booksFolder(on: kindle).lastPathComponent, "documents")
         XCTAssertEqual(EReaderKind.kobo.booksFolder(on: kindle), kindle)
+        let withKashkol = try make("with Kashkol", ["documents", "system", "books", "kashkol"])
+        XCTAssertEqual(EReaderKind.kindle.booksFolder(on: withKashkol).lastPathComponent, "books")
         XCTAssertEqual(EReaderKind.other.booksFolder(on: folder.appending(path: "stick")).lastPathComponent, "Books")
         XCTAssertFalse(EReaderKind.hasKOReader(kindle))
         XCTAssertTrue(EReaderKind.hasKOReader(try make("jailbroken", ["koreader"])))
@@ -179,6 +181,27 @@ final class SendTests: XCTestCase {
         XCTAssertEqual(model.visibleBooks.count, 4)
         try await picture("ereader", EReaderView(root: root), width: 760, height: 360)
         try await picture("sidebar", Sidebar(), width: 230, height: 420)
+    }
+
+    func testBooksOfBothFoldersAreListed() async throws {
+        let root = try make("Kindle", ["documents", "system", "books", "kashkol"])
+        _ = try write("Kindle/documents/Old Book - Anon.mobi", "mobi only")
+        _ = try write("Kindle/books/Shelf/Emma - Jane Austen.azw3", "for the Kindle")
+        _ = try write("Kindle/books/Shelf/Emma - Jane Austen.sdr/notes.pdf", "not a book")
+        _ = try write("Kindle/books/New - Somebody.pdf", "not in the library")
+        let ereader = try XCTUnwrap(EReader.read(root, name: "Kindle", kind: .kindle))
+        XCTAssertEqual(Set(ereader.books.map(\.path)), ["books/New - Somebody.pdf", "books/Shelf/Emma - Jane Austen.azw3", "documents/Old Book - Anon.mobi"])
+        model.ereaders.put(ereader)
+        await model.identifyBooks(on: ereader)
+        let found = try XCTUnwrap(model.usbListings[root])
+        XCTAssertEqual(found.map(\.title), ["Emma", "New", "Old Book"])
+        XCTAssertEqual(found.map { $0.bookId != nil }, [true, false, true])
+        try await picture("ereader-both", EReaderView(root: root), width: 760, height: 360)
+    }
+
+    func testKOReaderIsListedOnlyWhileItIsThere() async throws {
+        XCTAssertFalse(model.ereaderIsPresent)
+        try await picture("sidebar-alone", Sidebar(), width: 230, height: 420)
     }
 
     func testEpubOnAKindleIsWarnedAbout() async throws {

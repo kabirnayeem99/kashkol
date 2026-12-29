@@ -412,7 +412,7 @@ pub(crate) fn reader(site: &Site, book: i64, file: i64) -> Answer {
         return cannot("This book has no pages.");
     }
     let language = book.languages.first().map_or("", String::as_str);
-    let rtl_text = text::is_right_to_left(language);
+    let rtl_text = languages::is_right_to_left(language);
     let spine: Vec<_> = view
         .spine()
         .iter()

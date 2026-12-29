@@ -110,13 +110,25 @@ actor Covers {
     func image(_ path: String, version: Int64, pixels: Int) -> NSImage? {
         let key = "\(path)|\(version)|\(pixels)" as NSString
         if let image = cache.object(forKey: key) { return image }
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
+        return keep(source, as: key, pixels: pixels)
+    }
+
+    /// The cover in the file of a book that is in no library
+    func image(inside file: URL, pixels: Int) -> NSImage? {
+        let key = "\(file.path)|inside|\(pixels)" as NSString
+        if let image = cache.object(forKey: key) { return image }
+        guard let cover = coverInFile(path: file.path), let source = CGImageSourceCreateWithData(cover as CFData, nil) else { return nil }
+        return keep(source, as: key, pixels: pixels)
+    }
+
+    private func keep(_ source: CGImageSource, as key: NSString, pixels: Int) -> NSImage? {
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: pixels,
         ] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
-              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
         let image = NSImage(cgImage: thumbnail, size: .zero)
         cache.setObject(image, forKey: key)
         return image

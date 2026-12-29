@@ -9,6 +9,9 @@ use crate::icons::{self, Icon};
 use crate::rich;
 use crate::widgets::{Act, Kind, Node, Row, height_of, row_button};
 
+/// The least height of a row of this page.
+const ROW: i32 = 96;
+
 impl Build<'_> {
     fn art(&mut self, side: i32, above: i32, below: i32) {
         let side = self.scaled(side);
@@ -43,16 +46,34 @@ impl Build<'_> {
                     let named = format!("Version {}", d.get(Key::Version).text());
                     self.update_rows(&named, state);
                 }
-                _ => self.row(row("Kashkol", version), None, 96),
+                _ => self.row(row("Kashkol", version), None, ROW),
             }
         }
+        let mut developer = row("Developer", credits::DEVELOPER.into());
+        developer.sub = credits::DEVELOPER_SITE.into();
+        self.row(developer, None, ROW);
         if self.has(Key::StartedWith) {
             let mut started = row("Started with", d.get(Key::StartedWith).text().into());
-            started.sub = "Chosen in the KUAL menu".into();
-            self.row(started, None, 96);
+            started.sub = "Chosen in KUAL".into();
+            self.row(started, None, ROW);
         }
         for (title, key, value) in [
             ("Device", Key::Device, d.get(Key::Device).text().to_owned()),
+            (
+                "Firmware",
+                Key::Firmware,
+                d.get(Key::Firmware).text().to_owned(),
+            ),
+            (
+                "Serial number",
+                Key::SerialNumber,
+                d.get(Key::SerialNumber).text().to_owned(),
+            ),
+            (
+                "Wi-Fi address",
+                Key::WifiAddress,
+                d.get(Key::WifiAddress).text().to_owned(),
+            ),
             ("Screen", Key::Screen, d.get(Key::Screen).text().to_owned()),
             (
                 "Storage free",
@@ -66,9 +87,13 @@ impl Build<'_> {
                 format!("{}%", d.get(Key::Battery).int()),
             ),
         ] {
-            let unknown = key == Key::Battery && d.get(key) == Value::None;
+            let unknown = match key {
+                Key::Battery => d.get(key) == Value::None,
+                Key::Firmware | Key::SerialNumber | Key::WifiAddress => value.is_empty(),
+                _ => false,
+            };
             if self.has(key) && !unknown {
-                self.row(row(title, value), None, 96);
+                self.row(row(title, value), None, ROW);
             }
         }
         if d.get(Key::HasTestPage).on() {
@@ -134,7 +159,7 @@ impl Build<'_> {
                 vec![("Cancel", Action::CancelUpdate)],
             ),
             State::Ready => (
-                "Ready. Installs when Kashkol restarts.".into(),
+                "Ready to install".into(),
                 vec![
                     ("Restart now", Action::RestartNow),
                     ("Later", Action::UpdateLater),
@@ -166,7 +191,7 @@ impl Build<'_> {
         if state == State::Idle {
             first.reserve = 340;
         }
-        self.row(first, None, 96);
+        self.row(first, None, ROW);
         if state == State::Idle {
             let block = self.built.blocks.last_mut().expect("just pushed");
             let (row, height) = (block.nodes[0].area, block.height);

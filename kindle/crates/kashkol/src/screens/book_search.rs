@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use kashkol_engine::{Document, Match};
+use languages::two_letter_code;
 use reading_data::{Searches, forget_searches, keep_search, searches};
 use ui::canvas::{BLACK, Rect as Area};
 use ui::data::{Action, Data, Key, Purpose, Value};
@@ -292,9 +293,9 @@ impl Entry {
 
 /// The keyboard starts in the book's language.
 fn keyboard_of(language: &str) -> i64 {
-    match language.split(['-', '_']).next() {
-        Some("bn" | "ben") => 1,
-        Some("ur" | "urd") => 2,
+    match two_letter_code(language).as_str() {
+        "bn" => 1,
+        "ur" => 2,
         _ => 0,
     }
 }

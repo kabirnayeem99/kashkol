@@ -8,6 +8,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
+languages = { path = "../../../shared/crates/languages" }
 kashkol-sdcv-engine = { path = "engine" }
 
 [lints]

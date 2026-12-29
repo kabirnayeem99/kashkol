@@ -17,7 +17,7 @@ mod sidecar;
 mod ssh;
 
 pub use device::{BookToSend, DeviceInfo, EReaderBook, WirelessDevice};
-pub use disk::{partial_md5_of, read_kindle_disk, UsbBook};
+pub use disk::{books_on_disk, partial_md5_of, read_kindle_disk, UsbBook};
 pub use error::{Error, Result};
 pub use kashkol::KashkolRecord;
 pub use link::{EReaderConnection, KoreaderFile};

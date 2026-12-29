@@ -140,13 +140,6 @@ pub(crate) fn language(code: &str) -> &str {
     }
 }
 
-pub(crate) fn is_right_to_left(code: &str) -> bool {
-    matches!(
-        language(code),
-        "Arabic" | "Hebrew" | "Kashmiri" | "Pashto" | "Persian" | "Sindhi" | "Urdu"
-    )
-}
-
 /// What a file is called to a client. KOReader knows a format by the end of the
 /// name first and by this type second.
 pub(crate) fn media_type(format: &str) -> &'static str {

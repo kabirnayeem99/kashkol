@@ -53,6 +53,8 @@ final class AppModel {
     let hardcover = HardcoverModel()
     /// Books whose reading progress or highlights came from a disk, by disk
     private(set) var takenOver: [URL: Int] = [:]
+    /// The books on each e-reader that is a disk, with those of the library they are
+    private(set) var usbListings: [URL: [EReaderListing]] = [:]
     /// The server for browsers: its port while it runs, and why it could not start
     var webPort: UInt16?
     var webError: String?
@@ -201,6 +203,14 @@ final class AppModel {
             try? await Task.sleep(for: .milliseconds(150))
             if !Task.isCancelled { await reload() }
         }
+    }
+
+    /// Looks the books of an e-reader that is a disk up in the library
+    func identifyBooks(on ereader: EReader) async {
+        guard let core else { return }
+        let (root, paths) = (ereader.root.path, ereader.books.map(\.path))
+        guard let found = try? await offMain({ try core.listUsbBooks(root: root, paths: paths) }), !Task.isCancelled else { return }
+        usbListings[ereader.root] = found.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
     /// Reading places, highlights and marks from an e-reader that is a disk.

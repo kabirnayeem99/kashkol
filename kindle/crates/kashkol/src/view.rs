@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use kashkol_services::subjects::Subjects;
+use languages::{alphabetical, title_key, two_letter_code};
 
 use crate::catalogue::{Book, Catalogue, ReadingStatus};
 use crate::search::fold;
@@ -128,11 +129,11 @@ pub fn subjects_of(catalogue: &Catalogue) -> Subjects {
 
 /// The language a book is in: what it says, else what its title is written in.
 fn language(book: &Book) -> Language {
-    let code = book.language.trim().to_ascii_lowercase();
-    match code.split(['-', '_']).next().unwrap_or_default() {
-        "en" | "eng" | "english" => Language::English,
-        "bn" | "ben" | "bangla" | "bengali" => Language::Bangla,
-        "ur" | "urd" | "urdu" => Language::Urdu,
+    let code = two_letter_code(&book.language);
+    match code.as_str() {
+        "en" | "english" => Language::English,
+        "bn" | "bangla" | "bengali" => Language::Bangla,
+        "ur" | "urdu" => Language::Urdu,
         _ if !code.is_empty() => Language::All,
         _ => {
             let first = book.title.chars().find(|c| c.is_alphabetic());
@@ -166,17 +167,17 @@ fn order(catalogue: &Catalogue, books: &mut [u32], filter: &Filter, sort: Sort) 
             });
         }
         Sort::Title | Sort::Series | Sort::Subjects => {
-            books.sort_by_cached_key(|&i| (fold(&book(i).title), i))
+            books.sort_by_cached_key(|&i| (title_key(&fold(&book(i).title)), i))
         }
         Sort::Author => books.sort_by_cached_key(|&i| {
             let b = book(i);
             // Books without an author last.
             (
                 b.authors.is_empty(),
-                fold(&b.authors),
+                alphabetical(&fold(&b.authors)),
                 fold(&b.series),
                 b.series_index.to_bits(),
-                fold(&b.title),
+                title_key(&fold(&b.title)),
                 i,
             )
         }),
@@ -473,6 +474,20 @@ mod tests {
         for code in ["be", "de"] {
             assert_eq!(said(code), Language::All, "{code}");
         }
+    }
+
+    #[test]
+    fn titles_are_listed_as_on_the_mac() {
+        let mut catalogue = catalogue();
+        let titles = ["The Hobbit", "پانی", "Ivanhoe", "تارا"];
+        catalogue.books = titles
+            .iter()
+            .enumerate()
+            .map(|(i, title)| book(&format!("{i}.epub"), title, ""))
+            .collect();
+        let subjects = subjects_of(&catalogue);
+        let listed = items(&catalogue, &subjects, &Filter::default(), Sort::Title);
+        assert_eq!(ids(&listed), ["0", "2", "1", "3"]);
     }
 
     #[test]

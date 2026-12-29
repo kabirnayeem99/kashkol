@@ -1,5 +1,5 @@
 use crate::model::{date_prefix, BookDetails};
-use kashkol_epub::three_letter_code;
+use languages::three_letter_code;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use std::fs::File;
@@ -18,7 +18,8 @@ pub(crate) struct EpubInfo {
     pub cover_problem: Option<String>,
 }
 
-pub(crate) fn read(path: &Path) -> Result<EpubInfo, String> {
+/// The package file of a book, with its name in the archive
+fn open_package(path: &Path) -> Result<(Archive, String, Vec<Element>), String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mut zip = ZipArchive::new(BufReader::new(file)).map_err(|e| e.to_string())?;
     let container = parse_xml(&read_entry(&mut zip, "META-INF/container.xml", MAX_XML)?)?;
@@ -29,7 +30,17 @@ pub(crate) fn read(path: &Path) -> Result<EpubInfo, String> {
         .ok_or("container.xml names no package file")?
         .to_owned();
     let opf = parse_xml(&read_entry(&mut zip, &opf_path, MAX_XML)?)?;
+    Ok((zip, opf_path, opf))
+}
 
+/// Without the cover, which takes longest to read
+pub(crate) fn read_details(path: &Path) -> Result<BookDetails, String> {
+    let (_, _, opf) = open_package(path)?;
+    Ok(book_details(&opf))
+}
+
+pub(crate) fn read(path: &Path) -> Result<EpubInfo, String> {
+    let (mut zip, opf_path, opf) = open_package(path)?;
     let (cover, cover_problem) = match cover_href(&opf) {
         None => (None, None),
         Some(href) => match read_entry(&mut zip, &resolve(&opf_path, href), MAX_COVER) {

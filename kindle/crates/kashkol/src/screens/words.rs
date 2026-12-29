@@ -57,6 +57,8 @@ pub struct Words {
     dragging: bool,
     /// It has chosen other words than those first held
     moved: bool,
+    /// It took a handle of words that were chosen before
+    adjusting: bool,
     /// The highlight that is to be deleted if the reader says so
     asking: Option<AnnotationId>,
     /// The words last copied
@@ -168,6 +170,7 @@ impl Words {
         if self.selecting.as_mut().is_some_and(|s| s.grab(x, y)) {
             self.dragging = true;
             self.moved = true;
+            self.adjusting = true;
             self.damage.push(self.bar(area, context));
             return Some(ScreenRequest::Update(Refresh::Partial));
         }
@@ -180,6 +183,7 @@ impl Words {
         self.selecting = Some(selecting);
         self.dragging = true;
         self.moved = false;
+        self.adjusting = false;
         self.spoil(area, context);
         Some(ScreenRequest::Update(Refresh::Partial))
     }
@@ -222,6 +226,16 @@ impl Words {
             return None;
         }
         if self.moved {
+            // Without the menu, as with the Kindle's own setting. Words chosen
+            // by a highlight's handles still get it, or each move would leave
+            // one more highlight.
+            let at_once = !context.shared.settings.highlight_menu
+                && !self.adjusting
+                && self.highlighted().is_none()
+                && book.record().is_some();
+            if at_once {
+                return Some(self.mark(book, context));
+            }
             self.damage.push(self.bar(book.page_area(), context));
             return Some(ScreenRequest::Update(Refresh::Partial));
         }
@@ -326,6 +340,31 @@ impl Words {
         looked
     }
 
+    /// Highlights the selection, which ends with it, and offers a note.
+    fn mark(&mut self, book: &mut dyn ShownBook, context: &mut Context) -> ScreenRequest {
+        let area = book.page_area();
+        let chapter = book.chapter_title().to_owned();
+        // No page number while only a part of the book is laid out.
+        let page = book.preparing().is_none().then(|| book.page());
+        let settings = &context.shared.settings;
+        let now = now(settings);
+        let bar = self.bar(area, context);
+        if let (Some(selecting), Some(record)) = (&self.selecting, book.record()) {
+            let stamp = Stamp {
+                style: settings.highlight_style,
+                color: &settings.highlight_color,
+                now: &now,
+            };
+            let chapter = Some(chapter.as_str()).filter(|c| !c.is_empty());
+            let id = highlighting::highlight(record, &selecting.selection, chapter, page, stamp);
+            let _ = record.save();
+            self.offered = Some((id, bar));
+            self.damage.push(overlay::offer(&context.metrics, bar).0);
+        }
+        self.unselect(area, context);
+        ScreenRequest::Update(Refresh::Partial)
+    }
+
     fn choose(
         &mut self,
         choice: Choice,
@@ -343,27 +382,7 @@ impl Words {
                         .push(overlay::question_area(&context.metrics, area));
                     return ScreenRequest::Update(Refresh::Partial);
                 }
-                let chapter = book.chapter_title().to_owned();
-                // No page number while only a part of the book is laid out.
-                let page = book.preparing().is_none().then(|| book.page());
-                let settings = &context.shared.settings;
-                let now = now(settings);
-                let bar = self.bar(area, context);
-                if let (Some(selecting), Some(record)) = (&self.selecting, book.record()) {
-                    let stamp = Stamp {
-                        style: settings.highlight_style,
-                        color: &settings.highlight_color,
-                        now: &now,
-                    };
-                    let chapter = Some(chapter.as_str()).filter(|c| !c.is_empty());
-                    let id =
-                        highlighting::highlight(record, &selecting.selection, chapter, page, stamp);
-                    let _ = record.save();
-                    self.offered = Some((id, bar));
-                    self.damage.push(overlay::offer(&context.metrics, bar).0);
-                }
-                self.unselect(area, context);
-                ScreenRequest::Update(Refresh::Partial)
+                self.mark(book, context)
             }
             Choice::Note => match self.highlighted().map(|m| m.id.clone()) {
                 Some(id) => self.write_note(&id, book, context),

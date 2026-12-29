@@ -46,6 +46,19 @@ impl Sample {
         self.int(Key::BatteryShownBelow, 2);
     }
 
+    /// Made up: no real Kindle has this serial number or address.
+    fn about(&mut self) {
+        self.text(Key::Version, "0.1");
+        self.text(Key::StartedWith, "Start Kashkol (no framework)");
+        self.text(Key::Device, "Paperwhite 4");
+        self.text(Key::Firmware, "5.18.1 (made up)");
+        self.text(Key::SerialNumber, "G000 AB12 CD34 EF56");
+        self.text(Key::WifiAddress, "02:00:5E:10:00:0A");
+        self.text(Key::Screen, "1072 × 1448, 300 ppi");
+        self.text(Key::StorageFree, "5.2 GB");
+        self.int(Key::Books, 91);
+    }
+
     /// Twenty minutes a day, with the notes at the end left out.
     fn daily_goal(&mut self) {
         let minutes = ["10", "20", "30", "45", "60", "90"];
@@ -100,6 +113,7 @@ impl Sample {
             Key::EdgeSwipeLight,
             Key::OwnAppearance,
             Key::CloseButton,
+            Key::HighlightMenu,
             Key::Hyphenation,
             Key::ShowClock,
             Key::ShowRead,
@@ -156,12 +170,7 @@ impl Sample {
         s.text(Key::PictureName, "heron.png");
         s.text(Key::PictureFolder, "Kashkol's pictures");
         s.text(Key::TimeZone, "UTC +6");
-        s.text(Key::Version, "0.1");
-        s.text(Key::StartedWith, "Start Kashkol (no framework)");
-        s.text(Key::Device, "Paperwhite 4");
-        s.text(Key::Screen, "1072 × 1448, 300 ppi");
-        s.text(Key::StorageFree, "5.2 GB");
-        s.int(Key::Books, 91);
+        s.about();
 
         s.int(Key::BookSourceCount, 3);
         for (i, (name, note)) in [

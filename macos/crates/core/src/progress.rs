@@ -1,8 +1,10 @@
+use crate::ereader::EReaderListing;
 use crate::identify::{identify, Fingerprints, Hashes};
 use crate::Result;
 use kashkol_koreader::{EReaderBook, EReaderConnection, KashkolRecord, KoreaderStatus, Sidecar};
 use kashkol_library::{
-    Book, Highlight, KoreaderStars, Library, MadeBy, Place, Progress, ReadingStatus, ReadingSummary,
+    title_and_authors, Book, Highlight, KoreaderStars, Library, MadeBy, Place, Progress,
+    ReadingStatus, ReadingSummary,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -311,6 +313,40 @@ fn by_contents(
         None => prints.insert(Fingerprints::read(library)?),
     };
     prints.book(library, &md5)
+}
+
+/// The books at `paths` on an e-reader that is a disk at `root`, with those of the
+/// library they are. Nothing on the disk is changed.
+pub fn list_usb_books(
+    library: &Library,
+    root: &Path,
+    paths: Vec<String>,
+) -> Result<Vec<EReaderListing>> {
+    let mut prints = None;
+    let mut list = Vec::with_capacity(paths.len());
+    for on_disk in kashkol_koreader::books_on_disk(root, paths) {
+        let file = root.join(&on_disk.path);
+        let known = match library_book_for(library, &on_disk)? {
+            Some(book) => Some(book),
+            None => by_contents(library, &file, &mut prints)?,
+        };
+        let (title, authors, book_id, cover) = match known {
+            Some(book) => (book.title, book.authors, Some(book.id), book.cover),
+            None => {
+                let (title, authors) = title_and_authors(&file)?;
+                (title, authors, None, None)
+            }
+        };
+        list.push(EReaderListing {
+            path: on_disk.path,
+            title,
+            authors,
+            size: on_disk.size,
+            book_id,
+            cover,
+        });
+    }
+    Ok(list)
 }
 
 /// What KOReader and Kashkol noted about books on a Kindle that is a disk at

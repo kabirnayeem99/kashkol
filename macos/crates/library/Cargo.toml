@@ -13,8 +13,8 @@ name = "kashkol"
 path = "src/bin/kashkol.rs"
 
 [dependencies]
+languages = { path = "../../../shared/crates/languages" }
 clap = { version = "4.6.10", features = ["derive", "env"] }
-kashkol-epub = { path = "../epub" }
 quick-xml = "0.43.0"
 rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
 rustix = { version = "1.1.7", features = ["fs"] }

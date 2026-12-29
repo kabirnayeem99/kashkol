@@ -1,0 +1,10 @@
+[package]
+name = "languages"
+description = "Language codes, and what they say about how a book is written and listed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -14,6 +14,7 @@ mod lookup;
 mod model;
 mod names;
 mod originals;
+mod outside;
 mod query;
 mod reading;
 mod scan;
@@ -39,4 +40,5 @@ pub use model::{
     ReadingSummary, SavedPlaces, ScanReport, SearchQuery, SearchResults, SortBy,
 };
 pub use names::BOOK_FORMATS;
+pub use outside::{cover_in_file, title_and_authors};
 pub use values::{EditionId, HalfStars, HardcoverId, KoreaderStars, Progress};

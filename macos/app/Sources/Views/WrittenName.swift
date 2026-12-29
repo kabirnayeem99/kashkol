@@ -242,6 +242,7 @@ struct WrittenName: View {
 
 struct AboutView: View {
     static let source = URL(string: "https://github.com/kabirnayeem99/kashkol")!
+    static let developerSite = URL(string: "https://kabirnayeem99.github.io")!
 
     var body: some View {
         VStack(spacing: 10) {
@@ -249,6 +250,11 @@ struct AboutView: View {
             WrittenName(write: true, height: 76)
             Text("Kashkol").font(.title2.bold())
             Text(Self.version).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            VStack(spacing: 2) {
+                Text("Developed by Naimul Kabir")
+                Link("kabirnayeem99.github.io", destination: Self.developerSite)
+            }
+            .font(.callout)
             Text("Free software under the GNU Affero General Public License v3").font(.caption).foregroundStyle(.secondary)
             Link("github.com/kabirnayeem99/kashkol", destination: Self.source).font(.caption)
         }

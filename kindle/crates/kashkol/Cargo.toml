@@ -18,6 +18,7 @@ ring = "0.17"
 zeroize = "1"
 rustix = { version = "1", features = ["process"] }
 reading-data = { package = "kashkol-reading-data", path = "../reading-data" }
+languages = { path = "../../../shared/crates/languages" }
 luadata = { path = "../../../shared/crates/luadata" }
 ornament = { path = "../ornament" }
 png = "0.18"

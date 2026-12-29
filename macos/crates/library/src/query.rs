@@ -6,7 +6,7 @@ use crate::error::Result;
 use crate::fold::for_search;
 use crate::model::{CustomValue, ReadingStatus};
 use crate::{store, values::HalfStars};
-use kashkol_epub::three_letter_code;
+use languages::three_letter_code;
 use rusqlite::{types::Value, Connection};
 use std::collections::HashMap;
 use std::rc::Rc;

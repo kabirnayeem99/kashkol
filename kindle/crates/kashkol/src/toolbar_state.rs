@@ -10,9 +10,6 @@ const WHOLE: u64 = 1000;
 const MINUTE: u64 = 60;
 const HOUR_MINUTES: u64 = 60;
 
-/// Languages written from the right.
-pub(crate) const RIGHT_TO_LEFT: [&str; 8] = ["ur", "urd", "ar", "ara", "fa", "fas", "he", "heb"];
-
 /// Where the book is, as the toolbar shows it.
 pub struct ToolbarState<'a> {
     pub language: &'a str,
@@ -69,8 +66,7 @@ impl ToolbarState<'_> {
             let s = if pages == 1 { "" } else { "s" };
             Some(format!("{pages} page{s}"))
         };
-        let language = self.language.split(['-', '_']).next().unwrap_or_default();
-        let rtl = RIGHT_TO_LEFT.contains(&language);
+        let rtl = languages::is_right_to_left(self.language);
         if let Some((previous, next)) = self.preparing {
             return Toolbar {
                 chapter: String::new(),
