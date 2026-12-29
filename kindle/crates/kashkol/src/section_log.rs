@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 
 use reading_data::RecordFolders;
 
+/// A line is a time, a kind and, for one kind, a place
+const FIELDS: usize = 3;
+
 const NAME: &str = "chapter-first.log";
 /// The first line.
 const HEAD: &str = "chapter-first 1";
@@ -150,7 +153,7 @@ fn parse(bytes: &[u8]) -> Option<Kept> {
     let strikes = lines.next()?.strip_prefix("strikes\t")?.parse().ok()?;
     let entries = lines
         .map(|line| {
-            let mut parts = line.splitn(3, '\t');
+            let mut parts = line.splitn(FIELDS, '\t');
             let at = parts.next()?.parse().ok()?;
             let entry = match (parts.next()?, parts.next()) {
                 ("s", Some(place)) => LogEntry::Shown(place.to_owned()),

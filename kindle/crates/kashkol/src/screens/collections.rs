@@ -5,6 +5,7 @@ use ui::icons::{self, Icon};
 use ui::widgets::{Kind, Node};
 
 use crate::canvas::{Canvas, Rect};
+use crate::library_filter::{pick_subject, subject_choices};
 use crate::screens::{
     Context, Refresh, STATUS, Screen, ScreenName, ScreenRequest, components, draw_status_bar,
 };
@@ -67,15 +68,7 @@ impl SortFilter {
         let s = |v| metrics.scale(v);
         let library = &context.covers.library;
         let now = library.filter.subject.clone();
-        let mut list = vec![("All".to_owned(), SubjectFilter::All)];
-        for c in library.subjects.subjects() {
-            let label = format!("{} · {}", c.name, c.books.len());
-            list.push((label, SubjectFilter::Named(c.name)));
-        }
-        let without = library.subjects.without_subject().len();
-        if without > 0 {
-            list.push((format!("No subject · {without}"), SubjectFilter::Without));
-        }
+        let list = subject_choices(&library.subjects);
         let (left, right) = (metrics.margin(), metrics.screen.width - metrics.margin());
         let (pitch, between) = (s(93), s(16));
         let more = "More ›";
@@ -221,11 +214,7 @@ impl Screen for SortFilter {
         };
         let library = &mut context.covers.library;
         match choice.clone() {
-            Choice::Subject(subject) => {
-                // An author or series picked elsewhere gives way.
-                (library.filter.author, library.filter.series) = (None, None);
-                library.filter.subject = subject;
-            }
+            Choice::Subject(subject) => pick_subject(&mut library.filter, subject),
             Choice::Further(first) => {
                 self.first = first;
                 return ScreenRequest::Redraw(Refresh::Partial);

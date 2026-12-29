@@ -2,6 +2,7 @@
 //!
 //! The limits on covers are all here; every screen gets its covers through them.
 
+use crate::canvas::OPAQUE;
 use std::io::Cursor;
 
 use zune_core::bytestream::ZCursor;
@@ -17,6 +18,24 @@ pub const MAX_PIXELS: usize = 8 << 20;
 pub const MAX_SIDE: usize = 6000;
 /// The largest file the cover cache saves for one book.
 pub const MAX_SAVED_BYTES: usize = 300 << 10;
+/// The most memory the PNG decoder takes for itself
+const PNG_DECODER_BYTES: usize = 4 << 20;
+/// The display's greys are 16, from black to white in steps of this
+pub const GREY_STEP: i32 = u8::MAX as i32 / (GREYS - 1);
+const GREYS: i32 = 16;
+// The weights of ITU-R BT.601 for the grey of a colour, out of 256
+const RED: u32 = 77;
+const GREEN: u32 = 150;
+const BLUE: u32 = 29;
+const WEIGHT_BITS: u32 = 8;
+/// Samples of a pixel with colour and transparency
+const RGBA_CHANNELS: usize = 4;
+// Floyd and Steinberg's shares of an error, in sixteenths: to the pixel on
+// the right, and below to the left, below and below to the right (the rest)
+const RIGHT: i32 = 7;
+const BELOW_LEFT: i32 = 3;
+const BELOW: i32 = 5;
+const SHARES: i32 = 16;
 
 pub struct Grey {
     pub width: usize,
@@ -61,12 +80,15 @@ fn fits(width: usize, height: usize) -> bool {
     width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_PIXELS
 }
 
+const EIGHTH: usize = 8;
+const QUARTER: usize = 4;
+
 /// The smallest of the decoder's cheap fractions that keeps the picture at
 /// least as large as `target` both ways.
 fn scale((width, height): (usize, usize), target: (usize, usize)) -> Option<JpegScale> {
     [
-        (8, JpegScale::Eighth),
-        (4, JpegScale::Quarter),
+        (EIGHTH, JpegScale::Eighth),
+        (QUARTER, JpegScale::Quarter),
         (2, JpegScale::Half),
     ]
     .into_iter()
@@ -118,7 +140,7 @@ pub type Layers = (Grey, Option<Vec<u8>>);
 fn over_white((mut picture, alpha): Layers) -> Grey {
     for (grey, alpha) in picture.pixels.iter_mut().zip(alpha.into_iter().flatten()) {
         let (g, a) = (u32::from(*grey), u32::from(alpha));
-        *grey = ((g * a + 255 * (255 - a)) / 255) as u8;
+        *grey = ((g * a + OPAQUE * (OPAQUE - a)) / OPAQUE) as u8;
     }
     picture
 }
@@ -133,7 +155,9 @@ pub fn png_layers(data: &[u8]) -> Result<Layers, Failure> {
 
 fn png(data: &[u8]) -> Result<Layers, Failure> {
     let bad = |_| Failure::Unreadable;
-    let limits = png::Limits { bytes: 4 << 20 };
+    let limits = png::Limits {
+        bytes: PNG_DECODER_BYTES,
+    };
     let mut decoder = png::Decoder::new_with_limits(Cursor::new(data), limits);
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     decoder.set_ignore_text_chunk(true);
@@ -150,15 +174,17 @@ fn png(data: &[u8]) -> Result<Layers, Failure> {
     let channels = frame.color_type.samples();
     buffer.truncate(frame.buffer_size());
     // In place: the grey pixel is never ahead of its source.
-    let mut alphas = matches!(channels, 2 | 4).then(|| Vec::with_capacity(width * height));
+    let mut alphas =
+        matches!(channels, 2 | RGBA_CHANNELS).then(|| Vec::with_capacity(width * height));
     for at in 0..buffer.len() / channels {
         let p = &buffer[at * channels..(at + 1) * channels];
-        let luma =
-            |r: u8, g: u8, b: u8| (u32::from(r) * 77 + u32::from(g) * 150 + u32::from(b) * 29) >> 8;
+        let luma = |r: u8, g: u8, b: u8| {
+            (u32::from(r) * RED + u32::from(g) * GREEN + u32::from(b) * BLUE) >> WEIGHT_BITS
+        };
         let (grey, alpha) = match *p {
-            [v] => (u32::from(v), 255),
+            [v] => (u32::from(v), OPAQUE),
             [v, a] => (u32::from(v), u32::from(a)),
-            [r, g, b] => (luma(r, g, b), 255),
+            [r, g, b] => (luma(r, g, b), OPAQUE),
             [r, g, b, a] => (luma(r, g, b), u32::from(a)),
             _ => return Err(Failure::Unreadable),
         };
@@ -177,7 +203,10 @@ fn png(data: &[u8]) -> Result<Layers, Failure> {
         height,
         pixels: buffer,
     };
-    Ok((picture, alphas.filter(|a| a.iter().any(|&a| a < 255))))
+    Ok((
+        picture,
+        alphas.filter(|a| a.iter().any(|&a| u32::from(a) < OPAQUE)),
+    ))
 }
 
 /// Fills `width` x `height`, cutting the long side equally at both ends, and
@@ -228,13 +257,14 @@ pub fn dither(pixels: &mut [u8], width: usize) {
         let mut next = vec![0i32; width + 2];
         let mut carry = 0;
         for (x, pixel) in row.iter_mut().enumerate() {
-            let wanted = (i32::from(*pixel) + (error[x + 1] + carry) / 16).clamp(0, 255);
-            let level = (wanted + 8) / 17 * 17;
+            let wanted =
+                (i32::from(*pixel) + (error[x + 1] + carry) / SHARES).clamp(0, u8::MAX.into());
+            let level = (wanted + GREY_STEP / 2) / GREY_STEP * GREY_STEP;
             let off = wanted - level;
             *pixel = level as u8;
-            carry = off * 7;
-            next[x] += off * 3;
-            next[x + 1] += off * 5;
+            carry = off * RIGHT;
+            next[x] += off * BELOW_LEFT;
+            next[x + 1] += off * BELOW;
             next[x + 2] += off;
         }
         error = next;

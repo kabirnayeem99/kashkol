@@ -1,0 +1,21 @@
+# What the Kindle app and the Mac app share. Each builds these crates with its
+# own settings, so there are no profiles here
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[workspace.metadata.cargo-machete]
+# The library of md-5 is called md5
+ignored = ["md-5"]

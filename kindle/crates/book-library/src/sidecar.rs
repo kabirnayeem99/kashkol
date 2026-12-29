@@ -5,23 +5,23 @@
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::io::{self, Read, SeekFrom};
+use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
+use koreader_files::{checksum, record};
 use luadata::{Limits, Table};
 
 use crate::fs::{FileSystem, FileType, retry};
-use crate::md5;
 
 /// KOReader's `document_metadata_folder` setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MetadataFolder {
     #[default]
     BesideBook,
-    /// Under `<data dir>/docsettings`, mirroring the book's path.
-    DataDir,
-    /// Under `<data dir>/hashdocsettings`, named after the book's content.
+    /// Under `<data folder>/docsettings`, mirroring the book's path.
+    DataFolder,
+    /// Under `<data folder>/hashdocsettings`, named after the book's content.
     ContentHash,
 }
 
@@ -93,7 +93,7 @@ pub(crate) struct Opened {
 pub(crate) struct Sidecars<'a> {
     fs: &'a dyn FileSystem,
     preference: MetadataFolder,
-    data_dir: Option<&'a Path>,
+    data_folder: Option<&'a Path>,
     hash_enabled: bool,
     history: Names,
     buffer: Vec<u8>,
@@ -103,18 +103,18 @@ impl<'a> Sidecars<'a> {
     pub(crate) fn new(
         fs: &'a dyn FileSystem,
         preference: MetadataFolder,
-        data_dir: Option<&'a Path>,
+        data_folder: Option<&'a Path>,
     ) -> io::Result<Self> {
         let mut sidecars = Sidecars {
             fs,
             preference,
-            data_dir,
+            data_folder,
             hash_enabled: false,
             history: Names::default(),
             buffer: Vec::new(),
         };
-        if let Some(data) = data_dir {
-            sidecars.hash_enabled = retry(|| fs.stat(&data.join("hashdocsettings")))
+        if let Some(data) = data_folder {
+            sidecars.hash_enabled = retry(|| fs.stat(&data.join(record::BY_HASH)))
                 .is_ok_and(|s| s.file_type == FileType::Folder);
             sidecars.history = sidecars.names_in(&data.join("history"))?;
         }
@@ -137,9 +137,9 @@ impl<'a> Sidecars<'a> {
 
     /// `beside` holds the names read from `path` itself.
     pub(crate) fn folder(&self, path: &Path, beside: Names) -> io::Result<Folder> {
-        let mirrored = match self.data_dir {
+        let mirrored = match self.data_folder {
             Some(data) => {
-                let mut mirror = data.join("docsettings").into_os_string();
+                let mut mirror = data.join(record::BY_PATH).into_os_string();
                 mirror.push(path);
                 self.names_in(Path::new(&mirror))?
             }
@@ -157,7 +157,7 @@ impl<'a> Sidecars<'a> {
         use RecordFolder::*;
         let order = match self.preference {
             MetadataFolder::BesideBook => [Doc, Dir, Hash],
-            MetadataFolder::DataDir => [Dir, Doc, Hash],
+            MetadataFolder::DataFolder => [Dir, Doc, Hash],
             MetadataFolder::ContentHash => [Hash, Doc, Dir],
         };
         let hash = self.reads_books();
@@ -183,15 +183,15 @@ impl<'a> Sidecars<'a> {
         match location {
             RecordFolder::Doc => known(&folder.beside).then(|| with_sdr(stem.to_vec())),
             RecordFolder::Dir => {
-                let root = self.data_dir?.join("docsettings");
+                let root = self.data_folder?.join(record::BY_PATH);
                 known(&folder.mirrored)
                     .then(|| with_sdr([root.as_os_str().as_bytes(), stem].concat()))
             }
             RecordFolder::Hash => {
-                let data = self.data_dir?;
+                let data = self.data_folder?;
                 match book.hash.get_or_init(|| self.partial_md5(book.path)) {
                     Some(hash) => Some(
-                        data.join("hashdocsettings")
+                        data.join(record::BY_HASH)
                             .join(&hash[..2])
                             .join(format!("{hash}.sdr")),
                     ),
@@ -201,31 +201,14 @@ impl<'a> Sidecars<'a> {
         }
     }
 
-    /// `util.partialMD5`: up to twelve 1 KiB samples spread through the file.
+    /// `util.partialMD5`
     fn partial_md5(&self, path: &Path) -> Option<String> {
-        const SAMPLE_BYTES: u64 = 1024;
-        // After the start of the file: at this offset, then four times as far
-        // each time.
-        const FIRST_OFFSET: u64 = 1024;
-        const LAST_STEP: i32 = 10;
         let mut file = retry(|| self.fs.open(path)).ok()?;
-        let mut samples = Vec::new();
-        for offset in std::iter::once(0).chain((0..=LAST_STEP).map(|i| FIRST_OFFSET << (2 * i))) {
-            file.seek(SeekFrom::Start(offset)).ok()?;
-            let before = samples.len();
-            (&mut file)
-                .take(SAMPLE_BYTES)
-                .read_to_end(&mut samples)
-                .ok()?;
-            if samples.len() == before {
-                break;
-            }
-        }
-        Some(md5::hex_digest(&samples))
+        checksum::partial_md5(&mut file).ok()
     }
 
     fn history_file(&self, book: &Book) -> Option<(PathBuf, OsString)> {
-        let data = self.data_dir?;
+        let data = self.data_folder?;
         let path = book.path.as_os_str().as_bytes();
         let folder = &path[..path.len() - book.name().len()];
         let mut name = [b"[", folder, b"] ", book.name(), b".lua"].concat();

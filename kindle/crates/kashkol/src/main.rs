@@ -19,6 +19,13 @@ use kashkol_services::ssh::{Places, Programs};
 use kashkol_services::{Config, Ssh, Workers};
 use reading_data::import::Import;
 
+const HUNDREDTHS: u64 = 100;
+const MS_PER_HUNDREDTH: u64 = 10;
+/// The exit of `--screen` if the screen cannot be drawn on
+const NO_SCREEN: u8 = 3;
+/// Where an option stands after the three paths of `--logo`
+const AFTER_PATHS: usize = 3;
+
 #[derive(Default)]
 struct Arguments {
     books: PathBuf,
@@ -157,8 +164,8 @@ fn since_launch() -> Option<u64> {
     let start: u64 = std::env::var("KASHKOL_T0").ok()?.parse().ok()?;
     let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
     let (seconds, hundredths) = uptime.split_whitespace().next()?.split_once('.')?;
-    let now = seconds.parse::<u64>().ok()? * 100 + hundredths.parse::<u64>().ok()?;
-    Some(now.checked_sub(start)? * 10)
+    let now = seconds.parse::<u64>().ok()? * HUNDREDTHS + hundredths.parse::<u64>().ok()?;
+    Some(now.checked_sub(start)? * MS_PER_HUNDREDTH)
 }
 
 /// What is taken over from KOReader, done once, before the books are listed
@@ -338,12 +345,12 @@ fn check_screen(fbink: Option<PathBuf>) -> ExitCode {
             Ok(_) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("kashkol: {error}");
-                ExitCode::from(3)
+                ExitCode::from(NO_SCREEN)
             }
         };
     }
     let _ = fbink;
-    ExitCode::from(3)
+    ExitCode::from(NO_SCREEN)
 }
 
 /// `--logo FBINK FRAMEBUFFER FONTS [--night]`
@@ -351,7 +358,7 @@ fn show_logo(rest: Vec<std::ffi::OsString>) -> ExitCode {
     let [fbink, framebuffer, fonts, ..] = &rest[..] else {
         return ExitCode::from(2);
     };
-    let night = rest.get(3).is_some_and(|a| a == "--night");
+    let night = rest.get(AFTER_PATHS).is_some_and(|a| a == "--night");
     match logo::write(fbink.as_ref(), framebuffer.as_ref(), fonts.as_ref(), night) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

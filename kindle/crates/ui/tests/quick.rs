@@ -255,8 +255,8 @@ fn every_control_answers() {
             }
         }
         // Wi-Fi, night, SSH, USB, sleep, settings; two bars with two steps
-        // each; three crosses, clear all and the arrow.
-        assert_eq!(found.len(), 17, "{found:?}");
+        // each, and the light's switch; three crosses, clear all and the arrow.
+        assert_eq!(found.len(), 18, "{found:?}");
         let tall = quick::height(screen_size, &all);
         assert_eq!(quick::hit(&nodes, 1, tall - 10), Some(Tap::Close));
         assert_eq!(quick::hit(&nodes, 1, tall), None);

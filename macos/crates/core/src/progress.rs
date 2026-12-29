@@ -1,7 +1,9 @@
 use crate::identify::{identify, Fingerprints, Hashes};
 use crate::Result;
 use kashkol_koreader::{EReaderBook, EReaderConnection, KashkolRecord, KoreaderStatus, Sidecar};
-use kashkol_library::{Book, Highlight, Library, MadeBy, Place, ReadingStatus, ReadingSummary};
+use kashkol_library::{
+    Book, Highlight, KoreaderStars, Library, MadeBy, Place, Progress, ReadingStatus, ReadingSummary,
+};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -72,11 +74,12 @@ fn merge_with_library(
     // The very beginning, as of a book only just opened, undoes nothing
     let progress = new
         .progress
-        .filter(|p| !stale && (*p > 0.0 || old.progress.is_none()));
+        .map(Progress)
+        .filter(|p| !stale && (*p > Progress::NONE || old.progress.is_none()));
     ReadingSummary {
         progress: progress.or(old.progress),
         status: status(old, new, stale, chosen),
-        koreader_stars: new.rating.or(old.koreader_stars),
+        koreader_stars: new.rating.map(KoreaderStars).or(old.koreader_stars),
         review: new.review.clone().or_else(|| old.review.clone()),
         last_read: if mac == MacReading::No || newer_date {
             new.status_changed.clone().or_else(|| old.last_read.clone())
@@ -93,7 +96,7 @@ fn place(sidecar: &Sidecar) -> Option<Place> {
     Some(Place {
         xpointer: sidecar.xpointer.clone(),
         page: sidecar.page,
-        progress: sidecar.progress.unwrap_or_default(),
+        progress: sidecar.progress.map(Progress).unwrap_or_default(),
         dom_version: sidecar.dom_version,
         updated_at: 0,
     })
@@ -234,7 +237,7 @@ fn save_ereader_record(
         let mut book = book.clone();
         let at_the_start = !book.sidecar.progress.is_some_and(|p| p > 0.0);
         if let Some(kept) = places.kashkol.as_ref().filter(|_| at_the_start) {
-            book.sidecar.progress = Some(kept.progress);
+            book.sidecar.progress = Some(kept.progress.0);
             book.sidecar.xpointer = kept.xpointer.clone();
             book.sidecar.page = kept.page;
             book.sidecar.dom_version = kept.dom_version;

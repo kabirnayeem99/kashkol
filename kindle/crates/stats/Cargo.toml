@@ -8,7 +8,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
-md-5 = "0.10"
+koreader-files = { path = "../../../shared/crates/koreader-files" }
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "functions"] }
 kashkol-reading-data = { path = "../reading-data" }
 

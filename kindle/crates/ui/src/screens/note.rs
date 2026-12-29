@@ -6,6 +6,7 @@ use std::ops::Range;
 use super::{Build, State};
 use crate::canvas::{BLACK, Rect};
 use crate::data::{Action, Key, Purpose};
+use crate::parts::sign;
 use crate::text::Fonts;
 use crate::widgets::{Act, Kind, NO_CURSOR, Node, corner};
 
@@ -75,7 +76,8 @@ impl Build<'_> {
                 filled,
                 icon: None,
             };
-            let node = Node::new(area, kind).act(Act::Do(act));
+            let mut node = Node::new(area, kind).act(Act::Do(act));
+            node.icon = sign(label);
             self.built.fixed.push(node);
         }
         let title = Rect::new(cancel.right(), high, save.x - cancel.right(), cancel.h);

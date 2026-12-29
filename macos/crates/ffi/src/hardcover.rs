@@ -3,6 +3,7 @@
 
 use crate::{failed, LibraryCore, Result};
 use kashkol_core::hardcover::{self, Config, Error, Hardcover, TokenStore, Tokens};
+use kashkol_core::library::HardcoverId;
 use std::sync::Arc;
 
 /// One secret in the macOS keychain
@@ -141,7 +142,7 @@ impl HardcoverService {
 
     pub fn books_to_choose(&self) -> Result<Vec<HardcoverUnclear>> {
         let candidate = |c: hardcover::Candidate| HardcoverCandidate {
-            book: c.book,
+            book: c.book.0,
             title: c.title,
             authors: c.authors,
             year: c.year,
@@ -162,7 +163,7 @@ impl HardcoverService {
 
     /// `book` of `None` is "None of these"
     pub fn choose(&self, book_id: i64, book: Option<i64>) -> Result<()> {
-        let choice = book.map(|book| (book, None));
+        let choice = book.map(|book| (HardcoverId(book), None));
         self.0.choose(book_id, choice).map_err(failed)
     }
 

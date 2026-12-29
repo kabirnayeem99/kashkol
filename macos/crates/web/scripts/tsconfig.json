@@ -1,5 +1,5 @@
-// The web library's browser scripts. ./check.sh typescript compiles them, and
-// ./check.sh --format writes the JavaScript into ../src/assets. Docs: docs/build.md
+// The web library's browser scripts. ./check.sh typescript checks them; build.rs
+// makes the JavaScript. Docs: docs/build.md
 {
   "compilerOptions": {
     // The oldest browsers that run the pages: they know `?.` and `catch {}`
@@ -23,11 +23,7 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
 
-    "noEmitOnError": true,
-    "noEmitHelpers": true,
-    "newLine": "lf",
-    "rootDir": ".",
-    "outDir": "../src/assets"
+    "noEmit": true
   },
   "include": ["*.ts"]
 }

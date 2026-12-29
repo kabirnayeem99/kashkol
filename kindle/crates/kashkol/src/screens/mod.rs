@@ -9,18 +9,18 @@
 
 pub mod appearance;
 pub mod book_search;
-mod bookmarks;
+use crate::bookmarks;
 pub mod busy;
 pub mod calibre;
 pub mod chooser;
 pub mod collections;
 pub mod contents;
 pub mod details;
-pub mod hardware;
+pub use crate::hardware;
 pub mod highlights;
 mod inbook;
 pub mod library;
-mod library_update;
+use crate::library_update;
 pub mod links;
 pub mod logo;
 mod nodes;
@@ -35,7 +35,7 @@ pub mod registry;
 mod rows;
 pub mod search;
 pub mod settings;
-pub mod settings_data;
+pub use crate::settings_data;
 mod shared;
 pub mod sleep;
 pub mod ssh;
@@ -56,6 +56,8 @@ pub(crate) use shared::draw_with_ui;
 pub use shared::{Fixed, LayoutState, Message, Post, Shared, ShownBook, Sources, WorkerAnswered};
 
 use ui::icons::{self, Icon};
+use ui::parts::{TitleButton, title_nodes};
+use ui::size::{self, line, text};
 use ui::widgets::{Kind, Node, ScreenSize, StatusBar};
 
 use crate::canvas::{BLACK, Canvas, Rect};
@@ -242,6 +244,17 @@ pub trait Screen {
         None
     }
 
+    /// A finger still down, that came down at `from` and is now at `to`: held
+    /// before it moved or not. `None` if nothing here goes along with it.
+    fn follow(
+        &mut self,
+        _from: (i32, i32),
+        _to: (i32, i32),
+        _context: &mut Context,
+    ) -> Option<ScreenRequest> {
+        None
+    }
+
     /// Told after every event whether the screen is in front, so that a book
     /// can count the time its pages are read.
     fn set_visible(&mut self, _visible: bool, _context: &mut Context) {}
@@ -315,16 +328,30 @@ pub trait Screen {
     }
 }
 
+/// The Exit and Back buttons: their top, height and width, and how far from
+/// their side of the screen.
+const CORNER_TOP: i32 = 18;
+const CORNER_HIGH: i32 = 74;
+const EXIT_WIDE: i32 = 156;
+const EXIT_FROM_RIGHT: i32 = 180;
+const BACK_WIDE: i32 = 120;
+const BACK_LEFT: i32 = 12;
+/// The title of the bar at the top of the screens without a status line.
+const BAR_TITLE: i32 = 46;
+/// The arrow beside a page's title, under the status line.
+const HEAD_BACK_DOWN: i32 = 3;
+
 /// The Exit button, at the top right of every screen.
 pub fn exit_area(metrics: &ScreenMetrics) -> Rect {
     let s = |v| metrics.scale(v);
-    Rect::new(metrics.screen.width - s(180), s(18), s(156), s(74))
+    let x = metrics.screen.width - s(EXIT_FROM_RIGHT);
+    Rect::new(x, s(CORNER_TOP), s(EXIT_WIDE), s(CORNER_HIGH))
 }
 
 /// The Back button, at the top left.
 pub fn back_area(metrics: &ScreenMetrics) -> Rect {
     let s = |v| metrics.scale(v);
-    Rect::new(s(12), s(18), s(120), s(74))
+    Rect::new(s(BACK_LEFT), s(CORNER_TOP), s(BACK_WIDE), s(CORNER_HIGH))
 }
 
 fn theirs(area: Rect) -> ui::canvas::Rect {
@@ -349,7 +376,7 @@ pub fn button_node(area: Rect, label: &str, filled: bool) -> Node {
     let kind = Kind::Strong {
         label: label.into(),
         filled,
-        px: if filled { 40 } else { 34 },
+        px: if filled { text::BODY } else { text::CHIP },
     };
     Node::new(theirs(area), kind)
 }
@@ -359,16 +386,16 @@ pub fn button_node(area: Rect, label: &str, filled: bool) -> Node {
 pub fn top_bar(canvas: &mut Canvas, context: &mut Context, title: &str, left: i32, back: bool) {
     let metrics = context.metrics;
     let exit = exit_area(&metrics);
-    let foot = metrics.header() - 4;
+    let foot = metrics.header() - line::RULE;
     let mut nodes = vec![Node::new(
-        ui::canvas::Rect::new(0, foot, metrics.screen.width, 2),
+        ui::canvas::Rect::new(0, foot, metrics.screen.width, line::THIN),
         Kind::Fill(BLACK),
     )];
     if !title.is_empty() {
         let area = ui::canvas::Rect::new(left, 0, exit.x - left, foot);
         let kind = Kind::Text {
             text: title.into(),
-            px: 46,
+            px: BAR_TITLE,
             bold: true,
             centred: false,
             lines: 1,
@@ -379,14 +406,14 @@ pub fn top_bar(canvas: &mut Canvas, context: &mut Context, title: &str, left: i3
         nodes.push(button_node(exit, "Exit", false));
     }
     if back {
-        let arrow = Kind::Icon(Icon(&icons::PREVP), metrics.scale(64));
+        let arrow = Kind::Icon(Icon(&icons::PREVP), metrics.scale(size::icon::ARROW));
         nodes.push(Node::new(theirs(back_area(&metrics)), arrow));
     }
     components(canvas, context, nodes);
 }
 
 /// The status line at the top: a tap or a swipe down on it opens the panel.
-pub const STATUS: i32 = 80;
+pub const STATUS: i32 = size::height::STATUS;
 
 pub fn draw_status_bar(canvas: &mut Canvas, context: &mut Context) {
     let metrics = context.metrics;
@@ -419,7 +446,8 @@ pub fn draw_status_bar(canvas: &mut Canvas, context: &mut Context) {
 /// The way back of a page with a status line: beside its title, under it.
 pub fn head_back_area(metrics: &ScreenMetrics) -> Rect {
     let s = |v| metrics.scale(v);
-    Rect::new(s(18), s(STATUS + 3), s(106), s(106))
+    let side = s(size::height::TOUCH);
+    Rect::new(s(size::EDGE), s(STATUS + HEAD_BACK_DOWN), side, side)
 }
 
 /// The status line, the arrow back and the title of a page. What the page
@@ -428,20 +456,12 @@ pub fn page_head(canvas: &mut Canvas, context: &mut Context, title: &str) {
     draw_status_bar(canvas, context);
     let metrics = context.metrics;
     let s = |v| metrics.scale(v);
-    let back = head_back_area(&metrics);
-    let x = back.x + back.w - s(9);
-    let text = Kind::Text {
-        text: title.into(),
-        px: 48,
-        bold: true,
-        centred: false,
-        lines: 1,
-    };
-    let area = ui::canvas::Rect::new(x, s(STATUS), metrics.screen.width - x - s(24), s(112));
-    let arrow = Kind::Icon(Icon(&icons::PREVP), s(64));
-    let nodes = vec![Node::new(theirs(back), arrow), Node::new(area, text)];
+    let shape = metrics.screen;
+    let screen = ScreenSize::new(shape.width, shape.height, shape.dpi);
+    let (back, words) = title_nodes(screen, s(STATUS), title, Some(TitleButton::Back), 0);
+    let nodes = back.into_iter().chain([words]).collect();
     components(canvas, context, nodes);
 }
 
 /// Where a page's own things start.
-pub const PAGE_TOP: i32 = STATUS + 112;
+pub const PAGE_TOP: i32 = STATUS + size::height::TITLE_BAR;

@@ -1,6 +1,8 @@
 use crate::{BookTools, HardcoverChoice, Suggestions};
 use kashkol_hardcover as hardcover;
-use kashkol_library::{Book, BookGroup, DetailsChange, Library, SearchQuery, SortBy};
+use kashkol_library::{
+    Book, BookGroup, DetailsChange, EditionId, HardcoverId, Library, SearchQuery, SortBy,
+};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -76,8 +78,8 @@ struct SuggestArgs {
 #[serde(deny_unknown_fields)]
 struct SuggestHardcoverArgs {
     book_id: i64,
-    hardcover_book_id: i64,
-    edition_id: Option<i64>,
+    hardcover_book_id: HardcoverId,
+    edition_id: Option<EditionId>,
     reason: String,
 }
 
@@ -278,7 +280,7 @@ impl McpServer {
         if !self.hardcover_on()? {
             return Ok(json!({ "status": OFF }));
         }
-        if args.hardcover_book_id < 1 || args.edition_id.is_some_and(|id| id < 1) {
+        if !args.hardcover_book_id.is_valid() || args.edition_id.is_some_and(|id| !id.is_valid()) {
             return Err("Hardcover ids are positive numbers".into());
         }
         let choice = HardcoverChoice {
@@ -406,7 +408,7 @@ impl McpServer {
                     json!({
                         "chapter": h.chapter,
                         "page": h.page,
-                        "percent": h.progress.round(),
+                        "percent": h.progress.rounded(),
                         "text": h.before + &h.matched + &h.after,
                     })
                 })

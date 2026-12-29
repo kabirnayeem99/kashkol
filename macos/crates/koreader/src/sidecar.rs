@@ -2,41 +2,10 @@ use crate::lua::{self, Lua};
 use crate::Result;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum KoreaderStatus {
-    Reading,
-    Finished,
-    #[serde(rename = "on_hold")]
-    SetAside,
-}
-
-/// A part of a PDF page, in points from its top left corner
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-pub struct PdfBox {
-    /// From 1
-    pub page: u32,
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct SidecarHighlight {
-    pub text: String,
-    pub note: Option<String>,
-    pub chapter: Option<String>,
-    pub page: Option<i64>,
-    /// Local time on the e-reader, `YYYY-MM-DD HH:MM:SS`
-    pub created: Option<String>,
-    /// xpointers, only in reflowable books
-    pub start: Option<String>,
-    pub end: Option<String>,
-    pub boxes: Vec<PdfBox>,
-    pub color: Option<String>,
-    pub style: Option<String>,
-}
+use koreader_files::highlight::is_automatic_text;
+pub use koreader_files::highlight::{
+    Highlight as SidecarHighlight, PageBox as PdfBox, ReadingStatus as KoreaderStatus,
+};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Sidecar {
@@ -170,6 +139,7 @@ fn highlights(root: &Lua) -> Vec<SidecarHighlight> {
         .filter(|b| matches!(b.get("highlighted"), Some(Lua::Bool(true))))
         .map(|b| {
             let quoted = text(b, "notes").unwrap_or_default();
+            let created = text(b, "datetime");
             let own_page = page(b, "page");
             let found = drawn.iter().find(|(page, h)| {
                 own_page.is_none_or(|own| own == *page)
@@ -181,11 +151,14 @@ fn highlights(root: &Lua) -> Vec<SidecarHighlight> {
             let page = own_page.or(found.map(|(page, _)| *page));
             let drawn = found.map_or(&empty, |(_, h)| *h);
             SidecarHighlight {
-                note: text(b, "text").filter(|t| *t != quoted && !t.contains(&quoted)),
+                note: text(b, "text").filter(|t| {
+                    let datetime = created.as_deref().map(str::as_bytes);
+                    !is_automatic_text(t.as_bytes(), quoted.as_bytes(), datetime)
+                }),
                 text: quoted,
                 chapter: text(b, "chapter"),
                 page,
-                created: text(b, "datetime"),
+                created,
                 start: text(b, "pos0"),
                 end: text(b, "pos1"),
                 boxes: boxes(drawn, page),
@@ -209,12 +182,9 @@ pub fn parse_sidecar(contents: &[u8]) -> Result<Sidecar> {
         xpointer: text(&root, "last_xpointer"),
         page: root.number("last_page").and_then(whole),
         dom_version: root.number("cre_dom_version").and_then(whole),
-        status: match summary.str("status") {
-            Some("reading") => Some(KoreaderStatus::Reading),
-            Some("complete") => Some(KoreaderStatus::Finished),
-            Some("abandoned") => Some(KoreaderStatus::SetAside),
-            _ => None,
-        },
+        status: summary
+            .str("status")
+            .and_then(KoreaderStatus::from_koreader),
         rating: summary
             .number("rating")
             .filter(|r| (1.0..=5.0).contains(r))
@@ -280,7 +250,8 @@ mod tests {
         let s = parse_sidecar(
             br#"return { ["bookmarks"] = {
             [1] = { ["highlighted"] = true, ["notes"] = "second", ["text"] = "my note" },
-            [2] = { ["highlighted"] = true, ["notes"] = "first", ["text"] = "Page 3 first @ 2023" },
+            [2] = { ["highlighted"] = true, ["notes"] = "first", ["text"] = "Page 3 first @ 2023", ["datetime"] = "2023" },
+            [4] = { ["highlighted"] = true, ["notes"] = "word", ["text"] = "this word again" },
             [3] = { ["notes"] = "bookmark" } } }"#,
         )
         .unwrap();
@@ -289,7 +260,14 @@ mod tests {
             .iter()
             .map(|h| (h.text.as_str(), h.note.as_deref()))
             .collect();
-        assert_eq!(got, [("first", None), ("second", Some("my note"))]);
+        assert_eq!(
+            got,
+            [
+                ("word", Some("this word again")),
+                ("first", None),
+                ("second", Some("my note"))
+            ]
+        );
         assert_eq!(parse_sidecar(b"return {}").unwrap(), Sidecar::default());
     }
 

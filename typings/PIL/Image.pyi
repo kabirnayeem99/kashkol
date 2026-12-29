@@ -3,6 +3,8 @@ from enum import IntEnum
 from pathlib import Path
 from types import TracebackType
 
+from typing_extensions import Self
+
 class Resampling(IntEnum):
     LANCZOS = 1
     BICUBIC = 3
@@ -27,7 +29,7 @@ class Image:
     def width(self) -> int: ...
     @property
     def height(self) -> int: ...
-    def __enter__(self) -> Image: ...
+    def __enter__(self) -> Self: ...
     def __exit__(
         self,
         kind: type[BaseException] | None,

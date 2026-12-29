@@ -4,8 +4,9 @@ use super::parts::ready;
 use super::{Build, ScreenId};
 use crate::canvas::{BLACK, PALE, Rect};
 use crate::data::{Action, Data, Key, Shows, Value};
+use crate::parts::{self, Arrange, Choice, sign};
 use crate::quick;
-use crate::widgets::{Act, Kind, Node, corner, height_of};
+use crate::widgets::{Act, Kind, Node, corner};
 
 impl Build<'_> {
     /// The quick panel, its taps turned into what the pages' controls do.
@@ -36,7 +37,9 @@ impl Build<'_> {
                 quick::Tap::ClearNotice(i) => Some(Act::Do(Action::ClearNotice(i))),
                 quick::Tap::ClearAll => Some(Act::Do(Action::ClearNotices)),
                 // Where on a bar, the finger tells.
-                quick::Tap::Light(_) | quick::Tap::Warm(_) => Some(Act::Quick(tap)),
+                quick::Tap::Light(_) | quick::Tap::Warm(_) | quick::Tap::LightSwitch => {
+                    Some(Act::Quick(tap))
+                }
                 quick::Tap::Inside => None,
             };
         }
@@ -58,83 +61,24 @@ impl Build<'_> {
     /// A box on top of the page: a title and the choices under each other. A
     /// tap outside it goes back.
     pub(super) fn dialog(&mut self, title: &str, body: &str, choices: &[(&str, bool, Act)]) {
-        let w = self.screen_width();
-        let wide = self.scaled(800).min(w - 2 * self.scaled(20));
-        let style = self.screen_size.text(50).bold();
-        let lines = self
-            .fonts
-            .wrap(title, style, (wide - 2 * self.scaled(50)) as f32, 3);
-        let title_height = (lines.len() as f32 * 1.35 * style.px).ceil() as i32;
-        let each = self.scaled(116);
-        let small = self.screen_size.text(40);
-        let body_lines = self
-            .fonts
-            .wrap(body, small, (wide - 2 * self.scaled(60)) as f32, 6);
-        let body_height = height_of(&body_lines, 1.35 * small.px).ceil() as i32;
-        let height = body_height
-            + self.scaled(30 + 10)
-            + title_height
-            + self.scaled(30)
-            + choices.len() as i32 * each
-            + self.scaled(30);
-        let area = Rect::new(
-            (w - wide) / 2,
-            self.scaled(440).min((self.screen_size.height - height) / 2),
-            wide,
-            height,
-        );
-        let outside = Node::new(Rect::new(0, 0, w, self.screen_size.height), Kind::Hit);
+        let asked: Vec<Choice> = (choices.iter())
+            .map(|&(label, strong, _)| Choice {
+                label,
+                strong,
+                icon: sign(label),
+            })
+            .collect();
+        let screen = self.screen_size;
+        let laid = parts::dialog(screen, self.fonts, title, body, &asked, Arrange::Stacked);
+        let whole = Rect::new(0, 0, self.screen_width(), screen.height);
+        let outside = Node::new(whole, Kind::Hit);
         self.built.fixed.push(outside.act(Act::Back));
-        let frame = Kind::Box {
-            radius: self.scaled(corner::BOX),
-            border: self.scaled(4).max(1),
-            ink: BLACK,
-        };
-        self.built.fixed.push(Node::new(area, frame));
-        let head = Rect::new(
-            area.x + self.scaled(50),
-            area.y + self.scaled(40),
-            wide - 2 * self.scaled(50),
-            title_height,
-        );
-        let kind = Kind::Text {
-            text: title.into(),
-            px: 50,
-            bold: true,
-            centred: true,
-            lines: 3,
-        };
-        self.built.fixed.push(Node::new(head, kind));
-        let mut y = head.bottom();
-        if !body.is_empty() {
-            let inner = wide - 2 * self.scaled(60);
-            let at = Rect::new(
-                area.x + self.scaled(60),
-                y + self.scaled(10),
-                inner,
-                body_height,
-            );
-            let kind = Kind::Text {
-                text: body.into(),
-                px: 40,
-                bold: false,
-                centred: true,
-                lines: 6,
-            };
-            self.built.fixed.push(Node::new(at, kind));
-            y = at.bottom();
-        }
-        y += self.scaled(30);
-        for &(label, bold, act) in choices {
-            let at = Rect::new(area.x + self.scaled(8), y, wide - 2 * self.scaled(8), each);
-            let kind = Kind::Plain {
-                label: label.into(),
-                bold,
-                centred: true,
-            };
-            self.built.fixed.push(Node::new(at, kind).act(act));
-            y += each;
-        }
+        self.built.fixed.extend(laid.frame);
+        let acts = choices.iter().map(|c| c.2);
+        let chosen = laid.choices.into_iter().zip(acts);
+        self.built
+            .fixed
+            .extend(chosen.map(|(node, act)| node.act(act)));
     }
 
     pub(super) fn menu(&mut self) {
@@ -175,7 +119,9 @@ impl Build<'_> {
                 bold: false,
                 centred: false,
             };
-            self.built.fixed.push(Node::new(at, kind).act(act));
+            let mut entry = Node::new(at, kind).act(act);
+            entry.icon = sign(label);
+            self.built.fixed.push(entry);
             y += each;
         }
     }

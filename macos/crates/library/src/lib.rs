@@ -20,6 +20,7 @@ mod scan;
 mod schema;
 mod search;
 mod store;
+mod values;
 
 pub use calibre::{
     ImportOptions, ImportPhase, ImportProgress, ImportProgressFn, ImportReport, SkipKind,
@@ -38,3 +39,4 @@ pub use model::{
     ReadingSummary, SavedPlaces, ScanReport, SearchQuery, SearchResults, SortBy,
 };
 pub use names::BOOK_FORMATS;
+pub use values::{EditionId, HalfStars, HardcoverId, KoreaderStars, Progress};

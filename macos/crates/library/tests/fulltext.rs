@@ -1,7 +1,7 @@
 mod common;
 
 use common::Fixture;
-use kashkol_library::{BookMatches, TextSection};
+use kashkol_library::{BookMatches, Progress, TextSection};
 use std::fs;
 
 fn section(chapter: &str, text: &str) -> TextSection {
@@ -93,7 +93,7 @@ fn inside_all_books() {
     let hit = &found[0].hits[0];
     assert_eq!(
         (hit.chapter.as_str(), hit.progress, hit.page),
-        ("Loomings", 0.0, None)
+        ("Loomings", Progress::NONE, None)
     );
     assert_eq!(
         (hit.before.as_str(), hit.matched.as_str()),

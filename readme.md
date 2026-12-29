@@ -38,6 +38,8 @@ A reader for Mac and jailbroken Kindles. No account needed, no ads.
 
 <sub>From both apps' logs on one Kindle: 59 openings in KOReader (with plugins, whole seconds only), two so far in Kashkol, and the books may differ. Pausing the Kindle interface is not counted. The very first start takes longer.</sub>
 
+The [user guide](docs/guide/readme.md) explains each part of the Kindle app and the Mac app, page by page.
+
 ## Install on a Kindle
 
 Your Kindle must be jailbroken, with KUAL and KOReader. There is no download yet: see the [install guide](docs/install.md), or [build it](docs/build.md).

@@ -1,43 +1,8 @@
-//! The plain view of highlights and the reading status. Copied, in the part
-//! used here, from the `sidecar.rs` of Kashkol's `koreader` crate on the Mac
-//! (same owner), so that this crate stands alone.
+//! Highlights in their plain view, read from a record's annotations.
 
 use crate::lua::{Key, Table, Value};
 use crate::Annotation;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReadingStatus {
-    Reading,
-    Finished,
-    SetAside,
-}
-
-/// A part of a PDF page, in points from its top left corner
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct PageBox {
-    /// From 1
-    pub page: u32,
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Highlight {
-    pub text: String,
-    pub note: Option<String>,
-    pub chapter: Option<String>,
-    pub page: Option<i64>,
-    /// Local time on the device, `YYYY-MM-DD HH:MM:SS`
-    pub created: Option<String>,
-    /// xpointers, only in reflowable books
-    pub start: Option<String>,
-    pub end: Option<String>,
-    pub boxes: Vec<PageBox>,
-    pub color: Option<String>,
-    pub style: Option<String>,
-}
+pub use koreader_files::highlight::{Highlight, PageBox, ReadingStatus};
 
 fn text(table: &Table, name: &str) -> Option<String> {
     table

@@ -21,6 +21,17 @@ use crate::screens::settings::battery;
 use crate::touch::{Axis, RECORD, Recogniser, TouchSensor};
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(8);
+/// How often a program that runs is looked at
+const PROGRAM_POLL: Duration = Duration::from_millis(5);
+/// No more is read of a program's answer
+const MOST_ANSWER: u64 = 1 << 16;
+// Stacks of the threads that only read, and of the one that runs a program
+const READER_STACK: usize = 64 << 10;
+const SLEEP_STACK: usize = 128 << 10;
+/// The input event files looked at for the touchscreen
+const EVENT_FILES: u32 = 16;
+/// After this long without a touch a half-seen one is forgotten
+const TOUCH_FORGOTTEN: Duration = Duration::from_secs(10);
 
 /// Runs a command, killing it if it takes too long.
 fn finish(mut child: Child, timeout: Duration) -> io::Result<()> {
@@ -38,7 +49,7 @@ fn finish(mut child: Child, timeout: Duration) -> io::Result<()> {
             let _ = child.wait();
             return Err(io::Error::new(io::ErrorKind::TimedOut, "command hung"));
         }
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(PROGRAM_POLL);
     }
 }
 
@@ -54,7 +65,7 @@ fn capture(program: &Path, arguments: &[&str]) -> io::Result<String> {
     finish(child, REFRESH_TIMEOUT)?;
     let mut text = String::new();
     if let Some(output) = output {
-        output.take(1 << 16).read_to_string(&mut text)?;
+        output.take(MOST_ANSWER).read_to_string(&mut text)?;
     }
     Ok(text)
 }
@@ -107,7 +118,7 @@ impl Kindle {
         eprintln!("touch: {}, {found}", path.display());
         std::thread::Builder::new()
             .name("touch".into())
-            .stack_size(64 << 10)
+            .stack_size(READER_STACK)
             .spawn(move || read_touches(input, sensor, &events))?;
         Ok(Kindle {
             framebuffer,
@@ -145,7 +156,7 @@ fn is_touchscreen(device: &evdev::Device) -> bool {
 /// A touchscreen by what it reports, preferring the known name.
 fn find_touch() -> io::Result<(PathBuf, File)> {
     let mut found = None;
-    for number in 0..16 {
+    for number in 0..EVENT_FILES {
         let path = PathBuf::from(format!("/dev/input/event{number}"));
         let Ok(file) = File::open(&path) else {
             continue;
@@ -206,7 +217,7 @@ fn read_touches(mut input: File, sensor: TouchSensor, events: &Sender<Event>) {
     while input.read_exact(&mut record).is_ok() {
         // After a long silence (such as sleep) a half-seen touch is forgotten.
         // By the wall clock: the other one stands still while suspended.
-        if last.elapsed().is_ok_and(|t| t > Duration::from_secs(10)) {
+        if last.elapsed().is_ok_and(|t| t > TOUCH_FORGOTTEN) {
             recogniser.reset();
         }
         last = SystemTime::now();
@@ -336,7 +347,7 @@ impl Device for Kindle {
         // Without a thread the Kindle's own timer puts it to sleep.
         let _ = std::thread::Builder::new()
             .name("sleep".into())
-            .stack_size(128 << 10)
+            .stack_size(SLEEP_STACK)
             .spawn(move || {
                 log.line(&format!("sleep: {}", Tools::default().press_sleep()));
             });
@@ -406,7 +417,7 @@ impl PowerEvents {
         let log = log.clone();
         std::thread::Builder::new()
             .name("power".into())
-            .stack_size(64 << 10)
+            .stack_size(READER_STACK)
             .spawn(move || {
                 for line in BufReader::new(output).lines().map_while(Result::ok) {
                     // Names and figures only.

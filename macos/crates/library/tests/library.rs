@@ -225,7 +225,7 @@ fn editing_renames_all_formats() {
 
     let update = DetailsChange {
         tags: Some(vec!["t".into(), "T".into(), " ".into()]),
-        rating_half_stars: Some(7),
+        rating_half_stars: Some(HalfStars(7)),
         series: Some("S".into()),
         series_index: Some(1.5),
         ..DetailsChange::default()
@@ -234,10 +234,10 @@ fn editing_renames_all_formats() {
     assert_eq!(book.tags, ["t"]);
     assert_eq!(
         (book.rating_half_stars, book.series_index),
-        (Some(7), Some(1.5))
+        (Some(HalfStars(7)), Some(1.5))
     );
     let update = DetailsChange {
-        rating_half_stars: Some(0),
+        rating_half_stars: Some(HalfStars(0)),
         series: Some(String::new()),
         ..DetailsChange::default()
     };
@@ -361,9 +361,9 @@ fn reading_summary_and_highlights() {
         ReadingSummary::default()
     );
     let state = ReadingSummary {
-        progress: Some(42.5),
+        progress: Some(Progress(42.5)),
         status: ReadingStatus::Reading,
-        koreader_stars: Some(4),
+        koreader_stars: Some(KoreaderStars(4)),
         review: Some("اچھی".into()),
         last_read: Some("2026-12-01".into()),
     };
@@ -388,7 +388,7 @@ fn reading_summary_and_highlights() {
     assert_eq!(stored, [expected]);
     assert_eq!(f.library.book(id).unwrap().highlight_count, 1);
     let bad = ReadingSummary {
-        progress: Some(f64::NAN),
+        progress: Some(Progress(f64::NAN)),
         ..ReadingSummary::default()
     };
     assert!(f.library.set_reading_summary(id, bad).is_err());
@@ -397,7 +397,7 @@ fn reading_summary_and_highlights() {
 fn place_at(place: &str, percent: f64) -> Place {
     Place {
         xpointer: Some(place.into()),
-        progress: percent,
+        progress: Progress(percent),
         dom_version: Some(20240114),
         ..Place::default()
     }
@@ -421,12 +421,12 @@ fn places_of_mac_and_ereader() {
     f.sql("UPDATE places SET updated_at = 5");
     // Another font size moves the progress, but not the place
     let resized = Place {
-        progress: 11.0,
+        progress: Progress(11.0),
         ..koreader
     };
     assert!(!save(&resized).unwrap());
     let stored = places("epub").koreader.unwrap();
-    assert_eq!((stored.progress, stored.updated_at), (11.0, 5));
+    assert_eq!((stored.progress, stored.updated_at), (Progress(11.0), 5));
     assert!(save(&place_at("/body/p[2]/text().0", 11.0)).unwrap());
     assert!(places("epub").koreader.unwrap().updated_at > 5);
 
@@ -435,7 +435,7 @@ fn places_of_mac_and_ereader() {
         .library
         .save_place(id, "epub".into(), mac.clone())
         .unwrap();
-    assert_eq!(book.reading.progress, Some(30.0));
+    assert_eq!(book.reading.progress, Some(Progress(30.0)));
     assert_eq!(book.reading.status, ReadingStatus::Reading);
     assert_eq!(book.reading.last_read.unwrap().len(), 10);
     let both = places("epub");
@@ -448,7 +448,7 @@ fn places_of_mac_and_ereader() {
         mac
     );
     assert!(stored.updated_at > 5);
-    assert_eq!(both.koreader.unwrap().progress, 11.0);
+    assert_eq!(both.koreader.unwrap().progress, Progress(11.0));
     assert_eq!(places("pdf"), SavedPlaces::default());
     assert!(f.library.was_read_on_mac(id).unwrap());
 
@@ -460,13 +460,13 @@ fn places_of_mac_and_ereader() {
         f.library.set_reading_summary(id, state).unwrap();
         let page = Place {
             page: Some(7),
-            progress: 50.0,
+            progress: Progress(50.0),
             ..Place::default()
         };
         let book = f.library.save_place(id, "pdf".into(), page).unwrap();
         assert_eq!(
             (book.reading.status, book.reading.progress),
-            (status, Some(50.0))
+            (status, Some(Progress(50.0)))
         );
     }
     assert_eq!(places("pdf").mac.unwrap().page, Some(7));
@@ -938,7 +938,7 @@ fn stocked_library() -> Fixture {
         dracula,
         DetailsChange {
             tags: tags(&["Horror"]),
-            rating_half_stars: Some(7),
+            rating_half_stars: Some(HalfStars(7)),
             publisher: Some("Archibald Constable".into()),
             pubdate: Some("1897-05-26".into()),
             languages: tags(&["eng"]),
@@ -958,7 +958,7 @@ fn stocked_library() -> Fixture {
         diwan,
         DetailsChange {
             tags: tags(&["Poetry"]),
-            rating_half_stars: Some(10),
+            rating_half_stars: Some(HalfStars(10)),
             publisher: Some("مطبع نظامی".into()),
             pubdate: Some("1957".into()),
             languages: tags(&["urd"]),
@@ -969,7 +969,7 @@ fn stocked_library() -> Fixture {
         peace,
         DetailsChange {
             tags: tags(&["Drama"]),
-            rating_half_stars: Some(6),
+            rating_half_stars: Some(HalfStars(6)),
             pubdate: Some("1869-03".into()),
             languages: tags(&["ben", "eng"]),
             ..DetailsChange::default()
@@ -978,7 +978,7 @@ fn stocked_library() -> Fixture {
     let _ = alive;
     let state = |status, percent, last_read: &str| ReadingSummary {
         status,
-        progress: Some(percent),
+        progress: Some(Progress(percent)),
         last_read: Some(last_read.into()),
         ..ReadingSummary::default()
     };

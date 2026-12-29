@@ -91,7 +91,7 @@ pub fn parts(data: &[u8], sequence: &[u8], mut part: impl FnMut(u8, &[u8])) -> O
     Some(())
 }
 
-/// The definition, or `None` if the article is cut short.
+/// The article's text, or `None` if the article is cut short.
 pub fn render(data: &[u8], sequence: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(data.len() + 1);
     parts(data, sequence, |kind, text| {

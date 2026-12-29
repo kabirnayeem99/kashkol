@@ -201,7 +201,7 @@ fn imports_everything_and_leaves_calibre_alone() {
     );
     assert_eq!(
         (book.rating_half_stars, book.publisher.as_deref()),
-        (Some(9), Some("Pub"))
+        (Some(HalfStars(9)), Some("Pub"))
     );
     assert_eq!(book.pubdate.as_deref(), Some("2001-02-03"));
     assert_eq!(book.languages, ["urd", "eng"]);

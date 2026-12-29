@@ -5,6 +5,8 @@ use crate::{Align, PageStyle, Setup};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+/// The numbers of a page style on the command line, one for each field below
+const NUMBERS: usize = 23;
 impl PageStyle {
     /// The numbers, then the font and the fallbacks
     pub fn to_args(&self) -> Vec<OsString> {
@@ -49,7 +51,7 @@ impl PageStyle {
             .map(|n| n.parse().ok())
             .collect::<Option<Vec<u32>>>()?;
         let [width, height, margin_x, margin_y, margin_bottom, font_size, line_spacing, space_width, min_space, two, dpi, styles, fonts, font_weight, align, hyphenation, paper, ink, dither, kerning, gamma, hinting, word_expansion] =
-            <[u32; 23]>::try_from(numbers).ok()?;
+            <[u32; NUMBERS]>::try_from(numbers).ok()?;
         Some(PageStyle {
             width,
             height,

@@ -19,6 +19,7 @@ use ui::quick::Wifi;
 use crate::ahead::LayoutAhead;
 use crate::app::Event;
 use crate::canvas::{Canvas, Rect};
+use crate::light_line::LightLine;
 use crate::screens::hardware::{Report, Tools};
 use crate::screens::pages::BookPageFit;
 use crate::screens::settings_data::LIGHT_MAX;
@@ -152,6 +153,7 @@ pub struct Shared {
     pub next_sleep: PreparedSleepPicture,
     /// The light, the Wi-Fi and the free space as last known.
     pub light: Option<u8>,
+    light_line: Option<LightLine>,
     pub wifi_state: Option<Wifi>,
     pub storage_free: Option<String>,
     /// How often the light or the Wi-Fi was chosen here: an answer to a
@@ -311,7 +313,9 @@ impl Shared {
             return;
         }
         if let Some(light) = report.light {
-            self.light = Some(light.min(LIGHT_MAX as u8));
+            let light = light.min(LIGHT_MAX as u8);
+            self.light = Some(light);
+            self.remember_light(light);
         }
         if let Some(Wifi::Connected { bars, .. }) = report.wifi {
             self.wifi_bars = bars;
@@ -327,8 +331,42 @@ impl Shared {
     }
 
     pub fn light_set(&mut self, level: u8) {
+        self.light_line().set(level);
+        let was_on = self.light != Some(0);
         self.light = Some(level);
         self.changes += 1;
+        self.remember_light(level);
+        if level == 0 && was_on {
+            self.save_settings();
+        }
+    }
+
+    /// Asks the Kindle how bright the light is; a [`Report`] says it.
+    pub(crate) fn ask_light(&mut self) {
+        let changes = self.changes;
+        self.light_line().ask(changes);
+    }
+
+    fn light_line(&mut self) -> &LightLine {
+        let (tools, post) = (&self.tools, &self.post);
+        self.light_line
+            .get_or_insert_with(|| LightLine::open(tools.clone().unwrap_or_default(), post.clone()))
+    }
+
+    /// How bright the light was last, for switching it on again. It is written
+    /// to disk only when the light goes off.
+    fn remember_light(&mut self, level: u8) {
+        if level > 0 {
+            self.settings.light_when_on = level.into();
+        }
+    }
+
+    /// The level after a tap on the light's switch, if the present one is known.
+    pub(crate) fn light_switched(&self) -> Option<u8> {
+        Some(match self.light? {
+            0 => self.settings.light_when_on.clamp(1, LIGHT_MAX) as u8,
+            _ => 0,
+        })
     }
 
     /// Call after changing `settings`. They are written off the event loop;

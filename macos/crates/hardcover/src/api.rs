@@ -3,6 +3,7 @@
 //! strangers: it is only read as data.
 
 use crate::{http, Config, Error};
+use kashkol_library::HardcoverId;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -10,7 +11,7 @@ use std::time::Duration;
 /// A book a book of the library may be
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Candidate {
-    pub book: i64,
+    pub book: HardcoverId,
     pub title: String,
     pub authors: Vec<String>,
     pub year: Option<i64>,
@@ -112,7 +113,7 @@ pub(crate) fn candidates(data: &Value, order: &[i64]) -> Vec<Candidate> {
         .flatten()
         .filter_map(|book| {
             Some(Candidate {
-                book: book["id"].as_i64()?,
+                book: HardcoverId(book["id"].as_i64()?),
                 title: short(book["title"].as_str()?),
                 authors: book["contributions"]
                     .as_array()
@@ -125,7 +126,7 @@ pub(crate) fn candidates(data: &Value, order: &[i64]) -> Vec<Candidate> {
             })
         })
         .collect();
-    found.sort_by_key(|c| order.iter().position(|id| *id == c.book));
+    found.sort_by_key(|c| order.iter().position(|id| *id == c.book.0));
     found
 }
 

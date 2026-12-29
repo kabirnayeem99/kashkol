@@ -67,6 +67,8 @@ const TRACKING_ID: u16 = 0x39;
 /// The density the lengths here are given for.
 const FINE: i32 = 300;
 const THOUSAND: i64 = 1000;
+/// Where in an event of the kernel its time's microseconds are
+const MICROSECONDS_AT: usize = 4;
 // At 300 ppi: a finger that stays this close to where it came down is a tap.
 const TAP_RADIUS: i32 = 40;
 const SWIPE_LENGTH: i32 = 100;
@@ -183,10 +185,8 @@ impl Recogniser {
         let kind = u16::from_le_bytes([record[8], record[9]]);
         let code = u16::from_le_bytes([record[10], record[11]]);
         let value = i32::from_le_bytes([record[12], record[13], record[14], record[15]]);
-        let part = |at: usize| {
-            i32::from_le_bytes([record[at], record[at + 1], record[at + 2], record[at + 3]])
-        };
-        self.at(i64::from(part(0)) * 1000 + i64::from(part(4)) / 1000);
+        let part = |at: usize| i32::from_le_bytes(std::array::from_fn(|i| record[at + i]));
+        self.at(i64::from(part(0)) * THOUSAND + i64::from(part(MICROSECONDS_AT)) / THOUSAND);
         self.event(kind, code, value)
     }
 

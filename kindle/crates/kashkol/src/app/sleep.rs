@@ -1,5 +1,6 @@
 //! Sleep and waking: the light, the time zone and what keeps the Kindle awake.
 
+use super::PAGE_FIRST_PART;
 use std::io;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -40,7 +41,7 @@ impl App {
             .max()
     }
 
-    /// Puts the frontlight out, the first thing on the way to sleep.
+    /// Puts the light out, the first thing on the way to sleep.
     pub(super) fn light_out(&mut self, since: Instant) {
         let data = self.shared.sources.data.clone();
         if let Some(tools) = &self.shared.tools
@@ -176,7 +177,7 @@ impl App {
         self.read_link();
         self.redraw(device, Refresh::Full)?;
         // The page first, then the light.
-        self.light.due = Some(Instant::now() + self.minute / 100);
+        self.light.due = Some(Instant::now() + self.minute / PAGE_FIRST_PART);
         self.ask_kindle();
         run.again = device.system_sleeps().then(|| Instant::now() + DRAWN_AGAIN);
         // A clock set back meanwhile gives no time asleep, and

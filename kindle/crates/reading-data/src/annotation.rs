@@ -2,6 +2,7 @@
 //! `bookmarks` and `highlight` tables it used before 2024.
 
 use crate::lua::{self, Key, Table, Value};
+use koreader_files::highlight::is_automatic_text;
 
 /// One entry of `annotations`, with every field kept
 #[derive(Debug, Clone, PartialEq)]
@@ -258,15 +259,11 @@ fn own_note(bm: &Table) -> Option<Value> {
         _ => return None,
     };
     if let Some(Value::String(quoted)) = bm.get("notes") {
-        let automatic = note == quoted
-            || match bm.get("datetime") {
-                Some(Value::String(at)) => {
-                    let tail = [b" ", quoted.as_slice(), b" @ ", at].concat();
-                    note.ends_with(&tail)
-                }
-                _ => false,
-            };
-        if automatic {
+        let datetime = match bm.get("datetime") {
+            Some(Value::String(at)) => Some(at.as_slice()),
+            _ => None,
+        };
+        if is_automatic_text(note, quoted, datetime) {
             return None;
         }
     }

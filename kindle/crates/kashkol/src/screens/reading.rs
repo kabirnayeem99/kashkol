@@ -38,6 +38,7 @@ use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::words::Words;
 use crate::screens::{Context, Refresh, Screen, ScreenRequest, draw_with_ui, toolbar};
 use crate::section_log::SectionLog;
+pub(crate) use crate::toolbar_state::time_words;
 
 pub(crate) use open::is_laid_out;
 pub use open::{LAYOUT_CACHE, NOT_OPENABLE, openable};
@@ -298,17 +299,6 @@ impl OpenBook {
             let nodes = vec![Node::new(area, Kind::ReadingLine(line))];
             Retained::default().render(screen, canvas, fonts, &(), nodes, Ink::Normal);
         });
-    }
-}
-
-/// A length of time, as short as the line under the page needs it.
-pub(crate) fn time_words(seconds: u64) -> String {
-    let minutes = seconds.div_ceil(60);
-    match (minutes / 60, minutes % 60) {
-        _ if seconds < 60 => "<1m".to_owned(),
-        (0, minutes) => format!("{minutes}m"),
-        (hours, 0) => format!("{hours}h"),
-        (hours, minutes) => format!("{hours}h {minutes}m"),
     }
 }
 

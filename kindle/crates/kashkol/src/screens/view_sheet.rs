@@ -3,9 +3,11 @@
 
 use std::any::Any;
 
-use ui::canvas::{BLACK, Rect as Area, WHITE};
+use ui::canvas::Rect as Area;
 use ui::draw::Retained;
-use ui::widgets::{Kind, Node, Row, ScreenSize, Tail};
+use ui::icons::{self, Icon};
+use ui::size;
+use ui::widgets::{Row, ScreenSize, Tail};
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::ScreenMetrics;
@@ -16,6 +18,10 @@ use crate::text::Fonts;
 
 /// The sheet's height, for 300 ppi.
 const SHEET: i32 = 540;
+/// From the sheet's top: the choice of how a page fills, and the two switches.
+const FIT: i32 = 160;
+const TRIM_ROW: i32 = 290;
+const RTL_ROW: i32 = 400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tap {
@@ -36,22 +42,20 @@ impl ViewSheet {
     fn build(&self, metrics: ScreenMetrics) -> Build<Tap> {
         let shape = metrics.screen;
         let screen = ScreenSize::new(shape.width, shape.height, shape.dpi);
-        let top = shape.height - screen.s(SHEET);
-        let mut b = Build::new(screen, top);
-        let white = Area::new(0, top, shape.width, shape.height - top);
-        b.nodes.push(Node::new(white, Kind::Fill(WHITE)));
-        b.fill(0, 0, 1072, 4, BLACK);
-        b.text("Page view", (60, 30, 600, 100), 48, true, false);
+        let mut b = Build::sheet(screen, SHEET);
+        b.sheet_title("Page view");
         let on = Some(usize::from(self.view.by_width));
-        b.segments(&["Whole page", "Page width"], on, 60, 160, 476);
+        let each = size::INSIDE / 2;
+        b.segments(&["Whole page", "Page width"], on, size::MARGIN, FIT, each);
         b.choose(2, |i| Tap::Width(i == 1));
+        b.last_icons(&[Icon(&icons::PAGE), Icon(&icons::WIDTH)]);
         let mut row = Row::new("Cut white margins");
         row.tail = Tail::Switch(self.view.trim);
-        b.row(row, 290, 60, 952, Tap::Trim);
+        b.list_row(row, TRIM_ROW, Some(Tap::Trim));
         let mut row = Row::new("Right to left");
         row.tail = Tail::Switch(self.view.rtl);
         row.rule = false;
-        b.row(row, 400, 60, 952, Tap::Rtl);
+        b.list_row(row, RTL_ROW, Some(Tap::Rtl));
         b
     }
 

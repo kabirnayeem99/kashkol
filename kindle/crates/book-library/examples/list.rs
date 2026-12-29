@@ -53,12 +53,12 @@ fn parse() -> Option<(Options, PathBuf)> {
             Some("--metadata-folder") => {
                 options.metadata_folder = match arguments.next()?.to_str()? {
                     "doc" => MetadataFolder::BesideBook,
-                    "dir" => MetadataFolder::DataDir,
+                    "dir" => MetadataFolder::DataFolder,
                     "hash" => MetadataFolder::ContentHash,
                     _ => return None,
                 };
             }
-            Some("--data-dir") => options.data_dir = Some(arguments.next()?.into()),
+            Some("--data-dir") => options.data_folder = Some(arguments.next()?.into()),
             _ => folder = Some(argument.into()),
         }
     }

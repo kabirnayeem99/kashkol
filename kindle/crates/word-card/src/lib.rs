@@ -28,6 +28,7 @@ use std::sync::Arc;
 use ui::canvas::{BLACK, PALE, Rect, WHITE};
 use ui::data::Action;
 use ui::icons::{self, Icon};
+use ui::parts::sign;
 use ui::rich::{self, Paragraph};
 use ui::text::Fonts;
 use ui::widgets::{Act, Kind, Node, ScreenSize};
@@ -177,7 +178,9 @@ fn button(area: Rect, label: &str, filled: bool, tapped: usize) -> Node {
         filled,
         px: TEXT_PX,
     };
-    Node::new(area, kind).act(does(tapped))
+    let mut node = Node::new(area, kind).act(does(tapped));
+    node.icon = sign(label);
+    node
 }
 
 fn icon(area: Rect, icon: &'static icons::Shape, side: i32) -> Node {

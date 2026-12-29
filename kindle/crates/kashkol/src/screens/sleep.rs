@@ -1,12 +1,8 @@
 //! What the screen shows while the Kindle sleeps: drawn once, shown, and
 //! everything used for it freed again.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::path::Path;
 
-use kashkol_services::stats::Totals;
 use reading_data::SleepScreen;
 use ui::canvas::{BLACK, DARK, WHITE as PAPER};
 use ui::draw::Retained;
@@ -21,18 +17,16 @@ use crate::screens::nodes::{self, Build, Flat};
 use crate::screens::settings::now;
 use crate::screens::statistics::WEEKDAYS;
 use crate::sleep_pictures::{parts, paste};
-use crate::statistics::{Overview, overview, weekday};
+use crate::sleep_screen::{self, counted, figures, open_book, week};
+use crate::statistics::weekday;
 
-/// How long sleep waits for the figures.
-const PATIENCE: Duration = Duration::from_millis(1500);
 const PATTERNS: [ornament::Pattern; 4] = [
     ornament::Pattern::Eight,
     ornament::Pattern::Ten,
     ornament::Pattern::Twelve,
     ornament::Pattern::Sixteen,
 ];
-/// The book of the last sleep with one open, and its page as it looked.
-const BOOK: &str = "sleep-book.txt";
+/// The page of the book of the last sleep with one open, as it looked.
 const PAGE: &str = "sleep-page.grey";
 /// The line drawing with its white edge, made by `pictures/draw.py` for a
 /// screen this wide.
@@ -46,7 +40,8 @@ pub fn picture(canvas: &mut Canvas, context: &mut Context) -> bool {
     let cache = context.shared.sources.cache.clone();
     let turn = settings.sleep_turn;
     context.shared.settings.sleep_turn = turn.wrapping_add(1);
-    let book = open_book(context, cache.as_deref());
+    let current = context.book.as_ref().map(|b| b.path().to_owned());
+    let book = open_book(current.as_deref(), cache.as_deref());
     let shown = match settings.sleep_screen {
         SleepScreen::Blank => {
             canvas.clear();
@@ -67,10 +62,7 @@ pub fn picture(canvas: &mut Canvas, context: &mut Context) -> bool {
     };
     // What cannot be shown gives way to a pattern.
     if !shown {
-        let chosen = match settings.sleep_pattern {
-            n @ 1..=4 => n - 1,
-            _ => turn % 4,
-        } as usize;
+        let chosen = sleep_screen::pattern(settings.sleep_pattern, turn);
         pattern(canvas, context, chosen, cache.as_deref());
     }
     let pictures = matches!(
@@ -82,20 +74,6 @@ pub fn picture(canvas: &mut Canvas, context: &mut Context) -> bool {
     }
     context.shared.save_settings();
     true
-}
-
-/// The open book, remembered for later sleeps, or the one remembered.
-fn open_book(context: &mut Context, cache: Option<&Path>) -> Option<PathBuf> {
-    let file = cache.map(|c| c.join(BOOK));
-    if let Some(book) = context.book.as_ref() {
-        let path = book.path().to_owned();
-        if let (Some(file), Some(text)) = (file, path.to_str()) {
-            decorations::store(&file, text.as_bytes());
-        }
-        return Some(path);
-    }
-    let text = fs::read_to_string(file?).ok()?;
-    Some(PathBuf::from(text)).filter(|p| p.is_file())
 }
 
 fn pattern(canvas: &mut Canvas, context: &Context, index: usize, cache: Option<&Path>) {
@@ -220,44 +198,6 @@ fn sticker(canvas: &mut Canvas, context: &mut Context) -> bool {
     true
 }
 
-/// The overview's figures, if they come in time and there is something in them.
-fn figures(context: &Context) -> Option<Overview> {
-    let workers = context.shared.workers.as_ref()?;
-    let now = now();
-    // By a clock that was never set the figures would be another day's.
-    if now < 1_700_000_000 {
-        return None;
-    }
-    let task = workers.statistics.run(move |recording, _| {
-        let found = overview(&recording.statistics, now);
-        recording.statistics.release();
-        found
-    });
-    let until = Instant::now() + PATIENCE;
-    loop {
-        if let Some(found) = task.try_take() {
-            return found.ok().filter(|o| !o.empty);
-        }
-        if Instant::now() >= until {
-            task.cancel();
-            return None;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn counted(count: u64, what: &str) -> String {
-    let s = if count == 1 { "" } else { "s" };
-    format!("{count} {what}{s}")
-}
-
-fn week(overview: &Overview) -> Totals {
-    Totals {
-        pages: overview.week.iter().map(|d| d.1.pages).sum(),
-        seconds: overview.week.iter().map(|d| d.1.seconds).sum(),
-    }
-}
-
 /// A white box with a black edge and round corners.
 fn boxed(b: &mut Build<()>, (x, y, w, h): (i32, i32, i32, i32)) {
     let radius = corner::BOX;
@@ -276,7 +216,7 @@ fn statistics(canvas: &mut Canvas, context: &mut Context) -> bool {
     let Some(book) = context.book.as_ref().map(|b| b.path().to_owned()) else {
         return drawing(canvas, context);
     };
-    let Some(found) = figures(context) else {
+    let Some(found) = figures(context.shared.workers.as_ref(), now()) else {
         return false;
     };
     let info = context.covers.details_of(&book, (1, 1)).0;
@@ -312,7 +252,7 @@ fn statistics(canvas: &mut Canvas, context: &mut Context) -> bool {
 
 /// A box at the foot of a picture: the book, and what was read.
 fn card(canvas: &mut Canvas, context: &mut Context, book: Option<&Path>) {
-    let Some(found) = figures(context) else {
+    let Some(found) = figures(context.shared.workers.as_ref(), now()) else {
         return;
     };
     let title = book.map(|b| context.covers.details_of(b, (1, 1)).0.title);

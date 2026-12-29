@@ -8,11 +8,9 @@ use ui::quick::Wifi;
 
 use super::{App, Device};
 use crate::canvas::Rect;
+use crate::hardware::{Report, ask_space};
 use crate::log::clock;
 use crate::screens::Refresh;
-use crate::screens::hardware::Report;
-use crate::screens::settings::StorageFree;
-use crate::screens::settings_data::storage_free;
 
 /// Minutes Wi-Fi may search for a network before it is switched off.
 const SEARCHES: u32 = 2;
@@ -139,7 +137,7 @@ impl App {
 
     /// Asks the Kindle for what screens show of it, off the event loop: after
     /// the first screen and after waking.
-    pub(super) fn ask_kindle(&self) {
+    pub(super) fn ask_kindle(&mut self) {
         let shape = self.metrics.screen;
         self.shared.prepare_sleep(shape.width, shape.height);
         let Some(tools) = self.shared.tools.clone() else {
@@ -149,13 +147,7 @@ impl App {
         let changes = self.shared.changes;
         let data = self.shared.sources.data.clone();
         tools.check_wifi(&post, changes);
-        // Without a thread the screens ask when they open.
-        let _ = std::thread::Builder::new().spawn(move || {
-            tools.report_light(&post, changes);
-            let place = data.as_deref().unwrap_or(std::path::Path::new("."));
-            if let Some(free) = storage_free(place) {
-                post.send(StorageFree(free));
-            }
-        });
+        self.shared.ask_light();
+        ask_space(data, post);
     }
 }

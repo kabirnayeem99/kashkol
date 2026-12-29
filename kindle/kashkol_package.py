@@ -20,9 +20,11 @@ import urllib.error
 import urllib.request
 import zipfile
 import zlib
-from collections.abc import Generator
 from pathlib import Path
-from typing import Final, NamedTuple, cast
+from typing import TYPE_CHECKING, Final, NamedTuple, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 CHUNK: Final = 1024 * 1024
 REPOSITORY: Final = "kabirnayeem99/kashkol"
@@ -172,7 +174,7 @@ def json_text(value: object) -> str:
     return value
 
 
-def allowed(relative: str, data: bool = False) -> bool:
+def allowed(relative: str, *, data: bool = False) -> bool:
     """Whether Kashkol may write this path; with `data`, reading data too."""
     parts = relative.split("/")
     if relative.startswith("/") or any(p in ("", ".", "..") or "\\" in p for p in parts):
@@ -263,7 +265,7 @@ def _published(release: dict[str, object]) -> str:
     return json_text(release.get("published_at") or "")
 
 
-def newest_release(pre: bool = False, tag: str | None = None) -> Release:
+def newest_release(tag: str | None = None, *, pre: bool = False) -> Release:
     """The release of `tag`, or the newest one."""
     try:
         answer: object = json.loads(fetch(API, 4 * 1024 * 1024))
@@ -293,9 +295,9 @@ def newest_release(pre: bool = False, tag: str | None = None) -> Release:
     )
 
 
-def download(folder: Path, pre: bool, tag: str | None) -> tuple[str, Path]:
+def download(folder: Path, tag: str | None, *, pre: bool) -> tuple[str, Path]:
     """The tag and the zip of a release, checked against its checksum."""
-    found, name, address, sums = newest_release(pre, tag)
+    found, name, address, sums = newest_release(tag, pre=pre)
     wanted = None
     for line in fetch(sums, 64 * 1024).decode("ascii", "replace").splitlines():
         words = line.split()
@@ -348,7 +350,7 @@ def unpack(archive: Path, folder: Path) -> None:
                 seen.add(relative.lower())
                 target = folder / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with zipped.open(entry) as read, open(target, "xb") as write:
+                with zipped.open(entry) as read, target.open("xb") as write:
                     shutil.copyfileobj(read, write, CHUNK)
     except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError) as error:
         raise refused(str(error)) from error

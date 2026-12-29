@@ -6,6 +6,7 @@ use crate::model::{
     SavedPlaces,
 };
 use crate::store;
+use crate::values::Progress;
 
 impl Library {
     /// What the person chose on the Mac. A changed status is noted as chosen
@@ -25,16 +26,10 @@ impl Library {
     }
 
     fn save_reading_summary(&self, id: i64, summary: ReadingSummary, chosen: bool) -> Result<Book> {
-        if summary
-            .progress
-            .is_some_and(|p| !(0.0..=100.0).contains(&p))
-        {
+        if summary.progress.is_some_and(|p| !p.is_valid()) {
             return Err(Error::invalid("percent", "must be from 0 to 100"));
         }
-        if summary
-            .koreader_stars
-            .is_some_and(|r| !(1..=5).contains(&r))
-        {
+        if summary.koreader_stars.is_some_and(|r| !r.is_valid()) {
             return Err(Error::invalid("reading rating", "must be from 1 to 5"));
         }
         if let Some(date) = &summary.last_read {
@@ -122,9 +117,10 @@ impl Library {
             ];
             for (i, (source, place)) in both.into_iter().enumerate() {
                 let old = store::place(tx, book_id, &format, source)?;
-                let new = place
-                    .map(|(_, p)| p)
-                    .filter(|p| p.progress > 0.0 || old.as_ref().is_none_or(|o| o.progress == 0.0));
+                let new = place.map(|(_, p)| p).filter(|p| {
+                    p.progress > Progress::NONE
+                        || old.as_ref().is_none_or(|o| o.progress == Progress::NONE)
+                });
                 found[i] = match new {
                     Some(mut place) => {
                         let same = old.as_ref().filter(|old| old.is_same_place(&place));
@@ -337,7 +333,7 @@ fn check_place(format: &str, place: Place) -> Result<(String, Place)> {
     if format.is_empty() {
         return Err(Error::invalid("format", "can't be empty"));
     }
-    if !(0.0..=100.0).contains(&place.progress) {
+    if !place.progress.is_valid() {
         return Err(Error::invalid("percent", "must be from 0 to 100"));
     }
     if place.page == Some(0) {

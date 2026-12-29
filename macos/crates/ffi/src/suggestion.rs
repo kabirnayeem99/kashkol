@@ -32,8 +32,8 @@ pub(crate) fn suggestion(p: core::Suggestion, book: Option<lib::Book>) -> Sugges
     fn number(n: Option<impl ToString>) -> String {
         n.map(|n| n.to_string()).unwrap_or_default()
     }
-    fn stars(n: Option<u8>) -> String {
-        number(n.map(|n| f32::from(n) / 2.0))
+    fn stars(n: Option<lib::HalfStars>) -> String {
+        number(n.map(lib::HalfStars::stars))
     }
     let old = book.as_ref();
     let u = p.update;

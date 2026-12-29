@@ -6,6 +6,9 @@ pub use ui::text::{Fonts, Line, Style, Weight};
 use crate::canvas::Canvas;
 use crate::screens::draw_with_ui;
 
+/// The height of a line, in sizes, that no script goes below
+const LEAST_LINE_HEIGHT: f32 = 1.4;
+
 /// Places text on the app's canvas.
 pub trait Placing {
     /// Draws a shaped line with its left end at `x`, on `baseline`.
@@ -59,7 +62,7 @@ impl Placing for Fonts {
         centred: bool,
     ) -> i32 {
         let height = (bottom - y).max(0) as f32 + 1.0;
-        let room = (height / (style.px * 1.4)) as usize;
+        let room = (height / (style.px * LEAST_LINE_HEIGHT)) as usize;
         let mut lines = self.wrap(text, style, width as f32, room);
         // Some scripts need taller lines: wrap again to what fits, so that the
         // last one shown ends with the ellipsis.

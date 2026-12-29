@@ -5,8 +5,8 @@ use crate::annotation::{self, Annotation, AnnotationId};
 use crate::lua::{Table, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The keys that together are the reading position
-const POSITION: [&str; 4] = [
+/// The keys that together are the reading place
+const PLACE_KEYS: [&str; 4] = [
     "last_xpointer",
     "last_page",
     "percent_finished",
@@ -14,8 +14,8 @@ const POSITION: [&str; 4] = [
 ];
 
 pub(crate) struct Newer {
-    /// Ours is the later position, if both moved
-    pub position: bool,
+    /// Ours is the later place, if both moved
+    pub place: bool,
     /// Ours is the later change, if both changed the same value
     pub rest: bool,
 }
@@ -23,13 +23,13 @@ pub(crate) struct Newer {
 pub(crate) fn merge(base: &Table, ours: &Table, theirs: &Table, newer: &Newer) -> Table {
     let mut out = tables(base, ours, theirs, newer.rest);
 
-    let moved = |side: &Table| POSITION.iter().any(|k| side.get(k) != base.get(k));
-    let from = if moved(ours) && (!moved(theirs) || newer.position) {
+    let moved = |side: &Table| PLACE_KEYS.iter().any(|k| side.get(k) != base.get(k));
+    let from = if moved(ours) && (!moved(theirs) || newer.place) {
         ours
     } else {
         theirs
     };
-    for key in POSITION {
+    for key in PLACE_KEYS {
         out.set(key, from.get(key).cloned());
     }
 

@@ -362,12 +362,12 @@ fn finds_progress_kept_away_from_the_book() {
     );
     for metadata_folder in [
         MetadataFolder::BesideBook,
-        MetadataFolder::DataDir,
+        MetadataFolder::DataFolder,
         MetadataFolder::ContentHash,
     ] {
         let options = Options {
             metadata_folder,
-            data_dir: Some(data.into()),
+            data_folder: Some(data.into()),
             ..by(SortBy::PercentUnopenedLast)
         };
         let listing = run(&memory, &options);

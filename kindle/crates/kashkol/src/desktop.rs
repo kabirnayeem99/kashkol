@@ -13,6 +13,11 @@ use crate::canvas::Canvas;
 use crate::screens::Refresh;
 use crate::touch::Gesture;
 
+/// Between a script's events, for a screen to finish
+const SCRIPT_PAUSE_MS: u64 = 400;
+/// The third number of a command
+const THIRD: usize = 3;
+
 pub struct Pictures {
     pub folder: PathBuf,
     pub shown: u32,
@@ -81,7 +86,7 @@ impl Drop for End {
 
 /// Sends the script's events, pausing so each screen can finish.
 pub fn play(script: String, events: Sender<Event>) {
-    let pause = std::time::Duration::from_millis(400);
+    let pause = std::time::Duration::from_millis(SCRIPT_PAUSE_MS);
     let end = End(events.clone());
     for command in script.split(';') {
         std::thread::sleep(pause);
@@ -95,12 +100,12 @@ pub fn play(script: String, events: Sender<Event>) {
             // Travel, and where from if it matters.
             Some("swipe") => Event::Touch(Gesture::Swipe {
                 x: number(2),
-                y: number(3),
+                y: number(THIRD),
                 dy: number(1),
             }),
             Some("side") => Event::Touch(Gesture::Side {
                 x: number(2),
-                y: number(3),
+                y: number(THIRD),
                 dx: number(1),
             }),
             // A finger down, which holds after a moment; then moved and lifted.

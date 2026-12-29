@@ -26,7 +26,7 @@ const MAX_WILDCARD_MATCHES: usize = 100;
 
 /// Takes the results of a search, one by one.
 pub trait Sink {
-    fn add(&mut self, dictionary: &[u8], word: &[u8], definition: &[u8]);
+    fn add(&mut self, dictionary: &[u8], word: &[u8], article: &[u8]);
 }
 
 /// One dictionary, open or not.
@@ -55,9 +55,9 @@ pub type Hit = (usize, u32);
 pub type Article = (Vec<u8>, Vec<(u8, Vec<u8>)>);
 
 /// The `.ifo` files to load, in order, given the `-u` names.
-fn select(data_dir: &Path, names: Option<&[Vec<u8>]>, host: &dyn Host) -> Vec<Slot> {
+fn select(data_folder: &Path, names: Option<&[Vec<u8>]>, host: &dyn Host) -> Vec<Slot> {
     let mut all = Vec::new();
-    for path in ifo_files(data_dir, host) {
+    for path in ifo_files(data_folder, host) {
         match ifo::load(&path) {
             Ok(info) => all.push((path, info)),
             Err(error) => host.warn(format_args!("{}: {error}", path.display())),
@@ -146,12 +146,12 @@ impl DictionarySet {
     /// Reads the `.ifo` files only; each dictionary is opened when first
     /// searched, and `close` closes them again.
     pub fn plan(
-        data_dir: &Path,
+        data_folder: &Path,
         names: Option<&[Vec<u8>]>,
         fuzzy: bool,
         host: Arc<dyn Host>,
     ) -> Self {
-        let mut dictionaries = select(data_dir, names, &*host);
+        let mut dictionaries = select(data_folder, names, &*host);
         dictionaries.retain(|slot| slot.info.words != 0);
         dictionaries.truncate(MAX_DICTIONARIES);
         Self {
@@ -164,14 +164,14 @@ impl DictionarySet {
 
     /// Opens every dictionary now, leaving out those that cannot be.
     pub fn load(
-        data_dir: &Path,
+        data_folder: &Path,
         names: Option<&[Vec<u8>]>,
         fuzzy: bool,
         host: Arc<dyn Host>,
     ) -> Self {
         let shared = Shared::new(MEMORY_BUDGET, host);
         let mut dictionaries: Vec<Slot> = Vec::new();
-        for mut slot in select(data_dir, names, &*shared.host) {
+        for mut slot in select(data_folder, names, &*shared.host) {
             if dictionaries.len() == MAX_DICTIONARIES {
                 let message = "too many dictionaries; the rest are ignored";
                 shared.host.warn(format_args!("{message}"));
@@ -288,11 +288,11 @@ impl DictionarySet {
     pub fn show(&mut self, hits: Vec<Hit>, reply: &mut dyn Sink) {
         for (at, number) in hits {
             let result = self.with(at, |dictionary| {
-                let (word, definition) = dictionary.result(number)?;
-                Ok((dictionary.name.clone(), word, definition))
+                let (word, article) = dictionary.result(number)?;
+                Ok((dictionary.name.clone(), word, article))
             });
-            if let Some((name, word, definition)) = result {
-                reply.add(&name, &word, &definition);
+            if let Some((name, word, article)) = result {
+                reply.add(&name, &word, &article);
             }
         }
     }

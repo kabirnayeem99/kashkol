@@ -1,5 +1,6 @@
 //! Touches: taps, swipes and a finger that is held.
 
+use super::SLEEP_WAIT_PART;
 use std::io;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -17,8 +18,35 @@ pub(super) struct Press {
     at: (i32, i32),
 }
 
+/// A finger on the left edge that the light follows.
+pub(super) struct LightFinger {
+    /// The steps already taken since it came down.
+    steps: i32,
+    at: Instant,
+}
+
+/// A finger that something on the screen goes along with.
+pub(super) struct Followed {
+    /// Where it was last.
+    to: (i32, i32),
+    at: Instant,
+}
+
+/// Between two changes of the light under a moving finger: the Kindle takes a
+/// moment for each.
+const LIGHT_PAUSE: Duration = Duration::from_millis(80);
 /// How long a finger stays still to be a hold.
 const HOLD: Duration = Duration::from_millis(600);
+
+/// Where a movement ended, if it says so in both directions.
+fn lifted_at(gesture: Gesture) -> Option<(i32, i32)> {
+    match gesture {
+        Gesture::Slant { x, y, dx, dy } => Some((x + dx, y + dy)),
+        Gesture::Side { x, y, dx } => Some((x + dx, y)),
+        Gesture::Lift { x, y } if (x, y) != (0, 0) => Some((x, y)),
+        _ => None,
+    }
+}
 
 impl App {
     pub(super) fn gesture(
@@ -29,6 +57,8 @@ impl App {
         match gesture {
             Gesture::Press { x, y } => {
                 self.down = Some((x, y));
+                self.light_finger = None;
+                self.followed = None;
                 self.press = Some(Press {
                     due: Instant::now() + HOLD,
                     held: false,
@@ -36,21 +66,11 @@ impl App {
                 });
                 return Ok(false);
             }
-            Gesture::Move { x, y } => {
-                return match &mut self.press {
-                    Some(press) if press.held => {
-                        press.at = (x, y);
-                        let request = self.with_screen(|s, _, context| s.drag(x, y, context));
-                        self.apply(request, device)
-                    }
-                    // It moved before it was held: a swipe, perhaps.
-                    _ => {
-                        self.press = None;
-                        Ok(false)
-                    }
-                };
-            }
+            Gesture::Move { x, y } => return self.moves((x, y), device),
             _ => {}
+        }
+        if let Some(ended) = self.ends_along(gesture, device)? {
+            return Ok(ended);
         }
         // The end of a held finger is its lifting, whatever it looks like.
         if let Some(press) = self.press.take().filter(|p| p.held) {
@@ -126,6 +146,123 @@ impl App {
         Ok(ended)
     }
 
+    /// A finger that moves while it is down.
+    fn moves(&mut self, to: (i32, i32), device: &mut dyn Device) -> io::Result<bool> {
+        if let Some(ended) = self.goes_along(to, device)? {
+            return Ok(ended);
+        }
+        match &mut self.press {
+            Some(press) if press.held => {
+                press.at = to;
+                let request = self.with_screen(|s, _, context| s.drag(to.0, to.1, context));
+                self.apply(request, device)
+            }
+            // It moved before it was held: a swipe, perhaps.
+            _ => {
+                self.press = None;
+                self.light_follows(to, LIGHT_PAUSE, device)
+            }
+        }
+    }
+
+    /// Lets the screen in front go along with a moving finger, not sooner than
+    /// [`LIGHT_PAUSE`] after the last time. `None` if it does not.
+    fn goes_along(&mut self, to: (i32, i32), device: &mut dyn Device) -> io::Result<Option<bool>> {
+        if let Some(followed) = &mut self.followed {
+            followed.to = to;
+            if followed.at.elapsed() < LIGHT_PAUSE {
+                return Ok(Some(false));
+            }
+        }
+        let Some(from) = self.down else {
+            return Ok(None);
+        };
+        let Some(request) = self.with_screen(|s, _, context| s.follow(from, to, context)) else {
+            return Ok(None);
+        };
+        let at = Instant::now();
+        self.followed = Some(Followed { to, at });
+        // It is not to count as held from here on.
+        self.press = None;
+        self.apply(request, device).map(Some)
+    }
+
+    /// The end of a finger that something went along with. `None` if nothing
+    /// did.
+    fn ends_along(
+        &mut self,
+        gesture: Gesture,
+        device: &mut dyn Device,
+    ) -> io::Result<Option<bool>> {
+        if let Some(followed) = self.followed.take() {
+            self.press = None;
+            let to = lifted_at(gesture).unwrap_or(followed.to);
+            let request = self
+                .down
+                .and_then(|from| self.with_screen(|s, _, context| s.follow(from, to, context)));
+            let ended = request.map_or(Ok(false), |request| self.apply(request, device));
+            return ended.map(Some);
+        }
+        if self.light_finger.is_some() {
+            // Whatever it ends as, it was for the light and turns no page.
+            let to = match gesture.otherwise() {
+                Gesture::Swipe { x, y, dy } => Some((x, y + dy)),
+                Gesture::Lift { x, y } if (x, y) != (0, 0) => Some((x, y)),
+                _ => None,
+            };
+            let ended = to.map_or(Ok(false), |to| {
+                self.light_follows(to, Duration::ZERO, device)
+            });
+            self.light_finger = None;
+            return ended.map(Some);
+        }
+        Ok(None)
+    }
+
+    /// Whether something on the screen moves with the finger.
+    pub(super) fn is_following(&self) -> bool {
+        self.followed.is_some() || self.light_finger.is_some()
+    }
+
+    /// Sets the light by how far the finger has gone, not sooner than `pause`
+    /// after the last time.
+    fn light_follows(
+        &mut self,
+        to: (i32, i32),
+        pause: Duration,
+        device: &mut dyn Device,
+    ) -> io::Result<bool> {
+        let Some(from) = self.down.filter(|_| self.loading.is_none()) else {
+            return Ok(false);
+        };
+        let (settings, metrics) = (&self.shared.settings, &self.metrics);
+        let (taken, steps) = match &self.light_finger {
+            Some(finger) if finger.at.elapsed() < pause => return Ok(false),
+            // Once it follows, it also goes all the way back.
+            Some(finger) => {
+                let steps = gesture_actions::light_steps(metrics, to.1 - from.1);
+                (finger.steps, Some(steps))
+            }
+            None => {
+                let front = self.front();
+                let steps = gesture_actions::light_while_moving(settings, metrics, from, to, front);
+                (0, steps)
+            }
+        };
+        let Some(steps) = steps.filter(|steps| *steps != taken) else {
+            return Ok(false);
+        };
+        self.light_finger = Some(LightFinger {
+            steps,
+            at: Instant::now(),
+        });
+        let action = Action::Light(steps - taken);
+        match self.with_screen(|s, _, context| s.carry_out(action, context)) {
+            Some(request) => self.apply(request, device),
+            None => Ok(false),
+        }
+    }
+
     /// Does what a movement means, if it is for the app or the screen.
     fn act(
         &mut self,
@@ -148,14 +285,18 @@ impl App {
             .transpose()
     }
 
-    fn meaning(&mut self, gesture: Gesture) -> Option<Action> {
-        let front = self.stack.last().map_or(InFront::Other, |top| {
+    fn front(&self) -> InFront {
+        self.stack.last().map_or(InFront::Other, |top| {
             if top.screen.is_quick_panel() {
                 InFront::QuickPanel
             } else {
                 top.screen.in_front()
             }
-        });
+        })
+    }
+
+    fn meaning(&mut self, gesture: Gesture) -> Option<Action> {
+        let front = self.front();
         gesture_actions::movement(&self.shared.settings, &self.metrics, gesture, front)
     }
 
@@ -215,7 +356,7 @@ impl App {
             self.light_out(run.touched);
             self.closing = true;
             // Within some seconds it sleeps, or is taken not to.
-            self.light.due = Some(Instant::now() + self.minute / 12);
+            self.light.due = Some(Instant::now() + self.minute / SLEEP_WAIT_PART);
         }
         self.drop_queued_touches(events, &mut run.deferred);
         Ok(None)

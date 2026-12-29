@@ -30,19 +30,12 @@ use crate::screens::words::overlay;
 use crate::screens::{
     Context, Refresh, STATUS, Screen, ScreenName, ScreenRequest, Shared, ShownBook, draw_with_ui,
 };
+use crate::search_parts::{FIRST_PART, MOST, next_part};
 
-/// No more results than this are asked for.
-const MOST: u32 = 1000;
 /// Where the results start, and how high each is at least, in the design's
 /// measure. Six fill the screen; a script with taller lines has fewer.
 const LIST_FROM: i32 = 300;
 const ROW: i32 = 190;
-/// As long as one part of a long search should take, so that a touch is soon
-/// answered.
-const PART: Duration = Duration::from_millis(150);
-/// The pages of the first part, and of the largest.
-const FIRST_PART: u32 = 4;
-const LARGEST_PART: u32 = 512;
 /// Results enough to fill the screen.
 const SCREENFUL: usize = 6;
 
@@ -421,11 +414,7 @@ impl BookSearch {
         let failed = found.is_err();
         self.found.matches.extend(found.unwrap_or_default());
         self.next = to;
-        // As many pages as take the time of a part, going up no faster than
-        // four times.
-        let fits = u128::from(self.part) * PART.as_micros() / took.as_micros();
-        let most = self.part.saturating_mul(4).min(LARGEST_PART);
-        self.part = u32::try_from(fits).unwrap_or(most).clamp(1, most);
+        self.part = next_part(self.part, took);
         if failed || to >= pages || self.found.matches.len() >= MOST as usize {
             self.view = View::Results;
         }

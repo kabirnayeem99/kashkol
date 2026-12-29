@@ -10,7 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-md-5 = "0.10"
+calibre-protocol = { path = "../../../shared/crates/calibre-protocol" }
+koreader-files = { path = "../../../shared/crates/koreader-files", features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -4,12 +4,11 @@ book-library too_many_lines 110 less
 kashkol cognitive_complexity 26 check
 kashkol cognitive_complexity 30 whole
 kashkol excessive_nesting 1 Sheet::every_segments_word_has_air_on_both_sides
-kashkol too_many_lines 110 BookDetailsScreen::blocks
+kashkol too_many_lines 108 BookDetailsScreen::blocks
 kashkol too_many_lines 106 Highlights::draw
-kashkol too_many_lines 131 Sheet::build
 kashkol too_many_lines 128 a_note_is_typed_kept_changed_and_removed
 kashkol too_many_lines 108 check
-kashkol too_many_lines 120 choice
+kashkol too_many_lines 118 choice
 kashkol too_many_lines 121 past_searches_are_shown_searched_and_forgotten
 kashkol too_many_lines 235 reading
 kashkol too_many_lines 121 run
@@ -20,7 +19,6 @@ mupdf too_many_lines 108 main
 ornament excessive_nesting 1 Shape::paint
 ornament too_many_lines 113 draw_cover
 pagepng too_many_lines 184 run
-reading-data excessive_nesting 1 Parser::string
 stats too_many_lines 114 compare
 ui cognitive_complexity 27 tap_every_control
 ui too_many_arguments 8 Fonts::shape_run
@@ -29,6 +27,6 @@ ui too_many_arguments 8 window
 ui too_many_arguments 8 window_large
 ui too_many_arguments 9 window_sized
 ui too_many_lines 172 Sample::new
-ui too_many_lines 110 Ui::tap
+ui too_many_lines 101 Ui::tap
 ui too_many_lines 116 panel
 ui too_many_lines 106 screens_look_as_before

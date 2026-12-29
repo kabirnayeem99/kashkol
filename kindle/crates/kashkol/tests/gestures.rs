@@ -260,6 +260,54 @@ fn edge_light(path: &Path, root: &Path) {
     assert_eq!(picture(&player, 1), picture(&player, 0));
 }
 
+/// The light follows a finger that stays on the left edge, and the end of it
+/// turns no page.
+fn light_under_the_finger(path: &Path, root: &Path) {
+    let tools = tools(root);
+    let lit = |app: &mut App| {
+        app.shared.tools = Some(tools.clone());
+        app.shared.light = Some(10);
+    };
+    let press = Gesture::Press { x: 20, y: 900 };
+    let to = |x, y| Some(Gesture::Move { x, y });
+    let up = [Some(press), to(22, 850), to(24, 780), to(24, 600)];
+    let (player, app) = play_steps(path, |_| {}, lit, &up);
+    let page = picture(&player, 0);
+    assert!(picture(&player, 2) == page, "too short to be meant");
+    assert!(picture(&player, 3) != page, "not while the finger moves");
+    assert!(app.shared.light.is_some_and(|l| l > 10));
+
+    // The place where it is lifted counts, also back where it began.
+    let lifted = Some(swipe(20, 900, -400));
+    let back = Some(Gesture::Lift { x: 24, y: 890 });
+    // To the side in the end: still no page turned.
+    let aside = Some(Gesture::Side {
+        x: 20,
+        y: 900,
+        dx: 300,
+    });
+    for (end, level) in [(lifted, 18), (back, 10), (aside, 12)] {
+        let steps = [Some(press), to(24, 780), end, None];
+        let (player, app) = play_steps(path, |s| s.swipe_pages = true, lit, &steps);
+        assert_eq!(app.shared.light, Some(level), "{end:?}");
+        // After the rest the level is gone again.
+        assert!(player.screen == picture(&player, 0), "{end:?}");
+    }
+
+    // An arc that turns the page may begin at the edge.
+    let turn = [
+        Some(press),
+        to(120, 860),
+        Some(Gesture::Side {
+            x: 20,
+            y: 900,
+            dx: 400,
+        }),
+    ];
+    let (_, app) = play_steps(path, |s| s.swipe_pages = true, lit, &turn);
+    assert_eq!(app.shared.light, Some(10));
+}
+
 /// Two fingers down hide the status line and show it again, on the same page.
 fn status_line(path: &Path) {
     let two = Gesture::TwoDown;
@@ -363,6 +411,7 @@ fn every_gesture_over_a_book() {
     panel_and_toolbar(&path);
     corners(&path);
     edge_light(&path, &root);
+    light_under_the_finger(&path, &root);
     first_light_swipe(&path, &root);
     status_line(&path);
     slant(&path);

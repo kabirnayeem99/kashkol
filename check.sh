@@ -10,11 +10,12 @@ readonly ROOT_DIR
 readonly CHECKS=(rustfmt files numbers words ruff mypy pyright typescript shellcheck shfmt syntax swiftlint
     machete deny advisories clippy)
 
-# The web library's browser scripts and the JavaScript made from them
+# The web library's browser scripts. The build makes the JavaScript from them
 readonly SCRIPTS_DIR=macos/crates/web/scripts
-readonly ASSETS_DIR=macos/crates/web/src/assets
-# What that JavaScript was made with. Another version may write it differently
-readonly TSC_VERSION=5.9.3
+
+# The program of the files, numbers, words and clippy checks, built from quality/
+readonly QUALITY="$ROOT_DIR/quality/target/release/quality"
+QUALITY_BUILT=false
 
 export CARGO_BUILD_JOBS=4
 # Homebrew's rustup is not on PATH by itself, and rust-toolchain.toml needs it
@@ -47,8 +48,7 @@ Usage: $SCRIPT_NAME [options] [check...]
 Checks (default: all): ${CHECKS[*]}
 
 Options:
-      --format   format all Rust, shell and Python code and write the JavaScript
-                 made from TypeScript anew, check nothing
+      --format   format all Rust, shell and Python code, check nothing
       --shrink   record smaller files, functions and counts in quality/*.txt, and
                  remove the lines of quality/words.txt that nothing needs
   -h, --help     show this help
@@ -134,7 +134,6 @@ need() {
 }
 
 need_cargo() { need "https://rustup.rs, or brew install rustup" cargo --version; }
-need_python() { need "xcode-select --install, or apt install python3" python3 --version; }
 need_rustfmt() {
     need_cargo || return 1
     need "rustup component add rustfmt" cargo fmt --version
@@ -143,10 +142,29 @@ need_ruff() { need "brew install ruff, or pipx install ruff" ruff --version; }
 need_shfmt() { need "brew install shfmt, or apt install shfmt" shfmt --version; }
 need_tsc() { need "brew install typescript" tsc --version; }
 
-# Runs a command in both workspaces and fails if either does
+# Builds it once, before the checks that need it, which run side by side
+build_quality() {
+    case " ${SELECTED[*]} " in
+        *" files "* | *" numbers "* | *" words "* | *" clippy "*) ;;
+        *) return 0 ;;
+    esac
+    if need_cargo >"$LOG_DIR/quality.build" 2>&1 &&
+        (cd "$ROOT_DIR/quality" && cargo build --release --quiet --locked --target-dir target) >>"$LOG_DIR/quality.build" 2>&1; then
+        QUALITY_BUILT=true
+    fi
+}
+
+# Fails with why it could not be built, into the check's own log
+need_quality() {
+    [[ $QUALITY_BUILT == true ]] && return 0
+    cat "$LOG_DIR/quality.build"
+    return 1
+}
+
+# Runs a command in every workspace and fails if one does
 in_workspaces() {
     local status=0 workspace
-    for workspace in kindle macos; do
+    for workspace in kindle macos shared quality; do
         printf -- '-- %s\n' "$workspace"
         (cd "$ROOT_DIR/$workspace" && "$@") || status=1
     done
@@ -159,18 +177,18 @@ check_rustfmt() {
 }
 
 check_files() {
-    need_python || return 1
-    python3 "$ROOT_DIR/quality/limits.py" files ${SHRINK[@]+"${SHRINK[@]}"}
+    need_quality || return 1
+    "$QUALITY" files ${SHRINK[@]+"${SHRINK[@]}"}
 }
 
 check_numbers() {
-    need_python || return 1
-    python3 "$ROOT_DIR/quality/limits.py" numbers ${SHRINK[@]+"${SHRINK[@]}"}
+    need_quality || return 1
+    "$QUALITY" numbers ${SHRINK[@]+"${SHRINK[@]}"}
 }
 
 check_words() {
-    need_python || return 1
-    python3 "$ROOT_DIR/quality/words.py" ${SHRINK[@]+"${SHRINK[@]}"}
+    need_quality || return 1
+    "$QUALITY" words ${SHRINK[@]+"${SHRINK[@]}"}
 }
 
 # The settings of the three Python checks are in pyproject.toml
@@ -195,53 +213,33 @@ check_pyright() {
     pyright "${PYTHON_CODE[@]}"
 }
 
-# Says so if tsc is not the version the JavaScript was made with
-note_tsc_version() {
-    local version
-    version="$(tsc --version)" || return 1
-    [[ $version == "Version $TSC_VERSION" ]] ||
-        printf 'note: the JavaScript was made with TypeScript %s, this is %s. If only that differs, run ./check.sh --format and set TSC_VERSION in check.sh.\n' \
-            "$TSC_VERSION" "${version#Version }"
-}
-
-# Writes into the folder $1 the JavaScript made from the TypeScript
-compile_scripts() {
-    local folder="$1" script name
-    tsc --project "$ROOT_DIR/$SCRIPTS_DIR" --outDir "$folder" || return 1
-    for script in "$ROOT_DIR/$SCRIPTS_DIR"/*.ts; do
-        name="${script##*/}"
-        {
-            printf '// Made from scripts/%s. Do not edit: change that file and run ./check.sh --format\n' "$name"
-            cat "$folder/${name%.ts}.js"
-        } >"$folder/made" || return 1
-        mv "$folder/made" "$folder/${name%.ts}.js" || return 1
-    done
+# TypeScript only: the JavaScript for browsers is made while building
+refuse_javascript() {
+    local found
+    found="$(repo_files | tr '\0' '\n' | grep -E '[.](js|mjs|cjs|jsx)$')" || return 0
+    printf 'JavaScript in the repository, write it in TypeScript:\n%s\n' "$found"
+    return 1
 }
 
 check_typescript() {
+    local status=0
+    cd "$ROOT_DIR"
+    refuse_javascript || status=1
     need_tsc || return 1
     need "brew install node" node --version || return 1
-    local made="$LOG_DIR/typescript" file name status=0
-    if ! compile_scripts "$made"; then
-        note_tsc_version
-        return 1
-    fi
-    for file in "$made"/*.js; do
-        name="${file##*/}"
-        cmp -s "$file" "$ROOT_DIR/$ASSETS_DIR/$name" && continue
-        printf '%s/%s is not what its TypeScript gives: run ./check.sh --format\n' "$ASSETS_DIR" "$name"
-        status=1
-    done
-    for file in "$ROOT_DIR/$ASSETS_DIR"/*.js; do
-        [[ -f $made/${file##*/} ]] && continue
-        printf '%s/%s has no TypeScript in %s\n' "$ASSETS_DIR" "${file##*/}" "$SCRIPTS_DIR"
-        status=1
-    done
-    ((status == 0)) || note_tsc_version
-    cd "$ROOT_DIR"
-    local tsc
+    tsc --project "$SCRIPTS_DIR" || status=1
+
+    # A copy beside the tsc in use, where both tsc and node look for it
+    local tsc package rules="$LOG_DIR/rules/quality"
     tsc="$(command -v tsc)" || return 1
-    node quality/typescript_rules.js "$tsc" "$SCRIPTS_DIR" || status=1
+    package="$(node -p 'require("path").resolve(require("fs").realpathSync(process.argv[1]), "../..")' "$tsc")" ||
+        return 1
+    mkdir -p "$rules/node_modules" "$LOG_DIR/rules/$SCRIPTS_DIR" || return 1
+    ln -s "$package" "$rules/node_modules/typescript" || return 1
+    cp quality/typescript_rules.ts quality/tsconfig.json "$rules/" || return 1
+    cp "$SCRIPTS_DIR/tsconfig.json" "$LOG_DIR/rules/$SCRIPTS_DIR/" || return 1
+    tsc --project "$rules" || status=1
+    node "$rules/typescript_rules.ts" "$SCRIPTS_DIR/tsconfig.json" "$rules/tsconfig.json" || status=1
     return "$status"
 }
 
@@ -309,7 +307,7 @@ check_advisories() {
 check_clippy() {
     need_cargo || return 1
     need "rustup component add clippy" cargo clippy --version || return 1
-    need_python || return 1
+    need_quality || return 1
     local lint flags=()
     # --force-warn also reaches what an #[allow] in the source would hide
     for lint in too_many_lines excessive_nesting too_many_arguments cognitive_complexity; do
@@ -319,30 +317,23 @@ check_clippy() {
     local status=0
     cargo clippy --workspace --all-targets --message-format=json -- -D warnings "${flags[@]}" \
         2>"$LOG_DIR/clippy.stderr" |
-        python3 "$ROOT_DIR/quality/limits.py" clippy ${SHRINK[@]+"${SHRINK[@]}"} || status=1
+        "$QUALITY" clippy ${SHRINK[@]+"${SHRINK[@]}"} || status=1
     # Build scripts fail here, not in the JSON
     ((status == 0)) || grep -vE '^ *(Compiling|Checking|Blocking|Finished) ' "$LOG_DIR/clippy.stderr" || true
     # After the Kindle's, so that one build runs at a time
     cd "$ROOT_DIR/macos"
     cargo clippy --quiet --workspace --all-targets -- -D warnings || status=1
+    # None of the shared functions is over a size limit, so none may be
+    cd "$ROOT_DIR/shared"
+    cargo clippy --quiet --workspace --all-targets -- -D warnings "${flags[@]/--force-warn/--deny}" || status=1
+    cd "$ROOT_DIR/quality"
+    cargo clippy --quiet --all-targets -- -D warnings || status=1
     return "$status"
-}
-
-write_scripts() {
-    if ! command -v tsc >/dev/null 2>&1; then
-        echo 'no tsc: the JavaScript is not written anew (install: brew install typescript)' >&2
-        return 0
-    fi
-    LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/check.XXXXXX")" || die "cannot make a temporary folder"
-    compile_scripts "$LOG_DIR" || die "the TypeScript does not compile"
-    cp "$LOG_DIR"/*.js "$ROOT_DIR/$ASSETS_DIR/"
-    note_tsc_version >&2
 }
 
 format_all() {
     { need_rustfmt && need_shfmt && need_ruff; } >&2 || exit 1
     in_workspaces cargo fmt --all
-    write_scripts
     cd "$ROOT_DIR"
     shfmt -w "${SHELL_SCRIPTS[@]}"
     ruff format --quiet "${PYTHON_ALL[@]}"
@@ -358,6 +349,8 @@ main() {
         exit 0
     fi
     LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/check.XXXXXX")" || die "cannot make a temporary folder"
+
+    build_quality
 
     # All at once: only clippy compiles, so the build jobs stay at four
     local check pids=() i=0 failed=()

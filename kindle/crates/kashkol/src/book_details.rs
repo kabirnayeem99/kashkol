@@ -1,0 +1,197 @@
+//! The facts of one book as its details say them, and what can be changed
+//! there.
+
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+use reading_data::RecordFolders;
+
+use crate::catalogue::{Book, ReadingStatus};
+use crate::screens::settings::clock_and_date;
+use crate::screens::words::highlights::DrawnHighlights;
+use crate::view::{Filter, SubjectFilter};
+use kashkol_services::subjects::Subjects;
+
+/// File sizes are told in MB to one place.
+const TENTHS: u64 = 10;
+const MB_BITS: u32 = 20;
+/// The year-month-day at the start of KOReader's date and time.
+const DAY_LENGTH: usize = 10;
+const PER_PERCENT: u16 = 10;
+
+/// The kind and size of the book's file, such as "EPUB · 1.5 MB".
+pub(crate) fn file_of(path: &Path) -> Option<String> {
+    let bytes = std::fs::metadata(path).ok()?.len();
+    let tenths = (bytes * TENTHS + (1 << (MB_BITS - 1))) >> MB_BITS;
+    let kind = path.extension()?.to_string_lossy().to_uppercase();
+    Some(format!(
+        "{kind} · {}.{} MB",
+        tenths / TENTHS,
+        tenths % TENTHS
+    ))
+}
+
+/// "3 Jun", from a file's time; nothing for a time that was never set.
+pub(crate) fn day_of(time: i64) -> Option<String> {
+    let (_, date) = clock_and_date(time, &Default::default());
+    let (_, day) = date.split_once(' ')?;
+    Some(day.to_owned())
+}
+
+pub(crate) fn language_name(code: &str) -> &str {
+    match code.get(..2).unwrap_or("") {
+        "en" => "English",
+        "bn" => "বাংলা",
+        "ur" => "اردو",
+        "ar" => "العربية",
+        _ => code,
+    }
+}
+
+/// "Book 2 of The Series", or the series alone; empty without one.
+pub(crate) fn series_of(book: &Book) -> String {
+    if book.series_index > 0.0 {
+        format!("Book {} of {}", book.series_index, book.series)
+    } else {
+        book.series.to_string()
+    }
+}
+
+/// What the button that opens the book says.
+pub(crate) fn open_label(status: ReadingStatus) -> &'static str {
+    match status {
+        ReadingStatus::Reading | ReadingStatus::SetAside => "Continue",
+        _ => "Read",
+    }
+}
+
+/// How far the book is read; nothing for an unread one.
+pub(crate) fn progress_of(book: &Book) -> Option<String> {
+    match book.status {
+        ReadingStatus::Unread => None,
+        ReadingStatus::Finished => Some("Finished".to_owned()),
+        // Rounded; a begun book is never at none.
+        _ => {
+            let percent = (book.permille + PER_PERCENT / 2) / PER_PERCENT;
+            Some(format!("{}%", percent.max(1)))
+        }
+    }
+}
+
+/// The subjects of the book at `index`.
+pub(crate) fn subjects_of(subjects: &Subjects, index: usize) -> Vec<String> {
+    subjects
+        .subjects()
+        .into_iter()
+        .filter(|c| c.books.contains(&(index as u64)))
+        .map(|c| c.name)
+        .collect()
+}
+
+/// All of the books of this book's first author.
+pub(crate) fn by_author(book: &Book) -> Filter {
+    Filter {
+        author: book.authors.split(", ").next().map(str::to_owned),
+        ..Filter::default()
+    }
+}
+
+/// All of the books of this book's series.
+pub(crate) fn in_series(book: &Book) -> Filter {
+    Filter {
+        series: Some(book.series.to_string()),
+        ..Filter::default()
+    }
+}
+
+pub(crate) fn of_subject(name: &str) -> Filter {
+    Filter {
+        subject: SubjectFilter::Named(name.to_owned()),
+        ..Filter::default()
+    }
+}
+
+/// The KOReader collections the book is in.
+pub(crate) fn collections_of(data: Option<&Path>, book: &Path) -> Vec<String> {
+    data.zip(book.to_str())
+        .map_or_else(Vec::new, |(d, b)| reading_data::collections(d, b))
+}
+
+/// How many highlights the book has.
+pub(crate) fn highlight_count(data: Option<&Path>, book: &Path) -> usize {
+    data.zip(book.to_str())
+        .and_then(|(data, path)| RecordFolders::own(data).open(path).ok())
+        .map_or(0, |kept| DrawnHighlights::read(&kept).list().len())
+}
+
+/// Writes the book's record as finished or back to reading. False if it could
+/// not be saved.
+pub(crate) fn save_finished(data: Option<&Path>, book: &Path, finished: bool) -> bool {
+    data.zip(book.to_str()).is_some_and(|(data, path)| {
+        let now = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64);
+        let today = reading_data::format_datetime(now, 0);
+        RecordFolders::own(data).open(path).is_ok_and(|mut kept| {
+            let status = if finished {
+                reading_data::ReadingStatus::Finished
+            } else {
+                reading_data::ReadingStatus::Reading
+            };
+            kept.set_status(status, today.get(..DAY_LENGTH).unwrap_or(&today));
+            // Finished anew: it gives way until it is read again.
+            (!finished || reading_data::set_read_again(data, path, false).is_ok())
+                && kept.save().is_ok()
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_told_by_its_kind_and_size() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("made-up.epub");
+        let one_and_a_half = 3 << (MB_BITS - 1);
+        std::fs::write(&path, vec![0; one_and_a_half]).expect("a book");
+        assert_eq!(file_of(&path).as_deref(), Some("EPUB · 1.5 MB"));
+        assert_eq!(file_of(&folder.path().join("none.epub")), None);
+    }
+
+    #[test]
+    fn progress_series_and_the_button_say_where_the_book_is() {
+        let mut book = Book {
+            series: "Made Up".into(),
+            authors: "One Writer, Another".into(),
+            ..Book::default()
+        };
+        assert_eq!(progress_of(&book), None);
+        assert_eq!(series_of(&book), "Made Up");
+        assert_eq!(open_label(book.status), "Read");
+        book.series_index = 2.0;
+        book.status = ReadingStatus::Reading;
+        assert_eq!(series_of(&book), "Book 2 of Made Up");
+        assert_eq!(progress_of(&book).as_deref(), Some("1%"));
+        book.permille = 455;
+        assert_eq!(progress_of(&book).as_deref(), Some("46%"));
+        assert_eq!(open_label(book.status), "Continue");
+        assert_eq!(by_author(&book).author.as_deref(), Some("One Writer"));
+        assert_eq!(in_series(&book).series.as_deref(), Some("Made Up"));
+        assert_eq!(language_name("en-GB"), "English");
+        assert_eq!(language_name("fr"), "fr");
+    }
+
+    #[test]
+    fn finished_is_written_to_the_record() {
+        let data = tempfile::tempdir().expect("a folder");
+        let book = data.path().join("made-up.epub");
+        std::fs::write(&book, "made up").expect("a book");
+        assert!(save_finished(Some(data.path()), &book, true));
+        let kept = RecordFolders::own(data.path())
+            .open(book.to_str().expect("a name"))
+            .expect("its record");
+        assert_eq!(kept.status(), Some(reading_data::ReadingStatus::Finished));
+        assert!(!save_finished(None, &book, true));
+        assert_eq!(highlight_count(Some(data.path()), &book), 0);
+    }
+}

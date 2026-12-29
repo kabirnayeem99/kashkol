@@ -1,6 +1,6 @@
 use super::*;
 use kashkol_koreader::parse_sidecar;
-use kashkol_library::{NewHighlight, SavedPlaces};
+use kashkol_library::{KoreaderStars, NewHighlight, Progress, SavedPlaces};
 use std::path::{Path, PathBuf};
 
 struct Setup {
@@ -59,7 +59,7 @@ impl Setup {
     fn mac(&self, paragraph: u32, progress: f64) {
         let place = Place {
             xpointer: Some(format!("/body/p[{paragraph}]")),
-            progress,
+            progress: Progress(progress),
             ..Place::default()
         };
         self.library
@@ -83,7 +83,7 @@ fn a_stale_ereader_changes_nothing() {
     assert!(s.koreader(1, 0.1, "reading", "2020-01-01"));
     assert!(!s.koreader(1, 0.1, "reading", "2020-01-01"));
     assert!(s.koreader(1, 0.12, "reading", "2020-01-01"));
-    assert_eq!(s.reading().progress, Some(12.0));
+    assert_eq!(s.reading().progress, Some(Progress(12.0)));
     assert_eq!(s.reading().last_read.as_deref(), Some("2020-01-01"));
 
     s.mac(5, 50.0);
@@ -102,7 +102,7 @@ fn a_stale_ereader_changes_nothing() {
 
     assert!(s.koreader(1, 0.12, "abandoned", "2999-01-01"));
     assert_eq!(s.reading().status, ReadingStatus::SetAside);
-    assert_eq!(s.reading().progress, Some(50.0));
+    assert_eq!(s.reading().progress, Some(Progress(50.0)));
 }
 
 #[test]
@@ -112,15 +112,15 @@ fn an_ereader_that_was_read_on_counts() {
     s.mac(5, 50.0);
     let today = s.reading().last_read;
     assert!(s.koreader(7, 0.7, "reading", "2020-01-01"));
-    assert_eq!(s.reading().progress, Some(70.0));
+    assert_eq!(s.reading().progress, Some(Progress(70.0)));
     assert_eq!(s.reading().last_read, today);
-    assert_eq!(s.places().mac.unwrap().progress, 50.0);
-    assert_eq!(s.places().koreader.unwrap().progress, 70.0);
+    assert_eq!(s.places().mac.unwrap().progress, Progress(50.0));
+    assert_eq!(s.places().koreader.unwrap().progress, Progress(70.0));
     s.mac(6, 60.0);
     assert!(!s.koreader(7, 0.7, "reading", "2020-01-01"));
-    assert_eq!(s.reading().progress, Some(60.0));
+    assert_eq!(s.reading().progress, Some(Progress(60.0)));
     assert!(s.koreader(2, 0.2, "complete", "2020-01-01"));
-    assert_eq!(s.reading().progress, Some(20.0));
+    assert_eq!(s.reading().progress, Some(Progress(20.0)));
     assert_eq!(s.reading().status, ReadingStatus::Finished);
 }
 
@@ -129,10 +129,10 @@ fn the_first_reading_follows_the_ereader() {
     let s = setup("first", "A - X.epub");
     s.mac(5, 50.0);
     assert!(s.koreader(1, 0.1, "reading", "2020-01-01"));
-    assert_eq!(s.reading().progress, Some(10.0));
+    assert_eq!(s.reading().progress, Some(Progress(10.0)));
     s.mac(5, 50.0);
     assert!(!s.read_from(""));
-    assert_eq!(s.reading().progress, Some(50.0));
+    assert_eq!(s.reading().progress, Some(Progress(50.0)));
     assert!(s.places().koreader.is_some());
 }
 
@@ -235,7 +235,7 @@ fn what_came_from_kashkol_is_not_undone_by_koreader() {
     );
     assert!(s.both(&koreader, &kashkol, true));
     assert!(!s.both(&koreader, &kashkol, true));
-    assert_eq!(s.reading().progress, Some(90.0));
+    assert_eq!(s.reading().progress, Some(Progress(90.0)));
     assert_eq!(s.reading().status, ReadingStatus::Finished);
     assert_eq!(shown(&s).as_deref(), Some("/body/p[9]"));
     assert_eq!(
@@ -255,7 +255,7 @@ fn what_came_from_kashkol_is_not_undone_by_koreader() {
     // Read on in KOReader, it is shown again
     assert!(s.read_from(&state(3, 0.3, "reading", "2020-01-01", &[("old", OLD)])));
     assert_eq!(shown(&s).as_deref(), Some("/body/p[3]"));
-    assert_eq!(s.reading().progress, Some(30.0));
+    assert_eq!(s.reading().progress, Some(Progress(30.0)));
     assert_eq!(marked(&s).len(), 2);
 }
 
@@ -293,7 +293,7 @@ fn the_place_read_last_counts_and_the_beginning_undoes_nothing() {
     let kashkol = state(2, 0.2, "reading", "2020-01-01", &[]);
     assert!(s.both(&koreader, &kashkol, false));
     assert_eq!(shown(&s).as_deref(), Some("/body/p[5]"));
-    assert_eq!(s.reading().progress, Some(50.0));
+    assert_eq!(s.reading().progress, Some(Progress(50.0)));
     // The same, then read on in Kashkol
     assert!(!s.both(&koreader, &kashkol, false));
     let kashkol = state(8, 0.8, "reading", "2020-01-01", &[]);
@@ -302,7 +302,7 @@ fn the_place_read_last_counts_and_the_beginning_undoes_nothing() {
     // Opened at the beginning
     let opened = state(0, 0.0, "reading", "2020-01-01", &[]);
     s.both(&koreader, &opened, true);
-    assert_eq!(s.reading().progress, Some(80.0));
+    assert_eq!(s.reading().progress, Some(Progress(80.0)));
     assert_ne!(shown(&s).as_deref(), Some("/body/p[0]"));
 }
 
@@ -427,7 +427,7 @@ fn a_book_only_opened_on_the_ereader_is_being_read() {
     let s = setup("opened", "A - X.epub");
     // A rating alone is not a choice of status
     let rated = ReadingSummary {
-        koreader_stars: Some(5),
+        koreader_stars: Some(KoreaderStars(5)),
         ..s.reading()
     };
     s.library.set_reading_summary(s.id, rated).unwrap();

@@ -90,7 +90,7 @@ impl LibraryCore {
                     .map(|h| InsideMatch {
                         chapter: h.chapter,
                         page: h.page,
-                        progress: h.progress,
+                        progress: h.progress.0,
                         before: h.before,
                         matched: h.matched,
                         after: h.after,

@@ -1,7 +1,7 @@
 use kashkol_core::mcp::McpServer;
 use kashkol_core::{library_book_for, BookTools};
 use kashkol_koreader::EReaderBook;
-use kashkol_library::{DetailsChange, Library, NewHighlight, Place};
+use kashkol_library::{DetailsChange, Library, NewHighlight, Place, Progress};
 use std::fs;
 use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
@@ -205,7 +205,7 @@ fn a_rewritten_book_keeps_its_place_highlights_and_ereader_copy() {
     let tools = BookTools::new(library.clone());
     let place = Place {
         xpointer: Some("/body/DocFragment[1]/body/p/text().3".into()),
-        progress: 40.0,
+        progress: Progress(40.0),
         ..Place::default()
     };
     library.save_place(id, "epub".into(), place).unwrap();

@@ -2,8 +2,12 @@
 //! back. Hardcover's `api/guides/UpdatingABooksProgress.mdx`.
 
 use crate::api::{self, Candidate, Failed};
-use crate::{link_book, lock, oauth, status_id, Error, Hardcover, Result, TokenStore};
-use kashkol_library::{Book, HardcoverBook, HardcoverLink, Library, ReadingStatus};
+use crate::{
+    link_book, lock, oauth, status_id, there, Choice, Error, Hardcover, Result, TokenStore,
+};
+use kashkol_library::{
+    Book, EditionId, HardcoverBook, HardcoverId, HardcoverLink, Library, Progress, ReadingStatus,
+};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -27,23 +31,24 @@ pub struct Unclear {
     pub candidates: Vec<Candidate>,
 }
 
-fn name(status: ReadingStatus) -> &'static str {
+/// A book on its way is noted as being read, whatever else it is
+fn sent_as(status: ReadingStatus) -> ReadingStatus {
     if status == ReadingStatus::Finished {
-        "finished"
+        ReadingStatus::Finished
     } else {
-        "reading"
+        ReadingStatus::Reading
     }
 }
 
-fn progress(entry: &HardcoverBook) -> Option<i64> {
-    entry.progress.map(|p| p.round() as i64)
+fn progress(entry: &HardcoverBook) -> Option<Progress> {
+    entry.progress.map(Progress::rounded)
 }
 
 /// Finished before sending was switched on, and never sent
 pub(crate) fn finished_before(entry: &HardcoverBook, since: &str) -> bool {
     let link = entry.link.clone().unwrap_or_default();
-    let before = match link.seen_status.as_deref() {
-        Some(seen) => seen == "finished",
+    let before = match link.seen_status {
+        Some(seen) => seen == ReadingStatus::Finished,
         None => entry.last_read.as_deref().is_none_or(|day| day < since),
     };
     entry.status == ReadingStatus::Finished && !link.sent && !link.left_out && before
@@ -59,11 +64,11 @@ pub(crate) fn is_due(entry: &HardcoverBook, since: &str, backfill: bool) -> bool
         return true;
     }
     let read_since = entry.last_read.as_deref().is_some_and(|day| day >= since);
-    match &link.seen_status {
+    match link.seen_status {
         Some(seen) => {
             let finished = entry.status == ReadingStatus::Finished;
             // A percentage means nothing once finished
-            seen != name(entry.status) || (!finished && link.seen_progress != progress(entry))
+            seen != sent_as(entry.status) || (!finished && link.seen_progress != progress(entry))
         }
         // New since then: an old book that only now came from an e-reader is not
         None => read_since,
@@ -191,16 +196,16 @@ impl<S: TokenStore> SendRun<'_, S> {
         Ok(answer[field].is_object() && answer[field]["error"].is_null())
     }
 
-    fn edition(&mut self, query: &str, variables: Value) -> Result<Option<(i64, Option<i64>)>> {
+    fn edition(&mut self, query: &str, variables: Value) -> Result<Choice> {
         let found = self.ask(query, variables)?;
         let edition = &found["editions"][0];
         Ok(edition["book_id"]
             .as_i64()
-            .map(|book| (book, edition["id"].as_i64())))
+            .map(|book| (HardcoverId(book), edition["id"].as_i64().map(EditionId))))
     }
 
     /// The book at Hardcover, by its identifiers only
-    fn identify(&mut self, book: &Book) -> Result<Option<(i64, Option<i64>)>> {
+    fn identify(&mut self, book: &Book) -> Result<Choice> {
         if let Some(isbn) = isbn(book) {
             let query = if isbn.len() == 13 {
                 api::BY_ISBN13
@@ -216,7 +221,7 @@ impl<S: TokenStore> SendRun<'_, S> {
                 return Ok(Some(found));
             }
         }
-        Ok(number(book, "hardcover-id").map(|book| (book, None)))
+        Ok(number(book, "hardcover-id").map(|book| (HardcoverId(book), None)))
     }
 
     /// Books it may be by its title and author
@@ -238,7 +243,7 @@ impl<S: TokenStore> SendRun<'_, S> {
         Ok(api::candidates(&books, &ids))
     }
 
-    fn pages(&mut self, edition: i64) -> Result<Option<i64>> {
+    fn pages(&mut self, edition: EditionId) -> Result<Option<i64>> {
         let found = self.ask(api::EDITION_PAGES, json!({ "id": edition }))?;
         Ok(found["editions"][0]["pages"].as_i64())
     }
@@ -263,8 +268,8 @@ impl<S: TokenStore> SendRun<'_, S> {
         // Read stays read and Ignored ignored; what the user put aside stays
         // so while it is only being read
         let leave = match status {
-            Some(3 | 6) => true,
-            Some(4 | 5) => want == 2,
+            Some(there::READ | there::IGNORED) => true,
+            Some(there::PAUSED | there::DID_NOT_FINISH) => want == there::READING,
             _ => false,
         };
         if leave {
@@ -275,7 +280,7 @@ impl<S: TokenStore> SendRun<'_, S> {
             None => {
                 let mut object = json!({ "book_id": book, "status_id": want });
                 if let Some(edition) = row.edition {
-                    object["edition_id"] = edition.into();
+                    object["edition_id"] = edition.0.into();
                 }
                 self.change("insert_user_book", api::ADD, json!({ "object": object }))?
             }
@@ -287,8 +292,11 @@ impl<S: TokenStore> SendRun<'_, S> {
         };
         // A read finished just now is dated the day the book was, if known.
         // Of an old book that is new there, the day it was begun is not.
-        let date = want == 3 && changed && (old || entry.last_read.is_some());
-        if !done || !(date || want == 2 && progress(entry).unwrap_or(0) > 0) {
+        let date = want == there::READ && changed && (old || entry.last_read.is_some());
+        if !done
+            || !(date
+                || want == there::READING && progress(entry).unwrap_or_default() > Progress::NONE)
+        {
             return Ok(done);
         }
         // The read that the server began or finished
@@ -315,7 +323,10 @@ impl<S: TokenStore> SendRun<'_, S> {
         }
         let pages = match read["edition"]["pages"].as_i64() {
             Some(pages) => Some(pages),
-            None => match row.edition.or_else(|| there["edition_id"].as_i64()) {
+            None => match row
+                .edition
+                .or_else(|| there["edition_id"].as_i64().map(EditionId))
+            {
                 Some(edition) => self.pages(edition)?,
                 None => None,
             },
@@ -325,7 +336,7 @@ impl<S: TokenStore> SendRun<'_, S> {
             return Ok(true);
         };
         // The last page would mark it as read, which only finishing does
-        let page = (pages * progress(entry).unwrap_or(0) + 50) / 100;
+        let page = progress(entry).unwrap_or_default().of_pages(pages);
         let page = page.clamp(0, pages - 1);
         if page <= read["progress_pages"].as_i64().unwrap_or(0) {
             return Ok(true);
@@ -413,7 +424,7 @@ pub(crate) fn run<S: TokenStore>(hardcover: &Hardcover<S>) -> Result<Sent> {
         }
         // As it is now: it may have been changed while it was being sent
         let mut row = library.hardcover_link(book.id)?.unwrap_or_default();
-        row.seen_status = Some(name(entry.status).into());
+        row.seen_status = Some(sent_as(entry.status));
         row.seen_progress = progress(&entry);
         row.sent = true;
         library.set_hardcover_link(book.id, &row)?;

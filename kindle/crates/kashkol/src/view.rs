@@ -10,6 +10,9 @@ use kashkol_services::subjects::Subjects;
 use crate::catalogue::{Book, Catalogue, ReadingStatus};
 use crate::search::fold;
 
+/// A folder's or group's tile shows this many of its books' covers
+const COVERS_OF_A_TILE: usize = 4;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort {
     #[default]
@@ -270,7 +273,7 @@ pub fn items(catalogue: &Catalogue, subjects: &Subjects, filter: &Filter, sort: 
             path: filter.folder.join(name),
             name: name.to_string_lossy().into_owned(),
             books: inside.len(),
-            covers: inside.into_iter().take(4).collect(),
+            covers: inside.into_iter().take(COVERS_OF_A_TILE).collect(),
         }
     });
     stacks.chain(books.into_iter().map(Item::Book)).collect()
@@ -301,7 +304,7 @@ fn by_series(catalogue: &Catalogue, books: Vec<u32>) -> Vec<Item> {
             Item::Group {
                 group: Group::Series(name.to_owned()),
                 books: inside.len(),
-                covers: inside.into_iter().take(4).collect(),
+                covers: inside.into_iter().take(COVERS_OF_A_TILE).collect(),
             }
         })
         .collect();
@@ -330,7 +333,7 @@ fn by_subject(
         (!inside.is_empty()).then(|| Item::Group {
             group,
             books: inside.len(),
-            covers: inside.into_iter().take(4).collect(),
+            covers: inside.into_iter().take(COVERS_OF_A_TILE).collect(),
         })
     };
     let mut tiles: Vec<Item> = subjects

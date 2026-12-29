@@ -8,8 +8,9 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 pub const SCRIPT: &str = include_str!("../../../../launcher/kashkol.sh");
-pub const SHORTCUT: &str = include_str!("../../../../scriptlet/kashkol.sh");
-pub const SHORTCUT_STOPPED: &str = include_str!("../../../../scriptlet/kashkol-no-framework.sh");
+pub const LIBRARY_ENTRY: &str = include_str!("../../../../scriptlet/kashkol.sh");
+pub const STOPPED_LIBRARY_ENTRY: &str =
+    include_str!("../../../../scriptlet/kashkol-no-framework.sh");
 pub const MODES: [&str; 2] = ["", "--no-framework"];
 /// Running before the start; the other services are already stopped.
 pub const RUNNING: [&str; 6] = [

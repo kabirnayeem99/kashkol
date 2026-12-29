@@ -1,16 +1,16 @@
 //! Highlights: of one book or of all. Tap one to go to it; hold one of the
 //! open book to write its note or delete it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use reading_data::{AnnotationId, RecordFolders};
 use ui::widgets::{Kind, Node, ScreenSize};
 
 use crate::canvas::{Canvas, DARK, LIGHT, Rect};
+use crate::highlight_list::{self, Shown, kept_of, of_all, shown};
 use crate::layout::ScreenMetrics;
 use crate::screens::note;
 use crate::screens::words::PageText;
-use crate::screens::words::highlights::{self, DrawnHighlight, DrawnHighlights};
+use crate::screens::words::highlights::DrawnHighlights;
 use crate::screens::words::overlay;
 use crate::screens::{Context, Refresh, STATUS, Screen, ScreenRequest, components, head_back_area};
 use crate::text::Placing;
@@ -19,19 +19,6 @@ use crate::text::Placing;
 const LIST: i32 = 252;
 const ROW: i32 = 204;
 const SIDE: i32 = 60;
-
-struct Shown {
-    /// The book, if it is not the open one.
-    book: Option<PathBuf>,
-    id: AnnotationId,
-    words: String,
-    note: Option<String>,
-    chapter: Option<String>,
-    title: Option<String>,
-    start: String,
-    end: String,
-    text: String,
-}
 
 #[derive(Default)]
 struct Highlights {
@@ -71,22 +58,6 @@ fn rows(metrics: &ScreenMetrics) -> usize {
     (room / metrics.scale(ROW).max(1)).max(1) as usize
 }
 
-fn shown(highlight: &DrawnHighlight, book: Option<PathBuf>, title: Option<String>) -> Shown {
-    // One row, though the words may cross paragraphs
-    let words: Vec<&str> = highlight.text.split_whitespace().collect();
-    Shown {
-        book,
-        id: highlight.id.clone(),
-        words: format!("“{}”", words.join(" ")),
-        note: highlight.note.clone(),
-        chapter: highlight.chapter.clone(),
-        title,
-        start: highlight.start.clone(),
-        end: highlight.end.clone(),
-        text: highlight.text.clone(),
-    }
-}
-
 /// The two choices at the top.
 fn choice(metrics: &ScreenMetrics, all: bool) -> Rect {
     let s = |v| metrics.scale(v);
@@ -99,36 +70,14 @@ fn theirs(a: Rect) -> ui::canvas::Rect {
 }
 
 impl Highlights {
-    /// What a book's kept data has, for one that is not open.
-    fn kept(context: &Context, path: &Path, title: Option<String>) -> Vec<Shown> {
-        let data = context.shared.sources.data.as_deref();
-        data.zip(path.to_str())
-            .and_then(|(data, path)| RecordFolders::own(data).open(path).ok())
-            .map_or_else(Vec::new, |kept| {
-                let highlights = DrawnHighlights::read(&kept);
-                let each = |m| shown(m, Some(path.to_path_buf()), title.clone());
-                highlights.list().iter().map(each).collect()
-            })
-    }
-
     fn read(&mut self, context: &mut Context) {
         self.highlights.clear();
         if self.all {
             let books = &context.covers.library.catalogue.books;
-            // Only those with something kept, the latest read first.
-            let mut kept: Vec<usize> = (0..books.len()).filter(|&i| books[i].record != 0).collect();
-            kept.sort_by_key(|&i| std::cmp::Reverse(books[i].read));
-            for index in kept {
-                let title = context.covers.library.catalogue.books[index]
-                    .title
-                    .to_string();
-                if let Some(path) = context.covers.books.get(index) {
-                    let found = Self::kept(context, path, Some(title));
-                    self.highlights.extend(found);
-                }
-            }
+            let data = context.shared.sources.data.as_deref();
+            self.highlights = of_all(data, books, &context.covers.books);
         } else if let Some(path) = &self.book {
-            self.highlights = Self::kept(context, path, None);
+            self.highlights = kept_of(context.shared.sources.data.as_deref(), path, None);
         } else if let Some(book) = context.book.as_deref_mut()
             && let Some(record) = book.record()
         {
@@ -316,10 +265,7 @@ impl Screen for Highlights {
                 && let Some(record) = context.book.as_deref_mut().and_then(|b| b.record())
             {
                 let data = context.shared.sources.data.as_deref();
-                note::forget(data, record.path(), &highlight.start, &highlight.end);
-                highlights::delete(record, &highlight.id);
-                // A save that fails is tried again when the book closes.
-                let _ = record.save();
+                highlight_list::delete(data, record, highlight);
             }
             return ScreenRequest::Redraw(Refresh::Partial);
         }

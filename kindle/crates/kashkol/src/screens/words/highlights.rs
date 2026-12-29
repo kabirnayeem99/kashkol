@@ -2,20 +2,16 @@
 //! their drawing over a laid out page. Drawing changes pixels only, never the
 //! layout. Fields this app does not know stay as they are.
 
+#[cfg(test)]
 use kashkol_engine::Selection;
-use reading_data::{Annotation, AnnotationId, HighlightStyle, NewHighlight, ReadingRecord};
+use reading_data::{Annotation, AnnotationId, ReadingRecord};
 
 use super::PageText;
 use crate::canvas::{BLACK, Canvas, Rect};
-
-/// How a new highlight looks, and when it was made.
-#[derive(Clone, Copy, Debug)]
-pub struct Stamp<'a> {
-    pub style: HighlightStyle,
-    pub color: &'a str,
-    /// Local time, as [`reading_data::format_datetime`] writes it
-    pub now: &'a str,
-}
+#[cfg(test)]
+use crate::highlighting::Stamp;
+#[cfg(test)]
+use crate::highlighting::highlight;
 
 /// One highlight of a book laid out from places (not of a PDF).
 #[derive(Clone, Debug)]
@@ -194,46 +190,12 @@ fn paint(canvas: &mut Canvas, area: Rect, drawer: &str, thick: i32) {
     }
 }
 
-/// Marks the selection. One already there is left as it is, with its note.
-pub fn highlight(
-    book: &mut ReadingRecord,
-    selection: &Selection,
-    chapter: Option<&str>,
-    page: Option<u32>,
-    stamp: Stamp,
-) -> AnnotationId {
-    let drawer = match stamp.style {
-        HighlightStyle::Underline => "underscore",
-        HighlightStyle::Lighten => "lighten",
-        HighlightStyle::Strikeout => "strikeout",
-        HighlightStyle::Invert => "invert",
-    };
-    let new = Annotation::highlight(&NewHighlight {
-        start: &selection.start,
-        end: &selection.end,
-        text: &selection.text,
-        chapter,
-        page_number: page.map(|p| p + 1),
-        drawer,
-        color: stamp.color,
-        datetime: stamp.now,
-    });
-    let id = new.id();
-    if !book.annotations().iter().any(|a| a.id() == id) {
-        book.put_annotation(new);
-    }
-    id
-}
-
-pub fn delete(book: &mut ReadingRecord, id: &AnnotationId) {
-    book.remove_annotation(id);
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::made_up::{LINE, Made, place};
     use super::*;
     use crate::canvas::WHITE;
+    use reading_data::HighlightStyle;
     use reading_data::RecordFolders;
 
     const STAMP: Stamp = Stamp {
@@ -287,7 +249,7 @@ mod tests {
         let highlights = DrawnHighlights::read(&book);
         assert_eq!(highlights.list().len(), 1);
         assert_eq!(highlights.list()[0].note.as_deref(), Some("a note"));
-        delete(&mut book, &id);
+        crate::highlighting::remove(None, &mut book, &id, None);
         book.save().expect("saved");
         assert!(DrawnHighlights::read(&book).list().is_empty());
         let text = std::fs::read_to_string(&file).expect("the sidecar");

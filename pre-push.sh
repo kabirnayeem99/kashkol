@@ -44,13 +44,13 @@ run_all() {
     # Fast, and most likely to fail
     ./check.sh || return 1
     [[ -d kindle/crates/mupdf/source ]] || kindle/crates/mupdf/fetch.sh || return 1
-    # Builds in one workspace wait for each other, so two compile at most
+    # Builds in one workspace wait for each other, so three compile at most
     local kindle=(cargo test --locked --no-fail-fast)
     start kindle-app kindle "${kindle[@]}" -p kashkol
     start kindle-ui kindle "${kindle[@]}" -p ui
     start kindle-rest kindle "${kindle[@]}" --workspace --exclude kashkol --exclude ui
     start installer kindle/tests python3 -m unittest discover
-    start quality quality python3 -m unittest discover
+    start quality quality cargo test --locked --no-fail-fast
     # docs/install.md promises Python 3.9: also the system's own, if it is older
     local system current
     current="$(version_of python3)" || return 1
@@ -58,6 +58,7 @@ run_all() {
         start installer-system kindle/tests /usr/bin/python3 -m unittest discover
     fi
     start mac macos cargo test --locked --no-fail-fast --workspace
+    start shared shared cargo test --locked --no-fail-fast --workspace
     for i in "${!PIDS[@]}"; do
         if wait "${PIDS[$i]}"; then
             printf 'ok    %s\n' "${NAMES[$i]}"

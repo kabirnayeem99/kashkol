@@ -3,7 +3,7 @@
 //! app applies them, after the user agrees.
 
 use crate::{Error, Result};
-use kashkol_library::{Book, DetailsChange, Library};
+use kashkol_library::{Book, DetailsChange, EditionId, HardcoverId, Library};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -30,8 +30,8 @@ pub struct Suggestion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HardcoverChoice {
-    pub book: i64,
-    pub edition: Option<i64>,
+    pub book: HardcoverId,
+    pub edition: Option<EditionId>,
 }
 
 #[derive(Clone)]

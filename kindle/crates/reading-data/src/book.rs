@@ -10,6 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+/// The progress is kept in this many steps: within the 14 digits KOReader
+/// writes, so that it reads back the same
+const FRACTION_STEPS: f64 = 1e10;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Place {
     /// In reflowable books. `dom_version` is the engine's current one, kept
@@ -68,7 +72,7 @@ pub struct ReadingRecord {
 }
 
 impl RecordFolders {
-    /// Reads the book's record. `book` is its full path on this device,
+    /// Reads the book's record. `book` is its full path on this e-reader,
     /// which KOReader uses to name folders.
     pub fn open(&self, book: &str) -> Result<ReadingRecord> {
         // Kashkol's store knows a book by one spelling of its path.
@@ -162,7 +166,7 @@ impl ReadingRecord {
     /// Call on every page turn; it only marks a change. [`Book::save_if_due`]
     /// and [`Book::save`] write it.
     pub fn set_place(&mut self, place: &Place, fraction: f64) {
-        let mut t = position_of(&self.table);
+        let mut t = place_keys_of(&self.table);
         match place {
             Place::Xpointer {
                 xpointer,
@@ -177,11 +181,10 @@ impl ReadingRecord {
             Place::Page(page) => t.set("last_page", Some(f64::from(*page).into())),
         }
         if fraction.is_finite() {
-            // Within the 14 digits KOReader keeps, so it reads back the same
-            let fraction = (fraction.clamp(0.0, 1.0) * 1e10).round() / 1e10;
+            let fraction = (fraction.clamp(0.0, 1.0) * FRACTION_STEPS).round() / FRACTION_STEPS;
             t.set("percent_finished", Some(fraction.into()));
         }
-        if t == position_of(&self.table) {
+        if t == place_keys_of(&self.table) {
             return;
         }
         for (key, value) in t.0 {
@@ -192,12 +195,7 @@ impl ReadingRecord {
     }
 
     pub fn status(&self) -> Option<ReadingStatus> {
-        match self.table.table("summary")?.str("status")?.as_ref() {
-            "reading" => Some(ReadingStatus::Reading),
-            "complete" => Some(ReadingStatus::Finished),
-            "abandoned" => Some(ReadingStatus::SetAside),
-            _ => None,
-        }
+        ReadingStatus::from_koreader(&self.table.table("summary")?.str("status")?)
     }
 
     /// `today` is `YYYY-MM-DD`
@@ -205,11 +203,7 @@ impl ReadingRecord {
         if self.status() == Some(status) {
             return;
         }
-        let name = match status {
-            ReadingStatus::Reading => "reading",
-            ReadingStatus::Finished => "complete",
-            ReadingStatus::SetAside => "abandoned",
-        };
+        let name = status.koreader_word();
         let mut summary = self.table.table("summary").cloned().unwrap_or_default();
         summary.set("status", Some(name.into()));
         summary.set("modified", Some(today.into()));
@@ -529,7 +523,7 @@ impl ReadingRecord {
                     &self.table,
                     &theirs.table,
                     &Newer {
-                        position: later(self.moved_at),
+                        place: later(self.moved_at),
                         rest: later(self.changed_at),
                     },
                 )
@@ -596,7 +590,7 @@ fn write_in(folder: &Path, file: &Path, bytes: &[u8]) -> Result<()> {
     safe::write(file, bytes, existing)
 }
 
-fn position_of(table: &Table) -> Table {
+fn place_keys_of(table: &Table) -> Table {
     let mut t = Table::default();
     for name in ["last_xpointer", "last_page", "percent_finished"] {
         t.set(name, table.get(name).cloned());

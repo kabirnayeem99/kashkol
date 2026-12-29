@@ -4,6 +4,7 @@
 use super::{Kind, Node, Row, ScreenSize, Tail};
 use crate::canvas::Rect;
 use crate::icons::Icon;
+use crate::parts::sign;
 use crate::text::{Fonts, Line};
 
 /// How a row's parts share its width.
@@ -117,6 +118,7 @@ pub fn row_button(
     icon: Option<Icon>,
     (right, top, height): (i32, i32, i32),
 ) -> Node {
+    let icon = icon.or_else(|| sign(label));
     let words = fonts.single(label, screen_size.text(32)).width.ceil() as i32;
     let picture = icon.map_or(0, |_| screen_size.s(40 + 10));
     let width = (words + picture + 2 * screen_size.s(22)).max(screen_size.s(90));

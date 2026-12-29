@@ -6,6 +6,7 @@ use super::parts::{label_text, ready};
 use crate::canvas::Rect;
 use crate::data::{Action, Key, List, Shows, Value};
 use crate::icons::{self, Icon};
+use crate::parts::sign;
 use crate::widgets::{Act, Kind, Node, Row, row_button};
 
 impl Build<'_> {
@@ -128,7 +129,8 @@ impl Build<'_> {
                 filled: true,
                 icon: None,
             };
-            let node = Node::new(button, kind).act(Act::Finish(Action::UseFolder));
+            let mut node = Node::new(button, kind).act(Act::Finish(Action::UseFolder));
+            node.icon = sign("Use this folder");
             self.built.fixed.push(node);
         }
         let height = button.y - self.scaled(20) - path.bottom();

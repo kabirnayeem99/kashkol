@@ -324,6 +324,9 @@ pub struct Node {
     pub area: Rect,
     pub kind: Kind,
     pub act: Option<Act>,
+    /// Before the words of a button, segment, dialog choice, menu row or line
+    /// of text; see [`Node::icon`].
+    pub icon: Option<Icon>,
 }
 
 impl Node {
@@ -332,7 +335,15 @@ impl Node {
             area,
             kind,
             act: None,
+            icon: None,
         }
+    }
+
+    /// The icon before the words, after them where they are read from the
+    /// right. It is left out where both do not fit, so that no word is cut.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     pub fn act(mut self, act: Act) -> Self {

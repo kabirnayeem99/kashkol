@@ -3,7 +3,12 @@
 pub const BLACK: u8 = 0;
 pub const DARK: u8 = 0x55;
 pub const LIGHT: u8 = 0xbb;
+/// A page whose paper is darker than this is one of night mode
+pub const MIDDLE_GREY: u8 = 0x80;
 pub const WHITE: u8 = 0xff;
+/// A coverage or an alpha of all, and what rounds a division by it
+pub const OPAQUE: u32 = u8::MAX as u32;
+pub const HALF_OPAQUE: u32 = OPAQUE / 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
@@ -68,7 +73,8 @@ impl Canvas {
         }
         let at = y as usize * self.width as usize + x as usize;
         let (under, a) = (u32::from(self.pixels[at]), u32::from(coverage));
-        self.pixels[at] = ((under * (255 - a) + u32::from(ink) * a + 127) / 255) as u8;
+        self.pixels[at] =
+            ((under * (OPAQUE - a) + u32::from(ink) * a + HALF_OPAQUE) / OPAQUE) as u8;
     }
 
     pub fn image(&mut self, x: i32, y: i32, width: u32, grey: &[u8]) {

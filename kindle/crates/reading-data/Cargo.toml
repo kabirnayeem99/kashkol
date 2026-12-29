@@ -10,9 +10,10 @@ publish = false
 workspace = true
 
 [dependencies]
-md-5 = "0.10"
+koreader-files = { path = "../../../shared/crates/koreader-files" }
 rustix = { version = "1", features = ["fs"] }
 thiserror = "2"
+luadata = { path = "../../../shared/crates/luadata" }
 
 [dev-dependencies]
 tempfile = "3"

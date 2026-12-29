@@ -46,6 +46,20 @@ pub struct Ui {
     wanted: Option<(List, Range<usize>)>,
 }
 
+/// A tap at `x` on one of the lights' lines. How bright the light was before it
+/// went off, the app itself remembers.
+fn quick_tap(tap: quick::Tap, area: Rect, x: i32, data: &mut dyn Data) -> Reply {
+    let (key, level) = match tap {
+        quick::Tap::LightSwitch if data.get(Key::Light).int() > 0 => (Key::Light, 0),
+        quick::Tap::LightSwitch => (Key::Light, data.get(Key::LightMax).int()),
+        quick::Tap::Light(most) => (Key::Light, quick::along(area, x, most).into()),
+        quick::Tap::Warm(most) => (Key::Warmth, quick::along(area, x, most).into()),
+        _ => return Reply::Nothing,
+    };
+    data.set(key, Value::Int(level));
+    Reply::Changed(key)
+}
+
 impl Ui {
     pub fn new(screen_size: ScreenSize) -> Self {
         Ui {
@@ -327,16 +341,7 @@ impl Ui {
                 data.set(key, Value::Bool(!on));
                 Reply::Changed(key)
             }
-            Act::Quick(tap) => {
-                let (key, most) = match tap {
-                    quick::Tap::Light(most) => (Key::Light, most),
-                    quick::Tap::Warm(most) => (Key::Warmth, most),
-                    _ => return Reply::Nothing,
-                };
-                let level = quick::along(node_area, x, most);
-                data.set(key, Value::Int(level.into()));
-                Reply::Changed(key)
-            }
+            Act::Quick(tap) => quick_tap(tap, node_area, x, data),
             Act::Set(key, on) => {
                 data.set(key, Value::Bool(on));
                 Reply::Changed(key)

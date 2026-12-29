@@ -145,7 +145,7 @@ impl From<lib::Book> for Book {
             tags: b.tags,
             series: b.series,
             series_index: b.series_index,
-            rating_half_stars: b.rating_half_stars,
+            rating_half_stars: b.rating_half_stars.map(|r| r.0),
             publisher: b.publisher,
             pubdate: b.pubdate,
             languages: b.languages,
@@ -169,9 +169,9 @@ impl From<lib::Book> for Book {
             words: b.words,
             added_at: b.added_at,
             modified_at: b.modified_at,
-            progress: b.reading.progress,
+            progress: b.reading.progress.map(|p| p.0),
             status: b.reading.status.into(),
-            koreader_stars: b.reading.koreader_stars,
+            koreader_stars: b.reading.koreader_stars.map(|r| r.0),
             review: b.reading.review,
             last_read: b.reading.last_read,
             highlight_count: b.highlight_count,
@@ -213,7 +213,7 @@ impl From<DetailsChange> for lib::DetailsChange {
             tags: u.tags,
             series: u.series,
             series_index: u.series_index,
-            rating_half_stars: u.rating_half_stars,
+            rating_half_stars: u.rating_half_stars.map(lib::HalfStars),
             publisher: u.publisher,
             pubdate: u.pubdate,
             languages: u.languages,
@@ -260,7 +260,7 @@ impl From<lib::Place> for Place {
         Self {
             xpointer: p.xpointer,
             page: p.page,
-            progress: p.progress,
+            progress: p.progress.0,
             dom_version: p.dom_version,
             updated_at: p.updated_at,
         }
@@ -272,7 +272,7 @@ impl From<Place> for lib::Place {
         Self {
             xpointer: p.xpointer,
             page: p.page,
-            progress: p.progress,
+            progress: lib::Progress(p.progress),
             dom_version: p.dom_version,
             updated_at: p.updated_at,
         }

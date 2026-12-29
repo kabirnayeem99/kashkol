@@ -37,6 +37,7 @@ A new word is chosen in this order: a word of people who read books; a librarian
 | **Add** | One file put in the library. | Mac | Add |
 | **Original** | The first copy of a file, kept before Kashkol changed it. | Mac | Restore Original File |
 | **Trash** | Where deleted books are kept. | Mac | Trash |
+| **Library entry** | Kashkol's own entry in the Kindle's library, a script that starts it. | Kindle | Kashkol |
 | **Book source** | A web source to get books from. | Kindle | Get books |
 | **Calibre transfer** | Books received from calibre over Wi-Fi. | Kindle | Get books from calibre |
 
@@ -120,6 +121,7 @@ A new word is chosen in this order: a word of people who read books; a librarian
 | **Screen shape** | The screen size and its rotation. | Kindle | – |
 | **Screen metrics** | Sizes of the library's parts for one screen size. | Kindle | – |
 | **Display** | The e-ink hardware that is refreshed. | Kindle | Display |
+| **Light** | The Kindle's front light, with its brightness and warmth. | Kindle | Light |
 | **Status bar** | Clock, Wi-Fi and battery at the top. | Kindle | – |
 | **Quick panel** | The box pulled down from the top. | Kindle | Quick panel |
 | **Menu / Dialog** | A small box of choices; a question with buttons. | both | menu |

@@ -12,30 +12,30 @@ It runs the format, lint, type, size, word, licence, advisory and unused-depende
 
     ./check.sh --format
 
-formats all Rust (`cargo fmt`), shell scripts (`shfmt`) and Python (`ruff format`), and writes the JavaScript made from TypeScript anew if `tsc` is there.
+formats all Rust (`cargo fmt`), shell scripts (`shfmt`) and Python (`ruff format`).
 
 It takes the shell scripts and Python files from git's list, by ending or first line: a new file is checked without being named anywhere. Vendored code is left alone.
 
 `shellcheck` and `shfmt` check the shell scripts (`brew install shellcheck shfmt`), with the settings in `.shellcheckrc` and `.editorconfig`. The scripts that run on the Kindle are also read by `dash -n`, or `busybox ash -n`.
 
-Clippy checks both workspaces and refuses every warning. The limits on the size of functions are for the Kindle's only.
+Clippy checks every workspace and refuses every warning. The limits on the size of functions are for the Kindle's and the shared one only.
 
-`quality/` holds the functions and files that are over the limits today. When you make one smaller, `./check.sh --shrink files clippy` records it. The lists only shrink: split new code instead of adding to them.
+The `files`, `numbers`, `words` and `clippy` checks use a small Rust program in `quality/`, a workspace of its own, which `check.sh` builds first. `quality/` also holds the lists of the functions and files that are over the limits today. When you make one smaller, `./check.sh --shrink files clippy` records it. The lists only shrink: split new code instead of adding to them.
 
-`quality/numbers.txt` counts the unnamed numbers in each Rust file of the two workspaces and each Swift file of the Mac app. Name a new number as a constant, or use the shared size and spacing constants. When a file has fewer, `./check.sh --shrink numbers` records it. To write the list for the first time, or anew after branches are joined, delete it and count again; the command does not overwrite a list:
+`quality/numbers.txt` counts the unnamed numbers in each Rust file of `kindle/`, `macos/` and `shared/` and each Swift file of the Mac app. Name a new number as a constant, or use the shared size and spacing constants. When a file has fewer, `./check.sh --shrink numbers` records it. To write the list for the first time, or anew after branches are joined, delete it and count again; the command does not overwrite a list:
 
     rm quality/numbers.txt
-    python3 quality/limits.py numbers --new
+    cargo run --release --quiet --manifest-path quality/Cargo.toml -- numbers --new
 
 A number is named where it stands in a `const` or `static` (Rust), or in a `static let` or a `let` at the top of a file or a type (Swift). Also not counted: 0, 1 and 2; an index (`a[3]`, `a.3`); enum values; attributes; strings and comments; `#[cfg(test)]` and `#[test]` items; `tests/`, `examples/`, `*tests.rs` and `build.rs`; files that say "do not edit" in their first three lines; `extern` blocks and `#[repr(C)]` items. There is no way to except a single line.
 
-    (cd quality && python3 -m unittest discover)
+    (cd quality && cargo test)
 
-tests the counter and the check of the words.
+tests that program.
 
 The `words` check refuses the words that [the word list](glossary.md) has replaced, in the names of Rust, Swift, TypeScript, Python and shell code and its files. It reads them from the list's table "Replaced words": add a row there to replace one more. Where a word is still right, such as `device` in calibre's protocol, `quality/words.txt` names the word, the file or folder, the name and the reason. `./check.sh --shrink words` removes the lines that nothing needs any more. Do not add a line for a name you can choose.
 
-The browser scripts of the web library are written in TypeScript, in `macos/crates/web/scripts`. The JavaScript in `src/assets` is made from them and committed, so building the app needs neither `tsc` nor Node: change the `.ts` file, then run `./check.sh --format`. The `typescript` check (`brew install typescript`) checks the types with the strict settings in `scripts/tsconfig.json`, that the committed JavaScript is byte for byte what a fresh compile gives, and, with `quality/typescript_rules.js`, that there is no `any`, cast, non-null `!` or `@ts-` comment. The JavaScript was made with TypeScript 5.9.3 (`TSC_VERSION` in `check.sh`). Another version passes as long as it gives the same files; if it does not, the check says so, and after `./check.sh --format` the version there is raised.
+The browser scripts of the web library are written in TypeScript, in `macos/crates/web/scripts`. There is no JavaScript in the repository, and the `typescript` check refuses any. Browsers need it, so `macos/crates/web/build.rs` makes it from the TypeScript at every build, with the Rust library oxc: building the app needs neither `tsc` nor Node. The `typescript` check needs both (`brew install typescript node`, Node 22.18 or later). It checks the types with the strict settings in `scripts/tsconfig.json` and, with `quality/typescript_rules.ts`, that there is no `any`, cast, non-null `!` or `@ts-` comment. That file is held to the same rules.
 
 The Python here is helper tools for a computer. `ruff`, `mypy --strict` and `pyright` in strict mode check it as Python 3.9, with the settings in `pyproject.toml` (`brew install ruff mypy pyright`). Pillow, fontTools, freetype-py and skia-pathops need not be installed for this: `typings/` describes what the tools use of them. If a tool uses more, add it there.
 
@@ -43,6 +43,14 @@ To run this and all tests before each push, turn the hook on once in each clone 
 
     git config hook.kashkol.event pre-push
     git config hook.kashkol.command ./pre-push.sh
+
+## Shared crates
+
+`shared/` holds what both apps use. Each app builds these crates itself, with its own settings.
+
+    (cd shared && cargo test --workspace)
+
+With `KOREADER_SOURCE` they are also compared with KOReader's own code.
 
 ## macOS app
 

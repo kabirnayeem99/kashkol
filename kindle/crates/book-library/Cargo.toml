@@ -7,7 +7,8 @@ license = "AGPL-3.0-only"
 publish.workspace = true
 
 [dependencies]
-luadata = { path = "../luadata" }
+koreader-files = { path = "../../../shared/crates/koreader-files" }
+luadata = { path = "../../../shared/crates/luadata" }
 
 [lints]
 workspace = true

@@ -4,6 +4,10 @@
 //! Kashkol's data folder. The one folder written to here is the cache, and
 //! nothing but the current screen is held in memory.
 
+mod plain_text;
+pub use plain_text::plain_text;
+pub(crate) use plain_text::{MOST_ENTITY, decode_entity};
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -14,6 +18,7 @@ use std::{sync::Arc, time::SystemTime};
 
 use luadata::{Limits, Value};
 
+use crate::picture::GREY_STEP;
 use crate::{layout::ScreenMetrics, library::Library, picture};
 use kashkol_services::calibre::CalibreList;
 
@@ -23,6 +28,27 @@ const MAGIC: &[u8; 4] = b"KKC1";
 /// Longest title or author list kept.
 const MAX_TEXT: usize = 600;
 const MAX_DESCRIPTION: usize = 6000;
+/// The longest a character is in UTF-8
+const MOST_UTF8_BYTES: usize = 4;
+// FNV-1a, 64 bits
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0100_0000_01b3;
+/// A file's size and time
+const STAMP_BYTES: usize = 2 * size_of::<u64>();
+/// A key is a hash in hex
+const KEY_HEX_DIGITS: usize = 2 * size_of::<u64>();
+/// Two pixels of a kept cover share a byte
+const NIBBLE: u32 = 4;
+const HIGH_NIBBLE: u8 = 0xf0;
+const LOW_NIBBLE: u8 = 0x0f;
+/// The cache is looked through after this many new covers, and then cut to
+/// three quarters of what it may hold, so that it is not soon again
+const PRUNE_EVERY: u32 = 100;
+const KEPT: (u64, u64) = (3, 4);
+/// The title, authors and description of custom_props
+const CUSTOM_PROPS: usize = 3;
+/// The sizes covers are shown at
+const COVER_SIZES: usize = 5;
 /// `O_NOATIME` on ARM, so that reading a book does not change KOReader's "last read" order.
 #[cfg(target_os = "linux")]
 const O_NOATIME: i32 = 0o1000000;
@@ -89,7 +115,7 @@ fn custom(folder: Option<PathBuf>) -> Custom {
 }
 
 /// `title`, `authors` and `description` set by hand.
-pub(crate) fn custom_props(path: &Path) -> [Option<String>; 3] {
+pub(crate) fn custom_props(path: &Path) -> [Option<String>; CUSTOM_PROPS] {
     let limits = Limits::default();
     let mut data = Vec::new();
     let read = open_quietly(path)
@@ -212,20 +238,20 @@ fn load(book: &Path, custom: &Custom, size: (usize, usize)) -> (BookPreview, boo
 
 /// FNV-1a.
 pub(crate) fn hash(parts: &[&[u8]]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut hash = FNV_OFFSET_BASIS;
     for part in parts {
         for &byte in part.iter().chain(&[0]) {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
         }
     }
     hash
 }
 
-fn stamp(path: Option<&Path>) -> [u8; 16] {
-    let mut stamp = [0; 16];
+fn stamp(path: Option<&Path>) -> [u8; STAMP_BYTES] {
+    let mut stamp = [0; STAMP_BYTES];
     if let Some(meta) = path.and_then(|p| fs::metadata(p).ok()) {
-        stamp[..8].copy_from_slice(&meta.size().to_le_bytes());
-        stamp[8..].copy_from_slice(&meta.mtime().to_le_bytes());
+        stamp[..size_of::<u64>()].copy_from_slice(&meta.size().to_le_bytes());
+        stamp[size_of::<u64>()..].copy_from_slice(&meta.mtime().to_le_bytes());
     }
     stamp
 }
@@ -248,7 +274,7 @@ fn encode(preview: &BookPreview, (width, height): (usize, usize)) -> Vec<u8> {
         out.extend(
             pixels
                 .chunks(2)
-                .map(|p| (p[0] & 0xf0) | (p.get(1).copied().unwrap_or(0) >> 4)),
+                .map(|p| (p[0] & HIGH_NIBBLE) | (p.get(1).copied().unwrap_or(0) >> NIBBLE)),
         );
     }
     out
@@ -261,10 +287,10 @@ fn parse(mut data: &[u8], size: (usize, usize)) -> Option<BookPreview> {
         Some(head)
     }
     fn number(data: &mut &[u8]) -> Option<usize> {
-        let b = take(data, 2)?;
+        let b = take(data, size_of::<u16>())?;
         Some(usize::from(u16::from_le_bytes([b[0], b[1]])))
     }
-    if take(&mut data, 4)? != MAGIC {
+    if take(&mut data, MAGIC.len())? != MAGIC {
         return None;
     }
     let mut texts = [String::new(), String::new()];
@@ -281,7 +307,7 @@ fn parse(mut data: &[u8], size: (usize, usize)) -> Option<BookPreview> {
         }
         let mut pixels: Vec<u8> = data
             .iter()
-            .flat_map(|&b| [(b >> 4) * 17, (b & 15) * 17])
+            .flat_map(|&b| [b >> NIBBLE, b & LOW_NIBBLE].map(|half| half * GREY_STEP as u8))
             .collect();
         pixels.truncate(size.0 * size.1);
         Some(pixels)
@@ -295,9 +321,10 @@ fn parse(mut data: &[u8], size: (usize, usize)) -> Option<BookPreview> {
 
 /// Whether a file in the cache is one this program made.
 fn ours(name: &[u8]) -> bool {
-    name.split_at_checked(16).is_some_and(|(key, end)| {
-        key.iter().all(u8::is_ascii_hexdigit) && matches!(end, b".kkc" | b".tmp")
-    })
+    name.split_at_checked(KEY_HEX_DIGITS)
+        .is_some_and(|(key, end)| {
+            key.iter().all(u8::is_ascii_hexdigit) && matches!(end, b".kkc" | b".tmp")
+        })
 }
 
 /// Removes the oldest cache files until they take at most `limit` bytes.
@@ -319,7 +346,7 @@ fn prune(folder: &Path, limit: u64) {
     }
     files.sort();
     for (_, length, path) in files {
-        if total <= limit * 3 / 4 {
+        if total <= limit * KEPT.0 / KEPT.1 {
             break;
         }
         if fs::remove_file(path).is_ok() {
@@ -529,7 +556,7 @@ impl CoverCache {
         let (mut preview, kept) = job.make();
         if kept {
             self.written += 1;
-            if self.written.is_multiple_of(100)
+            if self.written.is_multiple_of(PRUNE_EVERY)
                 && let Some(cache) = &self.cache
             {
                 prune(cache, CACHE_BYTES);
@@ -634,12 +661,12 @@ impl CoverCache {
             .metadata
             .and_then(|m| custom_props(&m)[2].take());
         let text = custom.or_else(|| read_meta(book).ok()?.description)?;
-        Some(clip(text, MAX_DESCRIPTION * 4))
+        Some(clip(text, MAX_DESCRIPTION * MOST_UTF8_BYTES))
     }
 }
 
 /// The sizes covers are kept at, largest first.
-fn cover_sizes(metrics: &ScreenMetrics) -> [(usize, usize); 5] {
+fn cover_sizes(metrics: &ScreenMetrics) -> [(usize, usize); COVER_SIZES] {
     let mut sizes = crate::screens::library::cover_sizes(metrics);
     sizes.sort_by_key(|&(width, height)| std::cmp::Reverse(width * height));
     sizes
@@ -725,7 +752,7 @@ impl CoverPreload {
             .spawn(move || {
                 // Linux gives each thread its own niceness.
                 #[cfg(target_os = "linux")]
-                let _ = rustix::process::nice(10);
+                let _ = rustix::process::nice(crate::BACKGROUND_NICENESS);
                 for job in jobs {
                     if stopped.load(Ordering::Relaxed) {
                         break;
@@ -761,78 +788,6 @@ pub fn keep_cover(cache: &Path, book: &Path, jpeg: &[u8]) {
         // Without it the book only shows a drawn cover.
         let _ = fs::create_dir_all(cache).and_then(|()| replace(&received_file(cache, book), jpeg));
     }
-}
-
-/// Removes HTML tags and decodes the common character references.
-pub fn plain_text(html: &str) -> String {
-    let mut out = String::new();
-    let mut rest = html;
-    while let Some(at) = rest.find(['<', '&']) {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        if rest.starts_with('<') {
-            let Some(end) = rest.find('>') else { break };
-            let tag = rest[1..end].trim_start_matches('/').to_ascii_lowercase();
-            let name = tag.split(|c: char| !c.is_ascii_alphanumeric()).next();
-            if matches!(
-                name,
-                Some("p" | "br" | "div" | "li" | "h1" | "h2" | "h3" | "h4")
-            ) {
-                out.push('\n');
-            }
-            rest = &rest[end + 1..];
-            continue;
-        }
-        let entity = rest
-            .find(';')
-            .filter(|&end| end <= 10)
-            .and_then(|end| Some((decode_entity(&rest[1..end])?, end)));
-        match entity {
-            Some((c, end)) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    if !rest.starts_with('<') {
-        out.push_str(rest);
-    }
-    let lines: Vec<&str> = out
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
-    clip(lines.join("\n"), MAX_DESCRIPTION)
-}
-
-pub(crate) fn decode_entity(name: &str) -> Option<char> {
-    Some(match name {
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "quot" => '"',
-        "apos" => '\'',
-        "nbsp" => ' ',
-        "mdash" => '—',
-        "ndash" => '–',
-        "hellip" => '…',
-        "lsquo" => '‘',
-        "rsquo" => '’',
-        "ldquo" => '“',
-        "rdquo" => '”',
-        _ => {
-            let number = name.strip_prefix('#')?;
-            let value = match number.strip_prefix(['x', 'X']) {
-                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                None => number.parse().ok()?,
-            };
-            char::from_u32(value)?
-        }
-    })
 }
 
 #[cfg(test)]

@@ -1,9 +1,13 @@
 //! A book's description, HTML from the book or from the user, as paragraphs
 //! with its basic formatting. Everything else in it is left out.
 
+use crate::cover_cache::MOST_ENTITY;
 use ui::rich::{BOLD, ITALIC, Paragraph, Run, SUBSCRIPT, SUPERSCRIPT, Sort, UNDERLINE};
 
 use crate::cover_cache::decode_entity;
+
+/// Lists nested deeper are indented no further
+const DEEPEST_LIST: usize = 3;
 
 /// The most letters kept.
 const MAX: usize = 6000;
@@ -116,7 +120,7 @@ impl Builder {
                 self.end_paragraph();
                 self.item = None;
                 if !closing {
-                    let depth = self.lists.len().saturating_sub(1).min(3) as u8;
+                    let depth = self.lists.len().saturating_sub(1).min(DEEPEST_LIST) as u8;
                     self.item = Some(match self.lists.last_mut() {
                         Some(Some(number)) => {
                             *number += 1;
@@ -175,7 +179,7 @@ pub fn paragraphs(html: &str) -> Vec<Paragraph> {
         if c == '&' {
             let entity = rest
                 .find(';')
-                .filter(|&end| end <= 10)
+                .filter(|&end| end <= MOST_ENTITY)
                 .and_then(|end| Some((decode_entity(&rest[1..end])?, end)));
             if let Some((c, end)) = entity {
                 built.push(c);

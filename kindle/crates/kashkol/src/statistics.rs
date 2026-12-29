@@ -3,33 +3,65 @@
 //! statistics service's thread: give [`Statistics`] methods a job there.
 
 use kashkol_services::stats::{BookSummary, Date, Error, Statistics, Totals};
+use reading_data::{
+    DAYS_BEFORE_1970, DAYS_PER_CENTURY, DAYS_PER_ERA, DAYS_PER_FIVE_MONTHS, DAYS_PER_FOUR_YEARS,
+    DAYS_PER_YEAR, HOURS_PER_DAY, MARCH, MONTHS_FROM_MARCH_TO_DECEMBER, MONTHS_PER_CYCLE,
+    MONTHS_PER_YEAR, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, YEARS_PER_CENTURY, YEARS_PER_ERA,
+    YEARS_PER_LEAP,
+};
 
+use crate::PERCENT;
 use crate::appearance::Language;
 
 type Answer<T> = Result<T, Error>;
+
+const DAYS_PER_WEEK: i64 = 7;
+/// Where 1970-01-01, a Thursday, stands in a week that begins on Saturday
+const EPOCH_COLUMN: i64 = 5;
+/// Minutes from which a day of the calendar is shaded darker, chosen for an
+/// ordinary day of reading
+const MIDDLE_SHADE_MINUTES: u64 = 40;
+const DARK_SHADE_MINUTES: u64 = 65;
+const DARKEST_SHADE: u8 = 3;
+/// No calendar goes further back than a century
+const MOST_MONTHS_BACK: u32 = (YEARS_PER_CENTURY * MONTHS_PER_YEAR) as u32;
+/// A finish more than ten years off is no guess at all
+const MOST_DAYS_TO_FINISH: u64 = 10 * DAYS_PER_YEAR as u64;
 
 /// Days since 1970-01-01 (Howard Hinnant's civil calendar).
 fn number(date: Date) -> i64 {
     let month = i64::from(date.month);
     let year = i64::from(date.year) - i64::from(month <= 2);
-    let era = year.div_euclid(400);
-    let of_era = year - era * 400;
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + i64::from(date.day) - 1;
-    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+    let era = year.div_euclid(YEARS_PER_ERA);
+    let of_era = year - era * YEARS_PER_ERA;
+    let from_march = (month + (MONTHS_PER_YEAR - MARCH)) % MONTHS_PER_YEAR;
+    let of_year =
+        (DAYS_PER_FIVE_MONTHS * from_march + 2) / MONTHS_PER_CYCLE + i64::from(date.day) - 1;
+    era * DAYS_PER_ERA + of_era * DAYS_PER_YEAR + of_era / YEARS_PER_LEAP
+        - of_era / YEARS_PER_CENTURY
+        + of_year
+        - DAYS_BEFORE_1970
 }
 
 fn date(number: i64) -> Date {
-    let z = number + 719_468;
-    let era = z.div_euclid(146_097);
-    let of_era = z - era * 146_097;
-    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year + year / 4 - year / 100);
-    let march = (5 * of_year + 2) / 153;
-    let month = if march < 10 { march + 3 } else { march - 9 };
+    let z = number + DAYS_BEFORE_1970;
+    let era = z.div_euclid(DAYS_PER_ERA);
+    let of_era = z - era * DAYS_PER_ERA;
+    let year = (of_era - of_era / DAYS_PER_FOUR_YEARS + of_era / DAYS_PER_CENTURY
+        - of_era / (DAYS_PER_ERA - 1))
+        / DAYS_PER_YEAR;
+    let of_year =
+        of_era - (DAYS_PER_YEAR * year + year / YEARS_PER_LEAP - year / YEARS_PER_CENTURY);
+    let march = (MONTHS_PER_CYCLE * of_year + 2) / DAYS_PER_FIVE_MONTHS;
+    let month = if march < MONTHS_FROM_MARCH_TO_DECEMBER {
+        march + MARCH
+    } else {
+        march - (MONTHS_PER_YEAR - MARCH)
+    };
     Date {
-        year: (year + era * 400 + i64::from(month <= 2)) as i32,
+        year: (year + era * YEARS_PER_ERA + i64::from(month <= 2)) as i32,
         month: month as u8,
-        day: (of_year - (153 * march + 2) / 5 + 1) as u8,
+        day: (of_year - (DAYS_PER_FIVE_MONTHS * march + 2) / MONTHS_PER_CYCLE + 1) as u8,
     }
 }
 
@@ -41,15 +73,16 @@ pub fn after(of: Date, days: i64) -> Date {
 /// 0 for Saturday, the first column of the calendar, to 6 for Friday.
 pub fn weekday(of: Date) -> usize {
     // 1970-01-01 was a Thursday.
-    (number(of) + 5).rem_euclid(7) as usize
+    (number(of) + EPOCH_COLUMN).rem_euclid(DAYS_PER_WEEK) as usize
 }
 
 /// The first day of the month `months` after that of `of`.
 pub fn month_after(of: Date, months: i32) -> Date {
-    let index = of.year * 12 + i32::from(of.month) - 1 + months;
+    let in_year = MONTHS_PER_YEAR as i32;
+    let index = of.year * in_year + i32::from(of.month) - 1 + months;
     Date {
-        year: index.div_euclid(12),
-        month: (index.rem_euclid(12) + 1) as u8,
+        year: index.div_euclid(in_year),
+        month: (index.rem_euclid(in_year) + 1) as u8,
         day: 1,
     }
 }
@@ -88,11 +121,15 @@ pub struct Overview {
 
 pub fn overview(statistics: &Statistics, now: i64) -> Answer<Overview> {
     let today = statistics.date_of(now)?;
-    let week = run_of_days(statistics, after(today, -6), 7)?;
-    let before = run_of_days(statistics, after(today, -13), 7)?;
+    let week = run_of_days(statistics, after(today, 1 - DAYS_PER_WEEK), DAYS_PER_WEEK)?;
+    let before = run_of_days(
+        statistics,
+        after(today, 1 - 2 * DAYS_PER_WEEK),
+        DAYS_PER_WEEK,
+    )?;
     Ok(Overview {
         empty: statistics.books()?.is_empty(),
-        today: week[6].1,
+        today: week[DAYS_PER_WEEK as usize - 1].1,
         streak: statistics.streak(now)?.current,
         books_this_year: statistics.finished(today.year)?.len(),
         week,
@@ -105,7 +142,7 @@ pub struct Times {
     /// The month shown, by its first day.
     pub month: Date,
     /// Seconds by clock hour in that month.
-    pub hours: [u64; 24],
+    pub hours: [u64; HOURS_PER_DAY as usize],
     /// The hour with the most, if any was read.
     pub busiest_hour: Option<usize>,
     /// Twelve months up to this one, by their first days.
@@ -117,8 +154,9 @@ pub struct Times {
 pub fn times(statistics: &Statistics, now: i64) -> Answer<Times> {
     let month = month_after(statistics.date_of(now)?, 0);
     let hours = statistics.hours(month, month_after(month, 1))?;
-    let read = statistics.months(month_after(month, -11), month_after(month, 1))?;
-    let months: Vec<_> = (-11..=0)
+    let earliest = 1 - MONTHS_PER_YEAR as i32;
+    let read = statistics.months(month_after(month, earliest), month_after(month, 1))?;
+    let months: Vec<_> = (earliest..=0)
         .map(|i| {
             let first = month_after(month, i);
             let totals = read.iter().find(|m| m.0 == first).map(|m| m.1);
@@ -127,7 +165,9 @@ pub fn times(statistics: &Statistics, now: i64) -> Answer<Times> {
         .collect();
     Ok(Times {
         month,
-        busiest_hour: (0..24).filter(|&h| hours[h] > 0).max_by_key(|&h| hours[h]),
+        busiest_hour: (0..hours.len())
+            .filter(|&h| hours[h] > 0)
+            .max_by_key(|&h| hours[h]),
         hours,
         best_month: months
             .iter()
@@ -155,7 +195,7 @@ pub struct Books {
     /// The longest read first.
     pub books: Vec<BookRow>,
     /// Percent of the month's time: English, Bangla, Urdu.
-    pub languages: [u32; 3],
+    pub languages: [u32; Language::ALL.len()],
 }
 
 fn book_rows(statistics: &Statistics, from: Date, to: Date) -> Answer<Vec<BookRow>> {
@@ -166,7 +206,7 @@ fn book_rows(statistics: &Statistics, from: Date, to: Date) -> Answer<Vec<BookRo
             id: part.id,
             title: part.title,
             language: Language::of(&part.language),
-            speed: (part.totals.pages * 3600)
+            speed: (part.totals.pages * SECONDS_PER_HOUR as u64)
                 .checked_div(part.totals.seconds)
                 .unwrap_or(0),
             totals: part.totals,
@@ -179,13 +219,15 @@ pub fn books(statistics: &Statistics, now: i64) -> Answer<Books> {
     let month = month_after(statistics.date_of(now)?, 0);
     let books = book_rows(statistics, month, month_after(month, 1))?;
     let all: u64 = books.iter().map(|b| b.totals.seconds).sum();
-    let languages = [Language::English, Language::Bangla, Language::Urdu].map(|language| {
+    let languages = Language::ALL.map(|language| {
         let part: u64 = books
             .iter()
             .filter(|b| b.language == language)
             .map(|b| b.totals.seconds)
             .sum();
-        (part * 100 + all / 2).checked_div(all).unwrap_or(0) as u32
+        (part * u64::from(PERCENT) + all / 2)
+            .checked_div(all)
+            .unwrap_or(0) as u32
     });
     Ok(Books {
         month,
@@ -206,9 +248,9 @@ pub struct CalendarDay {
 fn shade(seconds: u64) -> u8 {
     match seconds {
         0 => 0,
-        _ if seconds < 40 * 60 => 1,
-        _ if seconds < 65 * 60 => 2,
-        _ => 3,
+        _ if seconds < MIDDLE_SHADE_MINUTES * SECONDS_PER_MINUTE as u64 => 1,
+        _ if seconds < DARK_SHADE_MINUTES * SECONDS_PER_MINUTE as u64 => 2,
+        _ => DARKEST_SHADE,
     }
 }
 
@@ -232,7 +274,7 @@ pub struct Calendar {
 /// shows an empty month, not an error.
 pub fn calendar(statistics: &Statistics, now: i64, back: u32) -> Answer<Calendar> {
     let today = statistics.date_of(now)?;
-    let month = month_after(today, -(back.min(1200) as i32));
+    let month = month_after(today, -(back.min(MOST_MONTHS_BACK) as i32));
     let next = month_after(month, 1);
     let finished = statistics.finished(month.year)?;
     let days: Vec<CalendarDay> = run_of_days(statistics, month, number(next) - number(month))?
@@ -313,14 +355,16 @@ pub fn book(statistics: &Statistics, id: i64, now: i64) -> Answer<Option<BookPag
         .checked_div(u64::from(summary.days))
         .unwrap_or(0);
     let finish = match seconds_left.div_ceil(a_day.max(1)) {
-        days @ 1..=3650 if a_day > 0 => Some(after(statistics.date_of(now)?, days as i64)),
+        days @ 1..=MOST_DAYS_TO_FINISH if a_day > 0 => {
+            Some(after(statistics.date_of(now)?, days as i64))
+        }
         _ => None,
     };
     Ok(Some(BookPage {
-        percent: (summary.pages_read * 100)
+        percent: (summary.pages_read * u64::from(PERCENT))
             .checked_div(pages)
             .unwrap_or(0)
-            .min(100) as u32,
+            .min(PERCENT.into()) as u32,
         seconds_a_page,
         days,
         seconds_left,

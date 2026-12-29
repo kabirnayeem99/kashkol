@@ -9,6 +9,7 @@ use crate::canvas::Rect;
 use crate::idle::Idle;
 use crate::loading::Loading;
 use crate::screens::{Message, Refresh};
+use crate::touch::Gesture;
 
 /// What the main loop keeps from one turn to the next.
 pub(super) struct Run {
@@ -31,6 +32,9 @@ pub(super) struct Run {
     /// An event met while throwing touches away.
     pub(super) deferred: Option<Event>,
 }
+
+/// The banner over the foot of a page is within its lowest tenth
+const BOTTOM_PARTS: i32 = 10;
 
 impl Run {
     /// How the run ends, if its time is up.
@@ -202,7 +206,17 @@ impl App {
             device.wait()?;
             next = events.try_recv().ok();
         }
-        let another = matches!(next, Some(Event::Touch(_)));
+        // A moving finger never stops sending: what goes along with it is shown
+        // all the same, at the latest place.
+        let moves = |next: &Option<Event>| matches!(next, Some(Event::Touch(Gesture::Move { .. })));
+        let following = self.is_following();
+        while following && moves(&next) {
+            let Ok(later) = events.try_recv() else {
+                break;
+            };
+            next = Some(later);
+        }
+        let another = matches!(next, Some(Event::Touch(_))) && !(following && moves(&next));
         *deferred = next;
         if another {
             return Ok(false);
@@ -237,7 +251,7 @@ impl App {
         if run.banner.is_some_and(|due| Instant::now() >= due) {
             run.banner = None;
             let (width, height) = (self.canvas.width, self.canvas.height);
-            let tenth = (height + 9) / 10;
+            let tenth = (height + BOTTOM_PARTS - 1) / BOTTOM_PARTS;
             let bottom = Rect::new(0, height - tenth, width, tenth);
             self.show_part(device, bottom, Refresh::Partial)?;
         }

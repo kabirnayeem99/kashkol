@@ -3,9 +3,8 @@
 use crate::error::{IoContext, Result};
 use crate::lua::{self, Table};
 use crate::safe;
-use md5::{Digest, Md5};
+use koreader_files::{checksum, record};
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -46,27 +45,14 @@ impl RecordFolders {
             .unwrap_or_default();
         Self {
             preferred,
-            dir: Some(koreader.join("docsettings")),
-            hash: Some(koreader.join("hashdocsettings")),
+            dir: Some(koreader.join(record::BY_PATH)),
+            hash: Some(koreader.join(record::BY_HASH)),
             store: None,
         }
     }
 }
 
-/// The name of the metadata file, `metadata.epub.lua`
-pub(crate) fn file_name(book: &str) -> String {
-    let suffix = book
-        .rfind('.')
-        .map(|dot| &book[dot + 1..])
-        .filter(|s| !s.is_empty())
-        .unwrap_or("_");
-    format!("metadata.{suffix}.lua")
-}
-
-/// The path without its last suffix, anywhere in it as Lua's `(.*)%.`
-pub(crate) fn stem(book: &str) -> &str {
-    book.rfind('.').map_or(book, |dot| &book[..dot])
-}
+pub(crate) use record::{file_name, stem};
 
 pub(crate) struct Folders {
     /// Beside the book; never in Kashkol's own store
@@ -80,13 +66,10 @@ impl Folders {
         let hash_enabled = folders.preferred == MetadataFolder::Hash
             || folders.hash.as_deref().is_some_and(Path::is_dir);
         Self {
-            doc: folders
-                .store
-                .is_none()
-                .then(|| format!("{}.sdr", stem(book)).into()),
+            doc: folders.store.is_none().then(|| record::folder(book).into()),
             dir: folders.dir.as_ref().map(|root| {
                 let mut path = root.as_os_str().to_owned();
-                path.push(format!("{}.sdr", stem(book)));
+                path.push(record::folder(book));
                 path.into()
             }),
             hash: folders
@@ -95,7 +78,7 @@ impl Folders {
                 .filter(|_| hash_enabled)
                 .and_then(|root| {
                     let md5 = partial_md5(Path::new(book)).ok()?;
-                    Some(root.join(&md5[..2]).join(format!("{md5}.sdr")))
+                    Some(root.join(record::hash_folder(&md5)?))
                 }),
         }
     }
@@ -129,44 +112,35 @@ impl Folders {
         let mut list = Vec::new();
         let mut pair = |folder: &Path| {
             let file = folder.join(&name);
-            let old = safe::with_suffix(&file, ".old");
+            let old = safe::with_suffix(&file, record::BACKUP_SUFFIX);
             list.push(Some(file));
             list.push(Some(old));
         };
         if let Some(doc) = &self.doc {
             pair(doc);
             // KOReader's older file name, between the first pair and the next
-            let base = book.rsplit('/').next().unwrap_or(book);
-            list.push(Some(doc.join(format!("{base}.lua"))));
+            list.push(Some(doc.join(record::earlier_name(book))));
         }
         for folder in [&self.dir, &self.hash].into_iter().flatten() {
             let file = folder.join(&name);
-            let old = safe::with_suffix(&file, ".old");
+            let old = safe::with_suffix(&file, record::BACKUP_SUFFIX);
             list.push(Some(file));
             list.push(Some(old));
         }
 
-        let mut found: Vec<(PathBuf, SystemTime)> = Vec::new();
-        let mut previous = false;
-        for path in list.into_iter().flatten() {
-            let time = fs::metadata(&path)
+        let places = list.into_iter().flatten().map(|path| {
+            let modified = fs::metadata(&path)
                 .ok()
                 .filter(fs::Metadata::is_file)
-                .and_then(|m| m.modified().ok());
-            if let Some(time) = time {
-                // A backup never comes before its file, whatever the times say
-                if previous && path.extension().is_some_and(|e| e == "old") {
-                    if let Some(primary) = found.last_mut() {
-                        primary.1 = primary.1.max(time);
-                    }
-                }
-                found.push((path, time));
-            }
-            previous = time.is_some();
-        }
-        // Stable, so ties stay in the order of the folders
-        found.sort_by_key(|found| std::cmp::Reverse(found.1));
-        found
+                .and_then(|m| m.modified().ok())?;
+            let backup = path.extension().is_some_and(|e| e == "old");
+            Some(record::Copy {
+                item: path,
+                modified,
+                backup,
+            })
+        });
+        record::newest_first(places)
     }
 }
 
@@ -201,23 +175,9 @@ pub(crate) fn read_first(candidates: Vec<(PathBuf, SystemTime)>) -> Result<Optio
     Ok(None)
 }
 
-/// KOReader's `util.partialMD5`: 1 KiB at 0, 1 KiB, 4 KiB, 16 KiB, ... 1 GiB
+/// The checksum KOReader knows the book by
 pub(crate) fn partial_md5(book: &Path) -> Result<String> {
-    let hash = || -> io::Result<String> {
-        let mut file = File::open(book)?;
-        let mut md5 = Md5::new();
-        let mut sample = Vec::with_capacity(1024);
-        // LuaJIT's `lshift(1024, -2)` is 0
-        for offset in std::iter::once(0).chain((0..=10).map(|i| 1024u64 << (2 * i))) {
-            file.seek(SeekFrom::Start(offset))?;
-            sample.clear();
-            (&file).take(1024).read_to_end(&mut sample)?;
-            if sample.is_empty() {
-                break;
-            }
-            md5.update(&sample);
-        }
-        Ok(md5.finalize().iter().map(|b| format!("{b:02x}")).collect())
-    };
-    hash().context("read", book)
+    File::open(book)
+        .and_then(|mut file| checksum::partial_md5(&mut file))
+        .context("read", book)
 }

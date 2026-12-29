@@ -1,4 +1,5 @@
-use crate::model::{date_prefix, one_line, BookDetails};
+use crate::model::{date_prefix, BookDetails};
+use kashkol_epub::three_letter_code;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use std::fs::File;
@@ -239,7 +240,10 @@ fn book_details(opf: &[Element]) -> BookDetails {
         rating_half_stars: None,
         publisher: texts("publisher").into_iter().next(),
         pubdate,
-        languages: texts("language").iter().map(|l| language(l)).collect(),
+        languages: texts("language")
+            .iter()
+            .map(|l| three_letter_code(l))
+            .collect(),
         description: texts("description").into_iter().next(),
         identifiers: opf
             .iter()
@@ -316,25 +320,6 @@ fn identifier(element: &Element) -> Option<(String, String)> {
         text.to_owned()
     };
     Some((scheme.to_lowercase(), value))
-}
-
-pub(crate) fn language(code: &str) -> String {
-    let code = one_line(code).to_lowercase();
-    let primary = code.split(['-', '_']).next().unwrap_or(&code);
-    const CODES: &str = "ar ara az aze be bel bg bul bn ben bs bos ca cat cs ces cy cym da dan \
-        de deu el ell en eng eo epo es spa et est eu eus fa fas fi fin fr fra ga gle gl glg \
-        gu guj he heb hi hin hr hrv hu hun hy hye id ind is isl it ita ja jpn ka kat kk kaz \
-        kn kan ko kor ks kas ku kur la lat lt lit lv lav mk mkd ml mal mn mon mr mar ms msa \
-        ne nep nl nld no nor or ori pa pan pl pol ps pus pt por ro ron ru rus sa san sd snd \
-        si sin sk slk sl slv sq sqi sr srp sv swe sw swa ta tam te tel tg tgk th tha tr tur \
-        tt tat ug uig uk ukr ur urd uz uzb vi vie yi yid zh zho";
-    let mut codes = CODES.split_whitespace();
-    while let (Some(two), Some(three)) = (codes.next(), codes.next()) {
-        if two == primary {
-            return three.to_owned();
-        }
-    }
-    primary.to_owned()
 }
 
 fn cover_href(opf: &[Element]) -> Option<&str> {

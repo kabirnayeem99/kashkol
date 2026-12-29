@@ -1,7 +1,7 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use kashkol_library::{
-    Book, CustomValue, DetailsChange, Error, ImportOptions, ImportPhase, Library, ReadingStatus,
-    SearchQuery, SortBy,
+    Book, CustomValue, DetailsChange, Error, HalfStars, ImportOptions, ImportPhase, Library,
+    Progress, ReadingStatus, SearchQuery, SortBy,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -457,7 +457,7 @@ fn show(library: &Library, id: i64, json: bool, out: &mut impl Write) -> Result<
     field("tags", book.tags.join(", "))?;
     let rating = book
         .rating_half_stars
-        .map(|r| format!("{} of 5", f64::from(r) / 2.0));
+        .map(|r| format!("{} of 5", r.stars()));
     field("rating", rating.unwrap_or_default())?;
     field("publisher", book.publisher.unwrap_or_default())?;
     field("published", book.pubdate.unwrap_or_default())?;
@@ -526,7 +526,7 @@ fn set(library: &Library, args: SetArgs) -> Result<Book, CliError> {
             tags: args.tags,
             series: args.series,
             series_index: args.series_index,
-            rating_half_stars: args.rating,
+            rating_half_stars: args.rating.map(HalfStars),
             publisher: args.publisher,
             pubdate: args.pubdate,
             languages: args.languages,
@@ -552,7 +552,7 @@ fn set(library: &Library, args: SetArgs) -> Result<Book, CliError> {
                 Status::SetAside => ReadingStatus::SetAside,
             };
         }
-        state.progress = args.percent.or(state.progress);
+        state.progress = args.percent.map(Progress).or(state.progress);
         book = library.set_reading_summary(id, state)?;
     }
     Ok(book)
