@@ -194,6 +194,8 @@ impl Device for Deaf {
 
 /// Long enough for a question asked on a thread of its own to be noted.
 const ASKED: Duration = Duration::from_millis(500);
+/// The most a question that must come is waited for, on a busy computer.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 #[test]
 fn a_book_list_that_arrives_during_sleep_asks_the_kindle_nothing() {
@@ -224,7 +226,12 @@ fn a_book_list_that_arrives_during_sleep_asks_the_kindle_nothing() {
         std::thread::sleep(ASKED);
         let asleep = fs::read_to_string(&watched).unwrap_or_default();
         sender.send(Event::Wake).unwrap();
-        std::thread::sleep(ASKED);
+        let woken = Instant::now();
+        while fs::read_to_string(&watched).unwrap_or_default().is_empty()
+            && woken.elapsed() < PATIENCE
+        {
+            std::thread::sleep(ASKED);
+        }
         sender.send(Event::Quit).unwrap();
         asleep
     });
