@@ -9,9 +9,10 @@ use reading_data::{AppSettings, ReadingStatus, RecordFolders};
 use super::mark::MarkInMargin;
 use super::parts::{LayoutProcess, SectionOnly};
 use super::{FORCED_FONTS, OpenBook, reading_line_height};
-use crate::appearance::{Language, page_style};
+use crate::appearance::{BookLanguage, Language, page_style};
 use crate::canvas::Rect;
-use crate::counted::NotePages;
+use crate::canvas::WHITE;
+use crate::counted::{NotePages, page_of_share};
 use crate::layout::ScreenMetrics;
 use crate::log;
 use crate::reading_time;
@@ -22,9 +23,9 @@ use crate::screens::{Refresh, ShownBook, Sources, toolbar};
 use crate::section_log::SectionLog;
 
 /// The endings of the kinds of book the engine may open.
-const OPENABLE: [&str; 12] = [
-    ".epub", ".fb2", ".fb2.zip", ".fb3", ".mobi", ".txt", ".html", ".htm", ".rtf", ".docx", ".odt",
-    ".pdf",
+const OPENABLE: [&str; 14] = [
+    ".epub", ".kepub", ".fb2", ".fb2.zip", ".fbz", ".fb3", ".mobi", ".txt", ".html", ".htm",
+    ".rtf", ".docx", ".odt", ".pdf",
 ];
 
 /// Whether it is worth trying to open a book of this name.
@@ -73,7 +74,7 @@ pub(super) fn style_for(
 /// Night is made by inverting the whole screen, so pages are not.
 pub(super) fn black_on_white(style: PageStyle) -> PageStyle {
     PageStyle {
-        paper: 255,
+        paper: WHITE,
         ink: 0,
         ..style
     }
@@ -208,7 +209,7 @@ impl<'a> BeforeOpening<'a> {
             .as_ref()
             .and_then(|p| p.table().number("cre_dom_version"))
             .map(|v| v as u32);
-        let language = crate::cover_cache::language(path);
+        let language = crate::file_details::language(path);
         let style = style_for(settings, &language, place.as_ref(), metrics);
         let log = SectionLog::load(data, path);
         let at = place.as_ref().map(reading_data::ReadingRecord::saved_place);
@@ -251,7 +252,7 @@ fn open_fixed(
     let at = &before_opening.at;
     // A place chosen in a list is a page number.
     let chosen = sources.at.as_ref().and_then(|p| p.parse().ok());
-    let number = chosen.or_else(|| at.as_ref().and_then(|p| p.page));
+    let number = chosen.or_else(|| at.as_ref().and_then(|p| p.page).map(|p| p.0));
     let fraction = at.as_ref().and_then(|p| p.fraction);
     let kept = sources.data.as_deref();
     let place = before_opening.place.as_ref();
@@ -323,7 +324,7 @@ fn open_laid_out(
     let page = xpointer
         .as_deref()
         .and_then(|p| document.page_of_place(p))
-        .or_else(|| Some((at.as_ref()?.fraction? * f64::from(pages)) as u32))
+        .or_else(|| Some(page_of_share(at.as_ref()?.fraction?, pages)))
         .unwrap_or(0)
         .min(pages.saturating_sub(1));
     let (chapters, notes) = chapters_of(&document);

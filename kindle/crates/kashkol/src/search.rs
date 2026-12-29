@@ -1,67 +1,14 @@
 //! Finding books by title, author or series, in Latin, Bangla and Urdu
 //! letters. Both sides are folded, so that spellings that look alike match.
 
-use crate::catalogue::Book;
+use std::path::PathBuf;
 
-/// Lower case, without the marks readers leave out, and with one spelling for
-/// letters that have several.
-pub fn fold(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            // Latin accents written apart, Arabic vowel marks, joiners and
-            // direction marks, Bangla nukta.
-            '\u{300}'..='\u{36f}'
-            | '\u{610}'..='\u{61a}'
-            | '\u{64b}'..='\u{65f}'
-            | '\u{670}'
-            | '\u{6d6}'..='\u{6ed}'
-            | '\u{640}'
-            | '\u{9bc}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{feff}' => {}
-            // Bangla vowels written in two parts, and letters with a nukta.
-            '\u{9be}' if out.ends_with('\u{9c7}') => {
-                out.pop();
-                out.push('\u{9cb}');
-            }
-            '\u{9d7}' if out.ends_with('\u{9c7}') => {
-                out.pop();
-                out.push('\u{9cc}');
-            }
-            '\u{9dc}' => out.push('\u{9a1}'),
-            '\u{9dd}' => out.push('\u{9a2}'),
-            '\u{9df}' => out.push('\u{9af}'),
-            'ي' | 'ى' | 'ئ' => out.push('ی'),
-            'ك' => out.push('ک'),
-            'ه' | 'ۃ' | 'ة' | 'ۂ' => out.push('ہ'),
-            'أ' | 'إ' | 'آ' | 'ٱ' => out.push('ا'),
-            'ؤ' => out.push('و'),
-            '’' | '‘' => out.push('\''),
-            c => out.extend(c.to_lowercase().map(plain)),
-        }
-    }
-    out
-}
+use languages::search::fold;
+use ui::data::{Data, Key, Value};
 
-/// A Latin letter without its accent.
-fn plain(c: char) -> char {
-    match c {
-        'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
-        'ç' | 'ć' | 'č' => 'c',
-        'è'..='ë' | 'ē' | 'ė' | 'ę' | 'ě' => 'e',
-        'ì'..='ï' | 'ī' | 'į' => 'i',
-        'ñ' | 'ń' | 'ň' => 'n',
-        'ò'..='ö' | 'ø' | 'ō' | 'ő' => 'o',
-        'ù'..='ü' | 'ū' | 'ů' | 'ű' => 'u',
-        'ý' | 'ÿ' => 'y',
-        'ś' | 'š' => 's',
-        'ź' | 'ż' | 'ž' => 'z',
-        c => c,
-    }
-}
+use crate::catalogue::{Book, authors_line};
+use crate::library::Library;
+use crate::screens::settings_data::KeyboardLanguages;
 
 /// The folded text of every book, made when the search opens and dropped with
 /// it.
@@ -103,8 +50,121 @@ impl Index {
     }
 }
 
+/// A book as a row shows it.
+pub(crate) struct SearchRow {
+    title: Box<str>,
+    /// The author and the series.
+    note: Box<str>,
+    pub(crate) path: PathBuf,
+}
+
+/// The books of the library as the search shows them, and those that match
+/// what is typed.
+#[derive(Default)]
+pub(crate) struct Found {
+    pub(crate) typed: String,
+    /// The keyboard's language, as [`Key::KeyboardLanguage`] numbers it.
+    pub(crate) language: i64,
+    /// Those the language key goes through.
+    pub(crate) languages: KeyboardLanguages,
+    pub(crate) books: Vec<SearchRow>,
+    pub(crate) index: Index,
+    pub(crate) results: Vec<u32>,
+    /// More has been typed than the results are for.
+    pub(crate) stale: bool,
+    /// The library's list these were taken from.
+    pub(crate) version: u64,
+    pub(crate) clock: String,
+    pub(crate) battery: Option<(u32, bool)>,
+    pub(crate) past: Vec<String>,
+}
+
+impl Found {
+    /// Takes the books anew if the library's list has changed.
+    pub(crate) fn load(&mut self, library: &Library, paths: &[PathBuf]) {
+        if self.version == library.version {
+            return;
+        }
+        self.version = library.version;
+        self.index = Index::new(&library.catalogue.books);
+        self.books = library
+            .catalogue
+            .books
+            .iter()
+            .zip(paths)
+            .map(|(book, path)| {
+                let authors = authors_line(&book.authors);
+                let note = [&*authors, &*book.series]
+                    .into_iter()
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                SearchRow {
+                    title: book.title.clone(),
+                    note: note.into(),
+                    path: path.clone(),
+                }
+            })
+            .collect();
+        self.find();
+    }
+
+    /// Makes the results those of what is typed. True if they are others.
+    pub(crate) fn find(&mut self) -> bool {
+        self.stale = false;
+        let results = self.index.find(&self.typed);
+        let others = results != self.results;
+        self.results = results;
+        others
+    }
+
+    /// Whether something is typed and no book matches it.
+    pub(crate) fn none(&self) -> bool {
+        !self.typed.trim().is_empty() && self.results.is_empty()
+    }
+
+    pub(crate) fn found(&self, row: usize) -> Option<&SearchRow> {
+        self.books.get(*self.results.get(row)? as usize)
+    }
+}
+
+impl Data for Found {
+    fn get(&self, key: Key) -> Value<'_> {
+        match key {
+            Key::Entry => Value::Text(&self.typed),
+            Key::PastSearch(i) => self.past.get(i).map_or(Value::None, |s| Value::Text(s)),
+            Key::KeyboardLanguage => Value::Int(self.language),
+            Key::KeyboardLanguageOn(i) => self.languages.on(i),
+            Key::Clock => Value::Text(&self.clock),
+            Key::Battery => self.battery.map_or(Value::None, |b| Value::Int(b.0.into())),
+            Key::Charging => Value::Bool(self.battery.is_some_and(|b| b.1)),
+            Key::FoundCount => Value::Int(self.results.len() as i64),
+            Key::FoundTitle(i) => self.found(i).map_or(Value::None, |b| Value::Text(&b.title)),
+            Key::FoundNote(i) => self.found(i).map_or(Value::None, |b| Value::Text(&b.note)),
+            _ => Value::None,
+        }
+    }
+
+    fn set(&mut self, key: Key, value: Value<'_>) {
+        match key {
+            Key::Entry => {
+                value.text().clone_into(&mut self.typed);
+                // An emptied field takes its results with it at once.
+                self.stale = !self.typed.is_empty();
+                if !self.stale {
+                    self.results.clear();
+                }
+            }
+            Key::KeyboardLanguage => self.language = value.int(),
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
 
     #[test]
@@ -130,5 +190,30 @@ mod tests {
         assert_eq!(index.find("river"), [3]);
         assert!(index.find("  ").is_empty());
         assert!(index.find("absent").is_empty());
+    }
+
+    /// Results follow each key, so a key has to stay quick in a large library.
+    #[test]
+    fn typing_stays_quick_with_5000_books() {
+        let books: Vec<Book> = (0..5000)
+            .map(|i| Book {
+                title: format!("The {i} lanterns of the নদীর শহر").into(),
+                authors: format!("Writer {}", i % 300).into(),
+                ..Book::default()
+            })
+            .collect();
+        let mut found = Found {
+            index: Index::new(&books),
+            ..Found::default()
+        };
+        let mut slowest = 0;
+        for typed in ["l", "la", "lan", "lantern writer 7", "নদী", "absent"] {
+            let start = Instant::now();
+            found.set(Key::Entry, Value::Text(typed));
+            slowest = slowest.max(start.elapsed().as_micros());
+        }
+        println!("slowest key: {slowest} us");
+        assert!(slowest < 100_000);
+        assert_eq!(found.get(Key::FoundCount), Value::Int(0));
     }
 }

@@ -1,5 +1,6 @@
 //! With made-up data.
 
+use kashkol_services::reading_data::PageNumber;
 use kashkol_services::{Config, TransferEvent, Workers, calibre, stats};
 use std::fs;
 use std::io::{Read, Write};
@@ -139,9 +140,9 @@ fn reading_time_is_written_on_release_and_at_exit() {
             .statistics
             .run(move |recording, ()| {
                 recording.enter(made_up_book(), 100, now).unwrap();
-                recording.turn(1, now).unwrap();
-                recording.turn(2, now + 30).unwrap();
-                recording.turn(3, now + 60).unwrap();
+                recording.turn(PageNumber(1), now).unwrap();
+                recording.turn(PageNumber(2), now + 30).unwrap();
+                recording.turn(PageNumber(3), now + 60).unwrap();
             })
             .wait()
             .unwrap();

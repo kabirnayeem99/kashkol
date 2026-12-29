@@ -1,6 +1,9 @@
 //! What the screens show and change. Storage and hardware are on the other side
 //! of [`Data`]; the interface only gets and sets values by key.
 
+/// No list is longer than this.
+const MOST_ENTRIES: i64 = 100_000;
+
 /// A value of a key. Text is borrowed, so reading costs no allocation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Value<'a> {
@@ -25,7 +28,7 @@ impl<'a> Value<'a> {
 
     /// The number of entries of a list; an absurd one is cut short.
     pub fn count(self) -> usize {
-        self.int().clamp(0, 100_000) as usize
+        self.int().clamp(0, MOST_ENTRIES) as usize
     }
 
     pub fn text(self) -> &'a str {

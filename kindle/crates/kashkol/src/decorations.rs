@@ -5,6 +5,8 @@
 use std::fs;
 use std::path::Path;
 
+use replace_file::{Leftover, Safety, replace};
+
 use crate::canvas::{Canvas, MIDDLE_GREY, Rect, WHITE};
 use crate::cover_cache;
 use crate::picture::{self, Grey};
@@ -56,9 +58,8 @@ pub fn store(file: &Path, pixels: &[u8]) {
     if let Some(folder) = file.parent() {
         let _ = fs::create_dir_all(folder);
     }
-    if fs::write(&part, pixels).is_err() || fs::rename(&part, file).is_err() {
-        let _ = fs::remove_file(part);
-    }
+    // It can be drawn again, so a failure is not told.
+    let _ = replace(file, &part, Safety::Cache, Leftover::Removed, pixels);
 }
 
 /// A cover for a book without a picture: an ornament with its title and

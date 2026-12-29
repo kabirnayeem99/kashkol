@@ -4,12 +4,21 @@
 //! The app draws the nodes with a [`Retained`](crate::draw::Retained), which
 //! redraws only what a step changes.
 
-use crate::canvas::{BLACK, PALE, Rect, WHITE};
+use crate::canvas::{Rect, WHITE};
+use crate::parts::{PROGRESS_HIGH, progress_nodes};
+use crate::size::{height, text};
 use crate::widgets::{Kind, Node, ScreenSize};
+
+/// Between the sides of the screen and the words.
+const SIDE: i32 = 40;
+/// The height of each of the two lines.
+const LINE_HIGH: i32 = 44;
+/// The bar is never thinner than this many of the screen's pixels.
+const BAR_LEAST: i32 = 2;
 
 /// Where the words and the bar lie, at the very bottom of the screen.
 pub fn area(screen_size: ScreenSize) -> Rect {
-    let tall = screen_size.s(116);
+    let tall = screen_size.s(height::BAND);
     Rect::new(0, screen_size.height - tall, screen_size.width, tall)
 }
 
@@ -18,21 +27,22 @@ pub fn area(screen_size: ScreenSize) -> Rect {
 pub fn bottom(screen_size: ScreenSize, line: &str, second: &str, done: Option<u16>) -> Vec<Node> {
     let all = area(screen_size);
     let s = |v| screen_size.s(v);
-    let row = |y: i32| Rect::new(s(40), all.y + y, screen_size.width - s(80), s(44));
+    let wide = screen_size.width - 2 * s(SIDE);
+    let row = |y: i32| Rect::new(s(SIDE), all.y + y, wide, s(LINE_HIGH));
     let mut nodes = vec![
         Node::new(all, Kind::Fill(WHITE)),
         Node::new(
             row(0),
             Kind::Text {
                 text: line.into(),
-                px: 32,
+                px: text::NOTE,
                 bold: false,
                 centred: true,
                 lines: 1,
             },
         ),
         Node::new(
-            row(s(44)),
+            row(s(LINE_HIGH)),
             Kind::Note {
                 text: second.into(),
                 centred: true,
@@ -40,14 +50,9 @@ pub fn bottom(screen_size: ScreenSize, line: &str, second: &str, done: Option<u1
         ),
     ];
     if let Some(done) = done {
-        let tall = s(8).max(2);
+        let tall = s(PROGRESS_HIGH).max(BAR_LEAST);
         let bar = Rect::new(0, screen_size.height - tall, screen_size.width, tall);
-        let wide = (bar.w * i32::from(done.min(1000)) + 500) / 1000;
-        nodes.push(Node::new(bar, Kind::Fill(PALE)));
-        nodes.push(Node::new(
-            Rect::new(0, bar.y, wide, tall),
-            Kind::Fill(BLACK),
-        ));
+        nodes.extend(progress_nodes(bar, done));
     }
     nodes
 }

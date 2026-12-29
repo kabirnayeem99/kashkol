@@ -1,3 +1,4 @@
+mod books;
 mod hardcover;
 mod reader;
 mod search;
@@ -5,6 +6,7 @@ mod suggestion;
 mod types;
 mod web;
 
+pub use books::*;
 pub use hardcover::*;
 use kashkol_core::book_tools::{find_k2pdfopt, Cancel, CoverSizeOptions};
 use kashkol_core::epub::CleanUpOptions;

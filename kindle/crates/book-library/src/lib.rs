@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use luadata::{Table, Value};
 
 pub use fs::{Disk, FileSystem, FileType, ReadSeek, Stat};
+pub use koreader_files::highlight::ReadingStatus;
 pub use sidecar::MetadataFolder;
 
 use crate::fs::retry;
@@ -75,13 +76,13 @@ impl SortBy {
     }
 }
 
+/// What KOReader's file browser tells of a book and filters by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReadingStatus {
+pub enum ListedStatus {
     /// Never opened.
     New,
-    Reading,
-    SetAside,
-    Finished,
+    /// What its reading record says.
+    Marked(ReadingStatus),
     /// A status KOReader knows but no filter offers.
     Other,
 }
@@ -102,7 +103,7 @@ pub struct Options {
     /// Extensions the user associated with a document viewer.
     pub extra_extensions: Vec<String>,
     /// Only books with one of these statuses, when set.
-    pub statuses: Option<Vec<ReadingStatus>>,
+    pub statuses: Option<Vec<ListedStatus>>,
     pub metadata_folder: MetadataFolder,
     /// KOReader's data folder, needed for progress files kept away from books.
     pub data_folder: Option<PathBuf>,
@@ -156,8 +157,8 @@ pub struct FolderItem {
     pub dates: Option<FileDates>,
     /// From 0 to 1, when progress was read and the book has it.
     pub percent: Option<f64>,
-    /// Present when progress was read, and always [`ReadingStatus::New`] if unopened.
-    pub status: Option<ReadingStatus>,
+    /// Present when progress was read, and always [`ListedStatus::New`] if unopened.
+    pub status: Option<ListedStatus>,
 }
 
 #[derive(Debug)]
@@ -344,8 +345,8 @@ fn sort_key(found: &Found, sort: SortBy, case_insensitive: bool) -> Key {
         },
         SortBy::PercentFinishedLast => Key::FinishedLast {
             percent: match entry.status {
-                Some(ReadingStatus::Finished) => 1.0,
-                Some(ReadingStatus::SetAside) => SET_ASIDE_PERCENT,
+                Some(ListedStatus::Marked(ReadingStatus::Finished)) => 1.0,
+                Some(ListedStatus::Marked(ReadingStatus::SetAside)) => SET_ASIDE_PERCENT,
                 _ => rounded(entry.percent.unwrap_or(-1.0)),
             },
             key: natural_key(&text),
@@ -670,19 +671,21 @@ fn split_series(mut properties: Properties) -> Properties {
     properties
 }
 
-fn status_of(opened: bool, summary: Option<&Table>) -> ReadingStatus {
+fn status_of(opened: bool, summary: Option<&Table>) -> ListedStatus {
     if !opened {
-        return ReadingStatus::New;
+        return ListedStatus::New;
     }
     match summary
         .and_then(|s| s.get("status"))
         .and_then(Value::as_bytes)
     {
-        Some(b"complete") => ReadingStatus::Finished,
-        Some(b"abandoned") => ReadingStatus::SetAside,
-        Some(b"new") => ReadingStatus::New,
-        Some(b"all" | b"deleted") => ReadingStatus::Other,
-        _ => ReadingStatus::Reading,
+        Some(b"new") => ListedStatus::New,
+        Some(b"all" | b"deleted") => ListedStatus::Other,
+        word => ListedStatus::Marked(
+            word.and_then(|w| std::str::from_utf8(w).ok())
+                .and_then(ReadingStatus::from_koreader)
+                .unwrap_or(ReadingStatus::Reading),
+        ),
     }
 }
 
@@ -691,5 +694,31 @@ fn dates_of(stat: &Stat) -> FileDates {
         size: stat.size,
         modified: stat.modified,
         accessed: stat.accessed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_words_of_a_record_mean_what_they_did() {
+        let told = |word: &str| {
+            let record = format!("return {{ [\"status\"] = \"{word}\" }}");
+            let summary = luadata::parse(record.as_bytes()).expect("a record").table;
+            status_of(true, Some(&summary))
+        };
+        for (word, status) in [
+            ("reading", ReadingStatus::Reading),
+            ("complete", ReadingStatus::Finished),
+            ("abandoned", ReadingStatus::SetAside),
+            ("odd", ReadingStatus::Reading),
+        ] {
+            assert_eq!(told(word), ListedStatus::Marked(status), "{word}");
+        }
+        assert_eq!(told("new"), ListedStatus::New);
+        assert_eq!(told("all"), ListedStatus::Other);
+        assert_eq!(told("deleted"), ListedStatus::Other);
+        assert_eq!(status_of(false, None), ListedStatus::New);
     }
 }

@@ -4,6 +4,7 @@ use std::any::Any;
 use std::time::{Duration, Instant};
 
 use ui::reading::Tap;
+use ui::size;
 
 use super::close;
 use super::open::words;
@@ -14,6 +15,7 @@ use crate::canvas::{BLACK, Canvas, Rect, WHITE};
 use crate::decorations::chapter_star;
 use crate::gesture_actions::{self, Action, InFront};
 use crate::layout::ScreenMetrics;
+use crate::reading_page::tap_turns_forward;
 use crate::reading_time;
 use crate::screens::hardware::Report;
 use crate::screens::links::Linked;
@@ -45,13 +47,26 @@ impl OpenBook {
     }
 }
 
+/// The box of a notice, in design pixels: from the sides, its height and its
+/// border, and the room inside around the words.
+const NOTICE_SIDE: i32 = 90;
+const NOTICE_HIGH: i32 = 300;
+const NOTICE_LINE: i32 = 6;
+const NOTICE_ROOM: i32 = 50;
+/// The notice starts a third of the way down, and a failure's words stand two
+/// fifths down.
+const NOTICE_THIRD: i32 = 3;
+const FAILED_FIFTHS: i32 = 2;
+const FIFTHS: i32 = 5;
+
 /// A box over the page.
 fn draw_notice(canvas: &mut Canvas, context: &mut Context, words: &str) {
     let metrics = context.metrics;
-    let (margin, inner) = (metrics.scale(90), metrics.scale(50));
-    let (top, height) = (metrics.screen.height / 3, metrics.scale(300));
+    let (margin, inner) = (metrics.scale(NOTICE_SIDE), metrics.scale(NOTICE_ROOM));
+    let top = metrics.screen.height / NOTICE_THIRD;
+    let height = metrics.scale(NOTICE_HIGH);
     let width = metrics.screen.width - 2 * margin;
-    let line = metrics.scale(6).max(1);
+    let line = metrics.scale(NOTICE_LINE).max(1);
     canvas.fill(Rect::new(margin, top, width, height), BLACK);
     let inside = Rect::new(
         margin + line,
@@ -60,7 +75,7 @@ fn draw_notice(canvas: &mut Canvas, context: &mut Context, words: &str) {
         height - 2 * line,
     );
     canvas.fill(inside, WHITE);
-    let style = context.style(40);
+    let style = context.style(size::text::BODY);
     context.fonts.paragraph(
         canvas,
         words,
@@ -101,13 +116,13 @@ impl Screen for OpenBook {
         };
         if let Err(error) = drawn {
             canvas.clear();
-            let style = context.style(36);
+            let style = context.style(size::text::MINOR);
             context.fonts.label_centred(
                 canvas,
                 words(&error),
                 style,
                 metrics.screen.width / 2,
-                metrics.screen.height * 2 / 5,
+                metrics.screen.height * FAILED_FIFTHS / FIFTHS,
             );
             self.toolbar = true;
         }
@@ -352,15 +367,8 @@ impl Screen for OpenBook {
             // Movements, not taps.
             Action::Turn | Action::Light(_) | Action::StatusLine | Action::FullRefresh => {}
         }
-        let width = metrics.screen.width;
-        // The left third goes back, the rest on, in every language; a book of
-        // fixed pages may be told to run from the right.
         let rtl = self.fixed.as_ref().is_some_and(|f| f.view().rtl);
-        let forward = if rtl {
-            x < width - width / 3
-        } else {
-            x >= width / 3
-        };
+        let forward = tap_turns_forward(x, metrics.screen.width, rtl);
         self.turn_and_wake(forward, context)
     }
 

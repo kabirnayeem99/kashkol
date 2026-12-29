@@ -3,10 +3,11 @@
 //! Kashkol's store until it has been told to them.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use reading_data::RecordFolders;
+use replace_file::{Leftover, Safety, replace};
 
 /// A line is a time, a kind and, for one kind, a place
 const FIELDS: usize = 3;
@@ -172,10 +173,7 @@ fn write(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
         fs::create_dir_all(folder)?;
     }
     let new = file.with_extension("new");
-    let mut out = fs::File::create(&new)?;
-    out.write_all(bytes)?;
-    out.sync_data()?;
-    fs::rename(&new, file)
+    replace(file, &new, Safety::DurableData, Leftover::Left, bytes)
 }
 
 #[cfg(test)]

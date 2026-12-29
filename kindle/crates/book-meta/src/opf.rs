@@ -3,6 +3,8 @@
 use crate::path;
 use crate::tree::{Node, Tree};
 use crate::xml::{self, Mode};
+use epub_rules::cover::{ManifestItem, cover_items};
+use epub_rules::creators::{is_author_role, is_real_name, keep_authors};
 
 #[derive(Default)]
 pub(crate) struct Package {
@@ -15,9 +17,11 @@ pub(crate) struct Package {
     pub series_name: String,
     pub series_number: String,
     /// Manifest paths, still relative to the OPF, to try in this order.
-    pub cover_images: Vec<String>,
+    pub declared_covers: Vec<String>,
     /// The first page of the book, which may show the cover when the above do not.
     pub cover_page: Option<String>,
+    /// Manifest paths to try when the first page shows none.
+    pub named_covers: Vec<String>,
 }
 
 pub(crate) fn read(tree: &Tree) -> Package {
@@ -42,8 +46,8 @@ pub(crate) fn read(tree: &Tree) -> Package {
     package.title = first("title");
     package.language = first("language");
     package.description = first("description");
-    package.authors = all("creator");
     package.keywords = all("subject");
+    package.authors = authors(&metadata);
     package.identifiers = named("identifier")
         .map(|node| {
             let value = node.text();
@@ -91,16 +95,23 @@ pub(crate) fn read(tree: &Tree) -> Package {
     let href = |item: Node| path::percent_decode(item.attribute("href"));
     let by_id = |id: &str| items().find(|item| item.attribute("id") == id).map(href);
 
-    if epub3 {
-        package.cover_images.extend(
-            items()
-                .find(|item| item.attribute("properties") == "cover-image")
-                .map(href),
-        );
-    }
-    if !cover_id.is_empty() {
-        package.cover_images.extend(by_id(cover_id));
-    }
+    let listed: Vec<Node> = manifest
+        .iter()
+        .copied()
+        .filter(|item| item.name() == "item" && !item.attribute("href").is_empty())
+        .collect();
+    let candidates: Vec<ManifestItem> = listed
+        .iter()
+        .map(|item| ManifestItem {
+            id: item.attribute("id"),
+            href: item.attribute("href"),
+            media_type: item.attribute("media-type"),
+            properties: item.attribute("properties"),
+        })
+        .collect();
+    let covers = cover_items(&candidates, cover_id, cover_id, epub3);
+    package.declared_covers = covers.declared.iter().map(|&at| href(listed[at])).collect();
+    package.named_covers = covers.named.iter().map(|&at| href(listed[at])).collect();
     // crengine counts text pieces too, so any spine written on several lines qualifies.
     package.cover_page = tree
         .find(&["package", "spine"])
@@ -110,6 +121,42 @@ pub(crate) fn read(tree: &Tree) -> Package {
         .filter(|id| !id.is_empty())
         .and_then(by_id);
     package
+}
+
+/// The authors among the creators, one per line.
+fn authors(metadata: &[Node]) -> String {
+    // EPUB 3 gives a role in a `meta` that refines the creator.
+    let refined_role = |id: &str| {
+        metadata
+            .iter()
+            .filter(|m| m.name() == "meta" && m.attribute("property") == "role")
+            .find(|m| {
+                let refines = m.attribute("refines");
+                refines.strip_prefix('#').unwrap_or(refines) == id
+            })
+            .map(|m| m.text())
+    };
+    let is_author = |creator: Node| match creator.attribute("role") {
+        "" => {
+            let id = creator.attribute("id");
+            let role = (!id.is_empty()).then(|| refined_role(id)).flatten();
+            is_author_role(role.as_deref().map(xml::trim))
+        }
+        role => is_author_role(Some(role)),
+    };
+    let mut creators: Vec<(String, bool)> = metadata
+        .iter()
+        .filter(|node| node.name() == "creator")
+        .map(|&node| (xml::trim(&node.text()).to_owned(), is_author(node)))
+        .filter(|(name, _)| !name.is_empty())
+        .collect();
+    keep_authors(&mut creators, |creator| creator.1);
+    let names: Vec<String> = creators
+        .into_iter()
+        .map(|creator| creator.0)
+        .filter(|name| is_real_name(name))
+        .collect();
+    names.join("\n")
 }
 
 /// The EPUB 3 way of naming a series.

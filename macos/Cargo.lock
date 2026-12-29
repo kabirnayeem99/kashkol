@@ -225,6 +225,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "book-files"
+version = "0.1.0"
+
+[[package]]
 name = "brotli-decompressor"
 version = "5.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -619,6 +623,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "epub-rules"
+version = "0.1.0"
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -666,6 +674,10 @@ checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
 ]
+
+[[package]]
+name = "file-size"
+version = "0.1.0"
 
 [[package]]
 name = "find-msvc-tools"
@@ -1024,6 +1036,7 @@ dependencies = [
 name = "kashkol-core"
 version = "0.1.0"
 dependencies = [
+ "book-files",
  "kashkol-epub",
  "kashkol-hardcover",
  "kashkol-koreader",
@@ -1049,6 +1062,7 @@ name = "kashkol-epub"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+ "epub-rules",
  "html-escape",
  "icu_segmenter",
  "languages",
@@ -1066,6 +1080,7 @@ dependencies = [
 name = "kashkol-ffi"
 version = "0.1.0"
 dependencies = [
+ "book-files",
  "kashkol-core",
  "kashkol-reader",
  "kashkol-web",
@@ -1092,6 +1107,7 @@ dependencies = [
 name = "kashkol-koreader"
 version = "0.1.0"
 dependencies = [
+ "book-files",
  "calibre-protocol",
  "koreader-files",
  "serde",
@@ -1104,7 +1120,10 @@ dependencies = [
 name = "kashkol-library"
 version = "0.1.0"
 dependencies = [
+ "book-files",
  "clap",
+ "epub-rules",
+ "kashkol-epub",
  "languages",
  "quick-xml",
  "rusqlite",
@@ -1144,6 +1163,8 @@ dependencies = [
 name = "kashkol-web"
 version = "0.1.0"
 dependencies = [
+ "book-files",
+ "file-size",
  "getrandom 0.3.4",
  "image",
  "kashkol-epub",

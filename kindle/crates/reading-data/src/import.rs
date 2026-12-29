@@ -3,12 +3,19 @@
 //! All is written to `store.new` in the data folder, synced, and renamed to
 //! `store` with the mark `done` in it. Cut off at any point, it starts again.
 
+use book_files::format::KOREADER_LISTS;
+
 use crate::error::{IoContext, Result};
 use crate::folders::{self, Folders, MetadataFolder, RecordFolders};
 use crate::lua;
 use crate::settings::{AppSettings, FullRefresh, Loaded};
 use crate::spelling::{self, canonical};
-use crate::store::{self, STORE};
+use crate::store;
+use koreader_files::record;
+use koreader_files::store_layout::{
+    COLLECTIONS, HISTORY, IMPORTED_MARK, IMPORTED_VERSION, STATISTICS, STORE, STORE_ASIDE,
+    STORE_BEING_IMPORTED,
+};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -16,13 +23,6 @@ use std::time::SystemTime;
 
 /// Folders deeper than this are not looked in
 const MOST_DEPTH: u32 = 32;
-const DONE: &str = "done";
-const VERSION: &str = "version 1\n";
-/// KOReader's book endings, to count what there is to look at
-const BOOKS: [&str; 22] = [
-    "azw", "azw3", "cbr", "cbt", "cbz", "chm", "djvu", "doc", "docx", "epub", "fb2", "fb3", "htm",
-    "html", "md", "mobi", "odt", "pdb", "pdf", "prc", "txt", "zip",
-];
 
 #[derive(Debug, Clone)]
 pub struct Import {
@@ -67,7 +67,8 @@ fn step() -> io::Result<()> {
 
 /// Whether KOReader's data has been taken over; then it is never read again.
 pub fn is_done(data: &Path) -> bool {
-    fs::read(data.join(STORE).join(DONE)).is_ok_and(|mark| mark == VERSION.as_bytes())
+    fs::read(data.join(STORE).join(IMPORTED_MARK))
+        .is_ok_and(|mark| mark == IMPORTED_VERSION.as_bytes())
 }
 
 /// Copies `from` to `to`, keeping its time. The second error is in writing.
@@ -108,7 +109,10 @@ fn find_books(folder: &Path, found: &mut Vec<PathBuf>, depth: u32) -> io::Result
                 // A folder that cannot be read does not stop the rest
                 let _ = find_books(&path, found, depth + 1);
             }
-        } else if BOOKS.iter().any(|b| extension.eq_ignore_ascii_case(b)) {
+        } else if KOREADER_LISTS
+            .iter()
+            .any(|b| extension.eq_ignore_ascii_case(b))
+        {
             found.push(path);
         }
     }
@@ -122,7 +126,7 @@ impl Import {
         if is_done(&self.data) {
             return Ok(None);
         }
-        let new = self.data.join("store.new");
+        let new = self.data.join(STORE_BEING_IMPORTED);
         let store = self.data.join(STORE);
         match fs::remove_dir_all(&new) {
             Err(e) if e.kind() != ErrorKind::NotFound => return Err(e).context("remove", &new),
@@ -172,16 +176,16 @@ impl Import {
         // Everything is on the disk before the mark says so
         rustix::fs::sync();
         write(
-            &new.join(DONE),
+            &new.join(IMPORTED_MARK),
             |out| {
-                io::Write::write_all(out, VERSION.as_bytes())?;
+                io::Write::write_all(out, IMPORTED_VERSION.as_bytes())?;
                 out.sync_all()
             },
             None,
         )?;
         if store.exists() {
             // Never made by this code; kept all the same
-            let aside = self.data.join("store.aside");
+            let aside = self.data.join(STORE_ASIDE);
             fs::rename(&store, &aside).context("move", &store)?;
         }
         step()
@@ -225,9 +229,7 @@ impl Import {
         let mut candidates: Vec<_> = all.iter().flat_map(|(f, b)| f.candidates(b)).collect();
         // Stable, so ties stay in the order of the folders
         candidates.sort_by_key(|found| std::cmp::Reverse(found.1));
-        let mut sdr = new.join("docsettings").into_os_string();
-        sdr.push(format!("{}.sdr", folders::stem(book)));
-        let sdr = PathBuf::from(sdr);
+        let sdr = store::sdr(new, book);
         let mut taken = false;
 
         let none = candidates.is_empty();
@@ -278,11 +280,11 @@ impl Import {
             for entry in entries.flatten() {
                 let name = entry.file_name();
                 let wanted = match name.to_str() {
-                    Some("custom_metadata.lua") if !details => {
+                    Some(record::CUSTOM_DETAILS) if !details => {
                         details = true;
                         true
                     }
-                    Some(n) if n.starts_with("cover.") && !cover => {
+                    Some(n) if n.starts_with(record::COVER_PREFIX) && !cover => {
                         has_cover = true;
                         true
                     }
@@ -325,22 +327,18 @@ impl Import {
     fn files(&self, new: &Path) -> Result<()> {
         let history = self.read_history();
         if !history.is_empty() {
-            let file = new.join("history.lua");
-            let text = store::history_file(&self.data.join(STORE).join("history.lua"), history);
+            let file = new.join(HISTORY);
+            let text = store::history_file(&self.data.join(STORE).join(HISTORY), history);
             write(&file, |out| io::Write::write_all(out, &text), None)?;
         }
         let theirs = self.koreader.join("settings/collection.lua");
         if theirs.is_file() {
-            let file = new.join("collection.lua");
+            let file = new.join(COLLECTIONS);
             let table = fs::read(&theirs).ok().and_then(|bytes| lua::parse(&bytes));
             match table {
                 Some(table) => {
                     let text = lua::file(
-                        &self
-                            .data
-                            .join(STORE)
-                            .join("collection.lua")
-                            .to_string_lossy(),
+                        &self.data.join(STORE).join(COLLECTIONS).to_string_lossy(),
                         &respell(table),
                     );
                     write(&file, |out| io::Write::write_all(out, &text), None)?;
@@ -352,17 +350,12 @@ impl Import {
         // A database is copied with what SQLite needs to finish or undo a
         // write that was cut off; opening the copy does that. Opening
         // KOReader's would leave files beside it.
-        for (from, to) in [
-            ("settings/statistics.sqlite3", "statistics.sqlite3"),
-            ("settings/statistics.sqlite3-wal", "statistics.sqlite3-wal"),
-            (
-                "settings/statistics.sqlite3-journal",
-                "statistics.sqlite3-journal",
-            ),
-        ] {
-            let from = self.koreader.join(from);
+        for suffix in ["", "-wal", "-journal"] {
+            let from = self
+                .koreader
+                .join(format!("settings/statistics.sqlite3{suffix}"));
             if from.is_file() {
-                copy(&from, &new.join(to))?;
+                copy(&from, &new.join(format!("{STATISTICS}{suffix}")))?;
             }
         }
         Ok(())

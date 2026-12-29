@@ -1,45 +1,102 @@
 //! How a book looks in the library: a framed cover with its badge in the grid,
 //! and a row of the list.
 
+use reading_data::Progress;
 use ui::icons;
+use ui::size::text;
 use ui::text::{Line, Style};
 
 use crate::canvas::{BLACK, Canvas, LIGHT, Rect, WHITE};
-use crate::catalogue::{Book, ReadingStatus};
+use crate::catalogue::ReadingStatus;
 use crate::cover_cache::BookPreview;
 use crate::layout::ScreenMetrics;
+use crate::library_rows::{Foot, byline, foot, series_number};
 use crate::screens::library::{put_cover, rounded, theirs};
 use crate::screens::{Context, draw_with_ui};
-use crate::view::counted;
 
 /// The flat shadow of a cover in the grid.
 const SHADOW: u8 = 0x99;
 /// The line between two books of the list.
 const RULE: u8 = 0xaa;
 
+/// From one row of the grid to the next, the room above its covers and the
+/// room of a title under them.
+const GRID_ROW: i32 = 386;
+const GRID_PAD: i32 = 8;
+const TITLE_ROOM: i32 = 56;
+/// A row of the list and its cover.
+const LIST_ROW: i32 = 180;
+const LIST_COVER: (i32, i32) = (100, 150);
+/// The shadow of a cover and the edge of covers and badges.
+const SHADOW_DROP: i32 = 10;
+const EDGE: i32 = 3;
+/// The corners of a badge, of a cover in the grid and of one in the list.
+const BADGE_CORNER: i32 = 10;
+const GRID_CORNER: i32 = 14;
+const LIST_CORNER: i32 = 8;
+/// The three points of a tick in a square, in parts of its side, and how
+/// thick the line is: at least two pixels.
+const TICK: [(f32, f32); 3] = [(0.08, 0.52), (0.38, 0.82), (0.92, 0.2)];
+const TICK_STROKE: f32 = 0.16;
+const THINNEST: f32 = 2.0;
+/// The side of the tick in a badge and of the one before "Finished", and the
+/// room after that one.
+const BADGE_TICK: i32 = 30;
+const FOOT_TICK: i32 = 26;
+const FOOT_TICK_GAP: i32 = 10;
+/// The bar at the foot of a cover: its height, at least in pixels, and rim.
+const COVER_BAR: i32 = 10;
+const LEAST_BAR_PIXELS: i32 = 5;
+const COVER_BAR_RIM: i32 = 2;
+/// The words of a number's badge, and the room round them.
+const TAG_PX: i32 = text::SMALL;
+const TAG_PAD: i32 = 22;
+/// No more letters of a line are shaped than this: none so long fits.
+const MOST_LETTERS: usize = 120;
+/// From a row's cover to its words, and between foot and bar.
+const WORDS_GAP: i32 = 32;
+const FOOT_HIGH: i32 = 36;
+const BAR_GAP: i32 = 24;
+/// The shortest bar of how long a book is, its place above the middle of the
+/// foot and its height.
+const SHORT_BAR: i32 = 140;
+const BAR_UP: i32 = 6;
+const BAR_HIGH: i32 = 12;
+/// The longest words a foot can have, which the bar leaves room for.
+const LONGEST_FOOT: &str = "100% of 9999 pages";
+/// The line under a row.
+const RULE_HIGH: i32 = 2;
+/// Size and line height of the title and of the other lines of a row, in Latin
+/// and Bangla letters and in the Nastaliq of Urdu.
+const TITLE_LATIN: (i32, i32) = (34, 44);
+const TITLE_URDU: (i32, i32) = (30, 48);
+const LINE_LATIN: (i32, i32) = (28, 36);
+const LINE_URDU: (i32, i32) = (24, 40);
+
 /// From one row of the grid to the next, whatever is above the grid.
 pub(super) fn grid_row(metrics: &ScreenMetrics) -> i32 {
-    metrics.scale(386)
+    metrics.scale(GRID_ROW)
 }
 
 /// Above the covers of a row.
 pub(super) fn grid_pad(metrics: &ScreenMetrics) -> i32 {
-    metrics.scale(8)
+    metrics.scale(GRID_PAD)
 }
 
 /// How much less than a row the last one takes: the room under its title.
 pub(super) fn grid_slack(metrics: &ScreenMetrics) -> i32 {
-    grid_row(metrics) - grid_pad(metrics) - metrics.grid_cover().1 - metrics.scale(56)
+    grid_row(metrics) - grid_pad(metrics) - metrics.grid_cover().1 - metrics.scale(TITLE_ROOM)
 }
 
 /// The least height of a row of the list.
 pub(super) fn list_row(metrics: &ScreenMetrics) -> i32 {
-    metrics.scale(180)
+    metrics.scale(LIST_ROW)
 }
 
 /// The size of a cover in the list.
 pub(super) fn list_cover_size(metrics: &ScreenMetrics) -> (usize, usize) {
-    (metrics.scale(100) as usize, metrics.scale(150) as usize)
+    let (wide, high) = LIST_COVER;
+    (metrics.scale(wide) as usize, metrics.scale(high) as usize)
 }
 
 /// Whether `(x, y)` is in the shape of `area` with corners of `radius`.
@@ -68,7 +125,7 @@ fn framed(
     make: bool,
 ) -> bool {
     let metrics = context.metrics;
-    let drop = metrics.scale(10);
+    let drop = metrics.scale(SHADOW_DROP);
     let under = Rect::new(area.x + drop, area.y + drop, area.w, area.h);
     if shadow {
         rounded(canvas, context, under, radius, SHADOW);
@@ -92,7 +149,7 @@ fn framed(
             }
         }
     }
-    let edge = metrics.scale(3).max(1);
+    let edge = metrics.scale(EDGE).max(1);
     draw_with_ui(canvas, context.fonts, |c, _| {
         c.round_frame(theirs(area), radius, edge, BLACK);
     });
@@ -107,7 +164,8 @@ const BADGE_INSET: i32 = 12;
 
 fn badge(canvas: &mut Canvas, context: &mut Context, area: Rect) {
     let metrics = context.metrics;
-    let (radius, edge) = (metrics.scale(10), metrics.scale(3).max(1));
+    let radius = metrics.scale(BADGE_CORNER);
+    let edge = metrics.scale(EDGE).max(1);
     draw_with_ui(canvas, context.fonts, |c, _| {
         c.round(theirs(area), radius, WHITE);
         c.round_frame(theirs(area), radius, edge, BLACK);
@@ -117,12 +175,8 @@ fn badge(canvas: &mut Canvas, context: &mut Context, area: Rect) {
 /// A tick in the square of side `side` at `(x, y)`.
 fn tick(canvas: &mut Canvas, context: &mut Context, x: i32, y: i32, side: i32) {
     let (x, y, side) = (x as f32, y as f32, side as f32);
-    let points = [
-        (x + side * 0.08, y + side * 0.52),
-        (x + side * 0.38, y + side * 0.82),
-        (x + side * 0.92, y + side * 0.2),
-    ];
-    let wide = (side * 0.16).max(2.0);
+    let points = TICK.map(|(dx, dy)| (x + side * dx, y + side * dy));
+    let wide = (side * TICK_STROKE).max(THINNEST);
     draw_with_ui(canvas, context.fonts, |c, _| {
         icons::Painter::default().line_in(c, &points, wide, BLACK);
     });
@@ -139,17 +193,19 @@ fn finished(canvas: &mut Canvas, context: &mut Context, cover: Rect) {
         s(BADGE_TALL),
     );
     badge(canvas, context, area);
-    let side = s(30);
+    let side = s(BADGE_TICK);
     let (x, y) = (area.x + (area.w - side) / 2, area.y + (area.h - side) / 2);
     tick(canvas, context, x, y, side);
 }
 
 /// How far the read part of a book is, along the foot of its cover: a slim bar
 /// with a white rim, to be seen on any cover.
-fn progress_bar(canvas: &mut Canvas, context: &mut Context, cover: Rect, permille: u16) {
+fn progress_bar(canvas: &mut Canvas, context: &mut Context, cover: Rect, progress: Progress) {
     let metrics = context.metrics;
     let s = |v| metrics.scale(v);
-    let (inset, tall, rim) = (s(BADGE_INSET), s(10).max(5), s(2).max(1));
+    let inset = s(BADGE_INSET);
+    let tall = s(COVER_BAR).max(LEAST_BAR_PIXELS);
+    let rim = s(COVER_BAR_RIM).max(1);
     let around = Rect::new(
         cover.x + inset,
         cover.y + cover.h - inset - tall,
@@ -164,24 +220,18 @@ fn progress_bar(canvas: &mut Canvas, context: &mut Context, cover: Rect, permill
         around.h - 2 * rim,
     );
     rounded(canvas, context, bar, bar.h / 2, RULE);
-    let done = bar.w * i32::from(permille.min(1000)) / 1000;
+    let done = bar.w * i32::from(progress.min(Progress::FULL).0) / i32::from(Progress::FULL.0);
     if done > 0 {
         let done = Rect::new(bar.x, bar.y, done.max(bar.h), bar.h);
         rounded(canvas, context, done, bar.h / 2, BLACK);
     }
 }
 
-/// "#1", "#1.5", "#12": the book's number in its series.
-fn number(book: &Book) -> Option<String> {
-    let index = (book.series_index * 100.0).round() / 100.0;
-    (!book.series.is_empty() && index > 0.0).then(|| format!("#{index}"))
-}
-
 /// The number on a white tag in the top right corner.
 pub(super) fn tag(canvas: &mut Canvas, context: &mut Context, cover: Rect, text: &str) {
     let metrics = context.metrics;
     let s = |v| metrics.scale(v);
-    let style = Style::new(s(28) as f32).bold();
+    let style = Style::new(s(TAG_PX) as f32).bold();
     let mut line = None;
     draw_with_ui(canvas, context.fonts, |_, fonts| {
         line = Some(fonts.single(text, style));
@@ -189,7 +239,7 @@ pub(super) fn tag(canvas: &mut Canvas, context: &mut Context, cover: Rect, text:
     let Some(line) = line else {
         return;
     };
-    let wide = (line.width.ceil() as i32 + s(22)).max(s(BADGE_WIDE));
+    let wide = (line.width.ceil() as i32 + s(TAG_PAD)).max(s(BADGE_WIDE));
     let inset = s(BADGE_INSET);
     let area = Rect::new(
         cover.x + cover.w - inset - wide,
@@ -218,17 +268,17 @@ pub(super) fn grid_cover(
     let s = |v| metrics.scale(v);
     let shadow = context.shared.settings.cover_shadow;
     let numbered = context.shared.settings.series_number;
-    let done = framed(canvas, context, area, s(14), shadow, preview, make);
+    let done = framed(canvas, context, area, s(GRID_CORNER), shadow, preview, make);
     let Some(book) = context.covers.library.catalogue.books.get(index) else {
         return done;
     };
-    let (status, permille) = (book.status, book.permille);
-    let number = number(book).filter(|_| numbered);
+    let (status, progress) = (book.status, book.progress);
+    let number = series_number(book).filter(|_| numbered);
     match status {
         ReadingStatus::Unread => {}
         ReadingStatus::Finished => finished(canvas, context, area),
         ReadingStatus::Reading | ReadingStatus::SetAside => {
-            progress_bar(canvas, context, area, permille)
+            progress_bar(canvas, context, area, progress)
         }
     }
     if let Some(number) = number {
@@ -255,7 +305,7 @@ fn cut(fonts: &mut ui::text::Fonts, text: &str, style: Style, italic: bool, widt
         .collect();
     let upto = |kept: usize| &text[..kept.checked_sub(1).map_or(0, |at| ends[at])];
     // Nothing near this long fits, so no more is shaped.
-    let longest = ends.len().min(120);
+    let longest = ends.len().min(MOST_LETTERS);
     let whole = set(fonts, upto(longest));
     if whole.width <= width && longest == ends.len() {
         return whole;
@@ -328,49 +378,6 @@ impl<'a> Words<'a> {
     }
 }
 
-/// What is under a book's words: how long it is and how far.
-struct Foot {
-    words: String,
-    /// A tick stands before the words of a finished book.
-    ticked: bool,
-    /// The bar's length, from the shortest to the longest, and how much of it
-    /// is read, both in thousandths.
-    bar: Option<(i32, i32)>,
-}
-
-fn foot(book: &Book) -> Foot {
-    let pages = (book.pages > 0).then(|| counted(book.pages as usize, "page"));
-    let percent = format!("{}%", ((book.permille + 5) / 10).max(1));
-    match book.status {
-        ReadingStatus::Unread => Foot {
-            words: pages.unwrap_or_default(),
-            ticked: false,
-            bar: None,
-        },
-        ReadingStatus::Finished => Foot {
-            words: "Finished".to_owned(),
-            ticked: true,
-            bar: None,
-        },
-        ReadingStatus::Reading | ReadingStatus::SetAside => {
-            // Fifty pages give the shortest bar, a thousand the longest; a
-            // book of unknown length one in the middle.
-            let length = match book.pages {
-                0 => 500,
-                n => (n.clamp(50, 1000) - 50) as i32 * 1000 / 950,
-            };
-            Foot {
-                words: match pages {
-                    Some(pages) => format!("{percent} of {pages}"),
-                    None => percent,
-                },
-                ticked: false,
-                bar: Some((length, i32::from(book.permille.min(1000)))),
-            }
-        }
-    }
-}
-
 /// The words of a row, beside its cover: what is not known is left out, and the
 /// rest is centred on the cover.
 fn row_words(
@@ -383,11 +390,12 @@ fn row_words(
     let metrics = context.metrics;
     let s = |v| metrics.scale(v);
     let cover = list_cover(context, row);
-    let x = cover.x + cover.w + s(32);
+    let x = cover.x + cover.w + s(WORDS_GAP);
     let width = row.x + row.w - x;
     let foot = foot.filter(|f| !f.words.is_empty());
     let mut ticked = None;
-    let height: i32 = lines.iter().map(|l| s(l.tall)).sum::<i32>() + foot.map_or(0, |_| s(36));
+    let height: i32 =
+        lines.iter().map(|l| s(l.tall)).sum::<i32>() + foot.map_or(0, |_| s(FOOT_HIGH));
     let mut top = row.y + (row.h - height).max(0) / 2;
     draw_with_ui(canvas, context.fonts, |c, fonts| {
         for words in lines {
@@ -406,24 +414,25 @@ fn row_words(
         let Some(foot) = foot else {
             return;
         };
-        let style = Style::new(s(28) as f32);
+        let style = Style::new(s(text::SMALL) as f32);
         let line = fonts.single(&foot.words, style);
-        let middle = top as f32 + s(36) as f32 / 2.0;
+        let middle = top as f32 + s(FOOT_HIGH) as f32 / 2.0;
         let y = ui::text::Fonts::middle(&line, middle, style);
         fonts.draw(c, &line, (x + width) as f32 - line.width, y, style);
         if foot.ticked {
-            let side = s(26);
-            let left = x + width - line.width.ceil() as i32 - s(10) - side;
+            let side = s(FOOT_TICK);
+            let words = line.width.ceil() as i32;
+            let left = x + width - words - s(FOOT_TICK_GAP) - side;
             ticked = Some((left, middle as i32 - side / 2, side));
         }
         if let Some((length, read)) = foot.bar {
             // The room left beside the longest words.
-            let longest = fonts.single("100% of 9999 pages", style).width.ceil() as i32;
-            let (least, most) = (s(140), width - longest - s(24));
-            let wide = least + (most - least) * length / 1000;
-            let bar = ui::canvas::Rect::new(x, middle as i32 - s(6), wide, s(12));
+            let longest = fonts.single(LONGEST_FOOT, style).width.ceil() as i32;
+            let (least, most) = (s(SHORT_BAR), width - longest - s(BAR_GAP));
+            let wide = least + (most - least) * length / i32::from(Progress::FULL.0);
+            let bar = ui::canvas::Rect::new(x, middle as i32 - s(BAR_UP), wide, s(BAR_HIGH));
             c.round(bar, bar.h / 2, LIGHT);
-            let done = (wide * read / 1000).clamp(bar.h, wide);
+            let done = (wide * read / i32::from(Progress::FULL.0)).clamp(bar.h, wide);
             c.round(
                 ui::canvas::Rect::new(x, bar.y, done, bar.h),
                 bar.h / 2,
@@ -438,7 +447,7 @@ fn row_words(
 
 /// The line under a row.
 pub(super) fn rule(canvas: &mut Canvas, context: &Context, row: Rect) {
-    let thick = context.metrics.scale(2).max(1);
+    let thick = context.metrics.scale(RULE_HIGH).max(1);
     canvas.fill(Rect::new(row.x, row.y + row.h - thick, row.w, thick), RULE);
 }
 
@@ -455,40 +464,28 @@ pub(super) fn book_row(
     let s = |v| metrics.scale(v);
     canvas.fill(row, WHITE);
     let area = list_cover(context, row);
-    let done = framed(canvas, context, area, s(8), false, preview, make);
+    let done = framed(canvas, context, area, s(LIST_CORNER), false, preview, make);
     let described = context.shared.settings.list_description;
     let Some(book) = context.covers.library.catalogue.books.get(index) else {
         rule(canvas, context, row);
         return done;
     };
-    let (title, authors) = (book.title.to_string(), book.authors.to_string());
+    let title = book.title.to_string();
     let description = book.description.to_string();
     let foot = foot(book);
-    // The series follows the authors, where numbers are asked for.
-    let mut byline = authors;
-    if context.shared.settings.series_number && !book.series.is_empty() {
-        let mut series = book.series.to_string();
-        if let Some(number) = number(book) {
-            series = format!("{series} {number}");
-        }
-        byline = if byline.is_empty() {
-            series
-        } else {
-            format!("{byline} · {series}")
-        };
-    }
+    let byline = byline(book, context.shared.settings.series_number);
     let mut lines = vec![Words {
         bold: true,
-        ..Words::new(&title, (34, 44), (30, 48))
+        ..Words::new(&title, TITLE_LATIN, TITLE_URDU)
     }];
     if !byline.is_empty() {
         lines.push(Words {
             italic: true,
-            ..Words::new(&byline, (28, 36), (24, 40))
+            ..Words::new(&byline, LINE_LATIN, LINE_URDU)
         });
     }
     if described && !description.is_empty() {
-        lines.push(Words::new(&description, (28, 36), (24, 40)));
+        lines.push(Words::new(&description, LINE_LATIN, LINE_URDU));
     }
     row_words(canvas, context, row, &lines, Some(&foot));
     rule(canvas, context, row);
@@ -508,9 +505,9 @@ pub(super) fn group_row(
     let lines = [
         Words {
             bold: true,
-            ..Words::new(name, (34, 44), (30, 48))
+            ..Words::new(name, TITLE_LATIN, TITLE_URDU)
         },
-        Words::new(&count, (28, 36), (24, 40)),
+        Words::new(&count, LINE_LATIN, LINE_URDU),
     ];
     row_words(canvas, context, row, &lines, None);
     rule(canvas, context, row);
@@ -539,9 +536,9 @@ pub(super) fn folder_row(
     let lines = [
         Words {
             bold: true,
-            ..Words::new(name, (34, 44), (30, 48))
+            ..Words::new(name, TITLE_LATIN, TITLE_URDU)
         },
-        Words::new(&count, (28, 36), (24, 40)),
+        Words::new(&count, LINE_LATIN, LINE_URDU),
     ];
     row_words(canvas, context, row, &lines, None);
     rule(canvas, context, row);

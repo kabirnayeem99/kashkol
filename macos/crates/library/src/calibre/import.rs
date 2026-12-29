@@ -7,8 +7,8 @@ use crate::error::{Error, IoContext, Result};
 use crate::fsops::{exists, Fingerprint, Staged, Undo, WriteLock};
 use crate::library::{now, Library};
 use crate::model::CustomColumn;
-use crate::names;
 use crate::store::{self, NewBook};
+use book_files::format;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -201,7 +201,7 @@ impl CalibreImport<'_> {
                 continue;
             }
             let ext = format.format.to_lowercase();
-            if !names::is_book_format(ext.strip_prefix("original_").unwrap_or(&ext)) {
+            if !format::is_library_format(ext.strip_prefix("original_").unwrap_or(&ext)) {
                 let reason = "not an ebook format Kashkol handles".to_owned();
                 self.skip(book, name, SkipKind::UnsupportedFormat, reason);
                 continue;
@@ -288,7 +288,7 @@ impl CalibreImport<'_> {
         for entry in fs::read_dir(dir).context("read", dir)? {
             let path = entry.context("read", dir)?.path();
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let fits = !name.starts_with('.') && names::split_ext(&name).1 == wanted;
+            let fits = !name.starts_with('.') && format::last_ending(&name).1 == wanted;
             if fits && path.is_file() {
                 candidates.push(path);
             }

@@ -3,21 +3,29 @@
 //! shown first. A tap goes there; a bookmark held is deleted after asking.
 
 use kashkol_engine::Chapter;
-use ui::canvas::{BLACK, Rect as Area};
+use ui::canvas::Rect as Area;
 use ui::draw::Retained;
-use ui::widgets::{Kind, Node, Row, corner};
+use ui::icons::{self, Icon};
+use ui::parts::{Arrange, Choice, dialog, sign};
+use ui::widgets::Row;
 
 use crate::canvas::{Canvas, Rect};
+use crate::contents_list::{current, first_shown, nesting, remove_bookmark};
 use crate::layout::ScreenMetrics;
 use crate::screens::bookmarks::{self, Bookmark};
 use crate::screens::inbook::{self, List, UNDER_TABS};
 use crate::screens::nodes::{self, Build};
 use crate::screens::preparing;
 use crate::screens::{Context, Refresh, STATUS, Screen, ScreenName, ScreenRequest, highlights};
+use crate::text::Fonts;
 
-/// How far a chapter inside another is set in, and how deep that goes.
+/// How far a chapter inside another is set in.
 const INSET: i32 = 50;
-const DEEPEST: u32 = 5;
+/// Where the icon of an empty list starts, so that it sits in the upper middle.
+const EMPTY_TOP: i32 = 480;
+/// A chapter is one line; a bookmark has its words under its chapter.
+const CHAPTER_ROW: i32 = 106;
+const BOOKMARK_ROW: i32 = 150;
 
 #[derive(Clone, Copy, Debug)]
 enum Tap {
@@ -37,18 +45,19 @@ enum Tab {
 }
 
 /// Asks before a bookmark is deleted. Only its two buttons take taps.
-fn question(b: &mut Build<Tap>) {
+fn question(b: &mut Build<Tap>, fonts: &mut Fonts) {
     b.taps.clear();
-    let panel = Kind::Box {
-        radius: b.screen.s(corner::BOX),
-        border: b.screen.s(6).max(1),
-        ink: BLACK,
-    };
-    let area = b.area(90, 534, 892, 380);
-    b.nodes.push(Node::new(area, panel));
-    b.text("Delete this bookmark?", (120, 594, 832, 70), 46, true, true);
-    b.button("Cancel", false, (140, 764, 371), Tap::Cancel);
-    b.button("Delete", true, (561, 764, 371), Tap::Delete);
+    let choices = [("Cancel", false), ("Delete", true)].map(|(label, strong)| Choice {
+        label,
+        strong,
+        icon: sign(label),
+    });
+    let title = "Delete this bookmark?";
+    let laid = dialog(b.screen, fonts, title, "", &choices, Arrange::SideBySide);
+    let areas = laid.choices.iter().map(|n| n.area);
+    b.taps.extend(areas.zip([Tap::Cancel, Tap::Delete]));
+    b.nodes.extend(laid.frame);
+    b.nodes.extend(laid.choices);
 }
 
 struct Contents {
@@ -67,16 +76,11 @@ struct Contents {
     taps: Vec<(Area, Tap)>,
 }
 
-/// The entry being read on `page`: the last to start on it or before.
-fn current(chapters: &[Chapter], page: u32) -> Option<usize> {
-    chapters.iter().rposition(|c| c.page <= page)
-}
-
 impl Contents {
     fn list(&self) -> List {
         let (each, count) = match self.tab {
-            Tab::Contents => (106, self.chapters.len()),
-            Tab::Bookmarks => (150, self.bookmarks.len()),
+            Tab::Contents => (CHAPTER_ROW, self.chapters.len()),
+            Tab::Bookmarks => (BOOKMARK_ROW, self.bookmarks.len()),
         };
         List {
             from: UNDER_TABS,
@@ -99,20 +103,18 @@ impl Contents {
     fn build(&mut self, context: &mut Context) -> Build<Tap> {
         let mut b = inbook::page(context, &self.title, Tap::Close);
         let tabs = [
-            ("Contents", Tap::Tab(Tab::Contents)),
-            ("Bookmarks", Tap::Tab(Tab::Bookmarks)),
-            ("Highlights", Tap::Highlights),
+            ("Contents", &icons::TOC, Tap::Tab(Tab::Contents)),
+            ("Bookmarks", &icons::BMOFF, Tap::Tab(Tab::Bookmarks)),
+            ("Highlights", &icons::MARKER, Tap::Highlights),
         ];
         inbook::tabs(&mut b, &tabs, self.tab as usize);
         let list = self.list();
         if list.count == 0 {
-            inbook::nothing(
-                &mut b,
-                match self.tab {
-                    Tab::Contents => "This book has no table of contents.",
-                    Tab::Bookmarks => "No bookmarks in this book yet.",
-                },
-            );
+            let (icon, words) = match self.tab {
+                Tab::Contents => (&icons::TOC, "No table of contents"),
+                Tab::Bookmarks => (&icons::BMOFF, "No bookmarks yet"),
+            };
+            b.empty(Some(Icon(icon)), words, "", EMPTY_TOP);
             return b;
         }
         let book = context.book.as_deref();
@@ -125,8 +127,7 @@ impl Contents {
                     let mut row = Row::new(&chapter.title);
                     row.value = (chapter.page + 1).to_string();
                     row.bold = current == Some(i);
-                    let depth = chapter.depth.clamp(1, DEEPEST) - 1;
-                    (row, depth as i32 * INSET)
+                    (row, nesting(chapter.depth) as i32 * INSET)
                 }
                 Tab::Bookmarks => {
                     let bookmark = &bookmarks[i];
@@ -148,7 +149,7 @@ impl Contents {
         };
         list.lay(&mut b, &mut self.top, row, Tap::Row, Tap::Scroll);
         if self.asking.is_some() {
-            question(&mut b);
+            question(&mut b, context.fonts);
         }
         b
     }
@@ -157,10 +158,8 @@ impl Contents {
     /// chapters before the one being read stay above it.
     fn start(&self, metrics: &ScreenMetrics) -> usize {
         let fit = self.list().fit(inbook::screen_size(metrics));
-        match self.current {
-            Some(c) if self.tab == Tab::Contents && c >= fit => c - 2.min(c),
-            _ => 0,
-        }
+        let current = self.current.filter(|_| self.tab == Tab::Contents);
+        first_shown(current, fit)
     }
 
     fn render(&mut self, canvas: &mut Canvas, context: &mut Context) -> Vec<Rect> {
@@ -232,8 +231,7 @@ impl Screen for Contents {
                 let asked = self.asking.take().and_then(|i| self.bookmarks.get(i));
                 let record = context.book.as_deref_mut().and_then(|b| b.record());
                 if let (Some(bookmark), Some(record)) = (asked, record) {
-                    bookmarks::remove(record, &bookmark.id);
-                    self.bookmarks = bookmarks::all(record);
+                    self.bookmarks = remove_bookmark(record, bookmark);
                 }
                 ScreenRequest::Update(Refresh::Partial)
             }
@@ -272,7 +270,7 @@ pub fn open(context: &mut Context) -> Option<Box<dyn Screen>> {
     let current = current(&chapters, book.page());
     let bookmarks = book.record().map(|s| bookmarks::all(s)).unwrap_or_default();
     let mut screen = Contents {
-        title: crate::cover_cache::title(book.path()),
+        title: crate::file_details::title(book.path()),
         rtl: languages::is_right_to_left(book.language()),
         chapters,
         current,

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use common::{fonts_folder, zip};
 use kashkol::app::{App, Device, Event, Limits};
-use kashkol::appearance::{Language, page_style};
+use kashkol::appearance::{BookLanguage, Language, page_style};
 use kashkol::canvas::Canvas;
 use kashkol::cover_cache::CoverCache;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
@@ -664,7 +664,7 @@ fn reading() {
     let kind = root.join("scan.djvu");
     fs::write(&kind, b"AT&TFORM").unwrap();
     assert!(refused(&kind, &sources, &desk.shared.settings, &metrics).contains("KOReader"));
-    for name in ["a.EPUB", "a.fb2.zip", "a.odt", "a.PDF"] {
+    for name in ["a.EPUB", "a.kepub", "a.fbz", "a.fb2.zip", "a.odt", "a.PDF"] {
         assert!(openable(Path::new(name)), "{name}");
     }
     for name in [

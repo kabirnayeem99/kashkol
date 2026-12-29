@@ -590,6 +590,13 @@ final class ReaderTests: XCTestCase {
         XCTAssertEqual(find("কি", in: "কু কি"), "কি", "vowel signs count in Bengali")
         XCTAssertEqual(find("office", in: "the oﬃce"), "oﬃce")
         XCTAssertNil(find("", in: "text"))
+        XCTAssertEqual(find("dont", in: "I don’t know"), "don’t")
+        XCTAssertEqual(find("مدرسہ", in: "ایک مدرسة"), "مدرسة")
+        XCTAssertEqual(find("e mail", in: "an e-mail"), "e-mail")
+        let marked = "the end. 😀 Then"
+        let range = FoldedText(marked, exact: true).ranges(of: FoldedText("end.\nThen", exact: true))
+        XCTAssertEqual(range, [])
+        XCTAssertEqual(FoldedText(marked, exact: true).ranges(of: FoldedText("the\nend.", exact: true)), [NSRange(location: 0, length: 8)])
     }
 
     func testAppearanceIsRemembered() {

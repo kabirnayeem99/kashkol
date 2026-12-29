@@ -6,7 +6,7 @@ struct KoreaderPlaceBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("KOReader is at \(Int(offer.progress.rounded()))%.")
+            Text(offer.progress.map { "KOReader is at \(shownPercent(progress: $0))%." } ?? "KOReader is at another place.")
             Button("Go There", action: openBook.goToOffer)
             Button("Stay Here", action: openBook.stay)
             Spacer()
@@ -37,7 +37,7 @@ struct ReadingLine: View {
             Button(pages.pageCount > 0 ? "Page \(page) of \(pages.pageCount)" : " ", action: askPage)
                 .buttonStyle(.plain).disabled(pages.pageCount == 0).help("Go to Page… (⌥⌘G)")
             track
-            Text("\(Int((fraction * 100).rounded()))%")
+            Text("\(shownPercent(progress: fraction * 100))%")
             if pages.isAtEnd, let book = openBook.book, book.status != .finished {
                 Button("Mark as Finished", action: openBook.markFinished).controlSize(.small)
             }

@@ -4,9 +4,13 @@ use crate::http::{Request, Response};
 use crate::routes::{
     group_from_word, is_present, list_page, sort_order, Answer, Failure, Listing, Site,
 };
-use crate::text::{self, encode, escape};
+use crate::text::{encode, escape};
+use book_files::format;
+use file_size::file_size;
 use kashkol_epub::{safe_html, EpubError};
+use kashkol_library::series_number;
 use kashkol_library::{for_search, Book, BookFile, BookGroup, SearchResults};
+use languages::english_name;
 
 const PER_PAGE: u32 = 48;
 const NAMES_PER_PAGE: usize = 200;
@@ -122,7 +126,7 @@ fn sort_menu(chosen: &str) -> String {
     out + "</select>"
 }
 
-fn book_count(n: u32) -> String {
+pub(crate) fn book_count(n: u32) -> String {
     if n == 1 {
         "1 book".into()
     } else {
@@ -205,7 +209,7 @@ fn listing_address(group: BookGroup, value: &str) -> String {
 
 fn shown_name(group: BookGroup, value: &str) -> &str {
     match group {
-        BookGroup::Language => text::language(value),
+        BookGroup::Language => english_name(value),
         _ => value,
     }
 }
@@ -279,7 +283,7 @@ pub(crate) fn listing_page(site: &Site, request: &Request, kind: &str) -> Answer
 }
 
 fn can_read(file: &BookFile) -> bool {
-    matches!(file.format.as_str(), "epub" | "kepub")
+    format::holds_epub(&file.format)
 }
 
 fn links(group: BookGroup, values: &[String]) -> String {
@@ -317,7 +321,7 @@ fn actions(book: &Book) -> String {
             "<a href=\"/get/{}/{}/{name}\" download>Download {format} <small>{}</small></a></li>",
             book.id,
             file.id,
-            text::size(file.size)
+            file_size(file.size)
         );
     }
     out + "</ul>"
@@ -345,9 +349,9 @@ pub(crate) fn book(site: &Site, id: i64) -> Answer {
         }
     };
     if let Some(series) = &book.series {
-        let index = book
-            .series_index
-            .map_or(String::new(), |i| format!(" <span>({i})</span>"));
+        let index = book.series_index.map_or(String::new(), |i| {
+            format!(" <span>({})</span>", series_number(i))
+        });
         row(
             "Series",
             links(BookGroup::Series, std::slice::from_ref(series)) + &index,

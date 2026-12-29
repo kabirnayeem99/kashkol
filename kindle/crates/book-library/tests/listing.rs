@@ -8,8 +8,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use book_library::{
-    FileSystem, FileType, Listing, MetadataFolder, Options, Properties, PropertiesSource, ReadSeek,
-    ReadingStatus, SortBy, Stat, list_with,
+    FileSystem, FileType, ListedStatus, Listing, MetadataFolder, Options, Properties,
+    PropertiesSource, ReadSeek, ReadingStatus, SortBy, Stat, list_with,
 };
 
 #[derive(Clone)]
@@ -271,7 +271,10 @@ fn filters_by_status() {
     memory.file("/books/done.sdr/metadata.epub.lua", DONE);
     memory.file("/books/half.sdr/metadata.epub.lua", HALF);
     let options = Options {
-        statuses: Some(vec![ReadingStatus::New, ReadingStatus::Reading]),
+        statuses: Some(vec![
+            ListedStatus::New,
+            ListedStatus::Marked(ReadingStatus::Reading),
+        ]),
         ..Options::default()
     };
     assert_eq!(

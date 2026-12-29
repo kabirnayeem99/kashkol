@@ -6,8 +6,12 @@
 use crate::error::{IoContext, Result};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
+
+use replace_file::{sync_folder, write_temporary, Failed, Safety};
+
+pub(crate) use replace_file::with_suffix;
 
 /// As KOReader: a file younger than this does not become the `.old` one, so
 /// that the backup stays from before this reading session
@@ -53,12 +57,6 @@ fn power_lost() -> bool {
     false
 }
 
-pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    name.into()
-}
-
 /// `Ok(None)` if there is no such file
 pub(crate) fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
     let file = match File::open(path) {
@@ -101,16 +99,17 @@ fn write_through(
     fill: impl FnOnce(&mut File) -> io::Result<()>,
     existing: Existing,
 ) -> Result<()> {
-    let mut file = step(Step::Create)
-        .and_then(|()| File::create(tmp))
-        .context("create", tmp)?;
-    step(Step::Write)
-        .and_then(|()| fill(&mut file))
-        .context("write", tmp)?;
-    step(Step::Sync)
-        .and_then(|()| file.sync_all())
-        .context("write", tmp)?;
-    drop(file);
+    step(Step::Create).context("create", tmp)?;
+    let written = write_temporary(tmp, Safety::Durable, |file| {
+        step(Step::Write)?;
+        fill(file)?;
+        step(Step::Sync)
+    });
+    match written {
+        Ok(()) => {}
+        Err(Failed::Create(e)) => return Err(e).context("create", tmp),
+        Err(Failed::Write(e)) => return Err(e).context("write", tmp),
+    }
 
     let kept = match existing {
         Existing::Replace => None,
@@ -142,8 +141,6 @@ fn write_through(
         return Err(e).context("replace", path);
     }
     // Some filesystems cannot sync a folder. The file itself is already safe.
-    if let Some(folder) = path.parent() {
-        let _ = File::open(folder).and_then(|f| f.sync_all());
-    }
+    let _ = sync_folder(path);
     Ok(())
 }

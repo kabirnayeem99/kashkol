@@ -1,0 +1,10 @@
+[package]
+name = "epub-rules"
+description = "Which picture of an EPUB is its cover, and which of its creators are authors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

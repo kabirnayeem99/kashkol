@@ -118,7 +118,9 @@ extension PDFPages: TurnSource {
         // Above and below, PDFKit leaves the margins twice over. A turned page is
         // scrolled to its top, so there is no centring even when all of it fits.
         let height = (sizes.map(\.height).max()! + 2 * (margins.top + margins.bottom)) * scale
-        let left = (window.width - width) / 2
+        // A scroller that is always shown takes its room only where the pages are
+        // too tall: without it PDFKit centres them in the whole width.
+        let left = ((height > window.height ? window.width : view.bounds.width) - width) / 2
         let top = height > window.height && atEnd ? window.height - height : 0
         return zip(indexes, sizes).map { index, size in
             var column: CGFloat = 0

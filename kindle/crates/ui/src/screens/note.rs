@@ -7,11 +7,37 @@ use super::{Build, State};
 use crate::canvas::{BLACK, Rect};
 use crate::data::{Action, Key, Purpose};
 use crate::parts::sign;
+use crate::size::{height, line, space, text};
 use crate::text::Fonts;
 use crate::widgets::{Act, Kind, NO_CURSOR, Node, corner};
 
 /// The most letters a note takes.
 pub(crate) const MOST: usize = 5000;
+
+/// The two buttons at the top: their width, and how far down they stand.
+const BUTTON_WIDE: i32 = 260;
+const BUTTON_TOP: i32 = 92;
+/// The room left and right of the buttons and the box.
+const SIDE: i32 = space::XL;
+const TITLE_PX: i32 = 46;
+/// The marked words: how far down, how high and how far inside the sides.
+const QUOTE_TOP: i32 = 212;
+const QUOTE_HIGH: i32 = 96;
+const QUOTE_INSET: i32 = 20;
+/// The box the note is typed in, and its room above the keyboard.
+const BOX_TOP: i32 = 320;
+const ABOVE_KEYBOARD: i32 = 12;
+/// The room inside the box: around the lines, left of them, and right of them
+/// for the scroll bar.
+const LINES_INSET: i32 = 14;
+const LINES_LEFT: i32 = 28;
+const SCROLL_ROOM: i32 = 80;
+/// The height of a line, and of one in Nastaliq, which hangs far below it.
+const LINE_HIGH: i32 = 66;
+const NASTALIQ_HIGH: i32 = 92;
+/// The scroll bar's column: how far inside the box it starts, and its width.
+const SCROLL_IN: i32 = 90;
+const SCROLL_WIDE: i32 = 100;
 
 /// The lines of `text` no wider than `width`, as byte ranges that together hold
 /// all but the line ends. `measure` gives the width of some of it.
@@ -57,16 +83,13 @@ fn line_of(lines: &[Range<usize>], cursor: usize) -> usize {
 
 impl Build<'_> {
     pub(super) fn note_entry(&mut self, state: &State) {
-        let bar = Rect::new(0, 0, self.screen_width(), self.scaled(80));
+        let bar = Rect::new(0, 0, self.screen_width(), self.scaled(height::STATUS));
         self.head_status(bar);
-        let button = |x, wide: i32, y| Rect::new(x, y, wide, self.scaled(106));
-        let (side, high) = (self.scaled(40), self.scaled(92));
-        let cancel = button(side, self.scaled(260), high);
-        let save = button(
-            self.screen_width() - side - self.scaled(260),
-            self.scaled(260),
-            high,
-        );
+        let button = |x, wide: i32, y| Rect::new(x, y, wide, self.scaled(height::TOUCH));
+        let (side, high) = (self.scaled(SIDE), self.scaled(BUTTON_TOP));
+        let wide = self.scaled(BUTTON_WIDE);
+        let cancel = button(side, wide, high);
+        let save = button(self.screen_width() - side - wide, wide, high);
         for (area, label, filled, act) in [
             (cancel, "Cancel", false, Action::NoteCancel),
             (save, "Save", true, Action::Entered(Purpose::Note)),
@@ -88,25 +111,25 @@ impl Build<'_> {
             centred,
             lines,
         };
-        let name = words("Note", 46, true, true, 1);
+        let name = words("Note", TITLE_PX, true, true, 1);
         self.built.fixed.push(Node::new(title, name));
         let about = self.data.get(Key::ActionName).text();
         let quote = Rect::new(
-            side + self.scaled(20),
-            self.scaled(212),
-            self.screen_width() - self.scaled(120),
-            self.scaled(96),
+            side + self.scaled(QUOTE_INSET),
+            self.scaled(QUOTE_TOP),
+            self.screen_width() - 2 * self.scaled(SIDE + QUOTE_INSET),
+            self.scaled(QUOTE_HIGH),
         );
-        let about = words(about, 34, false, false, 2);
+        let about = words(about, text::CHIP, false, false, 2);
         self.built.fixed.push(Node::new(quote, about));
         let above = if state.hidden {
             self.screen_size.height
         } else {
             self.keyboard(state.board, "New line", Purpose::Note)
         };
-        let top = self.scaled(320);
+        let top = self.scaled(BOX_TOP);
         // Clear of the tab that puts the keyboard away.
-        let bottom = above - self.scaled(12);
+        let bottom = above - self.scaled(ABOVE_KEYBOARD);
         let boxed = Rect::new(
             side,
             top,
@@ -115,7 +138,7 @@ impl Build<'_> {
         );
         let frame = Kind::Box {
             radius: self.scaled(corner::BOX),
-            border: self.scaled(4).max(1),
+            border: self.scaled(line::RULE).max(1),
             ink: BLACK,
         };
         self.built.fixed.push(Node::new(boxed, frame));
@@ -130,10 +153,10 @@ impl Build<'_> {
             .rev()
             .find(|&i| text.is_char_boundary(i))
             .unwrap_or(0);
-        let style = self.screen_size.text(40);
-        // Room at the right for the scroll bar.
-        let (left, width) = (boxed.x + self.scaled(28), boxed.w - self.scaled(28 + 80));
-        let edge = self.scaled(4).max(1);
+        let style = self.screen_size.text(text::BODY);
+        let left = boxed.x + self.scaled(LINES_LEFT);
+        let width = boxed.w - self.scaled(LINES_LEFT + SCROLL_ROOM);
+        let edge = self.scaled(line::RULE).max(1);
         let fonts = &mut *self.fonts;
         let room = (width - 2 * edge) as f32;
         let mut widths = state.widths.borrow_mut();
@@ -145,10 +168,9 @@ impl Build<'_> {
                 width
             }
         });
-        // Nastaliq hangs far below its line.
         let urdu = text.chars().any(|c| ('\u{600}'..='\u{6ff}').contains(&c));
-        let high = self.scaled(if urdu { 92 } else { 66 });
-        let inner = boxed.inset(self.scaled(14));
+        let high = self.scaled(if urdu { NASTALIQ_HIGH } else { LINE_HIGH });
+        let inner = boxed.inset(self.scaled(LINES_INSET));
         let view = (inner.h / high).max(1) as usize;
         let at = line_of(&lines, cursor);
         let mut top = state.note_top.get().min(lines.len().saturating_sub(view));
@@ -205,9 +227,9 @@ impl Build<'_> {
         }
         if lines.len() > view {
             let column = Rect::new(
-                boxed.right() - self.scaled(90),
+                boxed.right() - self.scaled(SCROLL_IN),
                 inner.y,
-                self.scaled(100),
+                self.scaled(SCROLL_WIDE),
                 inner.h,
             );
             let steps = vec![1; lines.len()];

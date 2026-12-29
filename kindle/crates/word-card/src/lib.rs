@@ -18,6 +18,7 @@ mod text;
 
 pub use source::{Meanings, Pending, Source};
 
+use languages::own_name;
 use measures::*;
 
 use kashkol_services::lookup::{How, Language};
@@ -191,15 +192,6 @@ fn icon(area: Rect, icon: &'static icons::Shape, side: i32) -> Node {
 fn cross(screen_size: ScreenSize, right: i32, y: i32, side: i32) -> Node {
     let area = Rect::new(right - side, y, side, side);
     icon(area, &icons::CLOSE, screen_size.s(CROSS_ICON)).act(does(tapped::CLOSE))
-}
-
-fn language_name(code: &str) -> &str {
-    match code {
-        "en" => "English",
-        "bn" => "বাংলা",
-        "ur" => "اردو",
-        other => other,
-    }
 }
 
 impl WordCard {
@@ -527,10 +519,7 @@ impl WordCard {
         let room = right - side - screen_size.s(TITLE_GAP) - x;
         nodes.push(line(Rect::new(x, back.y, room, side), &article.title, true));
         nodes.push(cross(screen_size, right, back.y, side));
-        let source = format!(
-            "Wikipedia · {} · CC BY-SA",
-            language_name(&article.language)
-        );
+        let source = format!("Wikipedia · {} · CC BY-SA", own_name(&article.language));
         let under = Rect::new(
             screen_size.s(MARGIN),
             screen_size.s(SOURCE_TOP),
@@ -751,7 +740,7 @@ impl WordCard {
                 }
             }
             Wikipedia::Summary(summary) => {
-                let language = language_name(&summary.language).to_owned();
+                let language = own_name(&summary.language).to_owned();
                 let foot = self.above_foot(fonts, rest, nodes);
                 let label = Rect::new(
                     screen_size.s(MARGIN),

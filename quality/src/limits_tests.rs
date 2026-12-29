@@ -86,3 +86,10 @@ fn a_new_list_never_replaces_one() {
     let said = check_numbers(false, true).err();
     assert!(said.is_some_and(|s| s.starts_with("numbers.txt is there already")));
 }
+
+#[test]
+fn typescript_is_counted_too() {
+    let files = repo_files(&NUMBERED).expect("git lists the files");
+    let name = "macos/crates/web/scripts/reader.ts";
+    assert!(files.iter().any(|file| file == name));
+}

@@ -5,6 +5,7 @@ use crate::library::Library;
 use crate::model::{FileProblem, ScanReport};
 use crate::names;
 use crate::store::{self, FileRow};
+use book_files::format;
 use rusqlite::Transaction;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -121,8 +122,8 @@ fn needs_update(row: &FileRow, file: &Found) -> bool {
 }
 
 fn is_incomplete(path: &Path, print: &Fingerprint) -> bool {
-    let format = names::split_ext(&path.to_string_lossy()).1;
-    if !matches!(format.as_str(), "epub" | "kepub") {
+    let format = format::format_of(&path.to_string_lossy());
+    if !format::holds_epub(&format) {
         return false;
     }
     let now = SystemTime::now()
@@ -163,7 +164,7 @@ fn list_folder(
         };
         let key = names::key(&name);
         let row = known.get(key.as_str());
-        if row.is_none() && !names::is_book_format(&names::split_ext(&name).1) {
+        if row.is_none() && !format::is_library_format(&format::format_of(&name)) {
             report.ignored.push(name);
             continue;
         }

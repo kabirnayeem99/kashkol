@@ -36,6 +36,16 @@ pub fn title_key(folded: &str) -> String {
     alphabetical(bare)
 }
 
+/// The same for a book by its first author, `name`: by the last name if that is
+/// in Latin letters and not put first already. `folded` is the name as in
+/// [`alphabetical`].
+pub fn author_key(name: &str, folded: &str) -> String {
+    match folded.rsplit_once(' ') {
+        Some((first, last)) if !name.contains(',') && last.is_ascii() => format!("{last} {first}"),
+        _ => alphabetical(folded),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,6 +58,18 @@ mod tests {
         for whole in ["theory", "a", "anna", ""] {
             assert_eq!(title_key(whole), whole);
         }
+    }
+
+    #[test]
+    fn authors_by_their_last_names() {
+        assert_eq!(author_key("Jane Austen", "jane austen"), "austen jane");
+        assert_eq!(
+            author_key("Tolkien, J. R. R.", "tolkien j r r"),
+            "tolkien j r r"
+        );
+        assert_eq!(author_key("Homer", "homer"), "homer");
+        let urdu = "قرۃالعین حیدر";
+        assert_eq!(author_key(urdu, urdu), alphabetical(urdu));
     }
 
     #[test]

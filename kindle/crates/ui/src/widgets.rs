@@ -32,6 +32,9 @@ pub mod corner {
     pub const SMALL: i32 = 8;
 }
 
+/// The density the design is drawn at.
+pub(crate) const DESIGN_DPI: i32 = 300;
+
 /// The screen's size and density. Figures are written for 300 ppi.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenSize {
@@ -53,12 +56,12 @@ impl ScreenSize {
 
     /// A length of the design, at this density.
     pub fn s(&self, v: i32) -> i32 {
-        (v * self.dpi + 150) / 300
+        (v * self.dpi + DESIGN_DPI / 2) / DESIGN_DPI
     }
 
     /// Text of the design's size.
     pub fn text(&self, px: i32) -> Style {
-        Style::new(px as f32 * self.dpi as f32 / 300.0)
+        Style::new(px as f32 * self.dpi as f32 / DESIGN_DPI as f32)
     }
 }
 

@@ -98,7 +98,7 @@ fn place(sidecar: &Sidecar) -> Option<Place> {
     Some(Place {
         xpointer: sidecar.xpointer.clone(),
         page: sidecar.page,
-        progress: sidecar.progress.map(Progress).unwrap_or_default(),
+        progress: sidecar.progress.map(Progress),
         dom_version: sidecar.dom_version,
         updated_at: 0,
     })
@@ -229,17 +229,14 @@ fn save_ereader_record(
     koreader: Option<&Sidecar>,
     kashkol: Option<&KashkolRecord>,
 ) -> Result<bool> {
-    let format = path
-        .rsplit_once('.')
-        .map_or("", |(_, ext)| ext)
-        .to_lowercase();
+    let format = library.book(book_id)?.format_of_copy(path);
     let places = library.places(book_id, format.clone())?;
     // A book just opened in Kashkol is where it was read to before
     let kashkol = kashkol.map(|book| {
         let mut book = book.clone();
         let at_the_start = !book.sidecar.progress.is_some_and(|p| p > 0.0);
         if let Some(kept) = places.kashkol.as_ref().filter(|_| at_the_start) {
-            book.sidecar.progress = Some(kept.progress.0);
+            book.sidecar.progress = kept.progress.map(|p| p.0);
             book.sidecar.xpointer = kept.xpointer.clone();
             book.sidecar.page = kept.page;
             book.sidecar.dom_version = kept.dom_version;

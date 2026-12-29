@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 calibre-protocol = { path = "../../../shared/crates/calibre-protocol" }
+book-files = { path = "../../../shared/crates/book-files" }
 koreader-files = { path = "../../../shared/crates/koreader-files", features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true

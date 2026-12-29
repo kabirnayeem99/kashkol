@@ -6,6 +6,8 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+const OWNER_ONLY: u32 = 0o700;
+
 /// Makes a key for Kashkol alone, unless there is one, and returns its public half
 pub fn make_key(path: &Path) -> Result<String> {
     let public = path.with_extension("pub");
@@ -13,7 +15,7 @@ pub fn make_key(path: &Path) -> Result<String> {
         if let Some(folder) = path.parent() {
             DirBuilder::new()
                 .recursive(true)
-                .mode(0o700)
+                .mode(OWNER_ONLY)
                 .create(folder)?;
         }
         // The kind that every version of KOReader's SSH server knows

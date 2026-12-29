@@ -1,8 +1,8 @@
 use crate::lua::{self, Lua};
+use crate::old_highlights;
 use crate::Result;
 use serde::{Deserialize, Serialize};
 
-use koreader_files::highlight::is_automatic_text;
 pub use koreader_files::highlight::{
     Highlight as SidecarHighlight, PageBox as PdfBox, ReadingStatus as KoreaderStatus,
 };
@@ -43,7 +43,7 @@ pub fn sidecar_path(book_path: &str) -> String {
     }
 }
 
-fn text(table: &Lua, key: &str) -> Option<String> {
+pub(crate) fn text(table: &Lua, key: &str) -> Option<String> {
     table
         .str(key)
         .map(str::trim)
@@ -59,7 +59,7 @@ fn whole(n: f64) -> Option<u32> {
     (n >= 1.0 && n <= f64::from(u32::MAX)).then_some(n as u32)
 }
 
-fn boxes(highlight: &Lua, page: Option<i64>) -> Vec<PdfBox> {
+pub(crate) fn boxes(highlight: &Lua, page: Option<i64>) -> Vec<PdfBox> {
     let on_page = |table: &Lua, page: Option<u32>| -> Vec<PdfBox> {
         let (Some(page), Some(list)) = (page, table.get("pboxes")) else {
             return Vec::new();
@@ -87,16 +87,6 @@ fn boxes(highlight: &Lua, page: Option<i64>) -> Vec<PdfBox> {
     }
 }
 
-/// Positions are xpointers, or tables with a page and coordinates
-fn same_place(a: Option<&Lua>, b: Option<&Lua>) -> bool {
-    match (a, b) {
-        (Some(a @ Lua::Table(_)), Some(b @ Lua::Table(_))) => {
-            a.number("x") == b.number("x") && a.number("y") == b.number("y")
-        }
-        _ => a == b,
-    }
-}
-
 fn highlights(root: &Lua) -> Vec<SidecarHighlight> {
     if let Some(annotations) = root.get("annotations") {
         return annotations
@@ -120,55 +110,7 @@ fn highlights(root: &Lua) -> Vec<SidecarHighlight> {
             })
             .collect();
     }
-    // Before KOReader 2024.07: the highlighted text is in notes, and text is the
-    // user's note or an automatic description that starts with the page. How it
-    // is drawn is in another table, by page.
-    let drawn: Vec<(i64, &Lua)> = root
-        .get("highlight")
-        .map(Lua::numbered)
-        .unwrap_or_default()
-        .into_iter()
-        .flat_map(|(page, list)| list.list().into_iter().map(move |h| (page as i64, h)))
-        .collect();
-    let empty = Lua::Nil;
-    let mut ans: Vec<_> = root
-        .get("bookmarks")
-        .map(Lua::list)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|b| matches!(b.get("highlighted"), Some(Lua::Bool(true))))
-        .map(|b| {
-            let quoted = text(b, "notes").unwrap_or_default();
-            let created = text(b, "datetime");
-            let own_page = page(b, "page");
-            let found = drawn.iter().find(|(page, h)| {
-                own_page.is_none_or(|own| own == *page)
-                    && b.get("pos0").is_some()
-                    && same_place(b.get("pos0"), h.get("pos0"))
-                    && same_place(b.get("pos1"), h.get("pos1"))
-                    && (h.get("datetime").is_none() || h.get("datetime") == b.get("datetime"))
-            });
-            let page = own_page.or(found.map(|(page, _)| *page));
-            let drawn = found.map_or(&empty, |(_, h)| *h);
-            SidecarHighlight {
-                note: text(b, "text").filter(|t| {
-                    let datetime = created.as_deref().map(str::as_bytes);
-                    !is_automatic_text(t.as_bytes(), quoted.as_bytes(), datetime)
-                }),
-                text: quoted,
-                chapter: text(b, "chapter"),
-                page,
-                created,
-                start: text(b, "pos0"),
-                end: text(b, "pos1"),
-                boxes: boxes(drawn, page),
-                color: text(drawn, "color"),
-                style: text(drawn, "drawer"),
-            }
-        })
-        .collect();
-    ans.reverse();
-    ans
+    old_highlights::migrate(root)
 }
 
 pub fn parse_sidecar(contents: &[u8]) -> Result<Sidecar> {
@@ -360,6 +302,7 @@ mod tests {
         [7] = { [1] = { ["datetime"] = "d1", ["drawer"] = "invert", ["pos0"] = "/a.0", ["pos1"] = "/a.4", ["text"] = "a" } },
     },
     ["last_xpointer"] = "/b.0",
+    ["highlights_imported"] = true,
 }"#,
         )
         .unwrap();
@@ -374,7 +317,7 @@ mod tests {
         assert_eq!(a.style.as_deref(), Some("invert"));
         assert_eq!(
             (b.start.as_deref(), b.page, &b.style),
-            (Some("/b.0"), None, &None)
+            (Some("/b.0"), None, &Some("lighten".to_owned()))
         );
 
         let s = parse_sidecar(
@@ -384,12 +327,13 @@ mod tests {
             ["pos0"] = { ["page"] = 5, ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["page"] = 5, ["x"] = 3, ["y"] = 2 } },
     },
     ["highlight"] = {
-        [4] = { [1] = { ["datetime"] = "d", ["drawer"] = "invert", ["pos0"] = { ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["x"] = 3, ["y"] = 2 } } },
+        [4] = { [1] = { ["datetime"] = "c", ["drawer"] = "invert", ["pos0"] = { ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["x"] = 3, ["y"] = 2 } } },
         [5] = { [1] = { ["datetime"] = "d", ["drawer"] = "lighten",
             ["pboxes"] = { [1] = { ["h"] = 4, ["w"] = 3, ["x"] = 1, ["y"] = 2 } },
             ["pos0"] = { ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["x"] = 3, ["y"] = 2 } } },
     },
     ["last_page"] = 6,
+    ["highlights_imported"] = true,
 }"#,
         )
         .unwrap();

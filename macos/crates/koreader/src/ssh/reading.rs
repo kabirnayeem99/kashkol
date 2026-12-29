@@ -1,11 +1,104 @@
 //! Finds and reads KOReader's records over the connection
 
-use super::{quote, SshDevice};
+use super::connection::quote;
+use super::SshDevice;
+use crate::ereader_folder::disk_of;
+use crate::kashkol::{self, KashkolRecord};
 use crate::records::{self, Record, Stored, SAMPLES_KIB, SAMPLE_BYTES};
+use crate::sidecar::sidecar_path;
 use crate::{Error, Result};
+use koreader_files::store_layout::{HISTORY, IMPORTED_MARK, RECORDS, STORE_ON_DISK};
 use std::collections::{HashMap, HashSet};
 
 impl SshDevice {
+    /// When each file was last changed, None for those that are not there
+    pub(super) fn times(&self, paths: &[String]) -> Result<Vec<Option<i64>>> {
+        let list: String = paths.iter().map(|path| format!("{path}\n")).collect();
+        let ans = self.run(
+            "while IFS= read -r f; do stat -c %Y \"$f\" 2>/dev/null || echo -; done",
+            list.as_bytes(),
+        )?;
+        let ans = String::from_utf8_lossy(&ans);
+        let mut lines = ans.lines();
+        Ok(paths
+            .iter()
+            .map(|_| lines.next().and_then(|line| line.trim().parse().ok()))
+            .collect())
+    }
+
+    pub(super) fn kashkol_records_of(&self, paths: &[&str]) -> Result<Vec<Option<KashkolRecord>>> {
+        let none = vec![None; paths.len()];
+        // Kashkol runs on Kindles only
+        if self.info.name != "Kindle" || self.koreader.is_empty() {
+            return Ok(none);
+        }
+        let disk = disk_of(&self.koreader);
+        let store = format!("{disk}/{STORE_ON_DISK}");
+        let done = format!("{store}/{IMPORTED_MARK}");
+        let history = format!("{store}/{HISTORY}");
+        let theirs = format!("{}/history.lua", self.koreader);
+        let own: Vec<String> = paths
+            .iter()
+            .map(|path| {
+                let full = format!("{}/{path}", self.folder);
+                format!(
+                    "{store}/{RECORDS}{}",
+                    sidecar_path(&kashkol::one_path_for_kindle_disk(&full))
+                )
+            })
+            .collect();
+        let mut asked = vec![done.clone()];
+        asked.extend(own.iter().cloned());
+        let times = self.times(&asked)?;
+        let Some(imported) = times[0] else {
+            return Ok(none);
+        };
+        if times[1..].iter().all(Option::is_none) {
+            return Ok(none);
+        }
+        let other_times: Vec<Option<i64>> = self
+            .records(paths)?
+            .into_iter()
+            .map(|record| record.ok().flatten().map(|r| r.modified))
+            .collect();
+        let mut wanted: Vec<&str> = vec![&done, &history, &theirs];
+        wanted.extend(
+            own.iter()
+                .zip(&times[1..])
+                .filter(|(_, time)| time.is_some())
+                .map(|(path, _)| path.as_str()),
+        );
+        let mut contents = self.cat(&wanted)?.into_iter();
+        let mut next = || contents.next().flatten().unwrap_or_default();
+        if !kashkol::is_store_ready(&next()) {
+            return Ok(none);
+        }
+        let (history, theirs) = (
+            kashkol::last_opened_times(&next()),
+            kashkol::last_opened_times(&next()),
+        );
+        Ok(paths
+            .iter()
+            .enumerate()
+            .map(|(i, path)| {
+                let modified = times[i + 1]?;
+                // A file that is damaged or half written says nothing
+                let sidecar = kashkol::parse_record(&next()).ok()?;
+                let full = format!("{}/{path}", self.folder);
+                let full = kashkol::one_path_for_kindle_disk(&full);
+                let newer = kashkol::is_newer(
+                    (history.get(full.as_ref()).copied(), modified),
+                    (theirs.get(full.as_ref()).copied(), other_times[i]),
+                );
+                Some(KashkolRecord {
+                    sidecar,
+                    newer,
+                    imported,
+                })
+            })
+            .collect())
+    }
+
     /// What calibre and Kashkol wrote about books that came by Wi-Fi
     pub(super) fn calibre_list(&self) -> Result<HashMap<String, serde_json::Value>> {
         let ans = self.run(

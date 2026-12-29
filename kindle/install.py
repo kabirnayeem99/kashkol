@@ -24,13 +24,11 @@ import argparse
 import contextlib
 import dataclasses
 import enum
-import hashlib
 import json
 import os
 import plistlib
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -39,7 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypedDict
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 try:
     from kashkol_package import (
@@ -55,14 +53,20 @@ try:
         Problem,
         allowed,
         changes,
+        digest,
         download,
         json_array,
         json_object,
         json_text,
-        litter,
+        left_unread,
+        names,
         rank,
+        read_backup,
         read_package,
+        reading,
+        safe_path,
         unpack,
+        walk,
     )
 except ModuleNotFoundError as missing:  # This file was downloaded alone.
     sys.exit(f"install.py: it needs kashkol_package.py beside it, from the same place. ({missing})")
@@ -301,50 +305,11 @@ def owners(relative: str) -> bool:
     return relative.startswith("kashkol/fonts/") and relative not in OUR_FONTS
 
 
-def safe_path(root: Path, relative: str) -> Path:
-    """The place on the Kindle, refused if any part of it is a link."""
-    path = root
-    for part in relative.split("/"):
-        path = path / part
-        if path.is_symlink():
-            raise Problem(f"{relative}: a symbolic link is in the way. Nothing was written there.")
-    return path
-
-
-def walk(base: Path, top: str) -> list[str]:
-    """The files under base/top, as paths from base. Links are refused."""
-    start = safe_path(base, top)
-    if not start.exists():
-        return []
-    if start.is_file():
-        return [top]
-    found: list[str] = []
-    for entry in sorted(os.scandir(start), key=lambda e: e.name):
-        relative = f"{top}/{entry.name}"
-        if entry.is_symlink():
-            raise Problem(f"{relative} is a symbolic link. Refused.")
-        if entry.is_dir():
-            found += walk(base, relative)
-        elif not litter(entry.name):
-            if not stat.S_ISREG(entry.stat().st_mode):
-                raise Problem(f"{relative} is not a plain file. Refused.")
-            found.append(relative)
-    return found
-
-
-def installed(root: Path, *, data: bool) -> list[str]:
-    """Kashkol's files that are on the Kindle."""
+def installed(root: Path, *, data: bool, unread: list[str] | None = None) -> list[str]:
+    """Kashkol's files that are on the Kindle. `unread` as for walk()."""
     tops = PROGRAM_TREES + PROGRAM_FILES + (DATA_TREES + DATA_FILES if data else ())
-    return [f for top in tops for f in walk(root, top)]
-
-
-def digest(path: Path) -> str:
-    """The SHA-256 of the file."""
-    total = hashlib.sha256()
-    with path.open("rb") as file:
-        while block := file.read(CHUNK):
-            total.update(block)
-    return total.hexdigest()
+    unread = [] if unread is None else unread
+    return [f for top in tops for f in walk(root, top, unread)]
 
 
 def sidecar(path: Path) -> None:
@@ -379,8 +344,18 @@ def is_private_key(relative: str) -> bool:
     return relative.startswith("kashkol/ssh/") and relative.endswith("_host_key")
 
 
-def backup(root: Path, folder: Path) -> Path:
-    """Kashkol's files and reading data, copied to a new folder here."""
+def backup(
+    root: Path,
+    folder: Path,
+    *,
+    tolerated: Callable[[str], bool] = lambda _: False,
+    unread: list[str] | None = None,
+) -> Path:
+    """Kashkol's files and reading data, copied to a new folder here.
+
+    What cannot be read is added to `unread`. It stops the command unless
+    `tolerated` says for each that the command leaves it alone.
+    """
     stamp = time.strftime("%Y%m%d-%H%M%S")
     target = folder / stamp
     number = 1
@@ -389,32 +364,28 @@ def backup(root: Path, folder: Path) -> Path:
         target = folder / f"{stamp}-{number}"
     if Path(os.path.realpath(target)).is_relative_to(os.path.realpath(root)):
         raise Problem("The backup folder must not be on the Kindle.")
-    files = [f for f in installed(root, data=True) if not is_private_key(f)]
+    unread = [] if unread is None else unread
+    files = [f for f in installed(root, data=True, unread=unread) if not is_private_key(f)]
     target.mkdir(parents=True, mode=0o700)
     hashes: dict[str, str] = {}
     for relative in files:
-        source = safe_path(root, relative)
-        copy(source, target / "files" / relative)
-        hashes[relative] = digest(source)
-    (target / "backup.json").write_text(json.dumps({"files": hashes}, indent=1))
+        try:
+            # Reads it all, so that what follows can only fail on this computer.
+            hashes[relative] = digest(safe_path(root, relative))
+        except OSError:
+            unread.append(relative)
+            continue
+        copy(root / relative, target / "files" / relative)
+    listed: dict[str, object] = {"files": hashes}
+    if unread:
+        note = f"The backup is INCOMPLETE. These could not be read:{names(unread)}"
+        (target / "INCOMPLETE.txt").write_text(note + "\n", encoding="utf-8")
+        # Without backup.json, restore does not take what the command stopped at.
+        if not all(map(tolerated, unread)):
+            raise Problem(f"{note}\nThe rest is in {target}. Nothing on the Kindle was changed.")
+        listed["unread"] = sorted(unread)
+    (target / "backup.json").write_text(json.dumps(listed, indent=1))
     return target
-
-
-def read_backup(folder: str) -> list[str]:
-    """The files a backup holds, each checked."""
-    base = Path(folder)
-    try:
-        listed: object = json.loads((base / "backup.json").read_text())
-        hashes = json_object(json_object(listed)["files"])
-    except (OSError, ValueError, KeyError) as error:
-        raise Problem(f"{folder} is not a backup made by this script.") from error
-    for relative, wanted in hashes.items():
-        if not allowed(relative, data=True):
-            raise Problem(f"The backup names a file Kashkol does not own: {relative}.")
-        source = safe_path(base / "files", relative)
-        if not source.is_file() or digest(source) != wanted:
-            raise Problem(f"The backup is damaged: {relative}.")
-    return list(hashes)
 
 
 def need_space(root: Path, source: Path, files: list[str]) -> None:
@@ -525,7 +496,9 @@ def install(
         )
         if not yes:
             return f"{plan}\nNothing was changed. Add {again} to do this."
-        saved = backup(root, backups)
+        unread: list[str] = []
+        # An update writes and deletes program files only, so reading data may be unread.
+        saved = backup(root, backups, tolerated=reading, unread=unread)
         changed.saved, changed.total = saved, len(files) + len(old)
         write(root, source, files, changed)
         for relative in old:
@@ -535,6 +508,7 @@ def install(
         return (
             f"{plan}\nDone and compared. Backup: {saved}\n"
             "Now eject the Kindle yourself, then open 'Kashkol' in its library."
+            + left_unread(unread)
         )
 
 
@@ -548,7 +522,7 @@ def restore(
     backups: Path = DEFAULT_BACKUPS,
 ) -> str:
     """Plans putting a backup back, and does it with `yes`."""
-    held = read_backup(folder)
+    held, lacking = read_backup(folder)
     root = ready(path, untested_model=untested_model)
     files = [f for f in held if data or allowed(f)]
     source = Path(folder) / "files"
@@ -565,9 +539,20 @@ def restore(
             else "Reading data and settings are not changed (--data restores them too)."
         )
     )
+    if lacking:
+        plan += (
+            "\nThis backup is INCOMPLETE. These are not in it, so they are not restored, "
+            f"deleted or overwritten:{names(lacking)}"
+        )
     if not yes:
         return plan + "\nNothing was changed. Add --yes to do this."
-    saved = backup(root, backups)
+
+    def untouched(name: str) -> bool:
+        within = name if name.endswith("/") else f"{name}/"
+        return reading(name) and not any(f == name or f.startswith(within) for f in files)
+
+    unread: list[str] = []
+    saved = backup(root, backups, tolerated=untouched, unread=unread)
     with changes() as changed:
         changed.saved, changed.total, changed.data = saved, len(files) + len(extra), data
         write(root, source, sorted(files, key=lambda f: (rank(f), f)), changed)
@@ -575,7 +560,7 @@ def restore(
             drop(root, relative)
             changed.done += 1
         os.sync()
-    return f"{plan}\nDone and compared. What was there before: {saved}"
+    return f"{plan}\nDone and compared. What was there before: {saved}" + left_unread(unread)
 
 
 def remove(
@@ -601,7 +586,9 @@ def remove(
     )
     if not yes:
         return plan + "\nNothing was changed. Add --yes to do this."
-    saved = backup(root, backups)
+    unread: list[str] = []
+    # With --data the reading data goes too, so then all of it must be in the backup.
+    saved = backup(root, backups, tolerated=lambda f: not data and reading(f), unread=unread)
     with changes() as changed:
         changed.saved, changed.total, changed.data = saved, len(files), data
         # What starts Kashkol goes first. Every file here is in the backup.
@@ -618,8 +605,10 @@ def remove(
         left = leftovers(root, data=data)
         os.sync()
     kept = "".join(f"\n  {name}" for name in left)
-    return f"{plan}\nDone. Backup: {saved}" + (
-        f"\nLeft on the Kindle, not Kashkol's to delete:{kept}" if left else ""
+    return (
+        f"{plan}\nDone. Backup: {saved}"
+        + (f"\nLeft on the Kindle, not Kashkol's to delete:{kept}" if left else "")
+        + left_unread(unread)
     )
 
 

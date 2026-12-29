@@ -5,7 +5,6 @@
 //! the caller should ask the engine instead.
 
 mod cover_page;
-mod entities;
 mod image;
 mod opf;
 mod pages;
@@ -21,6 +20,7 @@ use std::path::Path;
 
 pub use image::ImageKind;
 
+use epub_rules::cover_page::MAX_COVER_PAGE_BYTES;
 use image::Verdict;
 use tree::Tree;
 use xml::Handler;
@@ -302,43 +302,56 @@ fn try_cover<R: Read + Seek>(archive: &mut Archive<R>, path: &str) -> Result<Can
     })
 }
 
-/// Tries the manifest's cover images, then the image on the first page.
+/// Tries the declared covers, the image on the first page, then images named as covers.
 fn find_cover<R: Read + Seek>(
     archive: &mut Archive<R>,
     base: &str,
     package: &opf::Package,
 ) -> Result<(Option<Cover>, bool), NotSure> {
-    for href in &package.cover_images {
+    for href in &package.declared_covers {
         match try_cover(archive, &path::combine(base, href))? {
             Candidate::Chosen(cover) => return Ok((cover, false)),
             Candidate::Refused => return Ok((None, true)),
             Candidate::Rejected => {}
         }
     }
-    let Some(page) = &package.cover_page else {
-        return Ok((None, false));
-    };
-    let page = path::combine(base, page);
-    let Some(index) = find(archive, &page)? else {
-        return Ok((None, false));
-    };
-    if archive.entries()[index].size > cover_page::MAX_COVER_PAGE {
-        return Ok((None, false));
+    if let Some(page) = &package.cover_page {
+        match first_page_cover(archive, &path::combine(base, page))? {
+            Candidate::Chosen(cover) => return Ok((cover, false)),
+            Candidate::Refused => return Ok((None, true)),
+            Candidate::Rejected => {}
+        }
     }
-    let data = archive.read(index, cover_page::MAX_COVER_PAGE, "cover page")?;
-    let Some(reference) = cover_page::image_reference(&data) else {
-        return Ok((None, false));
+    for href in &package.named_covers {
+        match try_cover(archive, &path::combine(base, href))? {
+            Candidate::Chosen(cover) => return Ok((cover, false)),
+            Candidate::Refused => return Ok((None, true)),
+            Candidate::Rejected => {}
+        }
+    }
+    Ok((None, false))
+}
+
+fn first_page_cover<R: Read + Seek>(
+    archive: &mut Archive<R>,
+    page: &str,
+) -> Result<Candidate, NotSure> {
+    let Some(index) = find(archive, page)? else {
+        return Ok(Candidate::Rejected);
     };
-    let base = path::directory(&page, "./");
+    if archive.entries()[index].size > MAX_COVER_PAGE_BYTES {
+        return Ok(Candidate::Rejected);
+    }
+    let data = archive.read(index, MAX_COVER_PAGE_BYTES, "cover page")?;
+    let Some(reference) = cover_page::image_reference(&data) else {
+        return Ok(Candidate::Rejected);
+    };
+    let base = path::directory(page, "./");
     let mut image = path::combine(base, &reference);
     if find(archive, &image)?.is_none() {
         image = path::combine(base, &path::percent_decode(&reference));
     }
-    Ok(match try_cover(archive, &image)? {
-        Candidate::Chosen(cover) => (cover, false),
-        Candidate::Refused => (None, true),
-        Candidate::Rejected => (None, false),
-    })
+    try_cover(archive, &image)
 }
 
 /// Joins name and number as crengine does, then splits them as KOReader does, so that a

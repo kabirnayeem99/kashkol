@@ -77,6 +77,15 @@ pub fn duration(seconds: u64) -> String {
     }
 }
 
+/// "1h 39m", "<1m": how long the rest of a chapter or book takes, the same on
+/// the page, in the library and in the statistics.
+pub fn time_left_words(seconds: u64) -> String {
+    if seconds < SECONDS_A_MINUTE {
+        return "<1m".to_owned();
+    }
+    duration(seconds.next_multiple_of(SECONDS_A_MINUTE))
+}
+
 /// "1m 30s", for the time on a page.
 pub fn duration_short(seconds: u64) -> String {
     if seconds < SECONDS_A_MINUTE {
@@ -134,6 +143,20 @@ pub fn counted<'a>(count: u64, one: &'a str, many: &'a str) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_left_is_short() {
+        for (seconds, said) in [
+            (0, "<1m"),
+            (59, "<1m"),
+            (60, "1m"),
+            (331, "6m"),
+            (3600, "1h"),
+            (9000, "2h 30m"),
+        ] {
+            assert_eq!(time_left_words(seconds), said, "{seconds}");
+        }
+    }
 
     #[test]
     fn times_and_changes_are_written_short() {

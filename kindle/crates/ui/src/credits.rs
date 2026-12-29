@@ -1,5 +1,5 @@
 //! Whom Kashkol owes: the "Credits and licences" page, and the groups of
-//! acknowledgements.md, which a test writes from here (`tests/credits.rs`).
+//! docs/acknowledgements.md, which a test writes from here (`tests/credits.rs`).
 //!
 //! The licence texts are files in the installed package, in `licences/`; the
 //! app reads one when its page asks for [`Key::LicenceText`](crate::data::Key)

@@ -2,16 +2,26 @@
 //! their drawing over a laid out page. Drawing changes pixels only, never the
 //! layout. Fields this app does not know stay as they are.
 
-#[cfg(test)]
 use kashkol_engine::Selection;
 use reading_data::{Annotation, AnnotationId, ReadingRecord};
 
-use super::PageText;
 use crate::canvas::{BLACK, Canvas, Rect};
 #[cfg(test)]
 use crate::highlighting::Stamp;
 #[cfg(test)]
 use crate::highlighting::highlight;
+use crate::page_text::PageText;
+
+/// A note's mark is never drawn smaller than this.
+const MARK_LEAST: i32 = 8;
+/// The parts of the mark, as shares of its side: its lines' thickness, where
+/// the writing starts and how much of the margin is left free beside it.
+const MARK_LINE_SHARE: i32 = 9;
+const MARK_INSET_SHARE: i32 = 4;
+const MARK_TEXT_SHARE: i32 = 3;
+/// How much of each grey of the page stays under a lightened highlight, of 255.
+const LIGHTENED: u32 = 0xdd;
+const WHOLE_GREY: u32 = u8::MAX as u32;
 
 /// One highlight of a book laid out from places (not of a PDF).
 #[derive(Clone, Debug)]
@@ -54,6 +64,17 @@ fn drawn(annotation: &Annotation) -> Option<DrawnHighlight> {
     })
 }
 
+impl DrawnHighlight {
+    /// Its words, as if they were selected.
+    pub fn selection(&self) -> Selection {
+        Selection {
+            start: self.start.clone(),
+            end: self.end.clone(),
+            text: self.text.clone(),
+        }
+    }
+}
+
 impl DrawnHighlights {
     pub fn read(book: &ReadingRecord) -> Self {
         Self {
@@ -75,6 +96,13 @@ impl DrawnHighlights {
 
     pub fn list(&self) -> &[DrawnHighlight] {
         &self.list
+    }
+
+    /// The highlight that is exactly these words.
+    pub fn exactly(&self, selection: &Selection) -> Option<&DrawnHighlight> {
+        self.list
+            .iter()
+            .find(|m| m.start == selection.start && m.end == selection.end)
     }
 
     /// The page a highlight begins on, to jump to.
@@ -131,7 +159,7 @@ impl DrawnHighlights {
         margin: i32,
         side: i32,
     ) {
-        let side = side.min(margin - side / 4).max(8);
+        let side = side.min(margin - side / MARK_INSET_SHARE).max(MARK_LEAST);
         let x = canvas.width - margin / 2 - side / 2;
         for (_, highlight, boxes) in self.on(pages, page) {
             let begins = highlight.pages.is_some_and(|(first, _)| first == page);
@@ -155,14 +183,15 @@ impl DrawnHighlights {
 
 /// A sheet of paper with two lines of writing.
 fn note_mark(canvas: &mut Canvas, x: i32, y: i32, side: i32) {
-    let thick = (side / 9).max(1);
+    let thick = (side / MARK_LINE_SHARE).max(1);
     let mut ink = |dx, dy, w, h| canvas.fill(Rect::new(x + dx, y + dy, w, h), BLACK);
     ink(0, 0, side, thick);
     ink(0, side - thick, side, thick);
     ink(0, 0, thick, side);
     ink(side - thick, 0, thick, side);
-    for line in [side / 3, side * 2 / 3 - thick] {
-        ink(side / 4, line, side - side / 2, thick);
+    let third = side / MARK_TEXT_SHARE;
+    for line in [third, side - third - thick] {
+        ink(side / MARK_INSET_SHARE, line, side - side / 2, thick);
     }
 }
 
@@ -184,17 +213,19 @@ fn paint(canvas: &mut Canvas, area: Rect, drawer: &str, thick: i32) {
     match drawer {
         "underscore" => canvas.fill(line(area.y + area.h - thick), BLACK),
         "strikeout" => canvas.fill(line(area.y + (area.h - thick) / 2), BLACK),
-        "invert" => shade(canvas, area, |p| 255 - p),
+        "invert" => shade(canvas, area, |p| !p),
         // Grey paper under the same ink
-        _ => shade(canvas, area, |p| (u32::from(p) * 0xdd / 255) as u8),
+        _ => shade(canvas, area, |p| {
+            (u32::from(p) * LIGHTENED / WHOLE_GREY) as u8
+        }),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::made_up::{LINE, Made, place};
     use super::*;
     use crate::canvas::WHITE;
+    use crate::made_up::{LINE, Made, place};
     use reading_data::HighlightStyle;
     use reading_data::RecordFolders;
 

@@ -33,6 +33,13 @@ fn is_of_notes(title: &str) -> bool {
     NOTE_TITLES.contains(&title.as_str())
 }
 
+/// The page, counted from 0, that a saved share of the book ends at: a record
+/// holds the pages read, this one with them, over all pages.
+pub fn page_of_share(share: f64, pages: u32) -> u32 {
+    let read = (share * f64::from(pages)).round() as u32;
+    read.clamp(1, pages.max(1)) - 1
+}
+
 /// The pages of notes, in order and apart.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NotePages(Vec<Range<u32>>);
@@ -116,6 +123,18 @@ mod tests {
                 place: String::new(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_saved_share_leads_back_to_its_page() {
+        for pages in [1, 3, 10, 333, 4096] {
+            for page in 0..pages {
+                let share = f64::from(page + 1) / f64::from(pages);
+                assert_eq!(page_of_share(share, pages), page);
+            }
+        }
+        assert_eq!((page_of_share(0.0, 9), page_of_share(7.0, 9)), (0, 8));
+        assert_eq!(page_of_share(0.5, 0), 0);
     }
 
     #[test]

@@ -13,6 +13,9 @@ struct Outline<'a> {
     at: Point,
 }
 
+/// No glyph is wider or higher than this.
+const MOST_PIXELS: f32 = 512.0;
+
 /// Draws a glyph whose origin is at `(gx, gy)` into the rasterizer, and
 /// returns where the rasterizer's top left corner is on the canvas.
 pub(super) fn rasterize(
@@ -28,7 +31,7 @@ pub(super) fn rasterize(
     let w = (gx + f32::from(bounds.x_max) * scale).ceil() - left;
     let h = (gy - f32::from(bounds.y_min) * scale).ceil() - top;
     // A broken font must not ask for a huge buffer.
-    if !(w >= 1.0 && h >= 1.0 && w <= 512.0 && h <= 512.0) {
+    if !(w >= 1.0 && h >= 1.0 && w <= MOST_PIXELS && h <= MOST_PIXELS) {
         return None;
     }
     // One spare column and row, so that nothing wraps into the next line.

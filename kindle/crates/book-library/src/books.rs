@@ -1,13 +1,6 @@
 //! Which names KOReader's file browser shows: `filechooser.lua` and `documentregistry.lua`.
 
-/// Extensions with a built-in document provider.
-const EXTENSIONS: &[&str] = &[
-    "azw", "cbr", "cbt", "cbz", "cfb", "chm", "djv", "djvu", "doc", "docm", "docx", "epub",
-    "epub3", "fb2", "fb3", "gif", "hdp", "htm", "html", "htmlz", "j2k", "jp2", "jpeg", "jpg",
-    "jxr", "log", "md", "mobi", "odt", "pam", "pbm", "pdb", "pdf", "pgm", "png", "pnm", "ppm",
-    "pptx", "prc", "py", "rtf", "sh", "svg", "tar", "tcr", "tif", "tiff", "txt", "wdp", "webp",
-    "xhtml", "xlsx", "xml", "xps", "zip",
-];
+use book_files::format::KOREADER_LISTS;
 
 /// Extension without its dot, empty when there is none.
 pub(crate) fn suffix(name: &[u8]) -> &[u8] {
@@ -19,7 +12,7 @@ pub(crate) fn suffix(name: &[u8]) -> &[u8] {
 pub(crate) fn is_book(name: &[u8], extra: &[String]) -> bool {
     let suffix = suffix(name);
     let is = |known: &str| suffix.eq_ignore_ascii_case(known.as_bytes());
-    EXTENSIONS.iter().any(|e| is(e)) || extra.iter().any(|e| is(e))
+    KOREADER_LISTS.iter().any(|e| is(e)) || extra.iter().any(|e| is(e))
 }
 
 pub(crate) fn is_excluded_folder(name: &[u8]) -> bool {

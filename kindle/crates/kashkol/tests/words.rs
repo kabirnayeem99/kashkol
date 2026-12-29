@@ -14,7 +14,7 @@ use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
 use kashkol::screens::ScreenRequest::Update;
 use kashkol::screens::reading::OpenBook;
-use kashkol::screens::words::overlay;
+use kashkol::screens::words::overlay::{self, Question};
 use kashkol::screens::{
     Context, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts, highlights,
 };
@@ -77,6 +77,17 @@ impl Desk {
     fn tap(&mut self, screen: &mut OpenBook, at: (i32, i32)) -> ScreenRequest {
         self.with(|_, context| screen.tap(at.0, at.1, context))
     }
+}
+
+/// Where the choices of a question are.
+fn choices(desk: &mut Desk, asked: Question) -> Vec<kashkol::canvas::Rect> {
+    overlay::buttons(&desk.metrics, &mut desk.fonts, asked)
+}
+
+/// A place on each choice of the question whether a highlight is to go.
+fn remove_or_not(desk: &mut Desk) -> [(i32, i32); 2] {
+    let asked = choices(desk, Question::Delete { has_note: false });
+    [0, 1].map(|i| (asked[i].x + 20, asked[i].y + 20))
 }
 
 /// The middle of a word on the line at about `y`.
@@ -236,8 +247,7 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     let remove = (bar.x + bar.w / 4, bar.y + bar.h / 4);
     // Not after all: one tap, and nothing lies over the page.
     desk.tap(&mut screen, remove);
-    let delete = overlay::delete_button(&desk.metrics, area);
-    let cancel = (area.x + desk.metrics.scale(140) + 20, delete.y + 20);
+    let [cancel, delete] = remove_or_not(desk);
     assert_eq!(desk.tap(&mut screen, cancel), Update(Refresh::Partial));
     assert_eq!(desk.draw(&mut screen), marked, "{language}: cancel");
     // Copy, and a tap beside the bar and the words, leave as much.
@@ -252,8 +262,7 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     desk.draw(&mut screen);
     desk.tap(&mut screen, remove);
     assert!(kept().contains("underscore"), "not before the answer");
-    let delete = overlay::delete_button(&desk.metrics, area);
-    desk.tap(&mut screen, (delete.x + 20, delete.y + 20));
+    desk.tap(&mut screen, delete);
     assert!(!kept().contains("underscore"), "{language}: {}", kept());
     assert_eq!(desk.draw(&mut screen), plain, "{language}");
 
@@ -264,8 +273,9 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     desk.tap(&mut screen, (bar.x + bar.w / 8, bar.y + bar.h / 2));
     assert!(kept().contains("underscore"), "one word: {}", kept());
     over(&mut screen, desk, row, true);
-    let whole = kashkol::canvas::Rect::new(0, 0, 1072, 1448);
-    let [.., delete] = overlay::three_buttons(&desk.metrics, whole);
+    let delete = *choices(desk, Question::Held { has_note: false })
+        .last()
+        .expect("a button");
     over(&mut screen, desk, (delete.x + 20, delete.y + 20), false);
     assert!(!kept().contains("underscore"), "{language}: {}", kept());
     // KOReader's place for it stays empty.

@@ -4,11 +4,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::book::EpubPackage;
+use crate::contents::contents;
 use crate::error::Result;
-use crate::href;
-use crate::markup::{decode_entities, TokenKind};
 use crate::text::body_text;
-use crate::tree::Tree;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
@@ -50,63 +48,13 @@ pub fn book_sections(path: &Path) -> Result<Vec<Section>> {
     }
 }
 
-/// The first entry of the table of contents for each file, from the EPUB 3 nav
-/// or else the NCX
+/// The first entry of the table of contents for each file
 fn titles(book: &mut EpubPackage) -> HashMap<String, String> {
-    let mut entries = Vec::new();
-    if let Some((path, source)) = book
-        .nav_name()
-        .and_then(|name| Some((name.clone(), book.text(&name).ok()?)))
-    {
-        let tree = Tree::html(&source.text);
-        let navs: Vec<usize> = tree.named("nav").collect();
-        let is_toc = |nav: &&usize| {
-            let kind = tree.attribute(**nav, "epub:type").unwrap_or_default();
-            kind.split_whitespace().any(|k| k == "toc")
-        };
-        let toc = navs.iter().find(is_toc).or(navs.first()).copied();
-        for link in tree.named("a") {
-            if toc.is_some_and(|nav| tree.range(nav).contains(&tree.range(link).start)) {
-                let target = tree.attribute(link, "href");
-                let target = target.and_then(|t| href::resolve(&path, &t));
-                entries.extend(target.map(|t| (t, text_of(&tree, link))));
-            }
-        }
-    }
-    if entries.is_empty() {
-        if let Some((path, source)) = book
-            .ncx_name()
-            .and_then(|name| Some((name.clone(), book.text(&name).ok()?)))
-        {
-            let tree = Tree::xml(&source.text);
-            for point in tree.named("navpoint") {
-                let target = tree.children(point, "content").next();
-                let target = target.and_then(|c| tree.attribute(c, "src"));
-                let target = target.and_then(|t| href::resolve(&path, &t));
-                let label = tree.children(point, "navlabel").next();
-                entries.extend(target.zip(label.map(|l| text_of(&tree, l))));
-            }
-        }
-    }
     let mut titles = HashMap::new();
-    for (name, title) in entries {
-        if let Some(name) = book.find_similar(&name) {
-            if !title.is_empty() {
-                titles.entry(name.to_owned()).or_insert(title);
-            }
-        }
+    for entry in contents(book) {
+        titles.entry(entry.name).or_insert(entry.title);
     }
     titles
-}
-
-fn text_of(tree: &Tree<'_>, node: usize) -> String {
-    let mut text = String::new();
-    for token in tree.inner(node) {
-        if token.kind == TokenKind::Text {
-            text.push_str(&decode_entities(token.text(tree.source)));
-        }
-    }
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]

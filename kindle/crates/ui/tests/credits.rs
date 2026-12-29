@@ -1,6 +1,6 @@
 //! The credits' list of Rust libraries and their licence texts are written from
 //! what Cargo says the program links, and this fails when they are out of date.
-//! `KASHKOL_BLESS=1` writes them again, and the groups of acknowledgements.md
+//! `KASHKOL_BLESS=1` writes them again, and the groups of docs/acknowledgements.md
 //! from the credits page's.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -188,10 +188,10 @@ fn the_acknowledgements_are_the_credits() {
         if e.url.is_empty() {
             e.name.to_owned()
         } else {
-            // The list of libraries is a file of the repository itself.
+            // The list of libraries is a file of the repository itself, seen from `docs`.
             let url = e
                 .url
-                .trim_start_matches("https://github.com/kabirnayeem99/kashkol/blob/main/");
+                .replace("https://github.com/kabirnayeem99/kashkol/blob/main/", "../");
             format!("[{}]({url})", e.name)
         }
     };
@@ -207,7 +207,7 @@ fn the_acknowledgements_are_the_credits() {
             wanted += &format!("- {}: {}\n", named(entry), entry.line);
         }
     }
-    let path = here().join("../../../acknowledgements.md");
+    let path = here().join("../../../docs/acknowledgements.md");
     let kept = std::fs::read_to_string(&path).expect("the file");
     let at = kept.find("\n## Licences").expect("the licences");
     if std::env::var_os("KASHKOL_BLESS").is_some() {

@@ -38,7 +38,7 @@ pub mod settings;
 pub use crate::settings_data;
 mod shared;
 pub mod sleep;
-pub mod ssh;
+use crate::ssh_switch as ssh;
 pub mod statistics;
 pub mod test_page;
 pub mod toolbar;

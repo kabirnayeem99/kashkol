@@ -6,6 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+/// The brightest the Kindle's light goes, and the warmest.
+pub const LIGHT_MAX: u8 = 24;
 /// The note of what the file held, for the launcher after a crash.
 const NOTE: &str = "light-out";
 

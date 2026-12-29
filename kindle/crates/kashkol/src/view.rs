@@ -6,10 +6,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use kashkol_services::subjects::Subjects;
-use languages::{alphabetical, title_key, two_letter_code};
+use languages::{author_key, title_key, two_letter_code};
 
-use crate::catalogue::{Book, Catalogue, ReadingStatus};
-use crate::search::fold;
+use crate::catalogue::{AUTHORS_APART, Book, Catalogue, ReadingStatus};
+use languages::search::fold;
 
 /// A folder's or group's tile shows this many of its books' covers
 const COVERS_OF_A_TILE: usize = 4;
@@ -174,7 +174,7 @@ fn order(catalogue: &Catalogue, books: &mut [u32], filter: &Filter, sort: Sort) 
             // Books without an author last.
             (
                 b.authors.is_empty(),
-                alphabetical(&fold(&b.authors)),
+                first_author_key(&b.authors),
                 fold(&b.series),
                 b.series_index.to_bits(),
                 title_key(&fold(&b.title)),
@@ -220,7 +220,7 @@ pub fn items(catalogue: &Catalogue, subjects: &Subjects, filter: &Filter, sort: 
     let mut folders: BTreeMap<&Path, Vec<u32>> = BTreeMap::new();
     let mut books = Vec::new();
     for (i, book) in catalogue.books.iter().enumerate() {
-        let Ok(below) = book.path.strip_prefix(&filter.folder) else {
+        let Ok(below) = book.path.as_path().strip_prefix(&filter.folder) else {
             continue;
         };
         let shown = wanted
@@ -236,7 +236,7 @@ pub fn items(catalogue: &Catalogue, subjects: &Subjects, filter: &Filter, sort: 
             && filter
                 .author
                 .as_ref()
-                .is_none_or(|a| book.authors.split(", ").any(|name| name == a))
+                .is_none_or(|a| book.authors.split(AUTHORS_APART).any(|name| name == a))
             && filter.series.as_ref().is_none_or(|s| *book.series == **s)
             && match &filter.group {
                 Some(Group::Series(s)) => *book.series == **s,
@@ -349,6 +349,12 @@ fn by_subject(
 /// "1 book", "2 books".
 pub fn books_count(count: usize) -> String {
     counted(count, "book")
+}
+
+/// Where a book is listed by its first author, whose last name counts.
+fn first_author_key(authors: &str) -> String {
+    let first = authors.split(AUTHORS_APART).next().unwrap_or_default();
+    author_key(first, &fold(first))
 }
 
 pub fn counted(count: usize, one: &str) -> String {

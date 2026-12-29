@@ -1,5 +1,4 @@
 use crate::changes::{apply, check_custom_value};
-use crate::epub;
 use crate::error::{Error, IoContext, Result};
 use crate::fsops::{self, Fingerprint, Staged, Undo, WriteLock};
 use crate::fulltext;
@@ -7,9 +6,9 @@ use crate::model::{
     AddKind, AddResult, Book, BookDetails, BookGroup, BookGroupCount, CustomColumn, CustomValue,
     DeletedBook, DetailsChange, ScanReport, SearchQuery, SearchResults,
 };
-use crate::outside::{details_from_name, holds_details};
 use crate::store::{self, FileRow, NewBook};
-use crate::{names, scan, schema, search};
+use crate::{names, outside, scan, schema, search};
+use book_files::format;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -80,6 +79,7 @@ impl Library {
         let mut db = Connection::open(data.join("library.db"))?;
         schema::configure(&db)?;
         schema::migrate(&mut db)?;
+        store::fold_again(&mut db)?;
         Ok(Library {
             inner: Arc::new(Inner {
                 root,
@@ -145,8 +145,9 @@ impl Library {
 
     fn add_to(&self, lock: &WriteLock, file: PathBuf, book: Option<i64>) -> Result<AddResult> {
         let name = file_name(&file)?;
-        let (stem, format) = names::split_ext(&name);
-        if !names::is_book_format(&format) {
+        let parts = format::split(&name);
+        let (stem, format) = (parts.stem, parts.format);
+        if !format::is_library_format(&format) {
             return Err(Error::UnsupportedFormat(file));
         }
         let of_same_format = match book {
@@ -196,7 +197,7 @@ impl Library {
             });
         }
 
-        let details = describe(staged.path(), stem, &format);
+        let details = outside::describe(staged.path(), stem, &format);
         let mut undo = Undo::default();
         let existing = match book {
             Some(id) => Some(id),
@@ -215,7 +216,7 @@ impl Library {
         let placed = self.put_in_folder(
             &mut staged,
             &print,
-            &format,
+            &parts.ending,
             &title,
             &authors,
             existing,
@@ -268,8 +269,8 @@ impl Library {
                 warning: None,
             });
         }
-        let (stem, format) = names::split_ext(name);
-        let details = describe(&self.root().join(name), stem, &format);
+        let format::FileName { stem, format, .. } = format::split(name);
+        let details = outside::describe(&self.root().join(name), stem, &format);
         let same_stem = store::files_by_stem(&self.db(), name)?;
         let existing = match (book, same_stem.first()) {
             (Some(id), _) => Some(id),
@@ -298,7 +299,7 @@ impl Library {
             self.put_in_folder(
                 staged,
                 print,
-                &known.format,
+                &format::split(&known.name).ending,
                 &details.title,
                 &details.authors,
                 Some(known.book_id),
@@ -328,7 +329,7 @@ impl Library {
         &self,
         staged: &mut Staged,
         print: &Fingerprint,
-        format: &str,
+        ending: &str,
         title: &str,
         authors: &[String],
         book: Option<i64>,
@@ -336,8 +337,8 @@ impl Library {
     ) -> Result<String> {
         let on_disk = self.names_on_disk()?;
         for copy in 1.. {
-            let stem = names::file_name_for(title, authors, format, copy);
-            let name = format!("{stem}.{format}");
+            let stem = names::file_name_for(title, authors, ending, copy);
+            let name = format!("{stem}.{ending}");
             if self.stem_belongs_to_another(&name, book)? {
                 continue;
             }
@@ -391,7 +392,7 @@ impl Library {
         &self,
         name: &str,
         print: &Fingerprint,
-        details: FileContents,
+        details: outside::FileContents,
         existing: Option<i64>,
     ) -> Result<AddResult> {
         let print = self.after_put(name, print)?;
@@ -477,17 +478,18 @@ impl Library {
     ) -> Result<Vec<(FileRow, String)>> {
         let mut files = store::book_files(&self.db(), id)?;
         files.retain(|f| !f.missing);
-        let Some(longest) = files.iter().map(|f| &f.format).max_by_key(|f| f.len()) else {
+        let ending = |file: &FileRow| format::split(&file.name).ending;
+        let Some(longest) = files.iter().map(ending).max_by_key(String::len) else {
             return Ok(Vec::new());
         };
         let own: HashSet<&str> = files.iter().map(|f| f.key.as_str()).collect();
         let on_disk = self.names_on_disk()?;
         let mut stem = String::new();
         for copy in 1.. {
-            stem = names::file_name_for(&details.title, &details.authors, longest, copy);
+            stem = names::file_name_for(&details.title, &details.authors, &longest, copy);
             let mut free = true;
             for file in &files {
-                let name = format!("{stem}.{}", file.format);
+                let name = format!("{stem}.{}", ending(file));
                 let key = names::key(&name);
                 let taken = on_disk.contains(&key) && !own.contains(key.as_str());
                 free &= !taken && !self.stem_belongs_to_another(&name, Some(id))?;
@@ -498,7 +500,7 @@ impl Library {
         }
         let mut renamed: Vec<(FileRow, String)> = Vec::new();
         for file in files {
-            let name = format!("{stem}.{}", file.format);
+            let name = format!("{stem}.{}", ending(&file));
             if name == file.name {
                 continue;
             }
@@ -755,37 +757,4 @@ pub(crate) fn file_name(path: &Path) -> Result<String> {
         .and_then(|name| name.to_str())
         .map(str::to_owned)
         .ok_or_else(|| Error::UnsupportedFormat(path.to_owned()))
-}
-
-struct FileContents {
-    details: BookDetails,
-    cover: Option<Vec<u8>>,
-    warning: Option<String>,
-}
-
-fn describe(path: &Path, stem: &str, format: &str) -> FileContents {
-    let from_name = details_from_name(stem);
-    if !holds_details(format) {
-        return FileContents {
-            details: from_name,
-            cover: None,
-            warning: None,
-        };
-    }
-    match epub::read(path) {
-        Ok(info) => {
-            let mut details = info.details;
-            details.fill_from(from_name);
-            FileContents {
-                details,
-                cover: info.cover,
-                warning: info.cover_problem.map(|e| format!("no cover: {e}")),
-            }
-        }
-        Err(e) => FileContents {
-            details: from_name,
-            cover: None,
-            warning: Some(format!("book details taken from the file name: {e}")),
-        },
-    }
 }

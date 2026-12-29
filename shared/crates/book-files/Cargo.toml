@@ -1,0 +1,10 @@
+[package]
+name = "book-files"
+description = "The rules about the names of book files: formats, titles, safe names"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

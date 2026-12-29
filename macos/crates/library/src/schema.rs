@@ -3,7 +3,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 /// One entry per database version. Never change an entry that was released,
 /// add a new one.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9];
 
 const V1: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -251,6 +251,39 @@ CREATE TABLE sent_files (
 ) STRICT, WITHOUT ROWID;
 ";
 
+/// The percentage of a place may be unknown, which was kept as 0 before. SQLite
+/// drops a NOT NULL only by making the table anew.
+const V9: &str = "
+CREATE TABLE new_places (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    format TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('mac', 'device')),
+    place TEXT,
+    page INTEGER,
+    percent REAL,
+    dom_version INTEGER,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (book_id, format, source)
+) STRICT, WITHOUT ROWID;
+INSERT INTO new_places SELECT * FROM places;
+DROP TABLE places;
+ALTER TABLE new_places RENAME TO places;
+
+CREATE TABLE new_kashkol_places (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    format TEXT NOT NULL,
+    place TEXT,
+    page INTEGER,
+    percent REAL,
+    dom_version INTEGER,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (book_id, format)
+) STRICT, WITHOUT ROWID;
+INSERT INTO new_kashkol_places SELECT * FROM kashkol_places;
+DROP TABLE kashkol_places;
+ALTER TABLE new_kashkol_places RENAME TO kashkol_places;
+";
+
 pub(crate) fn configure(conn: &Connection) -> Result<()> {
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -344,6 +377,35 @@ mod tests {
         );
         assert_eq!(one("SELECT text FROM deleted_highlights"), "gone");
         assert_eq!(one("SELECT concat(status_set IS NULL) FROM reading"), "1");
+    }
+
+    #[test]
+    fn places_stay_and_may_now_lack_a_percentage() {
+        let mut db = Connection::open_in_memory().unwrap();
+        configure(&db).unwrap();
+        for migration in &MIGRATIONS[..8] {
+            db.execute_batch(migration).unwrap();
+        }
+        db.pragma_update(None, "user_version", 8).unwrap();
+        db.execute_batch(
+            "INSERT INTO books (id, uuid, title, added_at, modified_at) VALUES (1, 'u', 'x', 0, 0);
+             INSERT INTO places VALUES (1, 'epub', 'mac', '/a', NULL, 42.5, 7, 9);
+             INSERT INTO kashkol_places VALUES (1, 'pdf', NULL, 3, 10.0, NULL, 9);",
+        )
+        .unwrap();
+        migrate(&mut db).unwrap();
+        let one = |sql: &str| -> String { db.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(
+            one("SELECT concat_ws(',', format, source, place, percent, dom_version) FROM places"),
+            "epub,mac,/a,42.5,7"
+        );
+        assert_eq!(
+            one("SELECT concat_ws(',', format, page, percent) FROM kashkol_places"),
+            "pdf,3,10.0"
+        );
+        db.execute("UPDATE places SET percent = NULL", []).unwrap();
+        db.execute("UPDATE kashkol_places SET percent = NULL", [])
+            .unwrap();
     }
 
     #[test]

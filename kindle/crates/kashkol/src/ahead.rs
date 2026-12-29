@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 use reading_data::AppSettings;
 
+use reading_data::Progress;
+
 use crate::catalogue::{Book, ReadingStatus};
 use crate::layout::ScreenMetrics;
 use crate::log;
@@ -28,7 +30,7 @@ const MAX_BOOKS: usize = 8;
 const RECENTLY_READ: usize = 3;
 const NEWEST_UNREAD: usize = 3;
 /// Thousandths of a book read, from which the next of its series is likely.
-const NEXT_AFTER_PERMILLE: u16 = 500;
+const NEXT_AFTER: Progress = Progress(500);
 /// The engine keeps no layout of a smaller file: it opens at once anyway.
 const SMALLEST_FILE: u64 = 30_000;
 /// Without a touch for this long, the next books are looked at.
@@ -53,7 +55,7 @@ pub fn likely_books(books: &[Book]) -> Vec<&Path> {
         .filter(|b| begun(b) || b.status == ReadingStatus::Finished);
     let last = read.clone().next();
     let next = last
-        .filter(|b| b.status == ReadingStatus::Finished || b.permille >= NEXT_AFTER_PERMILLE)
+        .filter(|b| b.status == ReadingStatus::Finished || b.progress >= NEXT_AFTER)
         .and_then(|b| next_of_series(books, b));
     let unread = newest_first.filter(|b| b.status == ReadingStatus::Unread && !b.opened);
     let mut likely: Vec<&Path> = Vec::new();
@@ -64,7 +66,7 @@ pub fn likely_books(books: &[Book]) -> Vec<&Path> {
         .chain(unread.take(NEWEST_UNREAD));
     for book in all {
         if !likely.contains(&book.path.as_path()) {
-            likely.push(&book.path);
+            likely.push(book.path.as_path());
         }
     }
     likely.truncate(MAX_BOOKS);
@@ -73,7 +75,7 @@ pub fn likely_books(books: &[Book]) -> Vec<&Path> {
 
 /// Whether a layout made ahead saves anything for this book.
 fn gains(book: &Book) -> bool {
-    book.size >= SMALLEST_FILE && is_laid_out(&book.path)
+    book.size >= SMALLEST_FILE && is_laid_out(book.path.as_path())
 }
 
 fn next_of_series<'a>(books: &'a [Book], after: &Book) -> Option<&'a Book> {
@@ -314,7 +316,7 @@ mod tests {
         let mut books: Vec<Book> = [part("4", 4.0), part("3", 3.0), second].into();
         books.extend(others);
         assert_eq!(names(&books), ["2", "other", "4", "3"]);
-        books[2].permille = NEXT_AFTER_PERMILLE;
+        books[2].progress = NEXT_AFTER;
         assert_eq!(names(&books), ["2", "3", "other", "4"]);
         // Finished, it is not laid out itself.
         books[2].status = ReadingStatus::Finished;

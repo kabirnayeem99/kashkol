@@ -1,54 +1,17 @@
 import PDFKit
 
+/// Text folded as the library's search folds it, with the way back to the places in it
 struct FoldedText {
     let text: NSString
-    private let places: [Int32]
+    private let places: [UInt32]
     private let originalLength: Int
 
-    init(_ original: String, withoutSpaces: Bool = false) {
-        var units: [UInt16] = []
-        var places: [Int32] = []
-        units.reserveCapacity(original.utf16.count)
-        places.reserveCapacity(original.utf16.count)
-        var place: Int32 = 0
-        var afterSpace = true
-        for scalar in original.unicodeScalars {
-            defer { place += scalar.value > 0xFFFF ? 2 : 1 }
-            if scalar.properties.isWhitespace {
-                if !afterSpace, !withoutSpaces {
-                    units.append(32)
-                    places.append(place)
-                }
-                afterSpace = true
-                continue
-            }
-            afterSpace = false
-            if scalar.value < 0x80 {
-                let value = UInt16(scalar.value)
-                units.append(65...90 ~= value ? value + 32 : value)
-                places.append(place)
-                continue
-            }
-            for part in String(scalar).decomposedStringWithCompatibilityMapping.lowercased().unicodeScalars {
-                guard let kept = Self.simple(part) else { continue }
-                for unit in String(kept).utf16 {
-                    units.append(unit)
-                    places.append(place)
-                }
-            }
-        }
-        text = String(decoding: units, as: UTF16.self) as NSString
-        self.places = places
+    /// `exact` for finding marked words again: punctuation counts, spaces do not
+    init(_ original: String, exact: Bool = false) {
+        let folded = foldSearchText(text: original, exact: exact)
+        text = folded.text as NSString
+        places = folded.places
         originalLength = original.utf16.count
-    }
-
-    private static func simple(_ scalar: Unicode.Scalar) -> Unicode.Scalar? {
-        switch scalar.value {
-        case 0xFFFC, 0x0300...0x036F, 0x064B...0x065F, 0x0670, 0x0640, 0x00AD, 0x200B...0x200F, 0xFEFF: nil
-        case 0x064A, 0x0649: "\u{06CC}"
-        case 0x0643: "\u{06A9}"
-        default: scalar
-        }
     }
 
     func ranges(of needle: FoldedText, limit: Int = .max) -> [NSRange] {
@@ -114,8 +77,8 @@ actor PDFText {
     }
 
     func range(of highlighted: String, page index: Int) -> NSRange? {
-        let needle = FoldedText(highlighted, withoutSpaces: true)
-        return FoldedText(text(index).original, withoutSpaces: true).ranges(of: needle, limit: 1).first
+        let needle = FoldedText(highlighted, exact: true)
+        return FoldedText(text(index).original, exact: true).ranges(of: needle, limit: 1).first
     }
 }
 

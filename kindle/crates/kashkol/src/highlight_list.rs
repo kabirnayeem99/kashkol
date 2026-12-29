@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use reading_data::{AnnotationId, ReadingRecord, RecordFolders};
 
 use crate::catalogue::Book;
+use crate::drawn_highlights::{DrawnHighlight, DrawnHighlights};
 use crate::highlighting;
-use crate::screens::words::highlights::{DrawnHighlight, DrawnHighlights};
+use crate::notes;
 
 pub(crate) struct Shown {
     /// The book, if it is not the open one.
@@ -22,17 +23,11 @@ pub(crate) struct Shown {
     pub(crate) text: String,
 }
 
-pub(crate) fn shown(
-    highlight: &DrawnHighlight,
-    book: Option<PathBuf>,
-    title: Option<String>,
-) -> Shown {
-    // One row, though the words may cross paragraphs
-    let words: Vec<&str> = highlight.text.split_whitespace().collect();
+fn shown(highlight: &DrawnHighlight, book: Option<PathBuf>, title: Option<String>) -> Shown {
     Shown {
         book,
         id: highlight.id.clone(),
-        words: format!("“{}”", words.join(" ")),
+        words: notes::quoted(&highlight.text),
         note: highlight.note.clone(),
         chapter: highlight.chapter.clone(),
         title,
@@ -40,6 +35,42 @@ pub(crate) fn shown(
         end: highlight.end.clone(),
         text: highlight.text.clone(),
     }
+}
+
+/// The highlights of the open book, from its record.
+pub(crate) fn of_record(record: &ReadingRecord) -> Vec<Shown> {
+    let highlights = DrawnHighlights::read(record);
+    let each = |m| shown(m, None, None);
+    highlights.list().iter().map(each).collect()
+}
+
+/// The line under the words of a row: what is known of the highlight.
+pub(crate) fn detail(highlight: &Shown, page: Option<u32>) -> String {
+    let parts: Vec<String> = [
+        highlight.title.clone(),
+        highlight.chapter.clone(),
+        page.map(|p| format!("page {}", p + 1)),
+        highlight.note.as_ref().map(|n| format!("Note: {n}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    parts.join(" · ")
+}
+
+/// The first row of the screenful after or before the one that starts at `top`.
+pub(crate) fn turned(top: usize, len: usize, per: usize, on: bool) -> Option<usize> {
+    if on {
+        Some(top + per).filter(|&t| t < len)
+    } else {
+        (top > 0).then(|| top.saturating_sub(per))
+    }
+}
+
+/// The start of the screenful that holds `top`, of a list of `len` rows.
+pub(crate) fn screenful_start(top: usize, len: usize, per: usize) -> usize {
+    let top = top.min(len.saturating_sub(1));
+    top - top % per
 }
 
 /// What a book's kept data has, for one that is not open.
@@ -97,6 +128,16 @@ mod tests {
     }
 
     #[test]
+    fn a_list_turns_by_screenfuls() {
+        assert_eq!(turned(0, 9, 4, true), Some(4));
+        assert_eq!(turned(8, 9, 4, true), None);
+        assert_eq!(turned(4, 9, 4, false), Some(0));
+        assert_eq!(turned(0, 9, 4, false), None);
+        assert_eq!(screenful_start(9, 9, 4), 8);
+        assert_eq!(screenful_start(5, 0, 4), 0);
+    }
+
+    #[test]
     fn a_deleted_highlight_is_gone_from_the_record() {
         let folder = tempfile::tempdir().expect("a folder");
         let path = folder.path().join("made-up.epub");
@@ -119,6 +160,8 @@ mod tests {
         let listed = kept_of(Some(folder.path()), &path, Some("A title".into()));
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].words, "“made up words”");
+        assert_eq!(detail(&listed[0], None), "A title · One");
+        assert_eq!(detail(&listed[0], Some(0)), "A title · One · page 1");
         delete(Some(folder.path()), &mut record, &listed[0]);
         assert!(kept_of(Some(folder.path()), &path, None).is_empty());
     }

@@ -2,7 +2,7 @@
 
 use crate::lane::State;
 use kashkol_lookup::Dictionaries;
-use kashkol_reading_data::{ReadingRecord, RecordFolders};
+use kashkol_reading_data::{PageNumber, ReadingRecord, RecordFolders};
 use kashkol_stats::{Session, Settings, Statistics};
 use kashkol_subjects::{Override, Subjects};
 use kashkol_wiki::Wikipedia;
@@ -74,9 +74,9 @@ impl Recording {
     }
 
     /// The reader shows `page`. Writes when it is time to.
-    pub fn turn(&mut self, page: u32, now: i64) -> Result<(), kashkol_stats::Error> {
+    pub fn turn(&mut self, page: PageNumber, now: i64) -> Result<(), kashkol_stats::Error> {
         if let Some(session) = &mut self.session
-            && session.turn(page, now)
+            && session.turn(page.0, now)
         {
             self.statistics.flush(session, now)?;
         }

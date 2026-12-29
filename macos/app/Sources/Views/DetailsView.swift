@@ -76,7 +76,7 @@ private struct BookDetails: View {
                     ForEach(ReadingStatus.all, id: \.self) { Text($0.title).tag($0) }
                 }
                 if let progress = book.progress {
-                    ProgressView(value: progress, total: 100) { Text("\(Int(progress.rounded()))% read").font(.callout) }
+                    ProgressView(value: progress, total: 100) { Text("\(shownPercent(progress: progress))% read").font(.callout) }
                 }
                 if let stars = book.koreaderStars { Text(String(repeating: "★", count: Int(stars))).help("Rated in KOReader") }
                 if let review = book.review { Text(review).textSelection(.enabled) }

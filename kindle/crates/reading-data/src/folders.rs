@@ -52,7 +52,9 @@ impl RecordFolders {
     }
 }
 
-pub(crate) use record::{file_name, stem};
+pub(crate) use record::file_name;
+#[cfg(test)]
+pub(crate) use record::stem;
 
 pub(crate) struct Folders {
     /// Beside the book; never in Kashkol's own store

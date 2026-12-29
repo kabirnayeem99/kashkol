@@ -1,12 +1,15 @@
 //! The catalogue for e-reader apps, OPDS 1.2, laid out as calibre's
 
 use crate::http::{Request, Response};
+use crate::pages::book_count;
 use crate::routes::{
     download_name, group_from_word, is_present, list_page, Answer, Failure, Listing, Site,
 };
 use crate::text::{self, encode, escape};
 use kashkol_epub::safe_html;
+use kashkol_library::series_number;
 use kashkol_library::{Book, BookGroup, SortBy};
+use languages::english_name;
 
 const PER_PAGE: u32 = 50;
 const NAVIGATION: &str = "application/atom+xml;profile=opds-catalog;kind=navigation";
@@ -137,7 +140,7 @@ impl<'a> OpdsFeed<'a> {
         if let Some(series) = &book.series {
             let index = book
                 .series_index
-                .map_or(String::new(), |i| format!(" [{i}]"));
+                .map_or(String::new(), |i| format!(" [{}]", series_number(i)));
             about = format!("<p>Series: {}{index}</p>", escape(series));
         }
         about += &safe_html(book.description.as_deref().unwrap_or_default());
@@ -222,14 +225,10 @@ fn group_feed(
     let skipped = (number - 1) as usize * PER_PAGE as usize;
     for item in all.iter().skip(skipped).take(PER_PAGE as usize) {
         let shown = match group {
-            BookGroup::Language => text::language(&item.value),
+            BookGroup::Language => english_name(&item.value),
             _ => &item.value,
         };
-        let about = if item.books == 1 {
-            "1 book".to_owned()
-        } else {
-            format!("{} books", item.books)
-        };
+        let about = book_count(item.books);
         let address = format!("/opds/by/{kind}?v={}", encode(&item.value));
         feed.folder(
             &format!(":{kind}:{}", encode(&item.value)),
@@ -302,7 +301,7 @@ pub(crate) fn answer(site: &Site, request: &Request, path: &[&str]) -> Answer {
                 _ => SortBy::Title,
             };
             let title = match group {
-                BookGroup::Language => text::language(&value).to_owned(),
+                BookGroup::Language => english_name(&value).to_owned(),
                 _ => value.clone(),
             };
             let address = format!("/opds/by/{kind}?v={}&", encode(&value));

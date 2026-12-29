@@ -9,6 +9,14 @@ use std::time::SystemTime;
 pub const BY_PATH: &str = "docsettings";
 /// And its folder for those kept by the books' checksum
 pub const BY_HASH: &str = "hashdocsettings";
+/// What a book's record folder ends in
+pub const FOLDER_SUFFIX: &str = ".sdr";
+/// What the name of a record file begins with
+pub const FILE_PREFIX: &str = "metadata.";
+/// The file in a record folder with the details set by hand
+pub const CUSTOM_DETAILS: &str = "custom_metadata.lua";
+/// What the name of a cover set by hand begins with, in a record folder
+pub const COVER_PREFIX: &str = "cover.";
 /// What KOReader adds to the name of the copy from before
 pub const BACKUP_SUFFIX: &str = ".old";
 
@@ -24,7 +32,7 @@ pub fn file_name(book: &str) -> String {
         .map(|dot| &book[dot + 1..])
         .filter(|s| !s.is_empty())
         .unwrap_or("_");
-    format!("metadata.{suffix}.lua")
+    format!("{FILE_PREFIX}{suffix}.lua")
 }
 
 /// The name KOReader gave the record before that, only ever beside the book
@@ -35,13 +43,13 @@ pub fn earlier_name(book: &str) -> String {
 
 /// The record folder of a book: beside it, or under [`BY_PATH`]
 pub fn folder(book: &str) -> String {
-    format!("{}.sdr", stem(book))
+    format!("{}{FOLDER_SUFFIX}", stem(book))
 }
 
 /// The record folder under [`BY_HASH`], `ab/abcd….sdr`. `None` if `md5` is not
 /// a checksum
 pub fn hash_folder(md5: &str) -> Option<String> {
-    Some(format!("{}/{md5}.sdr", md5.get(..2)?))
+    Some(format!("{}/{md5}{FOLDER_SUFFIX}", md5.get(..2)?))
 }
 
 /// One copy of a record that is there

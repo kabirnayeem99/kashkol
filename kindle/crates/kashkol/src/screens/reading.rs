@@ -19,9 +19,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use kashkol_engine::{Document, PageStyle};
-use reading_data::{AppSettings, FullRefresh};
+use reading_data::AppSettings;
 use ui::draw::{Refresh as Ink, Retained};
-use ui::widgets::{self, Kind, Node, ReadingLine};
+use ui::widgets::{self, Kind, Node};
 
 use self::mark::MarkInMargin;
 use self::parts::{LayoutProcess, SectionOnly, wake_in};
@@ -30,15 +30,15 @@ use crate::canvas::{Canvas, Rect, WHITE};
 use crate::counted::NotePages;
 use crate::gesture_actions::status_line_shown;
 use crate::layout::ScreenMetrics;
+use crate::reading_page::{LineFacts, nearly_empty, reading_line, turn_refresh};
 use crate::reading_time;
 use crate::screens::book_search::Found;
 use crate::screens::links::Links;
 use crate::screens::pages::FixedBook;
-use crate::screens::settings::{battery, clock_and_date, now};
+use crate::screens::settings::{battery, now};
 use crate::screens::words::Words;
 use crate::screens::{Context, Refresh, Screen, ScreenRequest, draw_with_ui, toolbar};
 use crate::section_log::SectionLog;
-pub(crate) use crate::toolbar_state::time_words;
 
 pub(crate) use open::is_laid_out;
 pub use open::{LAYOUT_CACHE, NOT_OPENABLE, openable};
@@ -46,13 +46,13 @@ pub(crate) use parts::available_memory_kb;
 pub(crate) use plan::LayoutPlan;
 
 /// The height of the line under the page, with its progress bar.
+const LINE_HIGH: i32 = 56;
+
 fn reading_line_height(metrics: &ScreenMetrics) -> i32 {
-    metrics.scale(56)
+    metrics.scale(LINE_HIGH)
 }
 
 const LOW_BATTERY: &str = "The battery is at 15% or less. Charge the Kindle soon.";
-/// Percent, as the settings' switch says.
-const WARN_AT: u32 = 15;
 
 pub(crate) const FORCED_FONTS: &str =
     "This book uses an old Bangla encoding and needs its own font.";
@@ -196,18 +196,7 @@ impl OpenBook {
         self.links.page_changed();
         self.mark_place_unsaved();
         self.note_share(settings);
-        let every = match settings.full_refresh {
-            FullRefresh::EveryPage => 1,
-            FullRefresh::Every12Pages => 12,
-            FullRefresh::ChapterOnly => u32::MAX,
-        };
-        let refresh =
-            if self.turns.is_multiple_of(every) || (chapter && settings.refresh_at_chapter) {
-                self.turns = 0;
-                Refresh::Full
-            } else {
-                Refresh::Page
-            };
+        let refresh = turn_refresh(settings, &mut self.turns, chapter);
         self.show_when_drawn(refresh)
     }
 
@@ -255,44 +244,18 @@ impl OpenBook {
             Some(fixed) => (fixed.time, fixed.battery),
             None => (now(), battery()),
         };
-        // It comes from the pace of real reading: no part of a fixed picture.
-        let left = self.left.filter(|_| fixed.is_none());
-        let percent = i64::from(self.notes_left_out(settings).percent(self.page, self.pages));
-        let mut line = ReadingLine {
-            clock: settings
-                .status_clock
-                .then(|| clock_and_date(now, settings).0),
-            percent: settings.status_read_percent.then_some(percent),
-            chapter: left
-                .filter(|_| settings.status_chapter_left)
-                .map(|(chapter, _)| time_words(chapter)),
-            book: left
-                .filter(|_| settings.status_book_left)
-                .map(|(_, book)| time_words(book)),
-            battery: charge.and_then(|(charge, _)| {
-                let low = settings.status_low_battery && charge <= settings.battery_shown_at;
-                low.then(|| i64::from(charge))
-            }),
-            bar: settings.status_progress_bar.then_some(percent),
+        let facts = LineFacts {
+            now,
+            charge: charge.map(|(charge, _)| charge),
+            // It comes from the pace of real reading: no part of a fixed
+            // picture.
+            left: self.left.filter(|_| fixed.is_none()),
+            percent: i64::from(self.notes_left_out(settings).percent(self.page, self.pages)),
             inset: self.style.margin_x as i32,
+            section_only: self.section_only.is_some(),
+            way_back: self.links.has_back(),
         };
-        // Of a section alone no share of the book is known.
-        if self.section_only.is_some() {
-            let told = settings.status_read_percent
-                || settings.status_chapter_left
-                || settings.status_book_left;
-            line.percent = None;
-            line.chapter = told.then(|| "…".to_owned());
-            line.book = None;
-            line.bar = None;
-        }
-        // The way back has the left end.
-        if self.links.has_back() {
-            line.clock = None;
-            line.chapter = None;
-            line.book = None;
-            line.battery = None;
-        }
+        let line = reading_line(settings, &facts);
         let screen = widgets::ScreenSize::new(width, height, metrics.screen.dpi);
         let area = ui::canvas::Rect::new(0, top, width, height - top);
         draw_with_ui(canvas, context.fonts, |canvas, fonts| {
@@ -305,8 +268,7 @@ impl OpenBook {
 impl OpenBook {
     /// Warns once, on turning a page, that the battery is nearly empty.
     fn warn_of_battery(&mut self, settings: &AppSettings, battery: Option<(u32, bool)>) {
-        let low = matches!(battery, Some((percent, false)) if percent <= WARN_AT);
-        if low && settings.low_battery_warning && !self.warned {
+        if nearly_empty(battery) && settings.low_battery_warning && !self.warned {
             self.warned = true;
             self.toast = Some(LOW_BATTERY);
         }
@@ -319,24 +281,5 @@ impl Drop for OpenBook {
         self.document = None;
         // Refused if another book were open.
         kashkol_engine::release_caches();
-    }
-}
-
-#[cfg(test)]
-mod status_tests {
-    use super::time_words;
-
-    #[test]
-    fn the_time_left_is_short() {
-        for (seconds, said) in [
-            (0, "<1m"),
-            (59, "<1m"),
-            (60, "1m"),
-            (331, "6m"),
-            (3600, "1h"),
-            (9000, "2h 30m"),
-        ] {
-            assert_eq!(time_words(seconds), said, "{seconds}");
-        }
     }
 }

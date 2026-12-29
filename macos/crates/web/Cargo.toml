@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 languages = { path = "../../../shared/crates/languages" }
+book-files = { path = "../../../shared/crates/book-files" }
+file-size = { path = "../../../shared/crates/file-size" }
 kashkol-epub = { path = "../epub" }
 kashkol-library = { path = "../library" }
 kashkol-tools = { path = "../tools" }

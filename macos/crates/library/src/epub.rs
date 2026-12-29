@@ -1,4 +1,6 @@
 use crate::model::{date_prefix, BookDetails};
+use epub_rules::creators::{is_author_role, keep_authors};
+use kashkol_epub::{cover_name, CoverSources, ManifestItem, MAX_COVER_PAGE_BYTES};
 use languages::three_letter_code;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
@@ -41,9 +43,18 @@ pub(crate) fn read_details(path: &Path) -> Result<BookDetails, String> {
 
 pub(crate) fn read(path: &Path) -> Result<EpubInfo, String> {
     let (mut zip, opf_path, opf) = open_package(path)?;
-    let (cover, cover_problem) = match cover_href(&opf) {
+    let page = first_page(&mut zip, &opf_path, &opf);
+    let page = page
+        .as_ref()
+        .map(|(name, text)| (name.as_str(), text.as_str()));
+    // Without one that is there, a missing one is still told of
+    let cover = cover_of(&opf_path, &opf, page, |name| {
+        zip.index_for_name(name).is_some()
+    })
+    .or_else(|| cover_of(&opf_path, &opf, None, |_| true));
+    let (cover, cover_problem) = match cover {
         None => (None, None),
-        Some(href) => match read_entry(&mut zip, &resolve(&opf_path, href), MAX_COVER) {
+        Some(name) => match read_entry(&mut zip, &name, MAX_COVER) {
             Ok(bytes) => (Some(bytes), None),
             Err(e) => (None, Some(e)),
         },
@@ -276,18 +287,17 @@ fn refined<'a>(opf: &'a [Element], element: &Element, property: &str) -> Option<
 }
 
 fn authors(opf: &[Element]) -> Vec<String> {
-    let creators: Vec<(&str, bool)> = opf
+    let mut creators: Vec<(&str, bool)> = opf
         .iter()
         .filter(|e| e.name == "creator")
         .filter_map(|e| {
             let role = e.attr("role").or_else(|| refined(opf, e, "role"));
-            Some((e.text()?, role.is_none_or(|r| r == "aut")))
+            Some((e.text()?, is_author_role(role)))
         })
         .collect();
-    let any_author = creators.iter().any(|(_, is_author)| *is_author);
+    keep_authors(&mut creators, |creator| creator.1);
     creators
         .into_iter()
-        .filter(|(_, is_author)| *is_author || !any_author)
         .map(|(name, _)| name.to_owned())
         .collect()
 }
@@ -333,41 +343,58 @@ fn identifier(element: &Element) -> Option<(String, String)> {
     Some((scheme.to_lowercase(), value))
 }
 
-fn cover_href(opf: &[Element]) -> Option<&str> {
-    let items = || opf.iter().filter(|e| e.name == "item");
-    let is_image = |e: &&Element| {
-        e.attr("media-type")
-            .is_some_and(|t| t.starts_with("image/"))
-            && !is_svg(e)
-    };
-    let has_property = |e: &&Element| {
-        e.attr("properties")
-            .is_some_and(|p| p.split_whitespace().any(|p| p == "cover-image"))
-    };
-    let named = opf
+/// The name in the archive and the text of the first page in reading order, if
+/// it is small enough to be a cover page
+fn first_page(zip: &mut Archive, opf_path: &str, opf: &[Element]) -> Option<(String, String)> {
+    let idref = opf.iter().find(|e| e.name == "itemref")?.attr("idref")?;
+    let href = opf
         .iter()
-        .filter(|e| e.name == "meta" && e.attr("name") == Some("cover"))
-        .find_map(|e| e.attr("content"));
-    let looks_like_cover = |e: &&Element| {
-        [e.attr("id"), e.attr("href")]
-            .iter()
-            .flatten()
-            .any(|t| t.to_lowercase().contains("cover"))
-    };
-    items()
-        .filter(is_image)
-        .find(has_property)
-        .or_else(|| {
-            items()
-                .filter(is_image)
-                .find(|e| named.is_some() && (e.attr("id") == named || e.attr("href") == named))
-        })
-        .or_else(|| items().filter(is_image).find(looks_like_cover))?
-        .attr("href")
+        .find(|e| e.name == "item" && e.attr("id") == Some(idref))?
+        .attr("href")?;
+    let name = resolve(opf_path, href);
+    let bytes = read_entry(zip, &name, MAX_COVER_PAGE_BYTES).ok()?;
+    Some((name, decode(&bytes)))
 }
 
-fn is_svg(item: &Element) -> bool {
-    item.attr("media-type") == Some("image/svg+xml")
+/// The name in the archive of the picture that is the cover
+fn cover_of(
+    opf_path: &str,
+    opf: &[Element],
+    first_page: Option<(&str, &str)>,
+    contains: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let listed: Vec<(&Element, String)> = opf
+        .iter()
+        .filter(|e| e.name == "item")
+        .map(|e| {
+            let name = e.attr("href").map(|href| resolve(opf_path, href));
+            (e, name.unwrap_or_default())
+        })
+        .collect();
+    let items: Vec<ManifestItem> = listed
+        .iter()
+        .map(|(e, name)| ManifestItem {
+            id: e.attr("id").unwrap_or_default(),
+            href: name,
+            media_type: e.attr("media-type").unwrap_or_default(),
+            properties: e.attr("properties").unwrap_or_default(),
+        })
+        .collect();
+    let sources = CoverSources {
+        package: opf_path,
+        cover_meta: opf
+            .iter()
+            .filter(|e| e.name == "meta" && e.attr("name") == Some("cover"))
+            .find_map(|e| e.attr("content")),
+        epub3: opf
+            .iter()
+            .find(|e| e.name == "package")
+            .and_then(|e| e.attr("version"))
+            .is_some_and(|version| version.starts_with('3')),
+        items: &items,
+        first_page,
+    };
+    cover_name(&sources, contains)
 }
 
 #[cfg(test)]
@@ -442,7 +469,7 @@ mod tests {
             <item id="c1" href="../im%20g/a.jpg" media-type="image/jpeg"/></manifest></package>"#,
         )
         .unwrap();
-        let href = cover_href(&opf).unwrap();
-        assert_eq!(resolve("OEBPS/content.opf", href), "im g/a.jpg");
+        let name = cover_of("OEBPS/content.opf", &opf, None, |_| true);
+        assert_eq!(name.as_deref(), Some("im g/a.jpg"));
     }
 }

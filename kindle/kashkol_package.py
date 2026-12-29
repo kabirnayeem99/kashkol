@@ -190,6 +190,103 @@ def litter(name: str) -> bool:
     return name == ".DS_Store" or name.startswith("._") or name.endswith(".part")
 
 
+def safe_path(root: Path, relative: str) -> Path:
+    """The place on the Kindle, refused if any part of it is a link."""
+    path = root
+    for part in relative.split("/"):
+        path = path / part
+        if path.is_symlink():
+            raise Problem(f"{relative}: a symbolic link is in the way. Nothing was written there.")
+    return path
+
+
+def walk(base: Path, top: str, unread: list[str]) -> list[str]:
+    """The files under base/top, as paths from base. Links are refused.
+
+    What cannot be opened goes to `unread`, a folder with "/" after it.
+    """
+    start = safe_path(base, top)
+    try:
+        mode = start.stat().st_mode
+    except FileNotFoundError:
+        return []
+    return [top] if stat.S_ISREG(mode) else listing(base, top, unread)
+
+
+def listing(base: Path, folder: str, unread: list[str]) -> list[str]:
+    """walk() for a folder that is there: not finding it now is a fault."""
+    try:
+        with os.scandir(base / folder) as entries:
+            listed = sorted(entries, key=lambda e: e.name)
+    except OSError:
+        unread.append(f"{folder}/")
+        return []
+    found: list[str] = []
+    for entry in listed:
+        relative = f"{folder}/{entry.name}"
+        try:
+            if entry.is_symlink():
+                raise Problem(f"{relative} is a symbolic link. Refused.")
+            if entry.is_dir():
+                found += listing(base, relative, unread)
+            elif not litter(entry.name):
+                if not stat.S_ISREG((base / relative).stat().st_mode):
+                    raise Problem(f"{relative} is not a plain file. Refused.")
+                found.append(relative)
+        except OSError:
+            unread.append(relative)
+    return found
+
+
+def digest(path: Path) -> str:
+    """The SHA-256 of the file."""
+    total = hashlib.sha256()
+    with path.open("rb") as file:
+        while block := file.read(CHUNK):
+            total.update(block)
+    return total.hexdigest()
+
+
+def reading(name: str) -> bool:
+    """Reading data: an update neither writes nor deletes it."""
+    return name.startswith("kashkol/data/")
+
+
+def names(listed: list[str]) -> str:
+    """The names, one on a line. One that is not text here is still shown."""
+    return "".join(
+        "\n  " + name.encode("utf-8", "backslashreplace").decode("utf-8") for name in sorted(listed)
+    )
+
+
+def left_unread(unread: list[str]) -> str:
+    """The warning after a command that left unread files alone."""
+    if not unread:
+        return ""
+    return (
+        "\nWARNING: these could not be read. They stay untouched on the Kindle, "
+        f"but are NOT in the backup:{names(unread)}"
+    )
+
+
+def read_backup(folder: str) -> tuple[list[str], list[str]]:
+    """The files a backup holds, each checked, and the names it lacks."""
+    base = Path(folder)
+    try:
+        listed = json_object(json.loads((base / "backup.json").read_text()))
+        hashes = json_object(listed["files"])
+        lacking = [json_text(name) for name in json_array(listed.get("unread", []))]
+    except (OSError, ValueError, KeyError) as error:
+        raise Problem(f"{folder} is not a backup made by this script.") from error
+    for relative, wanted in hashes.items():
+        if not allowed(relative, data=True):
+            raise Problem(f"The backup names a file Kashkol does not own: {relative}.")
+        source = safe_path(base / "files", relative)
+        if not source.is_file() or digest(source) != wanted:
+            raise Problem(f"The backup is damaged: {relative}.")
+    return list(hashes), lacking
+
+
 def read_package(package: str) -> list[str]:
     """The files of a package folder, in the order to copy them."""
     base = Path(package)

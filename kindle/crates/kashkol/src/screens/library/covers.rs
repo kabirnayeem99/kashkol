@@ -2,8 +2,9 @@
 
 use super::theirs;
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
-use crate::cover_cache::{BookPreview, TitleAndAuthors};
+use crate::cover_cache::BookPreview;
 use crate::decorations;
+use crate::file_details::TitleAndAuthors;
 use crate::screens::{Context, draw_with_ui};
 
 /// The stand-in for a book without a cover: an ornament with the title and
@@ -21,17 +22,27 @@ pub fn title_cover(canvas: &mut Canvas, context: &mut Context, area: Rect, info:
     canvas.image(area.x, area.y, size.0 as u32, &pixels);
 }
 
+/// Below this width a cover is small and has finer corners and a finer line.
+const SMALL_BELOW: i32 = 120;
+/// The radius and the line of a small cover's corners and of any other's.
+const SMALL_EDGE: (i32, i32) = (6, 3);
+const EDGE: (i32, i32) = (8, 4);
+/// The middle of a pixel.
+const PIXEL_MIDDLE: f32 = 0.5;
+
 /// Rounds off a cover: paper outside the corners, and the design's line.
 pub(super) fn round_cover(canvas: &mut Canvas, context: &mut Context, area: Rect) {
     let metrics = context.metrics;
     // A small cover has a thinner line.
-    let small = area.w < metrics.scale(120);
-    let radius = metrics.scale(if small { 6 } else { 8 });
-    let border = metrics.scale(if small { 3 } else { 4 }).max(1);
+    let small = area.w < metrics.scale(SMALL_BELOW);
+    let (radius, border) = if small { SMALL_EDGE } else { EDGE };
+    let radius = metrics.scale(radius);
+    let border = metrics.scale(border).max(1);
     let half = radius as f32;
     for dy in 0..radius {
         for dx in 0..radius {
-            if (half - dx as f32 - 0.5).hypot(half - dy as f32 - 0.5) <= half {
+            let from = |at: i32| half - at as f32 - PIXEL_MIDDLE;
+            if from(dx).hypot(from(dy)) <= half {
                 continue;
             }
             for x in [area.x + dx, area.x + area.w - 1 - dx] {

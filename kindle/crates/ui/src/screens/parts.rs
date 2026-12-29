@@ -4,9 +4,8 @@ use super::{Block, Build, ScreenId};
 use crate::canvas::Rect;
 use crate::data::{Data, Key, List, Shows, Value};
 use crate::icons::{self, Icon};
-use crate::parts::sign;
 use crate::parts::{TitleButton, title_nodes};
-use crate::size::{icon, text};
+use crate::size::{self, height, icon, line, space, text as sizes};
 use crate::widgets::{Act, Kind, Node, Row, StatusBar, Tail, height_of, row_text};
 
 fn status_bar(data: &dyn Data, date: bool) -> StatusBar {
@@ -41,8 +40,28 @@ pub(super) fn wifi_icon(data: &dyn Data) -> Icon {
     )
 }
 
+/// The room left and right of a page's rows.
+pub(super) const ROW_MARGIN: i32 = 50;
+/// A line of rows that only names what is under it.
+const HEADING_HIGH: i32 = 80;
+/// How far down the touch area of the status line reaches: a finger needs more
+/// than the line is high.
+const STATUS_REACH: i32 = 100;
+/// The room of centred words, of the segments across and of a button's words.
+const CENTRED_MARGIN: i32 = 70;
+const BUTTON_PAD: i32 = 38;
+const BUTTON_TEXT: i32 = 42;
+const SEGMENT_TEXT: i32 = 38;
+/// The most lines of a paragraph and of a note.
+const PARA_LINES: usize = 8;
+const NOTE_LINES: usize = 3;
+/// A link: the room beside its words, its least width and its height.
+const LINK_PAD: i32 = 20;
+const LINK_LEAST: i32 = 90;
+const LINK_HIGH: i32 = 100;
+
 /// Where the choices of a settings page start, and the room around them.
-const CHOICES_LEFT: i32 = 50;
+const CHOICES_LEFT: i32 = ROW_MARGIN;
 const CHOICES_ABOVE: i32 = 16;
 const CHOICES_BELOW: i32 = 24;
 
@@ -93,7 +112,9 @@ impl Build<'_> {
             make(b, i);
             let block = b.built.blocks.pop().expect("a row");
             let height = block.height;
-            b.built.measured.push((i, height.clamp(1, 0xffff) as u16));
+            b.built
+                .measured
+                .push((i, height.clamp(1, u16::MAX.into()) as u16));
             b.built.blocks[head + i] = block;
             height
         };
@@ -131,14 +152,14 @@ impl Build<'_> {
     pub(super) fn head_beside(&mut self, title: &str, status: bool, room: i32) {
         let mut y = 0;
         if status {
-            let area = Rect::new(0, 0, self.screen_width(), self.scaled(80));
+            let area = Rect::new(0, 0, self.screen_width(), self.scaled(height::STATUS));
             let bar = status_bar(self.data, false);
             self.built.fixed.push(Node::new(area, Kind::Status(bar)));
             // A finger needs more height than the line has: it reaches down
             // beside the back arrow and any button at the right.
-            let left = self.scaled(18 + 106);
-            let right = self.screen_width() - self.scaled(18 + room);
-            let reach = Rect::new(left, 0, right - left, self.scaled(100));
+            let left = self.scaled(size::EDGE + height::TOUCH);
+            let right = self.screen_width() - self.scaled(size::EDGE + room);
+            let reach = Rect::new(left, 0, right - left, self.scaled(STATUS_REACH));
             self.built
                 .fixed
                 .push(Node::new(reach, Kind::Hit).act(Act::Open(ScreenId::Panel)));
@@ -150,16 +171,16 @@ impl Build<'_> {
             .fixed
             .extend(back.map(|back| back.act(Act::Back)));
         self.built.fixed.push(words);
-        let top = y + self.scaled(112);
+        let top = y + self.scaled(height::TITLE_BAR);
         self.built.body = Rect::new(0, top, self.screen_width(), self.screen_size.height - top);
     }
 
     /// A list row, at least `min` design pixels high.
     pub(super) fn row(&mut self, row: Row, act: Option<Act>, min: i32) {
-        let margin = self.scaled(50);
+        let margin = self.scaled(ROW_MARGIN);
         let width = self.wide - 2 * margin;
         let text = row_text(self.screen_size, self.fonts, &row, width);
-        let inner = (text.title_height + text.sub_height).ceil() as i32 + self.scaled(24);
+        let inner = (text.title_height + text.sub_height).ceil() as i32 + self.scaled(space::M);
         let height = inner.max(self.scaled(min));
         let area = Rect::new(margin, 0, width, height);
         let mut node = Node::new(area, Kind::Row(row));
@@ -170,11 +191,11 @@ impl Build<'_> {
     pub(super) fn simple(&mut self, title: &str, value: &str, act: Option<Act>) {
         let mut row = Row::new(title);
         row.value = value.into();
-        self.row(row, act, 110);
+        self.row(row, act, height::ROW);
     }
 
     pub(super) fn open(&mut self, title: &str, value: &str, act: Act) {
-        self.open_at(title, value, act, 110);
+        self.open_at(title, value, act, height::ROW);
     }
 
     /// The same, in a list of rows of another height.
@@ -204,26 +225,26 @@ impl Build<'_> {
     pub(super) fn heading(&mut self, title: &str) {
         let mut row = Row::new(title);
         row.rule = false;
-        self.row(row, None, 80);
+        self.row(row, None, HEADING_HIGH);
     }
 
     /// Text across the page, with room above and below (design pixels).
     pub(super) fn para(&mut self, text: &str, px: i32, centred: bool, above: i32, below: i32) {
-        let margin = if centred { 70 } else { 40 };
+        let margin = if centred { CENTRED_MARGIN } else { space::XL };
         self.para_at(margin, text, px, centred, above, below);
     }
 
     /// Text that starts where the rows do.
     pub(super) fn aside(&mut self, text: &str, px: i32, above: i32, below: i32) {
-        self.para_at(50, text, px, false, above, below);
+        self.para_at(ROW_MARGIN, text, px, false, above, below);
     }
 
     fn para_at(&mut self, margin: i32, text: &str, px: i32, centred: bool, above: i32, below: i32) {
         let margin = self.scaled(margin);
         let width = self.wide - 2 * margin;
         let style = self.screen_size.text(px);
-        let lines = self.fonts.wrap(text, style, width as f32, 8);
-        let each = 1.35 * style.px;
+        let lines = self.fonts.wrap(text, style, width as f32, PARA_LINES);
+        let each = sizes::LINE_APART * style.px;
         let height = height_of(&lines, each).ceil() as i32;
         let area = Rect::new(margin, self.scaled(above), width, height);
         let kind = Kind::Text {
@@ -231,7 +252,7 @@ impl Build<'_> {
             px,
             bold: false,
             centred,
-            lines: 8,
+            lines: PARA_LINES,
         };
         self.push(
             area.bottom() + self.scaled(below),
@@ -260,15 +281,16 @@ impl Build<'_> {
         below: i32,
     ) {
         let chosen = self.data.get(key).int();
-        let style = self.screen_size.text(38);
-        let pad = self.scaled(24);
+        let style = self.screen_size.text(SEGMENT_TEXT);
+        let pad = self.scaled(space::M);
         let mut widths: Vec<i32> = labels
             .iter()
             .map(|l| {
-                (self.fonts.single(l, style).width.ceil() as i32 + 2 * pad).max(self.scaled(106))
+                (self.fonts.single(l, style).width.ceil() as i32 + 2 * pad)
+                    .max(self.scaled(height::TOUCH))
             })
             .collect();
-        let room = self.wide - 2 * self.scaled(24);
+        let room = self.wide - 2 * self.scaled(space::M);
         let mut total: i32 = widths.iter().sum();
         if total > room {
             widths = vec![room / labels.len() as i32; labels.len()];
@@ -277,7 +299,8 @@ impl Build<'_> {
         let mut left = x.map_or((self.wide - total) / 2, |x| {
             self.scaled(x).min(self.wide - total)
         });
-        let (top, height) = (self.scaled(above), self.scaled(106) + 2 * self.scaled(4));
+        let edge = self.scaled(line::RULE);
+        let (top, height) = (self.scaled(above), self.scaled(height::TOUCH) + 2 * edge);
         let nodes = labels
             .iter()
             .zip(widths)
@@ -297,52 +320,53 @@ impl Build<'_> {
         self.push(top + height + self.scaled(below), nodes);
     }
 
+    /// A button with `picture` before its words.
     pub(super) fn button(
         &mut self,
-        label: &str,
+        (label, picture): (&str, Icon),
         filled: bool,
         width: Option<i32>,
         act: Act,
         above: i32,
     ) {
-        let style = self.screen_size.text(42);
+        let style = self.screen_size.text(BUTTON_TEXT);
         let width = match width {
             Some(w) => self.scaled(w),
             None => {
-                let beside = icon::beside(text::BODY) + icon::GAP;
-                let picture = sign(label).map_or(0, |_| self.scaled(beside));
+                let beside = icon::beside(sizes::BODY) + icon::GAP;
                 let words = self.fonts.single(label, style).width.ceil() as i32;
-                words + picture + 2 * self.scaled(38)
+                words + self.scaled(beside) + 2 * self.scaled(BUTTON_PAD)
             }
         }
-        .min(self.wide - 2 * self.scaled(40));
+        .min(self.wide - 2 * self.scaled(space::XL));
         let x = if filled {
             (self.wide - width) / 2
         } else {
-            self.scaled(40)
+            self.scaled(space::XL)
         };
-        let area = Rect::new(x, self.scaled(above), width, self.scaled(106));
+        let area = Rect::new(x, self.scaled(above), width, self.scaled(height::TOUCH));
         let kind = Kind::Button {
             label: label.into(),
             filled,
             icon: None,
         };
         let mut node = Node::new(area, kind).act(act);
-        node.icon = sign(label);
+        node.icon = Some(picture);
         self.push(area.bottom(), vec![node]);
     }
 
     /// A [`Kind::Link`] in the middle, its area wider than its words.
     pub(super) fn link(&mut self, label: &str, act: Act, above: i32) {
-        let words = self.fonts.single(label, self.screen_size.text(32)).width;
-        let width = (words.ceil() as i32 + 2 * self.scaled(20))
-            .max(self.scaled(90))
+        let style = self.screen_size.text(sizes::NOTE);
+        let words = self.fonts.single(label, style).width;
+        let width = (words.ceil() as i32 + 2 * self.scaled(LINK_PAD))
+            .max(self.scaled(LINK_LEAST))
             .min(self.wide);
         let area = Rect::new(
             (self.wide - width) / 2,
             self.scaled(above),
             width,
-            self.scaled(100),
+            self.scaled(LINK_HIGH),
         );
         let node = Node::new(area, Kind::Link(label.into())).act(act);
         self.push(area.bottom(), vec![node]);
@@ -350,11 +374,11 @@ impl Build<'_> {
 
     /// Dark grey words across the page, with room above and below.
     pub(super) fn note(&mut self, text: &str, above: i32, below: i32) {
-        let margin = self.scaled(50);
+        let margin = self.scaled(ROW_MARGIN);
         let width = self.wide - 2 * margin;
-        let style = self.screen_size.text(32);
-        let lines = self.fonts.wrap(text, style, width as f32, 3);
-        let height = height_of(&lines, 1.35 * style.px).ceil() as i32;
+        let style = self.screen_size.text(sizes::NOTE);
+        let lines = self.fonts.wrap(text, style, width as f32, NOTE_LINES);
+        let height = height_of(&lines, sizes::LINE_APART * style.px).ceil() as i32;
         let area = Rect::new(margin, self.scaled(above), width, height);
         let kind = Kind::Note {
             text: text.into(),

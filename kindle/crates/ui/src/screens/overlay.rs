@@ -6,7 +6,18 @@ use crate::canvas::{BLACK, PALE, Rect};
 use crate::data::{Action, Data, Key, Shows, Value};
 use crate::parts::{self, Arrange, Choice, sign};
 use crate::quick;
+use crate::size::{line, space};
 use crate::widgets::{Act, Kind, Node, corner};
+
+/// The menu of the three dots: its width, each entry's height and its top,
+/// under the title bar.
+const MENU_WIDE: i32 = 640;
+const MENU_ENTRY: i32 = 112;
+const MENU_TOP: i32 = 196;
+/// The notices as the data numbers them.
+const BATTERY_NOTICE: i64 = 1;
+const BOOKS_NOTICE: i64 = 2;
+const DOWNLOADED_NOTICE: i64 = 3;
 
 impl Build<'_> {
     /// The quick panel, its taps turned into what the pages' controls do.
@@ -83,10 +94,9 @@ impl Build<'_> {
 
     pub(super) fn menu(&mut self) {
         let w = self.screen_width();
-        let (wide, each) = (
-            self.scaled(640).min(w - 2 * self.scaled(24)),
-            self.scaled(112),
-        );
+        let away = self.scaled(space::M);
+        let (rule, each) = (self.scaled(line::RULE), self.scaled(MENU_ENTRY));
+        let wide = self.scaled(MENU_WIDE).min(w - 2 * away);
         let entries = [
             ("Highlights", Act::Do(Action::Highlights)),
             ("Statistics", Act::Do(Action::Statistics)),
@@ -94,24 +104,24 @@ impl Build<'_> {
             ("Exit Kashkol", Act::Open(ScreenId::Exit)),
         ];
         let area = Rect::new(
-            w - self.scaled(24) - wide,
-            self.scaled(196),
+            w - away - wide,
+            self.scaled(MENU_TOP),
             wide,
-            each * 4 + 2 * self.scaled(4),
+            each * entries.len() as i32 + 2 * rule,
         );
         let outside = Node::new(Rect::new(0, 0, w, self.screen_size.height), Kind::Hit);
         self.built.fixed.push(outside.act(Act::Back));
         let frame = Kind::Box {
             radius: self.scaled(corner::BOX),
-            border: self.scaled(4).max(1),
+            border: rule.max(1),
             ink: BLACK,
         };
         self.built.fixed.push(Node::new(area, frame));
-        let mut y = area.y + self.scaled(4);
+        let mut y = area.y + rule;
         for (i, (label, act)) in entries.into_iter().enumerate() {
-            let at = Rect::new(area.x + self.scaled(4), y, wide - 2 * self.scaled(4), each);
+            let at = Rect::new(area.x + rule, y, wide - 2 * rule, each);
             if i > 0 {
-                let line = Rect::new(at.x, at.y, at.w, self.scaled(4).max(1));
+                let line = Rect::new(at.x, at.y, at.w, rule.max(1));
                 self.built.over.push(Node::new(line, Kind::Fill(PALE)));
             }
             let kind = Kind::Plain {
@@ -129,7 +139,7 @@ impl Build<'_> {
 
 /// What the quick panel shows, from the app's data.
 fn panel_of(d: &dyn Data) -> quick::Panel {
-    let small = |key| u8::try_from(d.get(key).int().clamp(0, 255)).unwrap_or(0);
+    let small = |key| u8::try_from(d.get(key).int().clamp(0, u8::MAX.into())).unwrap_or(0);
     let wifi = if d.get(Key::WifiConnecting).on() {
         quick::Wifi::Connecting
     } else if d.get(Key::WifiFailed).on() {
@@ -164,9 +174,9 @@ fn panel_of(d: &dyn Data) -> quick::Panel {
     let notices = (0..count)
         .map(|i| quick::Notice {
             icon: match d.get(Key::NoticeKind(i)).int() {
-                1 => quick::NoticeIcon::Battery,
-                2 => quick::NoticeIcon::Books,
-                3 => quick::NoticeIcon::Downloaded,
+                BATTERY_NOTICE => quick::NoticeIcon::Battery,
+                BOOKS_NOTICE => quick::NoticeIcon::Books,
+                DOWNLOADED_NOTICE => quick::NoticeIcon::Downloaded,
                 _ => quick::NoticeIcon::Info,
             },
             text: ready(d.get(Key::NoticeText(i))).into(),

@@ -8,6 +8,7 @@ use ui::widgets::{Act, Kind, Node, ScreenSize, StatusBar};
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::ScreenMetrics;
+use crate::screens::inbook::FULL_BARS;
 use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::{Context, draw_with_ui};
 pub use crate::toolbar_state::ToolbarState;
@@ -20,7 +21,7 @@ fn screen_size(metrics: &ScreenMetrics) -> ScreenSize {
 /// The parts of the screen the two bars cover.
 pub fn areas(metrics: &ScreenMetrics) -> [Rect; 2] {
     let screen = screen_size(metrics);
-    let (top, bottom) = (screen.s(180), screen.s(310));
+    let (top, bottom) = (screen.s(reading::TOP_HIGH), screen.s(reading::BOTTOM_HIGH));
     [
         Rect::new(0, 0, screen.width, top),
         Rect::new(0, screen.height - bottom, screen.width, bottom),
@@ -87,7 +88,7 @@ pub fn draw(canvas: &mut Canvas, context: &mut Context, state: &ToolbarState) ->
     let status = StatusBar {
         time,
         date: Some(date),
-        wifi: icons::wifi(wifi, false, false, 3),
+        wifi: icons::wifi(wifi, false, false, FULL_BARS),
         battery: charge.map_or_else(String::new, |(p, _)| format!("{p}%")),
         battery_icon: icons::battery(i64::from(percent), charging),
     };
@@ -105,7 +106,7 @@ pub fn draw(canvas: &mut Canvas, context: &mut Context, state: &ToolbarState) ->
             nodes.retain(|n| n.act != Some(Act::Reading(Tap::Search)));
             let left = [Tap::Appearance, Tap::Contents].map(|t| Some(Act::Reading(t)));
             for node in nodes.iter_mut().filter(|n| left.contains(&n.act)) {
-                node.area.x += screen.s(106);
+                node.area.x += screen.s(reading::BUTTON_WIDE);
             }
         }
         let targets = Targets::of(&nodes, shown.rtl);

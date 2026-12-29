@@ -1,6 +1,7 @@
 //! Time per page while one book is open, by KOReader's rules. Turning a page
 //! touches memory only.
 
+use kashkol_reading_data::Progress;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::{Book, Error, Settings, Statistics, merge};
@@ -203,6 +204,16 @@ impl Statistics {
             .map(|book| book / pages))
     }
 
+    /// The page, counted from 1, that was read last in a record that is not
+    /// open, in its own layout. None if no page was.
+    pub fn last_page_of(&self, id: i64) -> Result<Option<u32>, Error> {
+        let mut query = self.db()?.prepare_cached(
+            "SELECT page FROM page_stat WHERE id_book = ?1
+             ORDER BY start_time DESC, page DESC LIMIT 1",
+        )?;
+        Ok(query.query_row([id], |row| row.get(0)).optional()?)
+    }
+
     /// [`Statistics::pace`] of a record that is not open, in its own layout.
     pub fn pace_of(&self, id: i64) -> Result<Option<f64>, Error> {
         /// The column of the record's page count.
@@ -234,9 +245,9 @@ impl Statistics {
         Ok(book.map(|book| book / f64::from(pages)))
     }
 
-    /// Time left in the book whose file has the checksum `md5`, `permille`
-    /// of it read, by the record it was last read under.
-    pub fn left_of(&self, md5: &str, permille: u16) -> Result<Option<u64>, Error> {
+    /// Time left in the book whose file has the checksum `md5`, `progress`
+    /// into it, by the record it was last read under.
+    pub fn left_of(&self, md5: &str, progress: Progress) -> Result<Option<u64>, Error> {
         let record = self
             .db()?
             .prepare_cached(
@@ -260,8 +271,8 @@ impl Statistics {
         let Some((id, pages)) = record else {
             return Ok(None);
         };
-        const WHOLE: u16 = 1000;
-        let left = f64::from(pages) * f64::from(WHOLE - permille.min(WHOLE)) / f64::from(WHOLE);
+        let whole = Progress::FULL.0;
+        let left = f64::from(pages) * f64::from(whole - progress.0.min(whole)) / f64::from(whole);
         Ok(self.pace_of(id)?.map(|pace| (left * pace).round() as u64))
     }
 

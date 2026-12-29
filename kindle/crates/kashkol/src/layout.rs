@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::model;
+use replace_file::{Leftover, Safety, replace};
 
 /// Raised when the arithmetic below changes, so kept files are worked out again.
 const VERSION: u32 = 1;
@@ -173,12 +174,14 @@ impl ScreenMetrics {
         if let Some(file) = file {
             // If it cannot be written the value in memory serves.
             let temporary = file.with_extension("tmp");
-            if fs::write(&temporary, metrics.encode())
-                .and_then(|()| fs::rename(&temporary, file))
-                .is_err()
-            {
-                let _ = fs::remove_file(temporary);
-            }
+            let text = metrics.encode();
+            let _ = replace(
+                file,
+                &temporary,
+                Safety::Cache,
+                Leftover::Removed,
+                text.as_bytes(),
+            );
         }
         (metrics, true)
     }

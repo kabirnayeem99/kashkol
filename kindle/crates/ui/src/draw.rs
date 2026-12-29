@@ -3,7 +3,7 @@
 //! [`crate::ui::Ui`] uses this for its own pages. A page the app puts together
 //! from [`Node`]s keeps a [`Retained`] of its own.
 
-use crate::canvas::{Canvas, Rect};
+use crate::canvas::{BLACK, Canvas, Rect, WHITE};
 use crate::data::Data;
 use crate::icons::Painter;
 use crate::text::Fonts;
@@ -187,7 +187,7 @@ fn compare(canvas: &Canvas, area: Rect, old: &[u8]) -> Option<(Rect, bool)> {
         return None;
     }
     let changed = Rect::new(area.x + left, area.y + top, right - left, bottom - top);
-    let plain = |p: &u8| *p == 0 || *p == 255;
+    let plain = |p: &u8| *p == BLACK || *p == WHITE;
     let black_and_white = (top..bottom).all(|i| {
         let columns = left as usize..right as usize;
         let was = &old[i as usize * area.w as usize..][columns.clone()];

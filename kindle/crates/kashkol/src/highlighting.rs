@@ -6,6 +6,7 @@ use std::path::Path;
 use kashkol_engine::Selection;
 use reading_data::{Annotation, AnnotationId, HighlightStyle, NewHighlight, ReadingRecord};
 
+use crate::drawn_highlights::DrawnHighlights;
 use crate::notes;
 
 /// How a new highlight looks, and when it was made.
@@ -46,6 +47,39 @@ pub fn highlight(
         book.put_annotation(new);
     }
     id
+}
+
+/// Whether the words are one word, whose meaning is shown at once.
+pub(crate) fn one_word(text: &str) -> bool {
+    !text.trim().contains(char::is_whitespace)
+}
+
+/// Marks the selection in the chapter of this title, which may be unknown, and
+/// writes the record.
+pub(crate) fn mark(
+    record: &mut ReadingRecord,
+    selection: &Selection,
+    chapter: &str,
+    page: Option<u32>,
+    stamp: Stamp,
+) -> AnnotationId {
+    let chapter = Some(chapter).filter(|c| !c.is_empty());
+    let id = highlight(record, selection, chapter, page, stamp);
+    // A save that fails is tried again when the book closes.
+    let _ = record.save();
+    id
+}
+
+/// [`remove`] for a highlight known by its id among those drawn.
+pub(crate) fn remove_drawn(
+    data: Option<&Path>,
+    record: &mut ReadingRecord,
+    id: &AnnotationId,
+    drawn: &DrawnHighlights,
+) {
+    let ends = drawn.list().iter().find(|m| m.id == *id);
+    let ends = ends.map(|m| (m.start.as_str(), m.end.as_str()));
+    remove(data, record, id, ends);
 }
 
 /// Takes a highlight away and writes the record; `ends` are where it starts

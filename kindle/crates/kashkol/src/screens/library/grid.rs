@@ -3,6 +3,7 @@
 
 use reading_data::LibraryView;
 use ui::badges;
+use ui::size::text;
 
 use super::areas::{cover_size, screen_size, stacked, title_line};
 use super::covers::round_cover;
@@ -12,6 +13,28 @@ use crate::cover_cache::{BookPreview, CoverPreload};
 use crate::screens::{Context, components, draw_with_ui, rows};
 use crate::text::Placing;
 use crate::view::{Group, Item};
+
+/// What a group's tile takes above its place, right of it and below it.
+const GROUP_ABOVE: i32 = 8;
+const SHADOW_DROP: i32 = 10;
+const GROUP_BELOW: i32 = 66;
+/// What a book's place takes under its cover.
+const UNDER_BOOK: i32 = 58;
+/// The size of a title under a cover, smaller in the Nastaliq of Urdu.
+const TITLE_PX: i32 = text::SMALL;
+const URDU_TITLE_PX: i32 = 24;
+/// A folder's name and count under it.
+const CAPTION_DOWN: i32 = 7;
+const CAPTION_HIGH: i32 = 38;
+/// The name on an empty folder: the room beside it and above its middle.
+const NAME_ROOM: i32 = 24;
+const NAME_SIDE: i32 = 12;
+const NAME_UP: i32 = 24;
+/// The scroll bar: how far above the grid it starts, its width and how far
+/// past the foot it reaches.
+const BAR_ABOVE: i32 = 38;
+const BAR_WIDE: i32 = 40;
+const BAR_PAST: i32 = 22;
 
 /// The covers on the tile at a place.
 pub(super) fn covers_of<'a>(context: &'a Context, item: usize) -> Option<&'a Vec<u32>> {
@@ -55,14 +78,16 @@ impl LibraryScreen {
                     let cover = rows::list_cover(context, area);
                     Self::draw_stack(canvas, context, cover, "", &covers);
                 } else {
-                    let all = Rect::new(area.x, area.y - s(8), area.w + s(10), area.h + s(66));
+                    let (above, below) = (s(GROUP_ABOVE), s(GROUP_BELOW));
+                    let wide = area.w + s(SHADOW_DROP);
+                    let all = Rect::new(area.x, area.y - above, wide, area.h + below);
                     canvas.fill(all, WHITE);
                     Self::draw_stack(canvas, context, area, &name, &covers);
                     // On the front sheet, so that nothing sticks out of it.
                     let front = badges::front(screen_size(&metrics), theirs(area));
                     let front = Rect::new(front.x, front.y, front.w, front.h);
                     rows::tag(canvas, context, front, &books.to_string());
-                    rows::centred(canvas, context, title_line(&metrics, area), &name, 28);
+                    rows::centred(canvas, context, title_line(&metrics, area), &name, TITLE_PX);
                 }
                 true
             }
@@ -91,16 +116,17 @@ impl LibraryScreen {
                     return rows::book_row(canvas, context, area, index, &preview, make);
                 }
                 // The cover, its shadow and badge, and the line under it.
-                let all = Rect::new(area.x, area.y, area.w + s(10), area.h + s(58));
+                let wide = area.w + s(SHADOW_DROP);
+                let all = Rect::new(area.x, area.y, wide, area.h + s(UNDER_BOOK));
                 canvas.fill(all, WHITE);
                 let done = rows::grid_cover(canvas, context, area, index, &preview, make);
                 let line = title_line(&metrics, area);
                 if let Some(book) = context.covers.library.catalogue.books.get(index) {
                     let title = book.title.to_string();
                     let px = if script(&title) == Script::Urdu {
-                        24
+                        URDU_TITLE_PX
                     } else {
-                        28
+                        TITLE_PX
                     };
                     rows::centred(canvas, context, line, &title, px);
                 }
@@ -137,10 +163,13 @@ impl LibraryScreen {
         books: impl std::fmt::Display,
     ) {
         let metrics = context.metrics;
-        let below = area.y + area.h + metrics.scale(7);
-        let line = Rect::new(area.x, below, area.w, metrics.scale(38));
+        let below = area.y + area.h + metrics.scale(CAPTION_DOWN);
+        let line = Rect::new(area.x, below, area.w, metrics.scale(CAPTION_HIGH));
         canvas.fill(line, WHITE);
-        let (bold, plain) = (context.style(28).bold(), context.style(28));
+        let (bold, plain) = (
+            context.style(text::SMALL).bold(),
+            context.style(text::SMALL),
+        );
         let count = format!(" · {books}");
         let count_width = context.fonts.single(&count, plain).width as i32;
         let room = area.w - count_width;
@@ -179,11 +208,11 @@ impl LibraryScreen {
         // With no picture to show, the folder's name.
         if pixels.iter().all(Option::is_none) {
             let front = badges::front(screen, theirs(area));
-            let style = context.style(36).bold();
-            let width = front.w - metrics.scale(24);
+            let style = context.style(text::MINOR).bold();
+            let width = front.w - metrics.scale(NAME_ROOM);
             let at = (
-                front.x + metrics.scale(12),
-                front.y + front.h / 2 - metrics.scale(24),
+                front.x + metrics.scale(NAME_SIDE),
+                front.y + front.h / 2 - metrics.scale(NAME_UP),
             );
             context
                 .fonts
@@ -246,12 +275,12 @@ impl LibraryScreen {
         let head = usize::from(shown.current.is_some() && rows > per);
         let steps = vec![1; rows + head];
         let at = if shown.head { 0 } else { self.top_row + head };
-        let top = shown.grid_top - s(38);
+        let top = shown.grid_top - s(BAR_ABOVE);
         let column = ui::canvas::Rect::new(
-            metrics.screen.width - s(40),
+            metrics.screen.width - s(BAR_WIDE),
             top,
-            s(40),
-            metrics.screen.height + s(22) - top,
+            s(BAR_WIDE),
+            metrics.screen.height + s(BAR_PAST) - top,
         );
         let view = per as i32;
         let nodes = ui::scroll::nodes(screen_size(&metrics), column, &steps, view, at);

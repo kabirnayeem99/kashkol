@@ -6,14 +6,35 @@ use ui::widgets::{Kind, Node};
 use super::areas::CHIPS;
 use super::{Chip, LibraryScreen, theirs, words};
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
+use crate::library_filter::{picked, subjects_in};
 use crate::screens::{Context, components, draw_with_ui};
-use crate::view::{Filter, Language, SORTS, Show, SubjectFilter};
+use crate::view::{SORTS, SubjectFilter};
+use ui::size::{self, space, text};
+
+/// The most a chip's words take, the room round them and its least width.
+const CHIP_MOST: i32 = 220;
+const CHIP_PAD: i32 = 34;
+const CHIP_LEAST: i32 = 92;
+/// A chip's height with the room round it.
+const CHIP_HIGH: i32 = 104;
+/// The small arrow of "More": the room before it and its width.
+const ARROW_GAP: i32 = space::XS;
+const ARROW_WIDE: i32 = 24;
+/// Its three points from its left end and the middle of the line, and how
+/// thick it is drawn.
+const ARROW_POINTS: [(i32, i32); 3] = [(5, -3), (12, 4), (19, -3)];
+const ARROW_STROKE: i32 = 3;
+/// Between the word of the order and its sign, and left of the word.
+const SORT_GAP: i32 = 12;
+const SORT_APART: i32 = 18;
+/// Between two chips.
+const BETWEEN: i32 = 10;
 
 impl LibraryScreen {
     /// The words of a chip, cut short with "…" if it would be too wide.
     fn chip_words(context: &mut Context, text: &str) -> String {
-        let most = context.metrics.scale(220) as f32;
-        let style = context.style(34).bold();
+        let most = context.metrics.scale(CHIP_MOST) as f32;
+        let style = context.style(text::CHIP).bold();
         let mut words = text.to_owned();
         let mut kept = text.chars().count();
         while kept > 1 && context.fonts.single(&words, style).width > most {
@@ -28,10 +49,10 @@ impl LibraryScreen {
     fn chip_width(context: &mut Context, text: &str, more: bool) -> i32 {
         let metrics = context.metrics;
         let s = |v| metrics.scale(v);
-        let style = context.style(34).bold();
+        let style = context.style(text::CHIP).bold();
         let text = context.fonts.single(text, style).width.ceil() as i32;
-        let arrow = if more { s(8 + 24) } else { 0 };
-        (text + arrow + s(34)).max(s(92))
+        let arrow = if more { s(ARROW_GAP + ARROW_WIDE) } else { 0 };
+        (text + arrow + s(CHIP_PAD)).max(s(CHIP_LEAST))
     }
 
     fn draw_chip(
@@ -46,8 +67,9 @@ impl LibraryScreen {
         let s = |v| metrics.scale(v);
         let ink = if chosen { WHITE } else { BLACK };
         // The node's pill is inset by 12 above and below; 80 of it show.
-        let pill = Rect::new(area.x, area.y + (area.h - s(104)) / 2, area.w, s(104));
-        let arrow = if more { s(8 + 24) } else { 0 };
+        let high = s(CHIP_HIGH);
+        let pill = Rect::new(area.x, area.y + (area.h - high) / 2, area.w, high);
+        let arrow = if more { s(ARROW_GAP + ARROW_WIDE) } else { 0 };
         let text = if more { "" } else { label };
         let kind = if chosen {
             Kind::Chosen(text.to_owned())
@@ -57,21 +79,20 @@ impl LibraryScreen {
         components(canvas, context, vec![Node::new(theirs(pill), kind)]);
         if more {
             // Words and a small arrow share the pill.
-            let style = context.style(34).ink(ink);
+            let style = context.style(text::CHIP).ink(ink);
             let style = if chosen { style.bold() } else { style };
-            let room = pill.w - arrow - s(34);
+            let room = pill.w - arrow - s(CHIP_PAD);
             let wide = (context.fonts.single(label, style).width.ceil() as i32).min(room);
             let x = pill.x + (pill.w - wide - arrow) / 2;
             words(canvas, context, label, style, x, pill);
-            let (x, y) = ((x + wide + s(8)) as f32, (pill.y + pill.h / 2) as f32);
+            let (x, y) = (
+                (x + wide + s(ARROW_GAP)) as f32,
+                (pill.y + pill.h / 2) as f32,
+            );
             let u = |v: i32| s(v) as f32;
-            let points = [
-                (x + u(5), y - u(3)),
-                (x + u(12), y + u(4)),
-                (x + u(19), y - u(3)),
-            ];
+            let points = ARROW_POINTS.map(|(dx, dy)| (x + u(dx), y + u(dy)));
             draw_with_ui(canvas, context.fonts, |c, _| {
-                icons::Painter::default().line_in(c, &points, u(3).max(1.0), ink)
+                icons::Painter::default().line_in(c, &points, u(ARROW_STROKE).max(1.0), ink)
             });
         }
         self.chips.push((area, chip));
@@ -89,33 +110,17 @@ impl LibraryScreen {
             .iter()
             .find(|s| s.0 == library.sort)
             .map_or("", |s| s.2);
-        // In a folder, only the subjects of the books in it.
-        let books = &context.covers.books;
-        let folder = context.covers.library.folder().join(&filter.folder);
         let within = !filter.folder.as_os_str().is_empty();
-        let names: Vec<String> = library
-            .subjects
-            .subjects()
-            .into_iter()
-            .filter(|c| {
-                !within
-                    || c.books.iter().any(|&b| {
-                        books
-                            .get(b as usize)
-                            .is_some_and(|p| p.starts_with(&folder))
-                    })
-            })
-            .map(|c| c.name)
-            .collect();
+        let names = subjects_in(library, &context.covers.books);
         let height = s(CHIPS);
         // The order: its word and the sign.
-        let style = context.style(36);
+        let style = context.style(text::MINOR);
         let wide = context.fonts.single(sort, style).width.ceil() as i32;
-        let side = s(56);
+        let side = s(size::icon::CONTROL);
         let area = Rect::new(
-            right - wide - s(12) - side,
+            right - wide - s(SORT_GAP) - side,
             top,
-            wide + s(12) + side,
+            wide + s(SORT_GAP) + side,
             height,
         );
         words(canvas, context, sort, style, area.x, area);
@@ -124,7 +129,7 @@ impl LibraryScreen {
             icons::Painter::default().draw(c, Icon(&icons::SORT), right - side, y, side);
         });
         self.chips.push((area, Chip::Sort));
-        let end = area.x - s(18);
+        let end = area.x - s(SORT_APART);
         let other = picked(&filter).map(|o| Self::chip_words(context, &o));
         // With one subject there is nothing to choose.
         if names.len() < 2 && other.is_none() && filter.subject == SubjectFilter::All {
@@ -143,7 +148,7 @@ impl LibraryScreen {
         }
         // The chosen one comes right after All if it would not be seen.
         let chosen = list.iter().position(|c| c.1 == filter.subject);
-        let (room, between) = (end - more_width - s(10), s(10));
+        let (room, between) = (end - more_width - s(BETWEEN), s(BETWEEN));
         if let Some(at) = chosen.filter(|&at| at > 1) {
             let upto: i32 = list[..=at]
                 .iter()
@@ -179,25 +184,4 @@ impl LibraryScreen {
         let label = (more, other.is_some(), true);
         self.draw_chip(canvas, context, area, label, Chip::More);
     }
-}
-
-/// What is picked besides a subject, for the chip that says so.
-fn picked(filter: &Filter) -> Option<String> {
-    let show = match filter.show {
-        Show::All => None,
-        Show::Unread => Some("Unread"),
-        Show::Reading => Some("Reading"),
-        Show::Finished => Some("Finished"),
-    };
-    let language = match filter.language {
-        Language::All => None,
-        Language::English => Some("English"),
-        Language::Bangla => Some("বাংলা"),
-        Language::Urdu => Some("اردو"),
-    };
-    filter
-        .author
-        .clone()
-        .or_else(|| filter.series.clone())
-        .or_else(|| show.or(language).map(str::to_owned))
 }

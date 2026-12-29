@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use kashkol_services::stats::Seen;
 use kashkol_services::{Lane, Recording, Task};
-use reading_data::{AppSettings, Place as Saved};
+use reading_data::{AppSettings, PageNumber, Place as Saved};
 
 use super::{OpenBook, reading_line_height};
 use crate::canvas::{Canvas, Rect};
@@ -111,7 +111,7 @@ impl OpenBook {
         self.note_chapter();
         if let (Some(fixed), Some(place)) = (&self.fixed, &mut self.record) {
             let read = f64::from(self.page + 1) / f64::from(self.pages.max(1));
-            place.set_place(&Saved::Page(self.page + 1), read);
+            place.set_place(&Saved::Page(PageNumber::of_index(self.page)), read);
             fixed.keep(place);
             self.unsaved = true;
             return;

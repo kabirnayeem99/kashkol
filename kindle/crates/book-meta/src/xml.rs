@@ -2,7 +2,7 @@
 //! its quirks, because the values KOReader shows come out of them.
 
 use crate::NotSure;
-use crate::entities::ENTITIES;
+use html_characters::{decimal, hexadecimal, named, numbered};
 
 pub(crate) const MAX_DEPTH: usize = 64;
 /// crengine decodes long text in pieces of this many characters.
@@ -368,8 +368,8 @@ pub(crate) fn unescape_into(out: &mut String, text: &str, mode: Mode) {
             State::Ampersand if c.is_ascii_alphabetic() => {
                 match named_entity(&text[at..]) {
                     Some((length, first, second)) => {
-                        out.extend(char::from_u32(first));
-                        out.extend(char::from_u32(second).filter(|&c| c != '\0'));
+                        out.push(first);
+                        out.extend(second);
                         // The name is ASCII; this also eats the `;` or space that ended it.
                         chars.nth(length - 1);
                         after_space = false;
@@ -382,16 +382,16 @@ pub(crate) fn unescape_into(out: &mut String, text: &str, mode: Mode) {
                 State::Plain
             }
             State::Hash if c == 'x' => State::Hex(0),
-            State::Hash if c.is_ascii_digit() => State::Decimal(digit(0, DECIMAL, c)),
-            State::Decimal(value) if c.is_ascii_digit() => State::Decimal(digit(value, DECIMAL, c)),
-            State::Hex(value) if c.is_ascii_hexdigit() => State::Hex(digit(value, HEX, c)),
+            State::Hash if c.is_ascii_digit() => State::Decimal(decimal(0, c)),
+            State::Decimal(value) if c.is_ascii_digit() => State::Decimal(decimal(value, c)),
+            State::Hex(value) if c.is_ascii_hexdigit() => State::Hex(hexadecimal(value, c)),
             State::Hash | State::Decimal(_) | State::Hex(_) if c == ';' => {
                 let value = match state {
                     State::Decimal(value) | State::Hex(value) => value,
                     _ => 0,
                 };
                 if value != 0 {
-                    out.push(numbered_character(value));
+                    out.push(numbered(value).unwrap_or(char::REPLACEMENT_CHARACTER));
                 }
                 after_space = false;
                 State::Plain
@@ -402,40 +402,14 @@ pub(crate) fn unescape_into(out: &mut String, text: &str, mode: Mode) {
     }
 }
 
-// The bases of numbered character references.
-const DECIMAL: u32 = 10;
-const HEX: u32 = 16;
-
-fn digit(value: u32, base: u32, c: char) -> u32 {
-    value
-        .wrapping_mul(base)
-        .wrapping_add(c.to_digit(base).unwrap_or(0))
-}
-
-/// Looks up the name at the start of `text`; returns its length and code points.
-fn named_entity(text: &str) -> Option<(usize, u32, u32)> {
+/// Looks up the name at the start of `text`; returns its length and characters.
+fn named_entity(text: &str) -> Option<(usize, char, Option<char>)> {
     /// How far the end of a name is looked for.
     const NAME_SEARCH_BYTES: usize = 32;
     let end = text
         .bytes()
         .take(NAME_SEARCH_BYTES)
         .position(|b| b == b';' || b == b' ')?;
-    let name = &text[..end];
-    let index = ENTITIES
-        .binary_search_by_key(&name, |&(name, ..)| name)
-        .ok()?;
-    let (_, first, second) = ENTITIES[index];
+    let (first, second) = named(&text[..end])?;
     Some((end, first, second))
-}
-
-/// Numbers 128 to 159 mean Windows-1252 characters, as in HTML.
-fn numbered_character(value: u32) -> char {
-    const WINDOWS_1252: &str = "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8d}Ž\u{8f}\u{90}‘’“”•–—˜™š›œ\u{9d}žŸ";
-    /// The reference number that the first character above stands for.
-    const FIRST_WINDOWS_1252: u32 = 128;
-    value
-        .checked_sub(FIRST_WINDOWS_1252)
-        .and_then(|at| WINDOWS_1252.chars().nth(at as usize))
-        .or_else(|| char::from_u32(value))
-        .unwrap_or(char::REPLACEMENT_CHARACTER)
 }

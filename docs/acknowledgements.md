@@ -41,7 +41,7 @@
 - [webpki-roots](https://github.com/rustls/webpki-roots): Root certificates
 - [calibre](https://calibre-ebook.com): Sends books from computers
 - [Hardcover](https://hardcover.app): Reading status, only if you switch it on
-- [Rust libraries](kindle/crates/ui/src/credits_rust.rs): The many smaller ones
+- [Rust libraries](../kindle/crates/ui/src/credits_rust.rs): The many smaller ones
 
 ## Mac app
 
@@ -84,6 +84,6 @@
 
 ## Licences
 
-Kashkol is [AGPL v3](LICENSE). Third-party code keeps its own licence: see [vendor](vendor/readme.md), the [texts in the Kindle package](kindle/crates/ui/licences), the [fonts](kindle/fonts/readme.md) (OFL 1.1) and the [icons](kindle/crates/ui/icons/LICENSE-phosphor) (MIT). Parts of the Mac app that follow calibre and its plugins stay under [GPL v3](kindle/crates/ui/licences/gpl-3.0.txt).
+Kashkol is [AGPL v3](../LICENSE). Third-party code keeps its own licence: see [vendor](../vendor/readme.md), the [texts in the Kindle package](../kindle/crates/ui/licences), the [fonts](../kindle/fonts/readme.md) (OFL 1.1) and the [icons](../kindle/crates/ui/icons/LICENSE-phosphor) (MIT). Parts of the Mac app that follow calibre and its plugins stay under [GPL v3](../kindle/crates/ui/licences/gpl-3.0.txt).
 
 This software is based in part on the work of the Independent JPEG Group. Wikipedia articles are CC BY-SA. Kashkol is not connected with Amazon.

@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 languages = { path = "../../../shared/crates/languages" }
 encoding_rs = "0.8"
+epub-rules = { path = "../../../shared/crates/epub-rules" }
 html-escape = "0.2"
 icu_segmenter = { version = "2", default-features = false, features = ["compiled_data"] }
 percent-encoding = "2"

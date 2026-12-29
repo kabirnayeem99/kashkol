@@ -59,7 +59,7 @@ impl Setup {
     fn mac(&self, paragraph: u32, progress: f64) {
         let place = Place {
             xpointer: Some(format!("/body/p[{paragraph}]")),
-            progress: Progress(progress),
+            progress: Some(Progress(progress)),
             ..Place::default()
         };
         self.library
@@ -114,8 +114,8 @@ fn an_ereader_that_was_read_on_counts() {
     assert!(s.koreader(7, 0.7, "reading", "2020-01-01"));
     assert_eq!(s.reading().progress, Some(Progress(70.0)));
     assert_eq!(s.reading().last_read, today);
-    assert_eq!(s.places().mac.unwrap().progress, Progress(50.0));
-    assert_eq!(s.places().koreader.unwrap().progress, Progress(70.0));
+    assert_eq!(s.places().mac.unwrap().progress, Some(Progress(50.0)));
+    assert_eq!(s.places().koreader.unwrap().progress, Some(Progress(70.0)));
     s.mac(6, 60.0);
     assert!(!s.koreader(7, 0.7, "reading", "2020-01-01"));
     assert_eq!(s.reading().progress, Some(Progress(60.0)));
@@ -435,4 +435,23 @@ fn a_book_only_opened_on_the_ereader_is_being_read() {
     assert_eq!(s.reading().status, ReadingStatus::Reading);
     s.koreader(1, 0.3, "complete", "2020-01-01");
     assert_eq!(s.reading().status, ReadingStatus::Finished);
+}
+
+#[test]
+fn a_place_without_progress_is_not_at_the_start() {
+    let s = setup("unknown", "A - X.epub");
+    assert!(s.read_from(r#"["last_xpointer"] = "/body/p[3]""#));
+    let kept = serde_json::to_value(s.places()).unwrap();
+    assert_eq!(kept["device"]["percent"], serde_json::Value::Null);
+    assert_eq!(s.reading().progress, None);
+}
+
+#[test]
+fn a_place_without_progress_keeps_the_known_one() {
+    let s = setup("known", "A - X.epub");
+    assert!(s.koreader(3, 0.4, "reading", "2020-01-01"));
+    assert!(!s.read_from(r#"["last_xpointer"] = "/body/p[9]""#));
+    let kept = serde_json::to_value(s.places()).unwrap();
+    assert_eq!(kept["device"]["percent"], 40.0);
+    assert_eq!(s.reading().progress, Some(Progress(40.0)));
 }

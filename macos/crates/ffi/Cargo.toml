@@ -21,6 +21,7 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+book-files = { path = "../../../shared/crates/book-files" }
 kashkol-core = { path = "../core" }
 kashkol-reader = { path = "../reader" }
 kashkol-web = { path = "../web" }

@@ -157,6 +157,8 @@ impl App {
                 return Ok(Some(Ended::Exit));
             }
         }
+        // A book may have finished opening during sleep.
+        self.drop_queued_touches(events, &mut run.deferred);
         Ok(None)
     }
 

@@ -49,6 +49,12 @@ const CHOICE_H: i32 = 76;
 /// Where and how wide they are with more to show: four long words, which have
 /// more letters than this, or many choices.
 const LONG_WORDS: usize = 18;
+/// Up to this many choices keep the usual width.
+const USUAL_CHOICES: usize = 4;
+/// Up to this many segments are alike wide, and the least one is wide when
+/// they are not.
+const ALIKE: i32 = 3;
+const LEAST_SEGMENT: i32 = 60;
 const WIDE_CHOICES: (i32, i32) = (248, 764);
 const MANY_CHOICES: (i32, i32) = (232, 780);
 /// The minus and plus of the size and of a stepper, and a stepper's value.
@@ -156,8 +162,8 @@ impl Sheetful {
         // row's name leaves to the others
         let letters: usize = labels.iter().map(|l| l.chars().count()).sum();
         let (from, wide) = match labels.len() {
-            4 if letters > LONG_WORDS => WIDE_CHOICES,
-            0..=4 => CHOICES,
+            USUAL_CHOICES if letters > LONG_WORDS => WIDE_CHOICES,
+            0..=USUAL_CHOICES => CHOICES,
             _ => MANY_CHOICES,
         };
         let each: Vec<_> = (labels.iter().copied()).zip(shares(labels, wide)).collect();
@@ -227,8 +233,9 @@ impl Sheetful {
         self.rule(y + ROW);
         self.size(chosen.size, y + ROW);
         let size = format!("{}", chosen.size);
-        self.stepper("Fine size", &size, Stepper::FineSize, y + 2 * ROW);
-        let y = y + 3 * ROW;
+        let y = y + 2 * ROW;
+        self.stepper("Fine size", &size, Stepper::FineSize, y);
+        let y = y + ROW;
         self.rule(y);
         let on = WEIGHTS.iter().position(|&w| w == chosen.weight);
         let labels = ["−1", "−½", "0", "+½", "+1", "+1½", "+3"];
@@ -248,18 +255,20 @@ impl Sheetful {
             Tap::Pick(Pick::Set(Value::Spacing(spacing_percent(SPACINGS[i]))))
         });
         let line = format!("{} %", chosen.spacing);
-        self.stepper("Line height", &line, Stepper::LineHeight, y + ROW);
+        let y = y + ROW;
+        self.stepper("Line height", &line, Stepper::LineHeight, y);
         let on = MARGINS.iter().position(|&m| margin_width(m) == chosen.side);
         let labels = ["Narrow", "Normal", "Wide"];
-        let at = y + 2 * ROW;
+        let at = y + ROW;
         self.rule(at);
         self.choices("Margins", ABOUT_MARGINS, &labels, on, at, |i| {
             Tap::Pick(Pick::Set(Value::Side(margin_width(MARGINS[i]))))
         });
         let side = chosen.side.to_string();
-        self.stepper("Left and right", &side, Stepper::Side, y + 3 * ROW);
+        let y = at + ROW;
+        self.stepper("Left and right", &side, Stepper::Side, y);
         let top = chosen.top.to_string();
-        let mut y = y + 4 * ROW;
+        let mut y = y + ROW;
         if chosen.same_margins {
             self.stepper("Top and bottom", &top, Stepper::Top, y);
         } else {
@@ -341,7 +350,7 @@ impl Sheetful {
 /// leave the longer words no air, so they share by their words' lengths.
 fn shares(labels: &[&str], wide: i32) -> Vec<i32> {
     let count = labels.len() as i32;
-    if count <= 3 {
+    if count <= ALIKE {
         return vec![wide / count; labels.len()];
     }
     // A half is twice as wide as other figures
@@ -350,11 +359,10 @@ fn shares(labels: &[&str], wide: i32) -> Vec<i32> {
         (label.chars().count() + halves) as i32
     };
     let all: i32 = labels.iter().map(|l| letters(l)).sum();
-    let least = 60;
-    let spare = wide - least * count;
+    let spare = wide - LEAST_SEGMENT * count;
     labels
         .iter()
-        .map(|label| least + spare * letters(label) / all)
+        .map(|label| LEAST_SEGMENT + spare * letters(label) / all)
         .collect()
 }
 

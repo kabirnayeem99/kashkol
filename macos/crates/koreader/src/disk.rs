@@ -77,6 +77,13 @@ fn find_books(folder: &Path, under: &str, found: &mut BTreeSet<String>, depth: u
     }
 }
 
+/// Whether the folder of the book at `path` has its name
+fn is_listed(root: &Path, path: &str) -> bool {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    fs::read_dir(root.join(folder))
+        .is_ok_and(|entries| entries.flatten().any(|entry| entry.file_name() == *name))
+}
+
 /// The record KOReader would open of the book at `path`
 fn record(root: &Path, path: &str, by_hash: bool) -> Option<Record> {
     let md5 = if by_hash {
@@ -176,9 +183,13 @@ pub fn read_kindle_disk(root: &Path) -> Vec<UsbBook> {
     let mut lists = HashMap::new();
     let mut books = Vec::new();
     for path in paths {
-        let Ok(size) = fs::metadata(root.join(&path)).map(|m| m.len()) else {
+        let size = fs::metadata(root.join(&path)).ok().map(|m| m.len());
+        // One that macOS lists but cannot open has a copy of its record.
+        if size.is_none()
+            && !(store.as_ref().is_some_and(|s| s.has_copy(&path)) && is_listed(root, &path))
+        {
             continue;
-        };
+        }
         let koreader = record(root, &path, by_hash);
         let opened = history.get(&format!("{DISK}/{path}")).copied();
         let theirs = (opened, koreader.as_ref().map(|r| r.modified));
@@ -188,7 +199,7 @@ pub fn read_kindle_disk(root: &Path) -> Vec<UsbBook> {
         }
         let entry = calibre_list_entry(root, &path, &mut lists);
         books.push(UsbBook {
-            book: ereader_book(path, Some(size), entry.as_ref()),
+            book: ereader_book(path, size, entry.as_ref()),
             koreader: koreader.map(|r| r.sidecar),
             kashkol,
         });

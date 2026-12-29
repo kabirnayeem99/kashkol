@@ -3,6 +3,7 @@
 mod common;
 
 use common::{Folder, NOW};
+use kashkol_reading_data::Progress;
 use kashkol_stats::{Book, Settings, Statistics, partial_md5};
 use rusqlite::Connection;
 
@@ -262,8 +263,11 @@ fn twenty_pages_tell_a_pace() {
     let id = session.book_id().unwrap();
     assert_eq!(stats.pace_of(id).unwrap(), Some(60.0));
     // A quarter read: 75 pages of 100 are left.
-    assert_eq!(stats.left_of(&book().md5, 250).unwrap(), Some(4500));
-    assert_eq!(stats.left_of("unknown", 250).unwrap(), None);
+    assert_eq!(
+        stats.left_of(&book().md5, Progress(250)).unwrap(),
+        Some(4500)
+    );
+    assert_eq!(stats.left_of("unknown", Progress(250)).unwrap(), None);
     let mut again = stats.start(book(), 100, NOW + 3000);
     assert_eq!(stats.pace(&mut again).unwrap(), Some(60.0));
 }

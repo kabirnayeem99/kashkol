@@ -109,6 +109,15 @@ impl Shared {
         SshShown::new(&self.ssh_view(), self.settings.ssh_port, self.wifi)
     }
 
+    /// The server is asked once, when its page is opened or where one may be
+    /// running.
+    pub(crate) fn ssh_ask_once(&self, asked: &mut bool, on_page: bool) {
+        if !*asked && (on_page || self.ssh_may_run()) {
+            *asked = true;
+            self.ssh_refresh();
+        }
+    }
+
     /// Looks how the server stands, off the event loop.
     pub(crate) fn ssh_refresh(&self) {
         if let Some(ssh) = &self.ssh {

@@ -513,7 +513,7 @@ fn downloads() {
     assert!(whole
         .header("Content-Disposition")
         .unwrap()
-        .starts_with("attachment; filename=\"Plain <&> Paper.pdf\""));
+        .starts_with("attachment; filename=\"Plain & Paper.pdf\""));
     let urdu = f.get(&format!("/get/{}/{}/x", f.urdu, f.file_id(f.urdu)));
     assert!(urdu
         .header("Content-Disposition")

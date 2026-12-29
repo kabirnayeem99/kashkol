@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+languages = { path = "../../../shared/crates/languages" }
 kashkol-services = { path = "../services" }
 ui = { path = "../ui" }
 

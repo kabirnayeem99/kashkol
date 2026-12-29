@@ -3,9 +3,9 @@
 
 use kashkol_engine::Selection;
 
-use super::PageText;
-use super::highlights::shade;
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
+use crate::drawn_highlights::shade;
+use crate::page_text::PageText;
 
 /// The handles, in pixels of the screen.
 #[derive(Clone, Copy, Debug)]
@@ -170,7 +170,7 @@ impl Selecting {
     /// the page only, as inverting twice undoes it.
     pub fn draw(&self, canvas: &mut Canvas) {
         for &line in &self.boxes {
-            shade(canvas, line, |p| 255 - p);
+            shade(canvas, line, |p| !p);
         }
         let Some(ends) = self.ends() else {
             return;
@@ -190,8 +190,8 @@ impl Selecting {
 
 #[cfg(test)]
 mod tests {
-    use super::super::made_up::{LINE, Made};
     use super::*;
+    use crate::made_up::{LINE, Made};
 
     const SIZES: Sizes = Sizes {
         touch: 50,

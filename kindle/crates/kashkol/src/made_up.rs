@@ -3,8 +3,8 @@
 
 use kashkol_engine::Selection;
 
-use super::PageText;
 use crate::canvas::Rect;
+use crate::page_text::PageText;
 
 pub const WORD: i32 = 100;
 pub const LINE: i32 = 60;

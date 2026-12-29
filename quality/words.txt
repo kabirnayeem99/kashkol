@@ -1,6 +1,5 @@
 # Where a replaced word of docs/glossary.md is still right, read by quality words. It may only shrink.
 # word  file-or-folder/  name-or-*  reason
-category macos/app/ generalCategory Unicode's general category, a name of Swift's
 device kindle/crates/ Device the Kindle's hardware (screen, touch, power), and the key of its model
 device kindle/crates/ device the Kindle's hardware, and the number of a disk device
 device kindle/crates/kashkol/tests/ DEVICE the model name of the hardware in the tests

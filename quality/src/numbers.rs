@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unnamed numbers in Rust and Swift code.
+//! The unnamed numbers in Rust, Swift and TypeScript code.
 //!
 //! A number is named where it stands in a const or static of Rust, or in a
-//! static let, or a let at the top of a file or of a type, of Swift. Not counted
+//! static let, or a let at the top of a file or of a type, of Swift, or a const at
+//! the top of a file or a static readonly of TypeScript, up to where a function
+//! starts. Not counted
 //! either: 0, 1 and 2, the index in `a[3]` and `a.3`, enum discriminants,
 //! attributes, strings, characters, comments, Rust's test items, `extern`
 //! blocks and `#[repr(C)]` items.
@@ -60,6 +62,11 @@ fn value(literal: &str, language: Language) -> Result<f64> {
         .into_iter()
         .find_map(|(prefix, base)| text.strip_prefix(prefix).map(|rest| (rest, base)));
     let Some((rest, base)) = based else {
+        // TypeScript's ".5" has no digit before its point
+        let text = match text.strip_prefix('.') {
+            Some(rest) => format!("0.{rest}"),
+            None => text,
+        };
         let decimal = DECIMAL.find(&text).map(|found| found.as_str());
         return Ok(decimal.and_then(|d| d.parse().ok()).unwrap_or(0.0));
     };
@@ -179,10 +186,12 @@ impl<'a> Code<'a> {
         }
         let before = &self.tokens[i - 2];
         if before.kind == Kind::Word {
-            let keywords = ["in", "return", "else", "mut", "match", "case", "break"];
+            let keywords = [
+                "in", "of", "return", "else", "mut", "match", "case", "break",
+            ];
             return !keywords.contains(&before.text);
         }
-        matches!(self.text(i - 2), ")" | "]" | "?") && self.before(i, ATTRIBUTE_SIGN) != "#"
+        matches!(self.text(i - 2), ")" | "]" | "?" | "?.") && self.before(i, ATTRIBUTE_SIGN) != "#"
     }
 
     /// The numbers that have no name.
@@ -408,6 +417,30 @@ pub fn swift_numbers(source: &str) -> Result<Vec<Number>> {
         }
     }
     code.numbers(Language::Swift)
+}
+
+/// The unnamed numbers of a TypeScript file.
+pub fn typescript_numbers(source: &str) -> Result<Vec<Number>> {
+    let mut code = Code::new(tokens_of(source, Language::TypeScript)?);
+    let mut depth = 0_usize;
+    for i in 0..code.len() {
+        match code.text(i) {
+            // Not the const of `for (const x of …)` either
+            "{" | "(" | "[" => depth += 1,
+            "}" | ")" | "]" => depth = depth.saturating_sub(1),
+            "const" if depth == 0 => typescript_const(&mut code, i),
+            "readonly" if code.before(i, 1) == "static" => typescript_const(&mut code, i),
+            _ => {}
+        }
+    }
+    code.numbers(Language::TypeScript)
+}
+
+/// Leaves out the named value that starts at `i`. A function in it names nothing.
+fn typescript_const(code: &mut Code, i: usize) {
+    let last = swift_statement_end(code, i + 1);
+    let function = (i..=last).find(|&at| matches!(code.text(at), "=>" | "function"));
+    code.leave_out(i, function.unwrap_or(last));
 }
 
 /// Whether the statement at `i`, in a scope of this kind, names its numbers.

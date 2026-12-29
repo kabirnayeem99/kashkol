@@ -246,8 +246,8 @@ pub struct Place {
     pub xpointer: Option<String>,
     /// From 1, for PDFs
     pub page: Option<u32>,
-    /// 0 to 100
-    pub progress: f64,
+    /// 0 to 100, none where the reading app noted none
+    pub progress: Option<f64>,
     /// The CREngine DOM version the xpointer was made with
     pub dom_version: Option<u32>,
     /// Unix seconds, ignored when saving. For an e-reader the time of the first
@@ -260,7 +260,7 @@ impl From<lib::Place> for Place {
         Self {
             xpointer: p.xpointer,
             page: p.page,
-            progress: p.progress.0,
+            progress: p.progress.map(|p| p.0),
             dom_version: p.dom_version,
             updated_at: p.updated_at,
         }
@@ -272,7 +272,7 @@ impl From<Place> for lib::Place {
         Self {
             xpointer: p.xpointer,
             page: p.page,
-            progress: lib::Progress(p.progress),
+            progress: p.progress.map(lib::Progress),
             dom_version: p.dom_version,
             updated_at: p.updated_at,
         }

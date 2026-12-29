@@ -2,8 +2,8 @@ use crate::error::{Error, IoContext, Result};
 use crate::fsops::{self, Fingerprint, Staged, Undo};
 use crate::library::{file_name, now, Library};
 use crate::model::Book;
-use crate::names;
 use crate::store::{self, FileRow};
+use book_files::format;
 use rusqlite::Transaction;
 use std::fs;
 use std::path::PathBuf;
@@ -12,11 +12,11 @@ impl Library {
     pub fn replace_file(&self, file_id: i64, new_contents: PathBuf) -> Result<Book> {
         let _lock = self.lock()?;
         let file = store::file_by_id(&self.db(), file_id)?;
-        let found = names::split_ext(&file_name(&new_contents)?).1;
-        if found != file.format {
+        let new_name = file_name(&new_contents)?;
+        if !format::is_noted_as(&new_name, &file.format) {
             return Err(Error::WrongFormat {
                 expected: file.format,
-                found,
+                found: format::format_of(&new_name),
             });
         }
         let staged = Staged::copy_of(&new_contents, &self.tmp_dir())?;

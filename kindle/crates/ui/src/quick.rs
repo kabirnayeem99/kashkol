@@ -11,11 +11,52 @@
 
 use crate::canvas::{BLACK, PALE, Rect, WHITE};
 use crate::icons::{self, Icon};
+use crate::size::{self, line};
 use crate::text::Fonts;
 use crate::widgets::{Act, Kind, Node, ScreenSize, StatusBar};
 
 /// The most notices shown.
 pub const NOTICES: usize = 5;
+
+/// From this many notices there is one link to clear them all.
+const CLEAR_ALL_FROM: i32 = 3;
+/// Room between the panel's sides and what it holds.
+const MARGIN: i32 = size::MARGIN;
+const BORDER: i32 = line::RULE;
+/// The line between the panel's parts and the room around it.
+const RULE: i32 = 3;
+const GAP: i32 = size::space::S;
+/// The status line, the row of buttons and the rows under it: a light, a
+/// notice and the handle.
+const STATUS_HIGH: i32 = 100;
+const BUTTONS_HIGH: i32 = 192;
+const ROW: i32 = size::height::TOUCH;
+/// The row with the link to clear the notices, and the link's width.
+const CLEAR_HIGH: i32 = 100;
+const CLEAR_WIDE: i32 = 166;
+/// A button: the width of its circle, how far down it starts, how high it is
+/// with its word, and its word.
+const BUTTON_SLOT: i32 = 130;
+const BUTTON_TOP: i32 = 112;
+const BUTTON_HIGH: i32 = 164;
+const BUTTON_PX: i32 = 32;
+/// Where the line under the buttons lies.
+const BUTTONS_RULE: i32 = 292;
+/// A notice: between its icon and words, its words, and its cross, which
+/// reaches into the margin.
+const NOTICE_GAP: i32 = 26;
+const NOTICE_PX: i32 = size::text::BODY;
+const CROSS_LEFT: i32 = 70;
+const CROSS_WIDE: i32 = 100;
+const CROSS_ICON: i32 = 40;
+const WORDS_GAP: i32 = 10;
+/// A light's line: its number, the minus and plus, and the room beside the bar.
+const NUMBER_WIDE: i32 = 50;
+const NUMBER_PX: i32 = size::text::MINOR;
+const STEP_WIDE: i32 = 100;
+const BAR_GAP: i32 = 9;
+/// A light's bar is drawn in thousandths.
+const WHOLE: u32 = 1000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Wifi {
@@ -113,11 +154,19 @@ pub fn height(screen_size: ScreenSize, panel: &Panel) -> i32 {
     let notices = if count == 0 {
         0
     } else {
-        s(3) + count * s(106) + if count >= 3 { s(100) } else { 0 }
+        s(RULE)
+            + count * s(ROW)
+            + if count >= CLEAR_ALL_FROM {
+                s(CLEAR_HIGH)
+            } else {
+                0
+            }
     };
-    let warm = if panel.warm.is_some() { s(106) } else { 0 };
+    let warm = if panel.warm.is_some() { s(ROW) } else { 0 };
     // Status, buttons, rule, light, handle, border.
-    let fixed = s(100) + s(192) + s(3) + s(16) + s(106) + s(16) + s(106) + s(4);
+    let top = s(STATUS_HIGH) + s(BUTTONS_HIGH) + s(RULE) + s(GAP);
+    let foot = s(ROW) + s(GAP) + s(ROW) + s(BORDER);
+    let fixed = top + foot;
     (fixed + warm + notices).min(screen_size.height)
 }
 
@@ -201,8 +250,9 @@ fn switch(
 /// The panel's nodes.
 pub fn panel(screen_size: ScreenSize, fonts: &mut Fonts, panel: &Panel) -> Vec<Node> {
     let s = |v| screen_size.s(v);
-    let (width, tall, border) = (screen_size.width, height(screen_size, panel), s(4).max(1));
-    let margin = s(60);
+    let (width, tall) = (screen_size.width, height(screen_size, panel));
+    let border = s(BORDER).max(1);
+    let margin = s(MARGIN);
     let inner = width - 2 * margin;
     let mut nodes = vec![
         act(
@@ -223,7 +273,7 @@ pub fn panel(screen_size: ScreenSize, fonts: &mut Fonts, panel: &Panel) -> Vec<N
         battery_icon: icons::battery(panel.battery.into(), panel.charging),
     };
     nodes.push(Node::new(
-        Rect::new(0, 0, width, s(100)),
+        Rect::new(0, 0, width, s(STATUS_HIGH)),
         Kind::Status(status),
     ));
 
@@ -257,12 +307,12 @@ pub fn panel(screen_size: ScreenSize, fonts: &mut Fonts, panel: &Panel) -> Vec<N
         ])
         .collect();
     // The first and last circles keep to the margins, the rest spread evenly.
-    let (slot, y) = (s(130), s(112));
+    let (slot, y) = (s(BUTTON_SLOT), s(BUTTON_TOP));
     let steps = (buttons.len() as i32 - 1).max(1);
     for (i, button) in buttons.into_iter().enumerate() {
         let centre = margin + slot / 2 + (inner - slot) * i as i32 / steps;
         // A long word under a button runs on to the sides of its circle.
-        let style = screen_size.text(32).bold();
+        let style = screen_size.text(BUTTON_PX).bold();
         let word = fonts.single(button.label, style).width.ceil() as i32 + 2;
         let wide = word.max(slot).min(2 * centre).min(2 * (width - centre));
         let kind = Kind::Quick {
@@ -271,30 +321,58 @@ pub fn panel(screen_size: ScreenSize, fonts: &mut Fonts, panel: &Panel) -> Vec<N
             on: button.on,
             faint: button.faint,
         };
-        let area = Rect::new(centre - wide / 2, y, wide, s(164));
+        let area = Rect::new(centre - wide / 2, y, wide, s(BUTTON_HIGH));
         nodes.push(act(Node::new(area, kind), button.tap));
     }
 
-    let rule = |y: i32| Node::new(Rect::new(margin, y, inner, s(3).max(1)), Kind::Fill(PALE));
-    nodes.push(rule(s(292)));
-    let mut y = s(292) + s(3) + s(16);
+    let rule = |y: i32| {
+        Node::new(
+            Rect::new(margin, y, inner, s(RULE).max(1)),
+            Kind::Fill(PALE),
+        )
+    };
+    nodes.push(rule(s(BUTTONS_RULE)));
+    let mut y = s(BUTTONS_RULE) + s(RULE) + s(GAP);
     let lights = [
         Some((panel.light, false)),
         panel.warm.map(|warm| (warm, true)),
     ];
     for (light, warm) in lights.into_iter().flatten() {
         light_line(screen_size, fonts, &mut nodes, y, light, warm);
-        y += s(106);
+        y += s(ROW);
     }
-    y += s(16);
+    y += s(GAP);
 
     let count = panel.notices.len().min(NOTICES);
     if count > 0 {
         nodes.push(rule(y));
-        y += s(3);
+        y += s(RULE);
     }
-    let (row, side) = (s(106), s(56));
-    for (i, notice) in panel.notices.iter().take(NOTICES).enumerate() {
+    y = notice_rows(screen_size, &mut nodes, y, &panel.notices);
+    if count as i32 >= CLEAR_ALL_FROM {
+        let wide = s(CLEAR_WIDE);
+        let area = Rect::new(width - margin - wide, y, wide, s(CLEAR_HIGH));
+        let link = Node::new(area, Kind::Link("Clear all".into()));
+        nodes.push(act(link, Tap::ClearAll));
+    }
+
+    let handle = Rect::new(0, tall - border - s(ROW), width, s(ROW));
+    let kind = Kind::Handle { up: true };
+    nodes.push(act(Node::new(handle, kind), Tap::Close));
+    nodes
+}
+
+/// A row for each notice shown, from `y` down. Says where they end.
+fn notice_rows(
+    screen_size: ScreenSize,
+    nodes: &mut Vec<Node>,
+    mut y: i32,
+    notices: &[Notice],
+) -> i32 {
+    let s = |v| screen_size.s(v);
+    let (width, margin) = (screen_size.width, s(MARGIN));
+    let (row, side) = (s(ROW), s(size::icon::CONTROL));
+    for (i, notice) in notices.iter().take(NOTICES).enumerate() {
         let icon = match notice.icon {
             NoticeIcon::Battery => &icons::BATTERY_WARNING,
             NoticeIcon::Books => &icons::BOOKS,
@@ -303,25 +381,15 @@ pub fn panel(screen_size: ScreenSize, fonts: &mut Fonts, panel: &Panel) -> Vec<N
         };
         let picture = Rect::new(margin, y, side, row);
         nodes.push(Node::new(picture, Kind::Icon(Icon(icon), side)));
-        let x = margin + side + s(26);
-        let cross = Rect::new(width - margin - s(70), y, s(100), row);
-        let text = Rect::new(x, y, cross.x - s(10) - x, row);
-        nodes.push(Node::new(text, words(&notice.text, 40)));
-        let kind = Kind::Icon(Icon(&icons::CLOSE), s(40));
+        let x = margin + side + s(NOTICE_GAP);
+        let cross = Rect::new(width - margin - s(CROSS_LEFT), y, s(CROSS_WIDE), row);
+        let text = Rect::new(x, y, cross.x - s(WORDS_GAP) - x, row);
+        nodes.push(Node::new(text, words(&notice.text, NOTICE_PX)));
+        let kind = Kind::Icon(Icon(&icons::CLOSE), s(CROSS_ICON));
         nodes.push(act(Node::new(cross, kind), Tap::ClearNotice(i)));
         y += row;
     }
-    if count >= 3 {
-        let wide = s(166);
-        let area = Rect::new(width - margin - wide, y, wide, s(100));
-        let link = Node::new(area, Kind::Link("Clear all".into()));
-        nodes.push(act(link, Tap::ClearAll));
-    }
-
-    let handle = Rect::new(0, tall - border - s(106), width, s(106));
-    let kind = Kind::Handle { up: true };
-    nodes.push(act(Node::new(handle, kind), Tap::Close));
-    nodes
+    y
 }
 
 /// A light or its warmth on one line: the picture, minus, the bar, plus and the
@@ -335,7 +403,7 @@ fn light_line(
     warm: bool,
 ) {
     let s = |v| screen_size.s(v);
-    let (margin, side, tall) = (s(60), s(56), s(106));
+    let (margin, side, tall) = (s(MARGIN), s(size::icon::CONTROL), s(ROW));
     let max = light.max.max(1);
     let level = light.level.map(|l| l.min(max));
     let shown = i64::from(level.unwrap_or(max / 2));
@@ -358,16 +426,23 @@ fn light_line(
             Tap::LightStep(by)
         }
     };
-    let number = Rect::new(screen_size.width - margin - s(50), y, s(50), tall);
-    let minus = Rect::new(picture.right(), y, s(100), tall);
-    let plus = Rect::new(number.x - s(100), y, s(100), tall);
+    let number_wide = s(NUMBER_WIDE);
+    let number = Rect::new(
+        screen_size.width - margin - number_wide,
+        y,
+        number_wide,
+        tall,
+    );
+    let step_wide = s(STEP_WIDE);
+    let minus = Rect::new(picture.right(), y, step_wide, tall);
+    let plus = Rect::new(number.x - step_wide, y, step_wide, tall);
     for (area, icon, by) in [(minus, &icons::MINUS, -1), (plus, &icons::PLUS, 1)] {
         let node = Node::new(area, Kind::Icon(Icon(icon), side));
         nodes.push(act(node, step(by)));
     }
-    let x = minus.right() + s(9);
-    let bar = Rect::new(x, y, plus.x - s(9) - x, tall);
-    let at = level.map(|l| (u32::from(l) * 1000 / u32::from(max)) as u16);
+    let x = minus.right() + s(BAR_GAP);
+    let bar = Rect::new(x, y, plus.x - s(BAR_GAP) - x, tall);
+    let at = level.map(|l| (u32::from(l) * WHOLE / u32::from(max)) as u16);
     let kind = Kind::Position {
         at,
         chapters: [].as_slice().into(),
@@ -381,11 +456,15 @@ fn light_line(
     };
     nodes.push(act(Node::new(bar, kind), tap));
     let digits = level.map_or_else(|| "…".into(), |l| l.to_string());
-    let wide = fonts.single(&digits, screen_size.text(36)).width.ceil() as i32 + 1;
+    let wide = fonts
+        .single(&digits, screen_size.text(NUMBER_PX))
+        .width
+        .ceil() as i32
+        + 1;
     // Kept to the right edge, and as tall as its words only.
     let wide = wide.min(number.w);
     let text = Rect::new(number.right() - wide, number.y, wide, number.h);
-    nodes.push(Node::new(text, words(&digits, 36)));
+    nodes.push(Node::new(text, words(&digits, NUMBER_PX)));
 }
 
 /// The level at `x` on a bar.

@@ -200,3 +200,30 @@ fn what_the_sheet_sets_reaches_the_engine_from_a_book_and_from_the_defaults() {
         chosen
     );
 }
+
+#[test]
+fn a_languages_face_is_saved_under_the_names_it_had() {
+    let mut settings = AppSettings::default();
+    for (size, language) in (30..).zip(Language::ALL) {
+        let face = Face {
+            font: "Literata".into(),
+            size,
+            scale: size,
+        };
+        set_face(&mut settings, language, face);
+    }
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = folder.path().join("settings");
+    settings.save(&file).expect("saved");
+    let saved = std::fs::read_to_string(file).expect("read");
+    for line in [
+        "reading.en.size = 30\n",
+        "reading.bn.size = 31\n",
+        "reading.ur.size = 32\n",
+        "reading.en.scale = 30\n",
+        "reading.bn.scale = 31\n",
+        "reading.ur.scale = 32\n",
+    ] {
+        assert!(saved.contains(line), "{line} in {saved}");
+    }
+}

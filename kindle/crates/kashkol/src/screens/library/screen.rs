@@ -3,6 +3,7 @@
 use std::any::Any;
 
 use reading_data::LibraryView;
+use ui::size::text;
 
 use super::areas::{cover_size, stacked, strip_area, strip_cover};
 use super::covers::draw_cover;
@@ -18,6 +19,11 @@ use crate::view::books_count;
 
 /// A full refresh after this many scrolls.
 const FULL_EVERY: u32 = 6;
+/// Where "0 books here." stands under the top of the grid.
+const NONE_DOWN: i32 = 100;
+/// The touch area of a triangle of the scroll bar.
+const ARROW_HIGH: i32 = 100;
+const ARROW_WIDE: i32 = 56;
 
 impl LibraryScreen {
     /// Sees to a book of the strip that is gone, and starts a waiting check.
@@ -26,7 +32,7 @@ impl LibraryScreen {
         // The book of the strip, deleted or renamed while the app runs.
         let current = context.covers.library.catalogue.current();
         if let Some(file) = current.and_then(|i| context.covers.books.get(i).cloned()) {
-            self.look_again(context, &file);
+            self.gone.look(context.covers, &file);
         }
         if context.covers.library.wants_check() {
             let post = context.shared.post.clone();
@@ -89,13 +95,13 @@ impl Screen for LibraryScreen {
         self.draw_chips(canvas, context, shown.chips_top);
         self.draw_cells(canvas, context, &shown);
         if context.covers.library.items.is_empty() {
-            let style = context.style(36);
+            let style = context.style(text::MINOR);
             context.fonts.label_centred(
                 canvas,
                 &format!("{} here.", books_count(0)),
                 style,
                 metrics.screen.width / 2,
-                shown.grid_top + metrics.scale(100),
+                shown.grid_top + metrics.scale(NONE_DOWN),
             );
         }
         self.scroll_bar(canvas, context, &shown);
@@ -179,15 +185,18 @@ impl Screen for LibraryScreen {
             && let Some(book) = shown.current.and_then(|i| context.covers.books.get(i))
         {
             let book = book.clone();
-            self.look_again(context, &book);
+            self.gone.look(context.covers, &book);
             return ScreenRequest::Read(book);
         }
         // The triangles of the scroll bar.
-        let ends = [shown.grid_top, metrics.screen.height - metrics.scale(100)];
-        if x >= metrics.screen.width - metrics.scale(56)
+        let ends = [
+            shown.grid_top,
+            metrics.screen.height - metrics.scale(ARROW_HIGH),
+        ];
+        if x >= metrics.screen.width - metrics.scale(ARROW_WIDE)
             && let Some(at) = ends
                 .iter()
-                .position(|&top| y >= top && y < top + metrics.scale(100))
+                .position(|&top| y >= top && y < top + metrics.scale(ARROW_HIGH))
         {
             let dy = if at == 0 { 1 } else { -1 };
             return self.swipe(dy, context);
@@ -206,7 +215,7 @@ impl Screen for LibraryScreen {
         let Some(book) = self.book_at(x, y, context) else {
             return ScreenRequest::Nothing;
         };
-        self.look_again(context, &book);
+        self.gone.look(context.covers, &book);
         ScreenRequest::Read(book)
     }
 
@@ -241,15 +250,8 @@ impl Screen for LibraryScreen {
         if event.is::<LibraryScanned>() && context.covers.take_check() {
             return self.redraw();
         }
-        if event.is::<WorkerAnswered>()
-            && let Some((book, task)) = &self.left
-            && let Some(seconds) = task.try_take()
-        {
-            let changed = context.covers.library.set_time_left(book, seconds);
-            self.left = None;
-            if changed {
-                return self.redraw();
-            }
+        if event.is::<WorkerAnswered>() && self.left.take(context.covers) {
+            return self.redraw();
         }
         ScreenRequest::Nothing
     }

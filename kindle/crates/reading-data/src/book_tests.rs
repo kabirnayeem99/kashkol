@@ -530,3 +530,37 @@ fn marks_without_a_page_number() {
         .iter()
         .all(|h| h.page.is_none() && h.start.is_some()));
 }
+
+#[test]
+fn a_name_a_mac_cannot_open_has_a_copy_of_its_record() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let own = RecordFolders::own(&data);
+    let copies = data.join("store").join("plain-names");
+    let saved = |name: &str, at: f64| {
+        let path = root.path().join(name);
+        fs::write(&path, vec![3; 4000]).unwrap();
+        let path = path.to_str().unwrap().to_owned();
+        let mut book = own.open(&path).unwrap();
+        book.set_place(&place(2), at);
+        book.save().unwrap();
+        path
+    };
+    saved("plain.epub", 0.5);
+    assert!(!copies.exists());
+
+    let split = saved("হুমা\u{9af}\u{9bc}ূন.epub", 0.25);
+    let copy = || {
+        let files: Vec<_> = fs::read_dir(&copies).unwrap().flatten().collect();
+        assert_eq!(files.len(), 1);
+        fs::read(files[0].path()).unwrap()
+    };
+    let told = lua::parse(&copy()).unwrap();
+    assert_eq!(told.str("doc_path").as_deref(), Some(&*split));
+    assert_eq!(told.number("percent_finished"), Some(0.25));
+
+    // One written before there were copies gets its copy later.
+    fs::remove_dir_all(&copies).unwrap();
+    own.copy_records_under_plain_names([split.as_str()]);
+    assert_eq!(lua::parse(&copy()).unwrap(), told);
+}

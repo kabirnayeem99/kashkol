@@ -14,6 +14,11 @@ fn swift(source: &str) -> Vec<String> {
     found.into_iter().map(|n| n.text).collect()
 }
 
+fn typescript(source: &str) -> Vec<String> {
+    let found = typescript_numbers(source).expect("the code can be read");
+    found.into_iter().map(|n| n.text).collect()
+}
+
 fn words(text: &str) -> Vec<&str> {
     text.split_whitespace().collect()
 }
@@ -215,4 +220,58 @@ fn this_program_names_its_numbers() {
             assert_eq!(rust(&source), Vec::<String>::new(), "{name}");
         }
     }
+}
+
+#[test]
+fn typescript_literals_and_comments() {
+    let source = r#"
+// 3
+/* 4 */
+f('5', "6 \" 7", `8 ${9} 10 ${ { a: 11 }.a } 12`, 13)
+g(/[0-9]{14}/g.test(x), 100 / 15 / b, `${`${16}`}`)
+"#;
+    assert_eq!(typescript(source), words("9 11 13 100 15 16"));
+}
+
+#[test]
+fn typescript_forms() {
+    assert_eq!(
+        typescript("f(0x10, 1_000, 10n, .5, 2.5e-3, 0, 1n, 2, a?.[3], b[4])"),
+        words("0x10 1_000 10n .5 2.5e-3")
+    );
+    assert_eq!(typescript("for (const x of [7]) {}"), ["7"]);
+}
+
+#[test]
+fn typescript_constants() {
+    let source = "
+const A = 3
+export const B: readonly number[] = [4, 5]
+const C = {
+  size: 6,
+}
+const D = 7 +
+  8
+class E { static readonly F = 9 }
+";
+    assert!(typescript(source).is_empty());
+}
+
+#[test]
+fn typescript_not_named() {
+    let source = "
+function f() { const a = 3 }
+let b = 4
+const g = () => { h(5) }
+const i = list.map(x => x * 6)
+const j = function () { return 7 }
+k(8)
+";
+    assert_eq!(typescript(source), words("3 4 5 6 7 8"));
+}
+
+#[test]
+fn typescript_that_cannot_be_read() {
+    assert!(typescript_numbers("`3").is_err());
+    assert!(typescript_numbers("'3").is_err());
 }

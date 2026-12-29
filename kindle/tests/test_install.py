@@ -363,6 +363,27 @@ class RestoreAndRemove(Case):
         self.assertFalse((self.root / "kashkol").exists())
 
 
+class PrivateKey(unittest.TestCase):
+    def test_only_the_keys_the_kindle_made_for_itself(self) -> None:
+        for name in ("dropbear_ed25519_host_key", "dropbear_rsa_host_key"):
+            self.assertTrue(install.is_private_key(f"kashkol/ssh/{name}"), name)
+        for path in (
+            "kashkol/ssh/authorized_keys",
+            "kashkol/ssh/dropbear_rsa_host_key.pub",
+            "kashkol/data/notes_host_key",
+            "kashkol/ssh_host_key",
+        ):
+            self.assertFalse(install.is_private_key(path), path)
+
+    def test_a_backup_never_holds_one(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            keys = {"kashkol/ssh/authorized_keys": b"made up"}
+            fill(base / "kindle", {**keys, "kashkol/ssh/dropbear_rsa_host_key": b"made up"})
+            saved = install.backup(base / "kindle", base / "backups")
+            self.assertEqual(tree(saved / "files"), keys)
+
+
 class RemoveData(Case):
     def test_only_what_is_backed_up_goes(self) -> None:
         self.install(yes=True)

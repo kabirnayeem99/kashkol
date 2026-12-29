@@ -7,6 +7,7 @@ license = "AGPL-3.0-only"
 publish.workspace = true
 
 [dependencies]
+book-files = { path = "../../../shared/crates/book-files" }
 koreader-files = { path = "../../../shared/crates/koreader-files" }
 luadata = { path = "../../../shared/crates/luadata" }
 

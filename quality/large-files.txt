@@ -1,8 +1,3 @@
 # Lines allowed for each file over 800 lines. It may only shrink.
-1299 macos/crates/library/tests/library.rs
 1252 kindle/crates/engine/src/lib.rs
-1115 kindle/crates/kashkol/tests/screens.rs
-1066 macos/crates/library/src/query.rs
-909 kindle/crates/kashkol/src/cover_cache.rs
 864 kindle/crates/engine/cpp/bridge.cpp
-815 macos/crates/koreader/src/ssh.rs

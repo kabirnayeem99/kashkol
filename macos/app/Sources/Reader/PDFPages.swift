@@ -148,7 +148,7 @@ final class PDFPages: ReaderPages {
     func go(toPage number: Int) { go(index: number - 1) }
 
     func go(to place: Place) {
-        go(index: place.page.map { Int($0) - 1 } ?? Int((place.progress / 100 * Double(pageCount)).rounded()) - 1)
+        go(index: place.page.map { Int($0) - 1 } ?? Int(((place.progress ?? 0) / 100 * Double(pageCount)).rounded()) - 1)
     }
 
     func go(to entry: ContentsEntry) {

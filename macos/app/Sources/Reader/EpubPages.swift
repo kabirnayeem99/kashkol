@@ -160,7 +160,7 @@ final class EpubPages: ReaderPages {
     nonisolated private static func page(of place: Place, in document: EpubDocument) -> UInt32 {
         let count = max(1, document.pageCount())
         if let exact = place.xpointer.flatMap({ document.pageOfXpointer(xpointer: $0) }) { return min(exact, count - 1) }
-        return UInt32(min(max((place.progress / 100 * Double(count)).rounded() - 1, 0), Double(count - 1)))
+        return UInt32(min(max(((place.progress ?? 0) / 100 * Double(count)).rounded() - 1, 0), Double(count - 1)))
     }
 
     private func wantedAppearance() -> EpubAppearance? {
@@ -211,7 +211,7 @@ final class EpubPages: ReaderPages {
         }
     }
 
-    var progress: Double { pageCount == 0 ? place.progress : Double(page) / Double(pageCount) * 100 }
+    var progress: Double { pageCount == 0 ? place.progress ?? 0 : Double(page) / Double(pageCount) * 100 }
 
     /// With two columns a step is both, as one more is the same spread again
     func nextPage() {

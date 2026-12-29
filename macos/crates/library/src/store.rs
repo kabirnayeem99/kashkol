@@ -6,7 +6,8 @@ use crate::model::{
     ReadingStatus, ReadingSummary, SavedPlaces,
 };
 use crate::names;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use book_files::format;
+use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -125,6 +126,37 @@ pub(crate) fn write_details(
     for (kind, value) in &details.identifiers {
         insert.execute(params![id, kind, value])?;
     }
+    Ok(())
+}
+
+/// Which way of folding the kept words and orders were made by. One more when
+/// [`fold::for_search`] or the orders change.
+const FOLDING: &str = "2";
+
+/// Makes the kept words and orders of every book anew if they were folded in an
+/// earlier way.
+pub(crate) fn fold_again(db: &mut Connection) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let kept: Option<String> = tx
+        .query_row("SELECT value FROM meta WHERE key = 'folding'", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if kept.as_deref() == Some(FOLDING) {
+        return Ok(());
+    }
+    let books: Vec<(i64, i64)> = tx
+        .prepare("SELECT id, modified_at FROM books")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, modified_at) in books {
+        write_details(&tx, id, &read_details(&tx, id)?, modified_at)?;
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('folding', ?1)",
+        [FOLDING],
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -297,7 +329,9 @@ pub(crate) fn file_by_name(conn: &Connection, name: &str) -> Result<Option<FileR
 }
 
 pub(crate) fn files_by_stem(conn: &Connection, name: &str) -> Result<Vec<FileRow>> {
-    files_where(conn, "stem_key = ?1", &names::file_name_key(name))
+    // Rows from before `kepub.epub` was one ending hold `.kepub` in their stem
+    let condition = "stem_key = ?1 OR stem_key = ?1 || '.kepub'";
+    files_where(conn, condition, &names::file_name_key(name))
 }
 
 pub(crate) fn insert_file(
@@ -315,7 +349,7 @@ pub(crate) fn insert_file(
         name,
         names::key(name),
         names::file_name_key(name),
-        names::split_ext(name).1,
+        format::format_of(name),
         print.stamp.size,
         print.stamp.mtime_ns,
         print.sha256,
@@ -330,7 +364,10 @@ pub(crate) fn update_file(
     print: &Fingerprint,
 ) -> Result<()> {
     conn.prepare_cached(
-        "UPDATE files SET name = ?2, name_key = ?3, stem_key = ?4, format = ?5,
+        "UPDATE files SET name = ?2, name_key = ?3, stem_key = ?4,
+            -- A kepub.epub noted as EPUB stays one, as its places are kept by format
+            format = CASE WHEN format = 'epub' AND ?5 = 'kepub' AND ?2 LIKE '%.kepub.epub'
+                THEN format ELSE ?5 END,
             size = ?6, mtime_ns = ?7, sha256 = ?8, missing = 0
          WHERE id = ?1",
     )?
@@ -339,7 +376,7 @@ pub(crate) fn update_file(
         name,
         names::key(name),
         names::file_name_key(name),
-        names::split_ext(name).1,
+        format::format_of(name),
         print.stamp.size,
         print.stamp.mtime_ns,
         print.sha256,

@@ -15,18 +15,25 @@ use oxc_transformer::{TransformOptions, Transformer};
 
 /// The oldest JavaScript the pages must run with, as in `scripts/tsconfig.json`.
 const TARGET: &str = "es2020";
-const SCRIPTS: [&str; 2] = ["app", "reader"];
+/// Each script that is served, and the files of `scripts/` it is joined from.
+/// `place` is also made alone, for its test.
+const SCRIPTS: [(&str, &[&str]); 3] = [
+    ("app", &["app"]),
+    ("reader", &["place", "reader"]),
+    ("place", &["place"]),
+];
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     let made = PathBuf::from(env::var("OUT_DIR")?);
-    for name in SCRIPTS {
-        let script = format!("scripts/{name}.ts");
-        println!("cargo:rerun-if-changed={script}");
-        fs::write(
-            made.join(format!("{name}.js")),
-            javascript(Path::new(&script))?,
-        )?;
+    for (name, parts) in SCRIPTS {
+        let mut joined = String::new();
+        for part in parts {
+            let script = format!("scripts/{part}.ts");
+            println!("cargo:rerun-if-changed={script}");
+            joined += &javascript(Path::new(&script))?;
+        }
+        fs::write(made.join(format!("{name}.js")), joined)?;
     }
     Ok(())
 }

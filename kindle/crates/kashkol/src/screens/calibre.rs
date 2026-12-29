@@ -5,6 +5,7 @@
 use std::any::Any;
 use std::time::{Duration, Instant};
 
+use file_size::file_size;
 use kashkol_services::calibre::Server;
 use ui::canvas::Rect as Area;
 use ui::draw::Retained;
@@ -23,7 +24,6 @@ use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, Worker
 const PACE: Duration = Duration::from_secs(1);
 /// How many titles of a removal are named.
 const NAMED: usize = 6;
-const BYTES_A_MB: u64 = 1 << 20;
 const PER_CENT: u64 = 100;
 /// Down the page: what the connection does and how to go on.
 const STATE: i32 = 204;
@@ -57,10 +57,6 @@ struct Calibre {
     drawn: Instant,
     screen: Retained,
     taps: Vec<(Area, Tap)>,
-}
-
-fn size(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / BYTES_A_MB as f64)
 }
 
 fn counted(n: u32, what: &str) -> String {
@@ -106,7 +102,7 @@ impl Calibre {
             line(&mut b, "Receiving", RECEIVING, text::MINOR, false);
             line(&mut b, title, ARRIVING, text::BODY, true);
             let percent = done.saturating_mul(PER_CENT) / (*all).max(1);
-            let so_far = format!("{} of {} · {percent}%", size(*done), size(*all));
+            let so_far = format!("{} of {} · {percent}%", file_size(*done), file_size(*all));
             line(&mut b, &so_far, SO_FAR, text::BODY, false);
         }
         if transfer.received > 0 {

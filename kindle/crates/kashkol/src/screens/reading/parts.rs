@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use kashkol_engine::{Document, PageStyle, Setup, WhichSection};
 use reading_data::Place as Saved;
 
+use super::OpenBook;
 use super::open::{chapters_of, count};
-use super::{OpenBook, WARN_AT};
 use crate::log;
+use crate::reading_page::nearly_empty;
 use crate::screens::Post;
 use crate::screens::preparing::{Job, Order};
 use crate::screens::settings::battery;
@@ -153,7 +154,7 @@ impl OpenBook {
     /// Stops the second process while the battery is nearly empty.
     pub(super) fn spare_battery(&mut self, battery: Option<(u32, bool)>) {
         if let Some(part) = &mut self.section_only {
-            part.low = matches!(battery, Some((percent, false)) if percent <= WARN_AT);
+            part.low = nearly_empty(battery);
             if part.low {
                 part.job = None;
             }

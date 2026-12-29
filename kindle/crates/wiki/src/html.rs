@@ -180,49 +180,7 @@ fn tag_end(html: &str) -> Option<usize> {
 }
 
 fn decode(text: &str, out: &mut String) {
-    /// An entity with its `&` and `;` is not longer than this.
-    const MAX_ENTITY_BYTES: usize = 12;
-    const HEX: u32 = 16;
-    let mut rest = text;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let entity = rest
-            .bytes()
-            .take(MAX_ENTITY_BYTES)
-            .position(|c| c == b';')
-            .map(|end| (&rest[1..end], end));
-        let decoded = entity.and_then(|(name, end)| {
-            let c = match name {
-                "amp" => '&',
-                "lt" => '<',
-                "gt" => '>',
-                "quot" => '"',
-                "apos" => '\'',
-                "nbsp" => ' ',
-                _ => {
-                    let number = name.strip_prefix('#')?;
-                    let code = match number.strip_prefix(['x', 'X']) {
-                        Some(hex) => u32::from_str_radix(hex, HEX).ok()?,
-                        None => number.parse().ok()?,
-                    };
-                    char::from_u32(code)?
-                }
-            };
-            Some((c, end))
-        });
-        match decoded {
-            Some((c, end)) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
+    out.push_str(&html_characters::decode(text).replace('\u{a0}', " "));
 }
 
 /// Headings with nothing under them, such as a list of sources that was left out

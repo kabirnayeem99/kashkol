@@ -2,6 +2,7 @@
 //! threads that end with their answer, and remembered in [`Shared`] so that a
 //! screen shows the last answer at once.
 
+use file_size::file_size;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -17,9 +18,8 @@ const LOOK: Duration = Duration::from_millis(10);
 const THREAD_STACK: usize = 128 << 10;
 /// How many steps the Wi-Fi sign shows when fully connected.
 const FULL_BARS: u8 = 3;
-const KIB_PER_GB: u64 = 1 << 20;
-/// Shifts KiB to MB.
-const KIB_BITS_PER_MB: u32 = 10;
+/// What `df -Pk` counts in.
+const BYTES_A_KIB: u64 = 1024;
 /// How long powerd is given to act on the power button.
 const PRESSED: Duration = Duration::from_secs(3);
 pub(crate) const POWERD: &str = "com.lab126.powerd";
@@ -52,7 +52,7 @@ impl Default for Tools {
     }
 }
 
-/// Free space where `folder` is, as "5.2 GB". It runs `df`, so call it off the
+/// Free space where `folder` is, as "5.58 GB". It runs `df`, so call it off the
 /// event loop.
 pub fn storage_free(folder: &Path) -> Option<String> {
     let out = Command::new("df").arg("-Pk").arg(folder).output().ok()?;
@@ -66,11 +66,7 @@ fn free_of(df: &str) -> Option<String> {
     let fields: Vec<&str> = line.split_whitespace().collect();
     let percent = fields.iter().position(|f| f.ends_with('%'))?;
     let kib: u64 = fields.get(percent.checked_sub(1)?)?.parse().ok()?;
-    Some(if kib >= KIB_PER_GB {
-        format!("{:.1} GB", kib as f64 / KIB_PER_GB as f64)
-    } else {
-        format!("{} MB", kib >> KIB_BITS_PER_MB)
-    })
+    Some(file_size(kib * BYTES_A_KIB))
 }
 
 /// The free space, found off the event loop.
@@ -340,7 +336,7 @@ mod tests {
     fn free_space_is_read_from_df() {
         let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
                   /dev/loop0 3000000 100 5452595 3% /mnt/us\n";
-        assert_eq!(free_of(df).as_deref(), Some("5.2 GB"));
+        assert_eq!(free_of(df).as_deref(), Some("5.58 GB"));
         assert_eq!(free_of("nonsense"), None);
         assert!(storage_free(&std::env::temp_dir()).is_some());
     }

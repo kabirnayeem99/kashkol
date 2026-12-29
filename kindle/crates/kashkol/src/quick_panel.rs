@@ -1,18 +1,18 @@
-//! What the quick panel asks of the Kindle: the thread that does it, and the
-//! light's steps.
+//! The quick panel's state and what its taps do: what is known when it opens,
+//! the thread that asks and tells the Kindle, and the light's steps.
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use ui::quick::Wifi;
+use ui::quick::{Light, Panel, Toggle, Wifi};
 
-use crate::hardware::{POWERD, Report, Tools, WIFID};
-use crate::screens::Post;
+use crate::clock::{clock_and_date, now};
+use crate::hardware::{CONNECTED, POWERD, Report, Tools, WIFID, battery};
+use crate::light::LIGHT_MAX;
+use crate::screens::{Post, Shared};
 
 /// The stack of a thread that only starts programs.
-pub(crate) const THREAD_STACK: usize = 128 << 10;
-/// The brightest the Paperwhite 4's light goes.
-pub(crate) const LIGHT_MAX: u8 = 24;
+const THREAD_STACK: usize = 128 << 10;
 /// How long joining a network is waited for.
 const JOINING: Duration = Duration::from_secs(20);
 
@@ -21,7 +21,7 @@ const LOOK: Duration = Duration::from_secs(1);
 
 /// Whether a tap on the Wi-Fi switches it on or off; nothing while it is not
 /// known yet, or already stopping.
-pub(crate) fn wifi_after_tap(wifi: Wifi) -> Option<bool> {
+fn wifi_after_tap(wifi: Wifi) -> Option<bool> {
     match wifi {
         Wifi::Off | Wifi::NoKnownNetwork | Wifi::Failed => Some(true),
         Wifi::Connected { .. } | Wifi::Connecting | Wifi::TurningOn => Some(false),
@@ -41,8 +41,103 @@ pub(crate) enum Order {
     Sleep,
 }
 
+fn night(on: bool) -> Toggle {
+    if on { Toggle::On } else { Toggle::Off }
+}
+
+/// The panel as it opens, with what is known at once, and the way to the thread
+/// that asks and tells the Kindle; it ends once this is dropped.
+pub(crate) fn opened(shared: &mut Shared, tools: Tools) -> (Panel, Option<Sender<Order>>) {
+    let (at, charge) = match shared.fixed {
+        Some(fixed) => (fixed.time, fixed.battery),
+        None => (now(), battery()),
+    };
+    let (time, date) = clock_and_date(at, &shared.settings);
+    let (percent, charging) = charge.unwrap_or((0, false));
+    if shared.ssh_may_run() {
+        shared.ssh_refresh();
+    }
+    let ssh = shared.ssh.as_ref().map(|_| shared.ssh_panel());
+    let (commands, received) = mpsc::channel();
+    let post = shared.post.clone();
+    // The Wi-Fi is asked beside the light: neither waits for the other.
+    tools.check_wifi(&post, shared.changes);
+    shared.ask_light();
+    let started = std::thread::Builder::new()
+        .name("panel".into())
+        .stack_size(THREAD_STACK)
+        .spawn(move || serve(&tools, &received, &post));
+    let panel = Panel {
+        time,
+        date,
+        battery: percent.min(crate::PERCENT) as u8,
+        charging,
+        night: night(shared.settings.night_mode),
+        // What was last known; the check behind changes what differs.
+        wifi: shared.wifi_state.unwrap_or(if shared.wifi {
+            CONNECTED
+        } else {
+            Wifi::Unknown
+        }),
+        light: Light {
+            level: shared.light,
+            max: LIGHT_MAX,
+        },
+        usb: Some(Toggle::Off),
+        ssh,
+        ..Panel::default()
+    };
+    (panel, started.is_ok().then_some(commands))
+}
+
+/// Switches the Wi-Fi the other way, and says what to tell the Kindle.
+pub(crate) fn wifi_tapped(panel: &mut Panel, shared: &mut Shared) -> Option<Order> {
+    let on = wifi_after_tap(panel.wifi)?;
+    shared.wifi_chosen(on, panel.wifi);
+    panel.wifi = if on {
+        Wifi::TurningOn
+    } else {
+        Wifi::TurningOff
+    };
+    shared.changes += 1;
+    Some(Order::Wifi(on))
+}
+
+pub(crate) fn night_tapped(panel: &mut Panel, shared: &mut Shared) {
+    let on = !shared.settings.night_mode;
+    shared.settings.night_mode = on;
+    shared.save_settings();
+    panel.night = night(on);
+}
+
+/// Sets the light as near to `level` as it goes. False if it is there already.
+pub(crate) fn light_to(panel: &mut Panel, shared: &mut Shared, level: i32) -> bool {
+    let level = stepped(0, level);
+    if panel.light.level == Some(level) {
+        return false;
+    }
+    panel.light.level = Some(level);
+    shared.light_set(level);
+    true
+}
+
+/// Takes in what the Kindle said. False for an answer asked before something
+/// was chosen here, which is old news.
+pub(crate) fn answered(panel: &mut Panel, shared: &Shared, report: &Report) -> bool {
+    if !shared.accepts(report) {
+        return false;
+    }
+    if let Some(wifi) = report.wifi {
+        panel.wifi = wifi;
+    }
+    if report.light.is_some() {
+        panel.light.level = shared.light;
+    }
+    true
+}
+
 /// Does what the panel asks until it is closed.
-pub(crate) fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post) {
+fn serve(tools: &Tools, commands: &Receiver<Order>, post: &Post) {
     // Set while a network is being joined.
     let mut joining: Option<Instant> = None;
     loop {
@@ -91,6 +186,28 @@ mod tests {
         assert_eq!(wifi_after_tap(Wifi::Connecting), Some(false));
         assert_eq!(wifi_after_tap(Wifi::Unknown), None);
         assert_eq!(wifi_after_tap(Wifi::TurningOff), None);
+    }
+
+    #[test]
+    fn a_tap_on_wifi_is_counted_so_that_older_answers_are_dropped() {
+        let mut shared = Shared::default();
+        let mut panel = Panel {
+            wifi: Wifi::Off,
+            ..Panel::default()
+        };
+        let old = Report {
+            wifi: Some(Wifi::Off),
+            asked: Some(shared.changes),
+            light: None,
+        };
+        assert!(matches!(
+            wifi_tapped(&mut panel, &mut shared),
+            Some(Order::Wifi(true))
+        ));
+        assert!(!answered(&mut panel, &shared, &old));
+        assert_eq!(panel.wifi, Wifi::TurningOn);
+        assert!(wifi_tapped(&mut panel, &mut shared).is_some());
+        assert!(wifi_tapped(&mut panel, &mut shared).is_none(), "stopping");
     }
 
     #[test]

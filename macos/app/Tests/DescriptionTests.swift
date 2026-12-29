@@ -30,6 +30,7 @@ final class DescriptionTests: XCTestCase {
     func testOtherTagsAndEntities() {
         XCTAssertEqual(plain("<span style='a'>Tom</span> &amp; <a href=\"http://x\">J&eacute;r&#244;me</a> &#8212; &#x2019; &foo;<!-- <b>no</b> --><style>p{}</style>"),
                        "Tom & Jérôme — ’ &foo;")
+        XCTAssertEqual(plain("<p>Le&oacute;n &amp; Garc&iacute;a</p>"), "León & García")
     }
 
     func testPlainTextStaysAsItIs() {

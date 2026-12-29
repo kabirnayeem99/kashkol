@@ -22,10 +22,7 @@ pub(crate) struct Record {
     pub(crate) modified: i64,
 }
 
-/// What KOReader opens of the files it lists
-pub(crate) const FORMATS: [&str; 9] = [
-    "epub", "pdf", "mobi", "azw3", "azw", "fb2", "djvu", "cbz", "cbr",
-];
+pub(crate) use book_files::format::KOREADER_OPENS as FORMATS;
 
 pub(crate) fn is_book(name: &str) -> bool {
     name.rsplit_once('.')

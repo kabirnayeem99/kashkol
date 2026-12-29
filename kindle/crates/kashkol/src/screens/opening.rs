@@ -6,19 +6,20 @@ use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use kashkol_engine::{Opening as Watch, Stage};
+use kashkol_engine::Stage;
 use reading_data::AppSettings;
+use ui::parts::sign;
+use ui::size;
 
+use crate::book_opening::{self, Done, Job, Looked, Result, Tick, look_for_cover, overall};
 use crate::canvas::{BLACK, Canvas, DARK, LIGHT, Rect, WHITE};
 use crate::cover_cache::CachedCover;
 use crate::decorations;
 use crate::idle;
 use crate::layout::ScreenMetrics;
 use crate::screens::busy::Busy;
-use crate::screens::reading::OpenBook;
 use crate::screens::{
     Context, Post, Refresh, Screen, ScreenRequest, Sources, back_area, button_node, components,
     exit_area, top_bar,
@@ -27,22 +28,21 @@ use crate::text::Placing;
 
 /// Quicker than this, the page comes without an opening screen.
 pub const UNNOTICED: Duration = Duration::from_millis(300);
-/// The screen changes no more often than this.
-const TICK: Duration = Duration::from_secs(1);
 /// After this many ticks a second line says so.
 const SLOW: u32 = 10;
-/// Laying a book out goes deep, and a new thread's stack is small.
-const STACK: usize = 8 << 20;
-
-type Result = std::result::Result<Box<OpenBook>, &'static str>;
-
-/// Posted when the book is open, or could not be.
-struct Done;
-/// Posted every [`TICK`] while the screen is up and the book is not open.
-struct Tick;
-
-/// Posted when the book has been looked into for its cover.
-struct Looked(PathBuf, Option<Vec<u8>>);
+/// The words and the bar at the foot: their height, the first line's top, the
+/// second line under it and the bar.
+const FOOT_HIGH: i32 = size::height::BAND;
+const FIRST_LINE: i32 = 30;
+const SECOND_LINE: i32 = 44;
+const BAR_HIGH: i32 = 8;
+/// Where the cover stands: at this part of the room left, in fifths.
+const COVER_AT: (i32, i32) = (2, 5);
+/// Between the cover and the title, and the title's size.
+const TITLE_DOWN: i32 = 40;
+const TITLE_PX: i32 = 44;
+/// The engine's percent is of this.
+const WHOLE: i32 = 100;
 
 /// A cover as the library keeps it: grey pixels, `width` in a row.
 pub struct Cover {
@@ -55,20 +55,15 @@ pub struct Cover {
 
 pub struct Opening {
     title: String,
-    result: Receiver<Result>,
-    watch: Watch,
+    job: Job,
     cover: Option<Cover>,
     /// The book whose cover is looked for, and its authors.
     wanted: (PathBuf, String),
     /// The opening screen is gone: a cover not yet read need not be.
     gone: Arc<AtomicBool>,
     ticks: u32,
-    /// Closed when the opening thread ends. Taken by the thread that ticks.
-    working: Option<Receiver<()>>,
     /// What the screen last said: stage and percent of the bar.
     shown: (Stage, u32),
-    /// Shared with the opening thread for as long as it runs.
-    running: Arc<()>,
 }
 
 /// Starts opening the book. What comes of it is taken with [`Opening::wait`] or
@@ -82,61 +77,22 @@ pub fn start(
     metrics: ScreenMetrics,
     post: Post,
 ) -> Opening {
-    let (sender, result) = mpsc::sync_channel(1);
-    let (alive, working) = mpsc::channel::<()>();
-    let watch = Watch::new();
-    let followed = watch.clone();
-    let running = Arc::new(());
-    let held = running.clone();
-    let spawned = std::thread::Builder::new()
-        .name("open".into())
-        .stack_size(STACK)
-        .spawn(move || {
-            let opened = OpenBook::open_watched(&path, &sources, &settings, &metrics, &followed)
-                .map(Box::new);
-            // Nobody takes it after Back.
-            if sender.send(opened).is_ok() {
-                post.send(Done);
-            }
-            drop((alive, held));
-        });
-    // Without a thread the channel is closed, which `wait` reports.
-    drop(spawned);
+    let job = book_opening::start(path, sources, settings, metrics, post);
     Opening {
         title,
-        result,
-        watch,
+        job,
         cover: None,
         wanted: Default::default(),
         gone: Arc::default(),
         ticks: 0,
-        working: Some(working),
         shown: (Stage::Waiting, 0),
-        running,
-    }
-}
-
-const NOT_STARTED: &str = "Kashkol could not open this book. Try again.";
-
-/// How far the whole opening is, from the engine's stage and its percent.
-fn overall(stage: Stage, percent: u8) -> u32 {
-    let percent = u32::from(percent.min(100));
-    match stage {
-        Stage::Waiting => 0,
-        Stage::Reading => percent * 40 / 100,
-        Stage::Layout => 40 + percent * 55 / 100,
-        Stage::Saving => 95 + percent * 5 / 100,
     }
 }
 
 impl Opening {
     /// The book, if it is open within `time`.
     pub fn wait(&self, time: Duration) -> Option<Result> {
-        match self.result.recv_timeout(time) {
-            Ok(result) => Some(result),
-            Err(mpsc::RecvTimeoutError::Timeout) => None,
-            Err(mpsc::RecvTimeoutError::Disconnected) => Some(Err(NOT_STARTED)),
-        }
+        self.job.wait(time)
     }
 
     /// Puts the book's cover on the screen: at once if one is kept, else
@@ -151,16 +107,7 @@ impl Opening {
             CachedCover::Unknown => {
                 let job = context.covers.cover_job(path, size);
                 let post = context.shared.post.clone();
-                let (path, gone) = (path.to_owned(), self.gone.clone());
-                let looking = std::thread::Builder::new()
-                    .name("cover".into())
-                    .spawn(move || {
-                        if !gone.load(Ordering::Relaxed) {
-                            post.send(Looked(path, job.run()));
-                        }
-                    });
-                // Without a thread the screen stays with the title.
-                drop(looking);
+                look_for_cover(path.to_owned(), job, self.gone.clone(), post);
             }
         }
     }
@@ -206,22 +153,11 @@ impl Opening {
 
     /// Follows the engine, once a second, until the book is open.
     pub fn count(&mut self, post: Post) {
-        let Some(working) = self.working.take() else {
-            return;
-        };
-        let ticking = std::thread::Builder::new()
-            .stack_size(64 << 10)
-            .spawn(move || {
-                while working.recv_timeout(TICK) == Err(mpsc::RecvTimeoutError::Timeout) {
-                    post.send(Tick);
-                }
-            });
-        // Without it the screen only stays as it is.
-        drop(ticking);
+        self.job.tick(post);
     }
 
     fn lines(metrics: &ScreenMetrics) -> Rect {
-        let height = metrics.scale(116);
+        let height = metrics.scale(FOOT_HIGH);
         Rect::new(
             0,
             metrics.screen.height - height,
@@ -237,14 +173,14 @@ impl Opening {
         let area = Self::lines(&metrics);
         canvas.fill(area, WHITE);
         let middle = metrics.screen.width / 2;
-        let style = context.style(32);
+        let style = context.style(size::text::NOTE);
         let (stage, done) = self.shown;
         let words = if stage == Stage::Layout {
             "Laying out the pages"
         } else {
             "Opening the book"
         };
-        let top = area.y + metrics.scale(30);
+        let top = area.y + metrics.scale(FIRST_LINE);
         context
             .fonts
             .label_centred(canvas, words, style, middle, top);
@@ -254,16 +190,16 @@ impl Opening {
                 "This can take up to a minute",
                 style.ink(DARK),
                 middle,
-                top + metrics.scale(44),
+                top + metrics.scale(SECOND_LINE),
             );
         }
         // Where the bar under a page is.
         if done > 0 {
-            let height = metrics.scale(8).max(1);
+            let height = metrics.scale(BAR_HIGH).max(1);
             let y = metrics.screen.height - height;
             let width = metrics.screen.width;
             canvas.fill(Rect::new(0, y, width, height), LIGHT);
-            let read = width * done as i32 / 100;
+            let read = width * done as i32 / WHOLE;
             canvas.fill(Rect::new(0, y, read, height), BLACK);
         }
         area
@@ -273,7 +209,7 @@ impl Opening {
 impl Drop for Opening {
     fn drop(&mut self) {
         // Nothing to stop once the book is open.
-        self.watch.cancel();
+        self.job.watch.cancel();
         self.gone.store(true, Ordering::Relaxed);
     }
 }
@@ -281,29 +217,32 @@ impl Drop for Opening {
 impl Screen for Opening {
     fn stays_awake(&self, touched: Instant, minute: Duration) -> Option<Instant> {
         // Not once it has ended, however it did.
-        (Arc::strong_count(&self.running) > 1).then(|| touched + minute * idle::LIMIT)
+        self.job
+            .is_running()
+            .then(|| touched + minute * idle::LIMIT)
     }
 
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let metrics = context.metrics;
         top_bar(canvas, context, "", 0, true);
         // Opening can take long: leaving is offered as well as going back.
-        let exit = button_node(exit_area(&context.metrics), "Exit", false);
+        let mut exit = button_node(exit_area(&context.metrics), "Exit", false);
+        exit.icon = sign("Exit Kashkol");
         components(canvas, context, vec![exit]);
-        let mut under = metrics.screen.height * 2 / 5;
+        let mut under = metrics.screen.height * COVER_AT.0 / COVER_AT.1;
         if let Some(cover) = &self.cover {
             let area = Rect::new(
                 (metrics.screen.width - cover.width) / 2,
-                (metrics.screen.height - cover.height) * 2 / 5,
+                (metrics.screen.height - cover.height) * COVER_AT.0 / COVER_AT.1,
                 cover.width,
                 cover.height,
             );
             canvas.image(area.x, area.y, area.w as u32, &cover.pixels);
             canvas.frame(area, 1, DARK);
-            under = area.y + area.h + metrics.scale(40);
+            under = area.y + area.h + metrics.scale(TITLE_DOWN);
         }
         if !self.cover.as_ref().is_some_and(|c| c.titled) {
-            let style = context.style(44);
+            let style = context.style(TITLE_PX);
             context.fonts.paragraph(
                 canvas,
                 &self.title,
@@ -343,7 +282,7 @@ impl Screen for Opening {
         }
         if event.is::<Tick>() {
             self.ticks += 1;
-            let (stage, percent) = self.watch.progress();
+            let (stage, percent) = self.job.watch.progress();
             let now = (stage, overall(stage, percent));
             if now == self.shown && self.ticks != SLOW {
                 return ScreenRequest::Nothing;
@@ -385,18 +324,5 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(10));
             std::thread::sleep(Duration::from_millis(5));
         }
-    }
-
-    #[test]
-    fn the_bar_never_goes_back() {
-        let mut last = 0;
-        for stage in [Stage::Waiting, Stage::Reading, Stage::Layout, Stage::Saving] {
-            for percent in 0..=100 {
-                let now = overall(stage, percent);
-                assert!(now >= last && now <= 100, "{stage:?} {percent}");
-                last = now;
-            }
-        }
-        assert_eq!(last, 100);
     }
 }

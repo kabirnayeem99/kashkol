@@ -8,6 +8,13 @@ use crate::canvas::Rect;
 use crate::screens::Block;
 use crate::widgets::{Act, Kind, Node, ScreenSize};
 
+/// The height of a triangle's touch area, the track's width, at least in
+/// pixels, and the least length of the thumb.
+const ARROW_HIGH: i32 = 100;
+const TRACK_WIDE: i32 = 10;
+const TRACK_LEAST_PIXELS: i32 = 3;
+const THUMB_LEAST: i32 = 40;
+
 /// How wide the strip at the screen's right edge is where a finger finds the
 /// triangles, in the design's measure.
 pub const REACH: i32 = 100;
@@ -117,7 +124,7 @@ pub fn nodes(
     }
     let total = heights.len();
     let count = shown(heights, view, top);
-    let side = screen_size.s(100).min(column.h / 2);
+    let side = screen_size.s(ARROW_HIGH).min(column.h / 2);
     let arrow = |up: bool, on: bool, to: usize| {
         let y = if up { column.y } else { column.bottom() - side };
         let area = Rect::new(column.x, y, column.w, side);
@@ -125,7 +132,7 @@ pub fn nodes(
         node.act = on.then_some(Act::Scroll { to });
         node
     };
-    let wide = screen_size.s(10).max(3);
+    let wide = screen_size.s(TRACK_WIDE).max(TRACK_LEAST_PIXELS);
     let track = Rect::new(
         column.x + (column.w - wide) / 2,
         column.y + side,
@@ -136,9 +143,9 @@ pub fn nodes(
         arrow(true, top > 0, up(heights, view, top)),
         arrow(false, top + count < total, down(heights, view, top)),
     ];
-    if track.h >= screen_size.s(40) {
+    if track.h >= screen_size.s(THUMB_LEAST) {
         let size = (track.h as usize * count / total) as i32;
-        let size = size.clamp(screen_size.s(40).min(track.h), track.h);
+        let size = size.clamp(screen_size.s(THUMB_LEAST).min(track.h), track.h);
         let last = last_top(heights, view).max(1);
         let start = (track.h - size) * top.min(last) as i32 / last as i32;
         let thumb = (start, start + size);

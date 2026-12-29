@@ -205,7 +205,7 @@ fn a_rewritten_book_keeps_its_place_highlights_and_ereader_copy() {
     let tools = BookTools::new(library.clone());
     let place = Place {
         xpointer: Some("/body/DocFragment[1]/body/p/text().3".into()),
-        progress: Progress(40.0),
+        progress: Some(Progress(40.0)),
         ..Place::default()
     };
     library.save_place(id, "epub".into(), place).unwrap();

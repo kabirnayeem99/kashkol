@@ -82,19 +82,8 @@ const COLOURS: Readonly<Record<Theme, Colours>> = {
   dark: ['#141311', '#cfcbc3', '#e0a262'],
 }
 
-const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null
 const isList = (value: unknown): value is readonly unknown[] => Array.isArray(value)
 const isTheme = (value: unknown): value is Theme => value === 'light' || value === 'sepia' || value === 'dark'
-
-/** A property of any value, undefined where it has none. */
-function property(value: unknown, key: string): unknown {
-  return isObject(value) ? Reflect.get(value, key) : undefined
-}
-
-/** As `Number(value)`, but never throws: a stored object may not convert. */
-function toNumber(value: unknown): number {
-  try { return Number(value) } catch { return Number.NaN }
-}
 
 /**
  * `size + by` as JavaScript adds a stored value of any kind: text, lists and
@@ -189,10 +178,9 @@ const indexOfName = (name: unknown): number => typeof name === 'string' ? names.
 const nameAt = (index: number): string => names[index] ?? ''
 
 const appearance = Object.assign<Appearance, unknown>({ size: DEFAULT_SIZE, theme: null }, load(APPEARANCE_KEY))
-const saved = load(info.key)
-let current = saved ? Math.max(indexOfName(property(saved, 'name')), 0) : info.spine.findIndex(section => section.linear)
-if (current < 0) current = 0
-let target: Target = saved ? { at: toNumber(property(saved, 'at') || 0) } : {}
+const opening = openingPlace(info.spine, load(info.key))
+let current = opening.index
+let target: Target = { at: opening.at }
 let ready = false
 
 const address = (name: string, html: boolean): string =>

@@ -6,6 +6,7 @@ mod deleted;
 mod epub;
 mod error;
 mod fold;
+mod formats;
 mod fsops;
 mod fulltext;
 mod hardcover;
@@ -22,6 +23,7 @@ mod schema;
 mod search;
 mod store;
 mod values;
+mod wording;
 
 pub use calibre::{
     ImportOptions, ImportPhase, ImportProgress, ImportProgressFn, ImportReport, SkipKind,
@@ -30,7 +32,7 @@ pub use calibre::{
 pub use copies::SentCopy;
 pub use database::{check_database, local_time};
 pub use error::{Error, Result};
-pub use fold::for_search;
+pub use fold::{fold_with_places, for_search, FoldGaps, PlacedFold};
 pub use fulltext::{BookMatches, BookToIndex, InsideMatch, TextSection};
 pub use hardcover::{HardcoverBook, HardcoverLink};
 pub use library::Library;
@@ -42,3 +44,4 @@ pub use model::{
 pub use names::BOOK_FORMATS;
 pub use outside::{cover_in_file, title_and_authors};
 pub use values::{EditionId, HalfStars, HardcoverId, KoreaderStars, Progress};
+pub use wording::{series_number, shown_percent};

@@ -4,15 +4,17 @@
 
 use crate::folders::{self, MetadataFolder, RecordFolders};
 use crate::lua::{self, Key, Table, Value};
+use crate::plain_copy;
 use crate::safe::{self, Existing};
 use crate::spelling::canonical;
+use koreader_files::record;
+use koreader_files::store_layout::{
+    COLLECTIONS, FINGERPRINTS, HISTORY, MOVED_NOTE, READ_AGAIN, RECORDS, STATISTICS, STORE,
+};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Under the data folder. The import makes it whole, by a rename.
-const AGAIN: &str = "again.lua";
-pub(crate) const STORE: &str = "store";
 const MAX_HISTORY: usize = 10_000;
 /// A pointer or a note of a moved book holds a path and a number
 const MOST_NOTE_BYTES: usize = 4096;
@@ -21,25 +23,24 @@ const MD5_HEX_CHARS: usize = 32;
 
 /// KOReader's statistics database, as imported
 pub fn statistics_file(data: &Path) -> PathBuf {
-    data.join(STORE).join("statistics.sqlite3")
+    data.join(STORE).join(STATISTICS)
 }
 
 pub(crate) fn pointer(store: &Path, md5: &str) -> Option<PathBuf> {
     // It names a file, so it must be a checksum and nothing else
     (md5.len() == MD5_HEX_CHARS && md5.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| store.join("fingerprints").join(md5))
+        .then(|| store.join(FINGERPRINTS).join(md5))
 }
-
-/// In a folder whose book was moved away: the time of what was copied, and
-/// where the book went
-const LEFT: &str = "moved";
 
 /// The last change of the metadata kept in `folder`
 fn stamp(folder: &Path) -> Option<u128> {
     fs::read_dir(folder)
         .ok()?
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("metadata."))
+        .filter(|e| {
+            let name = e.file_name();
+            name.to_string_lossy().starts_with(record::FILE_PREFIX)
+        })
         .filter_map(|e| e.metadata().ok()?.modified().ok())
         .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|t| t.as_nanos())
@@ -48,7 +49,8 @@ fn stamp(folder: &Path) -> Option<u128> {
 
 /// Where the book of `folder` went, if nothing was saved there since
 fn left_behind(folder: &Path) -> Option<String> {
-    let note = String::from_utf8(safe::read(&folder.join(LEFT), MOST_NOTE_BYTES).ok()??).ok()?;
+    let note =
+        String::from_utf8(safe::read(&folder.join(MOVED_NOTE), MOST_NOTE_BYTES).ok()??).ok()?;
     let (then, went) = note.split_once('\n')?;
     (then.parse().ok() == stamp(folder)).then(|| went.to_owned())
 }
@@ -61,7 +63,7 @@ fn copy_files(from: &Path, to: &Path, (was, is): (&str, &str)) -> std::io::Resul
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
-        if name == LEFT || !entry.file_type()?.is_file() {
+        if name == MOVED_NOTE || !entry.file_type()?.is_file() {
             continue;
         }
         let name = match name.to_str() {
@@ -87,9 +89,9 @@ fn read_pointer(file: &Path) -> Option<(u64, String)> {
     Some((size.parse().ok()?, canonical(book).into_owned()))
 }
 
-fn sdr(store: &Path, book: &str) -> PathBuf {
-    let mut path = store.join("docsettings").into_os_string();
-    path.push(format!("{}.sdr", folders::stem(book)));
+pub(crate) fn sdr(store: &Path, book: &str) -> PathBuf {
+    let mut path = store.join(RECORDS).into_os_string();
+    path.push(record::folder(book));
     path.into()
 }
 
@@ -99,7 +101,7 @@ impl RecordFolders {
         let store = data.join(STORE);
         Self {
             preferred: MetadataFolder::Dir,
-            dir: Some(store.join("docsettings")),
+            dir: Some(store.join(RECORDS)),
             hash: None,
             store: Some(store),
         }
@@ -118,7 +120,7 @@ impl RecordFolders {
     /// one was moved away from.
     pub fn follow_moves<'a>(&self, books: impl IntoIterator<Item = &'a str>) {
         let Some(store) = &self.store else { return };
-        let Ok(entries) = fs::read_dir(store.join("fingerprints")) else {
+        let Ok(entries) = fs::read_dir(store.join(FINGERPRINTS)) else {
             return;
         };
         let mut gone = HashSet::new();
@@ -188,7 +190,7 @@ impl RecordFolders {
         // A marker that cannot be written only keeps the old copy for good
         if let Some(stamp) = stamp(&from) {
             let note = format!("{stamp}\n{book}");
-            let _ = safe::write(&from.join(LEFT), note.as_bytes(), Existing::Replace);
+            let _ = safe::write(&from.join(MOVED_NOTE), note.as_bytes(), Existing::Replace);
         }
         self.remember(&md5, book);
         self.follow_history(&old, book);
@@ -212,6 +214,7 @@ impl RecordFolders {
             .zip(folders::partial_md5(Path::new(book)).ok())
             .is_some_and(|(kept, now)| kept != now);
         if other && sdr(store, &went).is_dir() && fs::remove_dir_all(&folder).is_ok() {
+            plain_copy::remove(store, book);
             let data = store.parent().unwrap_or(store);
             let mut list = history(data);
             list.retain(|entry| entry.0 != book);
@@ -263,13 +266,13 @@ pub fn book_of_fingerprint(data: &Path, md5: &str) -> Option<PathBuf> {
 /// The books last read, the latest first, with the time in seconds since 1970:
 /// KOReader's `history.lua`
 pub fn history(data: &Path) -> Vec<(String, i64)> {
-    listed(&data.join(STORE).join("history.lua"))
+    listed(&data.join(STORE).join(HISTORY))
 }
 
 /// Finished books that have been read on since: they are under way again for
 /// Kashkol's library, and stay marked finished.
 pub fn read_again(data: &Path) -> Vec<String> {
-    let list = listed(&data.join(STORE).join(AGAIN));
+    let list = listed(&data.join(STORE).join(READ_AGAIN));
     list.into_iter().map(|entry| entry.0).collect()
 }
 
@@ -277,7 +280,7 @@ pub fn read_again(data: &Path) -> Vec<String> {
 pub fn set_read_again(data: &Path, book: &str, again: bool) -> crate::Result<()> {
     let book = canonical(book).into_owned();
     let store = data.join(STORE);
-    let mut list = listed(&store.join(AGAIN));
+    let mut list = listed(&store.join(READ_AGAIN));
     let was = list.len();
     list.retain(|entry| entry.0 != book);
     if again {
@@ -285,7 +288,7 @@ pub fn set_read_again(data: &Path, book: &str, again: bool) -> crate::Result<()>
     } else if list.len() == was {
         return Ok(());
     }
-    write_list(&store, AGAIN, list)
+    write_list(&store, READ_AGAIN, list)
 }
 
 fn listed(file: &Path) -> Vec<(String, i64)> {
@@ -313,7 +316,7 @@ fn listed(file: &Path) -> Vec<(String, i64)> {
 /// KOReader. Kashkol only shows them.
 pub fn collections(data: &Path, book: &str) -> Vec<String> {
     let book = canonical(book);
-    let file = data.join(STORE).join("collection.lua");
+    let file = data.join(STORE).join(COLLECTIONS);
     let table = safe::read(&file, lua::MAX_BYTES)
         .ok()
         .flatten()
@@ -366,7 +369,7 @@ pub fn note_read(data: &Path, book: &str, now: i64) -> crate::Result<()> {
 }
 
 fn write_history(store: &Path, list: Vec<(String, i64)>) -> crate::Result<()> {
-    write_list(store, "history.lua", list)
+    write_list(store, HISTORY, list)
 }
 
 fn write_list(store: &Path, name: &str, mut list: Vec<(String, i64)>) -> crate::Result<()> {

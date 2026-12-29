@@ -364,7 +364,7 @@ impl<'a> Sidecars<'a> {
         let path = self.locations().find_map(|location| {
             let path = self
                 .sdr(folder, book, location)?
-                .join("custom_metadata.lua");
+                .join(record::CUSTOM_DETAILS);
             self.is_file(&path).then_some(path)
         })?;
         self.read(&path, keys).ok().flatten()

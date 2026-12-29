@@ -1,9 +1,12 @@
 //! Language codes, of two and of three letters (ISO 639), and the order of
 //! titles. Nothing here reads files or keeps anything in memory.
 
+mod names;
+pub mod search;
 mod titles;
 
-pub use titles::{alphabetical, title_key};
+pub use names::{english_name, own_name};
+pub use titles::{alphabetical, author_key, title_key};
 
 /// Each two-letter code before its three-letter one
 const CODES: [(&str, &str); 78] = [

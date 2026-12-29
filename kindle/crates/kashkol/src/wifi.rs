@@ -703,7 +703,13 @@ fn write_added(data: &Path, names: &[String]) {
     let new = data.join("wifi.new");
     let text = names.iter().map(|n| format!("{n}\n")).collect::<String>();
     // Not kept only means that it is not offered to be forgotten here.
-    let _ = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, data.join(ADDED)));
+    let _ = replace_file::replace(
+        &data.join(ADDED),
+        &new,
+        replace_file::Safety::Cache,
+        replace_file::Leftover::Left,
+        text.as_bytes(),
+    );
 }
 
 #[cfg(test)]

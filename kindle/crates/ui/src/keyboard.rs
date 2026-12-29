@@ -1,6 +1,8 @@
 //! The on-screen keyboard: English, Bangla and Urdu layouts, the one form text
 //! is given out in, and deleting.
 
+use std::ops::RangeInclusive;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KeyboardLanguage {
     #[default]
@@ -200,10 +202,17 @@ pub fn word_before(text: &str, at: usize) -> usize {
     })
 }
 
+/// Marks that join a letter: Bangla's signs above it and its vowel signs with
+/// the hasant, the Arabic script's vowel marks and its sign of peace.
+const BANGLA_SIGNS: RangeInclusive<char> = '\u{0981}'..='\u{0983}';
+const BANGLA_VOWELS: RangeInclusive<char> = '\u{09be}'..='\u{09cd}';
+const ARABIC_VOWELS: RangeInclusive<char> = '\u{064b}'..='\u{0655}';
+const SIGN_OF_PEACE: char = '\u{0610}';
+
 /// What a key shows: marks that join a letter sit on a dotted circle.
 pub fn label(c: char) -> String {
-    let mark = matches!(u32::from(c), 0x0981..=0x0983 | 0x09be..=0x09cd | 0x064b..=0x0655 | 0x0610);
-    if mark {
+    let joining = [BANGLA_SIGNS, BANGLA_VOWELS, ARABIC_VOWELS];
+    if c == SIGN_OF_PEACE || joining.iter().any(|marks| marks.contains(&c)) {
         format!("\u{25cc}{c}")
     } else {
         c.to_string()

@@ -16,35 +16,13 @@ enum EReaderCopy {
         static let disconnected = Failure("The e-reader was disconnected before the book was on it. Your library is unchanged.")
     }
 
-    /// E-readers limit names to 255 bytes, which also keeps them within the 255 UTF-16 units of FAT
-    /// and exFAT. Some room is left for what e-readers add to names.
-    static let maxNameBytes = 230
+    static let maxNameBytes = Int(ereaderNameBytes())
     private static let partPrefix = ".kashkol-"
     private static let chunk = 1 << 20
 
     static func fileName(_ stem: String, ext: String, number: Int = 1) -> String {
         let suffix = (number > 1 ? " (\(number))" : "") + "." + ext.lowercased()
-        var clean = ""
-        for scalar in stem.precomposedStringWithCanonicalMapping.unicodeScalars {
-            switch scalar {
-            case "*", "?", "\"": continue
-            case "/", "\\", ":", "<", ">", "|": clean.append(" ")
-            // Direction marks; the joiners stay, Urdu and Bengali need them
-            case "\u{200B}", "\u{200E}", "\u{200F}", "\u{202A}"..."\u{202E}", "\u{2066}"..."\u{2069}", "\u{FEFF}": continue
-            default: clean.unicodeScalars.append(scalar.properties.generalCategory == .control ? " " : scalar)
-            }
-        }
-        func trimmed(_ text: String) -> String {
-            text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        }
-        clean = trimmed(clean.split(whereSeparator: \.isWhitespace).joined(separator: " "))
-        let budget = maxNameBytes - suffix.utf8.count
-        while clean.utf8.count > budget {
-            // Whole letters with their marks, unless one alone is too long
-            if clean.count > 1 { clean.removeLast() } else { clean.unicodeScalars.removeLast() }
-        }
-        clean = trimmed(clean)
-        return (clean.isEmpty ? "Book" : clean) + suffix
+        return safeFileName(stem: stem.precomposedStringWithCanonicalMapping, suffix: suffix, fallback: "Book")
     }
 
     /// `root` is where the e-reader is mounted and `device` what was mounted there, so that nothing

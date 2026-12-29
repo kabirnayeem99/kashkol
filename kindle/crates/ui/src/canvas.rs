@@ -12,6 +12,15 @@ pub const LIGHT: u8 = 0xbb;
 pub const PALE: u8 = 0xcc;
 pub const WHITE: u8 = 0xff;
 
+/// Coverage of a whole pixel, and from how much a hard edge takes it.
+const FULLY: u8 = u8::MAX;
+const HALF_COVERED: u8 = FULLY / 2 + 1;
+/// A pixel's middle, from its corner.
+const PIXEL_MIDDLE: f32 = 0.5;
+/// Past the last pixel a rounded triangle can reach.
+const BEYOND: i32 = 2;
+const CORNERS: usize = 3;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
@@ -181,13 +190,15 @@ impl Canvas {
             return;
         }
         let coverage = match self.hard {
-            true if coverage < 128 => return,
-            true => 255,
+            true if coverage < HALF_COVERED => return,
+            true => FULLY,
             false => coverage,
         };
         let at = (y * self.width + x) as usize;
         let (under, a) = (u32::from(self.pixels[at]), u32::from(coverage));
-        self.pixels[at] = ((under * (255 - a) + u32::from(ink) * a + 127) / 255) as u8;
+        let full = u32::from(FULLY);
+        let mixed = under * (full - a) + u32::from(ink) * a;
+        self.pixels[at] = ((mixed + full / 2) / full) as u8;
     }
 
     /// Copies a grey picture `width` pixels wide with its corner at (`x`, `y`).
@@ -210,7 +221,7 @@ impl Canvas {
         let r = r.intersect(self.clip);
         for y in r.y..r.bottom() {
             for x in r.x..r.right() {
-                if inside(x as f32 + 0.5, y as f32 + 0.5) {
+                if inside(x as f32 + PIXEL_MIDDLE, y as f32 + PIXEL_MIDDLE) {
                     self.pixels[(y * self.width + x) as usize] = grey;
                 }
             }
@@ -219,23 +230,23 @@ impl Canvas {
 
     /// A triangle with rounded corners, solid or only its outline, in black on
     /// white with hard edges. `corners` go round it.
-    pub fn triangle(&mut self, corners: [(f32, f32); 3], round: f32, outline: Option<f32>) {
+    pub fn triangle(&mut self, corners: [(f32, f32); CORNERS], round: f32, outline: Option<f32>) {
         let xs = corners.map(|c| c.0);
         let ys = corners.map(|c| c.1);
-        let low = |v: [f32; 3]| v.into_iter().fold(f32::MAX, f32::min);
-        let high = |v: [f32; 3]| v.into_iter().fold(f32::MIN, f32::max);
+        let low = |v: [f32; CORNERS]| v.into_iter().fold(f32::MAX, f32::min);
+        let high = |v: [f32; CORNERS]| v.into_iter().fold(f32::MIN, f32::max);
         let (x, y) = ((low(xs) - round) as i32 - 1, (low(ys) - round) as i32 - 1);
         let area = Rect::new(
             x,
             y,
-            (high(xs) + round) as i32 + 2 - x,
-            (high(ys) + round) as i32 + 2 - y,
+            (high(xs) + round) as i32 + BEYOND - x,
+            (high(ys) + round) as i32 + BEYOND - y,
         );
         self.hard(area, BLACK, |px, py| {
             let mut near = f32::MAX;
             let mut sides = [false; 2];
-            for i in 0..3 {
-                let (a, b) = (corners[i], corners[(i + 1) % 3]);
+            for i in 0..corners.len() {
+                let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
                 let (ex, ey) = (b.0 - a.0, b.1 - a.1);
                 let (dx, dy) = (px - a.0, py - a.1);
                 let t = ((dx * ex + dy * ey) / (ex * ex + ey * ey)).clamp(0.0, 1.0);
@@ -278,15 +289,15 @@ impl Canvas {
         let inside = |x: i32, y: i32, by: i32| -> f32 {
             let (half_w, half_h) = (r.w as f32 / 2.0 - by as f32, r.h as f32 / 2.0 - by as f32);
             let corner = (radius - by).max(0) as f32;
-            let px = (x as f32 + 0.5 - r.x as f32 - r.w as f32 / 2.0).abs();
-            let py = (y as f32 + 0.5 - r.y as f32 - r.h as f32 / 2.0).abs();
+            let px = (x as f32 + PIXEL_MIDDLE - r.x as f32 - r.w as f32 / 2.0).abs();
+            let py = (y as f32 + PIXEL_MIDDLE - r.y as f32 - r.h as f32 / 2.0).abs();
             let (qx, qy) = (px - (half_w - corner), py - (half_h - corner));
             let distance = if qx > 0.0 && qy > 0.0 {
                 qx.hypot(qy) - corner
             } else {
                 qx.max(qy) - corner
             };
-            (0.5 - distance).clamp(0.0, 1.0)
+            (PIXEL_MIDDLE - distance).clamp(0.0, 1.0)
         };
         let edge = radius.max(if solid { 0 } else { thickness }) + 1;
         for y in seen.y..seen.bottom() {
@@ -312,7 +323,7 @@ impl Canvas {
                     cover -= inside(x, y, thickness);
                 }
                 if cover > 0.0 {
-                    self.blend(x, y, grey, (cover * 255.0).round() as u8);
+                    self.blend(x, y, grey, (cover * f32::from(FULLY)).round() as u8);
                 }
                 x += 1;
             }

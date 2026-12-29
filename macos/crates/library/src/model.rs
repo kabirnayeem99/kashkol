@@ -1,4 +1,5 @@
 use crate::values::{HalfStars, KoreaderStars, Progress};
+use epub_rules::creators::is_real_name;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -152,7 +153,8 @@ pub struct Place {
     /// From 1, for PDFs
     pub page: Option<u32>,
     #[serde(rename = "percent")]
-    pub progress: Progress,
+    /// None where the reading app noted none, which is not 0
+    pub progress: Option<Progress>,
     /// The version of CREngine's DOM the xpointer was made with
     pub dom_version: Option<u32>,
     /// Unix seconds. For an e-reader the time of the first reading that found it here.
@@ -380,7 +382,7 @@ impl BookDetails {
         for list in [&mut self.authors, &mut self.tags, &mut self.languages] {
             tidy_list(list);
         }
-        self.authors.retain(|a| a != "Unknown");
+        self.authors.retain(|a| is_real_name(a));
         for text in [&mut self.series, &mut self.publisher] {
             *text = text.as_deref().map(one_line).filter(|t| !t.is_empty());
         }
@@ -417,18 +419,7 @@ fn tidy_list(list: &mut Vec<String>) {
 
 /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD` from the start of a date, `None` if it isn't one
 pub(crate) fn date_prefix(text: &str) -> Option<String> {
-    let day = text.trim().split(['T', ' ']).next()?;
-    let parts: Vec<&str> = day.split('-').collect();
-    let digits = |s: &str, len: usize| s.len() == len && s.bytes().all(|b| b.is_ascii_digit());
-    let in_range =
-        |s: &str, max: u8| digits(s, 2) && s.parse::<u8>().is_ok_and(|n| (1..=max).contains(&n));
-    let valid = match parts.as_slice() {
-        [y] => digits(y, 4),
-        [y, m] => digits(y, 4) && in_range(m, 12),
-        [y, m, d] => digits(y, 4) && in_range(m, 12) && in_range(d, 31),
-        _ => false,
-    };
-    valid.then(|| day.to_owned())
+    kashkol_epub::date_prefix(text).map(str::to_owned)
 }
 
 #[cfg(test)]

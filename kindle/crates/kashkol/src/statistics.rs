@@ -11,7 +11,7 @@ use reading_data::{
 };
 
 use crate::PERCENT;
-use crate::appearance::Language;
+use crate::appearance::{BookLanguage, Language};
 
 type Answer<T> = Result<T, Error>;
 
@@ -344,7 +344,9 @@ pub fn book(statistics: &Statistics, id: i64, now: i64) -> Answer<Option<BookPag
         })
         .collect();
     let pages = u64::from(summary.pages);
-    let left = pages.saturating_sub(summary.pages_read);
+    // From where the reader is, whatever was skipped on the way there.
+    let at = statistics.last_page_of(id)?.map_or(0, u64::from);
+    let left = pages.saturating_sub(at);
     let seconds_a_page = summary.seconds.checked_div(summary.pages_read).unwrap_or(0);
     // Nothing to tell it by gives no time left, and no day to finish.
     let seconds_left = statistics

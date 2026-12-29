@@ -45,7 +45,7 @@ pub fn sample(file: &Path, text: &str, width: usize, height: usize) -> Option<Ve
             continue;
         };
         rasterizer.for_each_pixel_2d(|x, y, coverage| {
-            let ink = (coverage.min(1.0) * 255.0) as u8;
+            let ink = (coverage.min(1.0) * f32::from(u8::MAX)) as u8;
             canvas.blend(left + x as i32, top + y as i32, 0, ink);
         });
     }

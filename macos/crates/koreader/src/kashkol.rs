@@ -5,14 +5,19 @@
 use crate::disk::{read, DISK, MAX_BOOKS, MAX_DEPTH};
 use crate::lua;
 use crate::sidecar::{parse_sidecar, sidecar_path, Sidecar};
+use crate::Result;
+use koreader_files::plain_names;
+use koreader_files::record;
+use koreader_files::share::share_without_notes;
+use koreader_files::store_layout::{
+    HISTORY, IMPORTED_MARK, IMPORTED_VERSION, RECORDS, STORE_ON_DISK,
+};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// From where the disk of the Kindle begins
-pub(crate) const STORE: &str = "kashkol/data/store";
-/// Where the Kindle itself sees its disk
+const PERCENT: f64 = 100.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct KashkolRecord {
@@ -23,9 +28,27 @@ pub struct KashkolRecord {
     pub imported: i64,
 }
 
+/// A record of Kashkol's. Where the reader leaves the notes at the end of books
+/// out, its progress is the share without them, as the Kindle shows it.
+pub(crate) fn parse_record(contents: &[u8]) -> Result<Sidecar> {
+    let mut sidecar = parse_sidecar(contents)?;
+    let root = lua::parse(&String::from_utf8_lossy(contents))?;
+    let own = root.get("kashkol").and_then(|own| own.get("without_notes"));
+    let number = |name| own.and_then(|own| own.number(name));
+    let share = share_without_notes(
+        number("share"),
+        number("whole"),
+        root.number("percent_finished"),
+    );
+    if let Some(share) = share {
+        sidecar.progress = Some((share * PERCENT).clamp(0.0, PERCENT));
+    }
+    Ok(sidecar)
+}
+
 /// The data of Kashkol is of a version this knows
 pub(crate) fn is_store_ready(mark: &[u8]) -> bool {
-    mark == b"version 1\n"
+    mark == IMPORTED_VERSION.as_bytes()
 }
 
 /// The Kindle has two names for its disk
@@ -68,6 +91,9 @@ pub(crate) struct Store {
     folder: PathBuf,
     imported: i64,
     history: HashMap<String, i64>,
+    /// The second copies of records whose names macOS cannot open, by the
+    /// paths of their books from where the disk begins
+    copies: HashMap<String, PathBuf>,
 }
 
 /// Kashkol's data on the disk at a root
@@ -82,15 +108,16 @@ pub(crate) enum Found {
 
 impl Store {
     pub(crate) fn find(root: &Path) -> Found {
-        let folder = root.join(STORE);
-        let Some((mark, imported)) = read(&folder.join("done")) else {
+        let folder = root.join(STORE_ON_DISK);
+        let Some((mark, imported)) = read(&folder.join(IMPORTED_MARK)) else {
             return Found::Nothing;
         };
         if !is_store_ready(&mark) {
             return Found::Unknown;
         }
-        let history = read(&folder.join("history.lua")).map(|(c, _)| last_opened_times(&c));
+        let history = read(&folder.join(HISTORY)).map(|(c, _)| last_opened_times(&c));
         Found::Store(Self {
+            copies: find_copies(&folder.join(plain_names::FOLDER)),
             folder,
             imported,
             history: history.unwrap_or_default(),
@@ -100,14 +127,19 @@ impl Store {
     /// The books it noted something about, as paths from where the disk begins
     pub(crate) fn books(&self) -> Vec<String> {
         let mut paths = Vec::new();
-        let docsettings = self.folder.join("docsettings");
+        let records = self.folder.join(RECORDS);
         find_sidecars(
-            &docsettings.join(DISK.trim_start_matches('/')),
+            &records.join(DISK.trim_start_matches('/')),
             "",
             &mut paths,
             0,
         );
+        paths.extend(self.copies.keys().cloned());
         paths
+    }
+
+    pub(crate) fn has_copy(&self, path: &str) -> bool {
+        self.copies.contains_key(path)
     }
 
     /// What it noted about the book at `path`. `theirs` is when KOReader last
@@ -118,15 +150,34 @@ impl Store {
         theirs: (Option<i64>, Option<i64>),
     ) -> Option<KashkolRecord> {
         let full = format!("{DISK}/{path}");
-        let central = format!("docsettings{}", sidecar_path(&full));
-        let (contents, modified) = read(&self.folder.join(central))?;
+        let central = format!("{RECORDS}{}", sidecar_path(&full));
+        let (contents, modified) =
+            read(&self.folder.join(central)).or_else(|| read(self.copies.get(path)?))?;
         let newer = is_newer((self.history.get(&full).copied(), modified), theirs);
         Some(KashkolRecord {
-            sidecar: parse_sidecar(&contents).ok()?,
+            sidecar: parse_record(&contents).ok()?,
             newer,
             imported: self.imported,
         })
     }
+}
+
+/// The copies in `folder`, each by the book it says it is of
+fn find_copies(folder: &Path) -> HashMap<String, PathBuf> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return HashMap::new();
+    };
+    entries
+        .flatten()
+        .take(MAX_BOOKS)
+        .filter_map(|entry| {
+            let (contents, _) = read(&entry.path())?;
+            let record = lua::parse(&String::from_utf8_lossy(&contents)).ok()?;
+            let book = one_path_for_kindle_disk(record.str("doc_path")?).into_owned();
+            let book = book.strip_prefix(DISK)?.strip_prefix('/')?;
+            Some((book.to_owned(), entry.path()))
+        })
+        .collect()
 }
 
 /// The metadata files of the store, as the paths of their books from where the
@@ -145,7 +196,7 @@ fn find_sidecars(folder: &Path, under: &str, found: &mut Vec<String>, depth: u32
         if found.len() >= MAX_BOOKS || !kind.is_dir() || depth > MAX_DEPTH {
             continue;
         }
-        let Some(stem) = name.strip_suffix(".sdr") else {
+        let Some(stem) = name.strip_suffix(record::FOLDER_SUFFIX) else {
             find_sidecars(&entry.path(), &format!("{under}{name}/"), found, depth + 1);
             continue;
         };
@@ -156,7 +207,7 @@ fn find_sidecars(folder: &Path, under: &str, found: &mut Vec<String>, depth: u32
             let name = file.file_name();
             let ext = name
                 .to_str()?
-                .strip_prefix("metadata.")?
+                .strip_prefix(record::FILE_PREFIX)?
                 .strip_suffix(".lua")?;
             Some(format!("{under}{stem}.{ext}"))
         }));
@@ -178,9 +229,53 @@ mod tests {
     }
 
     #[test]
+    fn progress_leaves_out_the_notes_as_on_the_kindle() {
+        let record = |finished: &str| {
+            let text = format!(
+                r#"return {{ ["percent_finished"] = {finished}, ["kashkol"] = {{ ["without_notes"] = {{ ["share"] = 0.94, ["whole"] = 0.8 }} }} }}"#
+            );
+            parse_record(text.as_bytes()).unwrap().progress
+        };
+        assert_eq!(record("0.8"), Some(94.0));
+        // Read on since, without noting the share again
+        assert_eq!(record("0.5"), Some(50.0));
+    }
+
+    #[test]
+    fn a_record_with_a_name_macos_cannot_open_is_read_from_its_copy() {
+        let disk = std::env::temp_dir().join(format!("kashkol-copy-{}", std::process::id()));
+        let copies = disk.join(STORE_ON_DISK).join(plain_names::FOLDER);
+        fs::create_dir_all(&copies).unwrap();
+        fs::create_dir_all(disk.join("books")).unwrap();
+        // Stands for one that is listed and cannot be opened.
+        let listed = "books/হুমা\u{9af}\u{9bc}ূন.epub";
+        std::os::unix::fs::symlink("nowhere", disk.join(listed)).unwrap();
+        for (i, book) in [listed, "books/gone\u{301}.epub"].iter().enumerate() {
+            let record = format!(
+                r#"return {{ ["doc_path"] = "/mnt/us/{book}", ["percent_finished"] = 0.4 }}"#
+            );
+            fs::write(copies.join(format!("{i}.lua")), record).unwrap();
+        }
+        fs::write(
+            disk.join(STORE_ON_DISK).join(IMPORTED_MARK),
+            IMPORTED_VERSION,
+        )
+        .unwrap();
+        let books = read_kindle_disk(&disk);
+        assert_eq!(books.len(), 1);
+        assert_eq!(
+            (books[0].book.path.as_str(), books[0].book.size),
+            (listed, None)
+        );
+        let record = books[0].kashkol.as_ref().unwrap();
+        assert_eq!(record.sidecar.progress, Some(40.0));
+        fs::remove_dir_all(&disk).unwrap();
+    }
+
+    #[test]
     fn five_thousand_books() {
         let disk = std::env::temp_dir().join(format!("kashkol-many-{}", std::process::id()));
-        let store = disk.join(STORE);
+        let store = disk.join(STORE_ON_DISK);
         for i in 0..5000 {
             let sdr = store.join(format!("docsettings/mnt/us/books/{i}.sdr"));
             fs::create_dir_all(&sdr).unwrap();
@@ -188,7 +283,7 @@ mod tests {
             fs::write(disk.join(format!("books/{i}.epub")), "x").unwrap();
             fs::write(sdr.join("metadata.epub.lua"), "return {}").unwrap();
         }
-        fs::write(store.join("done"), "version 1\n").unwrap();
+        fs::write(store.join(IMPORTED_MARK), IMPORTED_VERSION).unwrap();
         let books = read_kindle_disk(&disk);
         assert_eq!(books.len(), 5000);
         assert!(books

@@ -223,11 +223,11 @@ impl App {
             }
             self.covers = library;
             self.loading = None;
-            // Asleep, the screen is drawn on waking.
+            // Asleep, the screen is drawn and the Kindle asked on waking.
             if !run.asleep {
                 self.first_screen(device, run.started, run.launch_ms)?;
+                self.ask_kindle();
             }
-            self.ask_kindle();
         }
         Ok(())
     }

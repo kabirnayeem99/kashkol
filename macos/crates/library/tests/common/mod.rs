@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use kashkol_library::{Book, Library, SearchQuery};
+use kashkol_library::{Book, DetailsChange, Library, SearchQuery};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -77,6 +77,17 @@ impl Fixture {
             .execute_batch(sql)
             .unwrap();
     }
+}
+
+pub fn titled(title: &str) -> DetailsChange {
+    DetailsChange {
+        title: Some(title.to_owned()),
+        ..DetailsChange::default()
+    }
+}
+
+pub fn file_id(f: &Fixture, book: i64) -> i64 {
+    f.library.book(book).unwrap().files[0].id
 }
 
 pub fn names(dir: &Path) -> Vec<String> {

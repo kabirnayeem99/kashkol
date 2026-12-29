@@ -6,20 +6,20 @@
 //! the book in parts between touches, so that there are first results to see
 //! and the way out stays open.
 
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use kashkol_engine::{Document, Match};
 use languages::two_letter_code;
-use reading_data::{Searches, forget_searches, keep_search, searches};
+use reading_data::Searches;
 use ui::canvas::{BLACK, Rect as Area};
 use ui::data::{Action, Data, Key, Purpose, Value};
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
 use ui::keyboard::Press;
 use ui::screens::{ScreenId, State};
+use ui::size;
 use ui::ui::{Reply, Ui};
-use ui::widgets::{Act, Kind, Node, Row, corner};
+use ui::widgets::{Act, Kind, Node, Row, ScreenSize, corner};
 
 use crate::canvas::{Canvas, Rect};
 use crate::screens::inbook::{self, List};
@@ -31,7 +31,7 @@ use crate::screens::words::overlay;
 use crate::screens::{
     Context, Refresh, STATUS, Screen, ScreenName, ScreenRequest, Shared, ShownBook, draw_with_ui,
 };
-use crate::search_parts::{FIRST_PART, MOST, next_part};
+use crate::search_parts::{History, Progress, count_words, excerpt, page_of, place_words};
 
 /// Where the results start, and how high each is at least, in the design's
 /// measure. Six fill the screen; a script with taller lines has fewer.
@@ -39,6 +39,24 @@ const LIST_FROM: i32 = 300;
 const ROW: i32 = 190;
 /// Results enough to fill the screen.
 const SCREENFUL: usize = 6;
+/// The line that says how many were found, under the field.
+const COUNT_AT: (i32, i32, i32, i32) = (size::MARGIN, 218, size::INSIDE, 56);
+/// The room between two results' rows.
+const ROW_APART: i32 = 4;
+/// The bar over a page: its sides, its foot's room for the status line.
+const BAR_SIDE: i32 = 36;
+const BAR_WIDE: i32 = 1000;
+const BAR_HIGH: i32 = 140;
+/// From the foot of the screen to the bar's top.
+const BAR_UP: i32 = 200;
+/// White on black and black on white.
+const INVERTED: u8 = u8::MAX;
+/// The signal the keyboard page shows: it does not ask how strong it is.
+const FULL_BARS: i64 = 3;
+/// The keyboard's languages, as [`Key::KeyboardLanguage`] numbers them.
+const LATIN_KEYS: i64 = 0;
+const BANGLA_KEYS: i64 = 1;
+const URDU_KEYS: i64 = 2;
 
 /// What was searched for and found, and where the reader is in it.
 #[derive(Clone, Default)]
@@ -74,10 +92,6 @@ const BACK: (i32, i32) = (640, 242);
 const CLOSE: (i32, i32) = (882, 118);
 
 impl Found {
-    fn page_of(document: &Document, found: &Match) -> u32 {
-        document.page_of_place(&found.start).unwrap_or(found.page)
-    }
-
     fn part(&self, context: &Context, part: (i32, i32)) -> Rect {
         let s = |v| context.metrics.scale(v);
         Rect::new(self.bar.x + s(part.0), self.bar.y, s(part.1), self.bar.h)
@@ -103,18 +117,19 @@ impl Found {
             invert(canvas, Rect::new(b.x, b.y, b.width, b.height));
         }
         // Above the status line.
-        let mut bar = Rect::new(s(36), height - s(200), s(1000), s(140));
+        let mut bar = Rect::new(s(BAR_SIDE), height - s(BAR_UP), s(BAR_WIDE), s(BAR_HIGH));
         if boxes.iter().any(|b| b.y + b.height > bar.y) {
-            bar.y = s(36);
+            bar.y = s(BAR_SIDE);
         }
         self.bar = bar;
         let panel = Kind::Box {
             radius: s(corner::SMALL),
-            border: s(4).max(1),
+            border: s(size::line::RULE).max(1),
             ink: BLACK,
         };
         let area = |part| overlay::theirs(self.part(context, part));
-        let icon = |part, shape| Node::new(area(part), Kind::Icon(Icon(shape), s(56)));
+        let icon =
+            |part, shape| Node::new(area(part), Kind::Icon(Icon(shape), s(size::icon::CONTROL)));
         let label = |part, label: &str| {
             let kind = Kind::Plain {
                 label: label.into(),
@@ -125,7 +140,7 @@ impl Found {
         };
         let count = Kind::Text {
             text: format!("{} of {}", self.at + 1, self.matches.len()),
-            px: 36,
+            px: size::text::MINOR,
             bold: true,
             centred: true,
             lines: 1,
@@ -183,41 +198,16 @@ impl Found {
         let page = self
             .matches
             .get(self.at)
-            .and_then(|m| Some(Self::page_of(book.document()?, m)));
+            .and_then(|m| Some(page_of(book.document()?, m)));
         if let Some(page) = page {
             book.go_to(page);
         }
     }
 
-    /// A result's words, and which of them were searched for.
-    fn excerpt(&self, i: usize) -> (String, std::ops::Range<usize>) {
-        let found = &self.matches[i];
-        let mut text = String::new();
-        if !found.before.trim().is_empty() {
-            text.push('…');
-            text.push_str(found.before.trim_start());
-        }
-        let start = text.len();
-        text.push_str(&found.text);
-        let end = text.len();
-        if !found.after.trim().is_empty() {
-            text.push_str(found.after.trim_end());
-            text.push('…');
-        }
-        (text, start..end)
-    }
-
     fn place(&self, document: Option<&Document>, i: usize) -> String {
         let found = &self.matches[i];
-        let page = document.map_or(found.page, |d| Self::page_of(d, found));
-        let chapter = self.chapters.iter().rev().find(|c| c.0 <= page);
-        match chapter {
-            // The mark keeps the line's order when the title is Urdu.
-            Some((_, title)) if !title.is_empty() => {
-                format!("\u{200e}{title}\u{200e} · page {}", page + 1)
-            }
-            _ => format!("page {}", page + 1),
-        }
+        let page = document.map_or(found.page, |d| page_of(d, found));
+        place_words(&self.chapters, page)
     }
 }
 
@@ -228,7 +218,7 @@ fn invert(canvas: &mut Canvas, area: Rect) {
         let from = row + area.x.clamp(0, width) as usize;
         let to = row + (area.x + area.w).clamp(0, width) as usize;
         for pixel in &mut canvas.pixels[from..to] {
-            *pixel = 255 - *pixel;
+            *pixel = INVERTED - *pixel;
         }
     }
 }
@@ -259,7 +249,7 @@ impl Data for Entry {
             Key::Clock => Value::Text(&self.clock),
             Key::Date => Value::Text(&self.date),
             Key::WifiOn => Value::Bool(self.wifi),
-            Key::WifiBars => Value::Int(3),
+            Key::WifiBars => Value::Int(FULL_BARS),
             Key::Battery => self.battery.map_or(Value::None, |b| Value::Int(b.0.into())),
             Key::Charging => Value::Bool(self.battery.is_some_and(|b| b.1)),
             _ => Value::None,
@@ -294,9 +284,9 @@ impl Entry {
 /// The keyboard starts in the book's language.
 fn keyboard_of(language: &str) -> i64 {
     match two_letter_code(language).as_str() {
-        "bn" => 1,
-        "ur" => 2,
-        _ => 0,
+        "bn" => BANGLA_KEYS,
+        "ur" => URDU_KEYS,
+        _ => LATIN_KEYS,
     }
 }
 
@@ -325,15 +315,12 @@ struct BookSearch {
     screen: Retained,
     /// The height of a result's row, by the lines of what is searched.
     row: i32,
-    /// How far a search has come.
-    next: u32,
-    part: u32,
+    progress: Progress,
     /// A screenful of results has been drawn, and is to be shown now.
     listed: bool,
     show: bool,
     taps: Vec<(Area, Tap)>,
-    /// Where the searches are kept.
-    data: Option<PathBuf>,
+    history: History,
 }
 
 impl BookSearch {
@@ -349,12 +336,11 @@ impl BookSearch {
             found,
             screen: Retained::default(),
             row: ROW,
-            next: 0,
-            part: FIRST_PART,
+            progress: Progress::default(),
             listed: false,
             show: false,
             taps: Vec::new(),
-            data: context.shared.sources.data.clone(),
+            history: History::new(context.shared.sources.data.clone(), Searches::Books),
         }
     }
 
@@ -368,10 +354,7 @@ impl BookSearch {
         self.entry.text.clone_from(&self.found.query);
         self.ui = Ui::new(self.ui.screen_size());
         self.ui.open(ScreenId::TextEntry(Purpose::BookSearch));
-        self.entry.past = self
-            .data
-            .as_deref()
-            .map_or_else(Vec::new, |d| searches(d, Searches::Books));
+        self.entry.past = self.history.list();
         ScreenRequest::Redraw(Refresh::Partial)
     }
 
@@ -386,12 +369,9 @@ impl BookSearch {
             from: self.found.from.take(),
             ..Found::default()
         };
-        if let Some(data) = &self.data {
-            // Lost searches are no harm, and nothing of them goes to the log.
-            let _ = keep_search(data, Searches::Books, &self.found.query);
-        }
+        self.history.keep(&self.found.query);
         self.view = View::Searching;
-        (self.next, self.part) = (0, FIRST_PART);
+        self.progress = Progress::default();
         (self.listed, self.show) = (false, false);
         ScreenRequest::Redraw(Refresh::Partial)
     }
@@ -402,21 +382,12 @@ impl BookSearch {
             self.view = View::Results;
             return;
         };
-        if self.next == 0 {
-            let chapters = document.contents().unwrap_or_default();
-            self.found.chapters = chapters.into_iter().map(|c| (c.page, c.title)).collect();
-        }
-        let pages = document.page_count().unwrap_or(0);
-        let wanted = MOST.saturating_sub(self.found.matches.len() as u32);
-        let to = self.next.saturating_add(self.part).min(pages);
-        let start = Instant::now();
-        let found = document.search_pages(&self.found.query, wanted, self.next..to);
-        let took = start.elapsed().max(Duration::from_millis(1));
-        let failed = found.is_err();
-        self.found.matches.extend(found.unwrap_or_default());
-        self.next = to;
-        self.part = next_part(self.part, took);
-        if failed || to >= pages || self.found.matches.len() >= MOST as usize {
+        let found = &mut self.found;
+        let chapters = &mut found.chapters;
+        if self
+            .progress
+            .search(document, &found.query, &mut found.matches, chapters)
+        {
             self.view = View::Results;
         }
     }
@@ -456,19 +427,12 @@ impl BookSearch {
 
     fn build(&mut self, context: &mut Context) -> Build<Tap> {
         let mut b = self.header(context);
-        let count = match (self.view, self.found.matches.len()) {
-            (View::Searching, 0) => "Searching…".to_owned(),
-            (View::Searching, n) => format!("Searching… {n} so far"),
-            (_, 0) => "No results.".to_owned(),
-            (_, 1) => "1 result".to_owned(),
-            (_, n) if n >= MOST as usize => format!("The first {n} results"),
-            (_, n) => format!("{n} results"),
-        };
-        b.text(&count, (60, 218, 952, 56), 32, false, false);
+        let count = count_words(self.view == View::Searching, self.found.matches.len());
+        b.text(&count, COUNT_AT, size::text::NOTE, false, false);
         // Before the rows are laid out: its lines decide their height.
         let (screen, query) = (b.screen, &self.found.query);
-        let high = ui::widgets::excerpt_row(screen, context.fonts, query, screen.s(952));
-        self.row = (high * 300 / context.metrics.screen.dpi).max(ROW);
+        let high = ui::widgets::excerpt_row(screen, context.fonts, query, screen.s(size::INSIDE));
+        self.row = (high * ScreenSize::PW4.dpi / context.metrics.screen.dpi).max(ROW);
         let document = context.book.as_deref().and_then(|b| b.document());
         let list = self.list();
         let mut top = self.found.top;
@@ -483,8 +447,9 @@ impl BookSearch {
         list.lay(&mut b, &mut top, row, Tap::Row, Tap::Scroll);
         // The rows only make room and take taps; the words are drawn over them.
         for (n, i) in places.into_iter().enumerate() {
-            let (text, strong) = found.excerpt(i);
-            let area = b.area(60, LIST_FROM + self.row * n as i32, 952, self.row - 4);
+            let (text, strong) = excerpt(&found.matches[i]);
+            let top = LIST_FROM + self.row * n as i32;
+            let area = b.area(size::MARGIN, top, size::INSIDE, self.row - ROW_APART);
             let kind = Kind::Excerpt {
                 text,
                 strong,
@@ -539,9 +504,7 @@ impl BookSearch {
                 self.search(&text)
             }
             Reply::Do(Action::ForgetSearches) => {
-                if let Some(data) = &self.data {
-                    let _ = forget_searches(data, Searches::Books);
-                }
+                self.history.forget();
                 self.entry.past.clear();
                 ScreenRequest::Update(Refresh::Partial)
             }

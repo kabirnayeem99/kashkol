@@ -3,7 +3,7 @@
 
 /// Name, first code point, and second code point (0 if none), sorted by name.
 #[rustfmt::skip]
-pub(crate) const ENTITIES: &[(&str, u32, u32)] = &[
+pub(crate) const NAMES: &[(&str, u32, u32)] = &[
     ("AElig", 198, 0), ("AMP", 38, 0), ("Aacute", 193, 0), ("Abreve", 258, 0), ("Acirc", 194, 0),
     ("Acy", 1040, 0), ("Afr", 120068, 0), ("Agrave", 192, 0), ("Alpha", 913, 0), ("Amacr", 256, 0),
     ("And", 10835, 0), ("Aogon", 260, 0), ("Aopf", 120120, 0), ("ApplyFunction", 8289, 0),

@@ -5,6 +5,7 @@ use crate::auth::Auth;
 use crate::covers::Covers;
 use crate::http::{Request, Response};
 use crate::{epub, opds, pages, text};
+use book_files::{format, safe_name, title};
 use kashkol_library::{Book, BookFile, BookGroup, Library, SearchQuery, SearchResults, SortBy};
 use std::fs;
 use std::net::IpAddr;
@@ -236,7 +237,7 @@ impl Site {
 
     fn content(&self, request: &Request, book: i64, file: i64, name: &str) -> Answer {
         let (_, file) = self.file(book, file)?;
-        if !matches!(file.format.as_str(), "epub" | "kepub") {
+        if !format::holds_epub(&file.format) {
             return Err(Failure::NotFound);
         }
         let key = format!("{}-{}", file.id, file.sha256);
@@ -272,32 +273,20 @@ pub(crate) fn is_present(file: &BookFile) -> bool {
     !file.missing && fs::symlink_metadata(&file.path).is_ok_and(|m| m.is_file())
 }
 
+/// The name a downloaded file is saved under, which an e-reader may be the one
+/// to write
 pub(crate) fn download_name(book: &Book, file: &BookFile) -> String {
     let mut name = book.title.clone();
     if !book.authors.is_empty() {
-        name = format!("{name} - {}", book.authors.join(" & "));
+        let authors = book.authors.join(title::BETWEEN_AUTHORS);
+        name = format!("{name}{}{authors}", title::BEFORE_AUTHORS);
     }
-    let mut name: String = name
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '?' | '#' | '%' => ' ',
-            c if c.is_control() => ' ',
-            c => c,
-        })
-        .take(80)
-        .collect();
-    name = name
-        .trim_matches(|c: char| c == '.' || c.is_whitespace())
-        .to_owned();
-    if name.is_empty() {
-        name = "book".into();
-    }
+    // They would cut a link short
+    let name = name.replace(['#', '%'], " ");
     // What Kobo and KOReader look for
-    let extension = match file.format.as_str() {
-        "kepub" => "kepub.epub",
-        other => other,
-    };
-    format!("{name}.{extension}")
+    let suffix = format!(".{}", format::ending_of(&file.format));
+    let name = safe_name::file_name(&name, &suffix, safe_name::EREADER_NAME_BYTES, "book");
+    safe_name::one_part_letters(&name).into_owned()
 }
 
 fn asset(name: &str) -> Answer {

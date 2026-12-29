@@ -360,9 +360,9 @@ fn keep_copy(db: &Connection, path: &Path) -> Result<(), Error> {
         .and_then(|_| {
             fs::File::open(&partial)?.sync_all()?;
             fs::rename(&partial, &copy)?;
-            if let Some(folder) = copy.parent() {
-                fs::File::open(folder)?.sync_all()?;
-            }
+            // Unlike elsewhere, a folder that cannot be synced is an error:
+            // the database is changed only after a copy that is surely there.
+            replace_file::sync_folder(&copy)?;
             Ok(())
         });
     if written.is_err() {

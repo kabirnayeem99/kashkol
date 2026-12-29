@@ -7,6 +7,8 @@ license = "AGPL-3.0-only"
 publish.workspace = true
 
 [dependencies]
+epub-rules = { path = "../../../shared/crates/epub-rules" }
+html-characters = { path = "../../../shared/crates/html-characters" }
 # Pure Rust DEFLATE with no unsafe code, used to unpack ZIP entries.
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 

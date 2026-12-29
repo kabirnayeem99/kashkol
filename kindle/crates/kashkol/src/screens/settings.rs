@@ -8,15 +8,14 @@ use std::time::{Duration, Instant};
 use kashkol_services::Task;
 use kashkol_services::lookup::Cancel;
 use reading_data::AppSettings;
-use reading_data::zone;
 use ui::data::{Action, Data, Key, Picture, Shows, Value};
 use ui::screens::ScreenId;
 use ui::ui::{Reply, Ui};
 use ui::widgets::{Act, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
-use crate::clock::change_zone;
 pub(crate) use crate::clock::{clock_and_date, now};
+use crate::font_samples;
 pub(crate) use crate::hardware::{StorageFree, battery};
 use crate::identity::Identity;
 use crate::idle;
@@ -24,8 +23,10 @@ use crate::layout::ScreenMetrics;
 use crate::library::LibraryScanned;
 use crate::screens::hardware::{self, Report};
 use crate::screens::library_update::{LibraryUpdate, Tick};
-use crate::screens::settings_data::language_of;
-use crate::screens::settings_data::{Facts, LIGHT_MAX, SettingsData, shows};
+use crate::screens::settings_data::{
+    Facts, SettingsData, follow_light, light_level, look_for_dictionaries, next_zone,
+    picture_words, shows, zone_words,
+};
 use crate::screens::ssh::SshShown;
 use crate::screens::test_page::TestPage;
 use crate::screens::{
@@ -35,23 +36,15 @@ use crate::screens::{
 use crate::sleep_pictures;
 use crate::text::Fonts;
 
-/// The regular file of each of [`crate::appearance::FONTS`], in its order.
-const FONT_FILES: [&str; 2] = ["Mutala-Regular.ttf", "MutalaNastaliq-Regular.ttf"];
-
-/// What the rows call the chosen picture and its folder.
-fn picture_words(setting: &str, own: Option<&Path>) -> (String, String) {
-    let (picture, folder) = sleep_pictures::chosen(setting, own);
-    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
-    let picture = picture.as_deref().map(sleep_pictures::shown_name);
-    let folder = match folder {
-        Some(folder) if Some(folder.as_path()) != own => name(&folder),
-        _ => None,
-    };
-    (
-        picture.unwrap_or_default(),
-        folder.unwrap_or_else(|| "Kashkol's pictures".to_owned()),
-    )
-}
+/// The room beside a font's sample line, on both sides and for its row's
+/// switch, and the line's height, as the font list lays them out.
+const SAMPLE_MARGIN: i32 = 50;
+const SAMPLE_BESIDE: i32 = 100;
+const SAMPLE_HIGH: i32 = 76;
+/// An example in the preview of the line under the page.
+const EXAMPLE_PERCENT: i64 = 50;
+/// The Wi-Fi's bars before it has been asked.
+const USUAL_BARS: u8 = 3;
 
 struct Shown {
     settings: SettingsData,
@@ -83,14 +76,7 @@ impl Shown {
         self.picture = picture_words(&shared.sleep_picture, self.own.as_deref());
         let time = self.fixed.map_or_else(now, |fixed| fixed.time);
         (self.clock, self.date) = clock_and_date(time, shared);
-        let zone = shared.offset_minutes(time);
-        let sign = if zone < 0 { '-' } else { '+' };
-        let auto = if shared.time_automatic {
-            "Automatic, "
-        } else {
-            ""
-        };
-        self.zone = format!("{auto}UTC{sign}{}:{:02}", zone.abs() / 60, zone.abs() % 60);
+        self.zone = zone_words(shared, time);
         let battery = self.fixed.map_or_else(battery, |fixed| fixed.battery);
         self.battery = battery.map(|b| b.0);
         self.charging = battery.is_some_and(|b| b.1);
@@ -108,8 +94,7 @@ impl Data for Shown {
         }
         match key {
             Key::Clock => Value::Text(&self.clock),
-            // An example, in the preview of the line under the page.
-            Key::ReadPercent => Value::Int(50),
+            Key::ReadPercent => Value::Int(EXAMPLE_PERCENT),
             Key::ChapterLeft => Value::Text("6m"),
             Key::BookLeft => Value::Text("2h 30m"),
             Key::Date => Value::Text(&self.date),
@@ -188,7 +173,7 @@ impl Settings {
                 battery: None,
                 charging: false,
                 wifi: false,
-                bars: 3,
+                bars: USUAL_BARS,
                 fixed: None,
                 ssh: SshShown::default(),
             },
@@ -205,23 +190,11 @@ impl Settings {
         if (self.shown.samples.as_ref()).is_some_and(|(of, _)| *of == language) {
             return;
         }
-        let (width, height) = {
-            let screen = self.ui.screen_size();
-            let margins = screen.s(50) * 2 + screen.s(100);
-            (screen.width - margins, screen.s(76))
-        };
-        let text = match language {
-            ui::data::Language::English => "A quiet evening by the river",
-            ui::data::Language::Bangla => "নদীর ধারে বিকেল নামে",
-            ui::data::Language::Urdu => "دریا کے کنارے شام ہوئی",
-        };
-        // A font without the sample's letters leaves them to the other one, as
-        // the book's pages do.
-        let line =
-            |file: &str| ui::text::sample(&fonts.join(file), text, width as usize, height as usize);
-        let made =
-            FONT_FILES.map(|file| line(file).or_else(|| FONT_FILES.into_iter().find_map(line)));
-        self.shown.samples = Some((language, made.into()));
+        let screen = self.ui.screen_size();
+        let margins = screen.s(SAMPLE_MARGIN) * 2 + screen.s(SAMPLE_BESIDE);
+        let (width, height) = (screen.width - margins, screen.s(SAMPLE_HIGH));
+        let made = font_samples::lines(fonts, language, width as usize, height as usize);
+        self.shown.samples = Some((language, made));
     }
 
     /// Looks for the dictionaries, off the event loop, the first time their
@@ -233,23 +206,13 @@ impl Settings {
         {
             return;
         }
-        self.looking = shared.workers.as_ref().map(|workers| {
-            workers.dictionary.run(|dictionaries, _| {
-                let names = dictionaries.names();
-                dictionaries.release();
-                names
-            })
-        });
+        self.looking = look_for_dictionaries(shared.workers.as_ref());
     }
 
-    /// Its row and page show what is known; the server is asked when the
-    /// page is opened, or where one may be running.
+    /// Its row and page show what is known of the server.
     fn show_ssh(&mut self, shared: &Shared) {
-        let page = self.ui.page() == Some(ScreenId::Ssh);
-        if !self.asked_ssh && (page || shared.ssh_may_run()) {
-            self.asked_ssh = true;
-            shared.ssh_refresh();
-        }
+        let on_page = self.ui.page() == Some(ScreenId::Ssh);
+        shared.ssh_ask_once(&mut self.asked_ssh, on_page);
         self.shown.ssh = shared.ssh_shown();
     }
 
@@ -289,8 +252,8 @@ impl Settings {
             Reply::Changed(key) => {
                 self.keep(context);
                 if key == Key::Light {
-                    let level = context.shared.settings.light;
-                    context.shared.light_set(level.min(LIGHT_MAX) as u8);
+                    let level = light_level(context.shared.settings.light);
+                    context.shared.light_set(level);
                 }
                 ScreenRequest::Update(Refresh::Partial)
             }
@@ -318,15 +281,9 @@ impl Settings {
                         return ScreenRequest::Update(Refresh::Partial);
                     }
                     Action::ChangeHighlightStyle => self.shown.settings.next_highlight_style(),
-                    Action::ChangeTimeZone => {
-                        let found = zone::ZoneFiles::default().find();
-                        let own =
-                            found.map_or(zone::FALLBACK_MINUTES, |(z, _)| z.offset(now()) / 60);
-                        change_zone(settings, own);
-                        settings.use_zone();
-                    }
+                    Action::ChangeTimeZone => next_zone(settings),
                     Action::ReadingFont(language) => {
-                        return ScreenRequest::Push(appearance::defaults(language_of(language)));
+                        return ScreenRequest::Push(appearance::defaults(language));
                     }
                     _ => return ScreenRequest::Update(Refresh::Partial),
                 }
@@ -391,9 +348,7 @@ impl Screen for Settings {
         }
         if event.is::<Report>() {
             // For the slider and the status line; the Kindle is left alone.
-            if let Some(level) = context.shared.light {
-                context.shared.settings.light = level.into();
-            }
+            follow_light(&mut context.shared.settings, context.shared.light);
             (self.shown.wifi, self.shown.bars) = (context.shared.wifi, context.shared.bars());
             self.shown.load(&context.shared.settings);
             return ScreenRequest::Update(Refresh::Partial);
@@ -444,10 +399,7 @@ pub(crate) fn open_at(context: &mut Context, page: ScreenId) -> Box<dyn Screen> 
     let data = context.shared.sources.data.clone();
     context.shared.ask_light();
     hardware::ask_space(data, post);
-    // The slider starts where the light is, as last known.
-    if let Some(level) = context.shared.light {
-        context.shared.settings.light = level.into();
-    }
+    follow_light(&mut context.shared.settings, context.shared.light);
     let settings = &context.shared.settings;
     let mut screen = Settings::new(context.metrics, page, facts, folder, settings);
     screen.shown.own = sleep_pictures::own_folder(context.shared.sources.settings.as_deref());
@@ -457,14 +409,19 @@ pub(crate) fn open_at(context: &mut Context, page: ScreenId) -> Box<dyn Screen> 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::path::Path;
 
     use super::*;
 
     const APP: &str = include_str!("../app.rs");
     const STATISTICS: &str = include_str!("statistics.rs");
-    const READER: &str = include_str!("reading.rs");
+    const READER: &str = concat!(
+        include_str!("reading.rs"),
+        include_str!("../reading_page.rs")
+    );
     const BOOK_PAGE: &str = include_str!("reading/screen.rs");
     const SLEEP: &str = include_str!("sleep.rs");
+    const SLEEP_PLAN: &str = include_str!("../sleep_plan.rs");
     const PICTURES: &str = include_str!("../sleep_pictures.rs");
     const APPEARANCE: &str = include_str!("../appearance.rs");
     const WORDS: &str = include_str!("words.rs");
@@ -472,7 +429,7 @@ mod tests {
     const ROWS: &str = include_str!("rows.rs");
     const CARD: &str = include_str!("words/card.rs");
     const SETTINGS: &str = include_str!("settings.rs");
-    const SSH: &str = include_str!("ssh.rs");
+    const SSH: &str = include_str!("../ssh_switch.rs");
     const SEARCH: &str = include_str!("search.rs");
     const GESTURES: &str = include_str!("../gesture_actions.rs");
 
@@ -522,7 +479,7 @@ mod tests {
             Key::WarnAtLow => ("low_battery_warning", READER),
             Key::Alignment => ("alignment", APPEARANCE),
             Key::PictureMode => ("change_picture_each_time", PICTURES),
-            Key::StatsOnPicture => ("statistics_on_picture", SLEEP),
+            Key::StatsOnPicture => ("statistics_on_picture", SLEEP_PLAN),
             Key::WholePicture => ("show_whole_picture", PICTURES),
             _ => return None,
         })

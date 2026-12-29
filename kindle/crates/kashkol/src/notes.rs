@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use reading_data::{AnnotationId, ReadingRecord};
+use replace_file::{Leftover, Safety, replace};
 
 /// FNV-1a, so that a draft's name does not change from one build to the next.
 const HASH_START: u64 = 0xcbf2_9ce4_8422_2325;
@@ -34,10 +35,13 @@ fn write_draft(path: &Path, text: &str) -> std::io::Result<()> {
     let folder = path.parent().unwrap_or(path);
     fs::create_dir_all(folder)?;
     let new = path.with_extension("new");
-    let mut file = fs::File::create(&new)?;
-    std::io::Write::write_all(&mut file, text.as_bytes())?;
-    file.sync_all()?;
-    fs::rename(new, path)
+    replace(
+        path,
+        &new,
+        Safety::DurableFile,
+        Leftover::Left,
+        text.as_bytes(),
+    )
 }
 
 /// The words of a note being typed.
@@ -107,6 +111,13 @@ impl Draft {
     }
 }
 
+/// Marked words as they are shown: in quotes and on one line, though they may
+/// cross paragraphs.
+pub(crate) fn quoted(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    format!("“{}”", words.join(" "))
+}
+
 /// Writes the words as the highlight's note; blank words take it away. False
 /// if the record could not be saved; it is tried again when the book closes.
 pub(crate) fn save(record: &mut ReadingRecord, id: &AnnotationId, words: &str, now: &str) -> bool {
@@ -155,6 +166,11 @@ mod tests {
         draft.keep("words");
         forget(Some(data.path()), PLACE.0, PLACE.1, PLACE.2);
         assert_eq!(open(data.path(), "").1, "");
+    }
+
+    #[test]
+    fn marked_words_are_quoted_on_one_line() {
+        assert_eq!(quoted(" made up\nwords "), "“made up words”");
     }
 
     #[test]

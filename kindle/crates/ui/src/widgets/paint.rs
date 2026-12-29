@@ -212,7 +212,7 @@ impl Painting<'_> {
                 on,
                 faint,
             } => self.quick(canvas, a, *icon, label, *on, *faint),
-            Kind::Handle { up } => self.handle(canvas, cx, cy, self.s(110), *up),
+            Kind::Handle { up } => self.handle(canvas, cx, cy, self.s(HANDLE_WIDE), *up),
             Kind::ScrollBar { thumb } => scroll_bar(canvas, a, *thumb),
             Kind::Arrow { up, on, .. } => self.arrow(canvas, a, *up, *on),
             Kind::Field {
@@ -262,20 +262,37 @@ impl Painting<'_> {
 
     pub(super) fn handle(&mut self, canvas: &mut Canvas, cx: i32, cy: i32, width: i32, up: bool) {
         let (cx, cy) = (cx as f32, cy as f32);
-        let half = width as f32 / 2.0 - self.s(3) as f32;
-        let rise = width as f32 / 10.0 - self.s(2) as f32;
+        let half = width as f32 / 2.0 - self.s(HANDLE_INSIDE) as f32;
+        let rise = width as f32 / HANDLE_SLOPE - self.s(2) as f32;
         let tip = if up { -rise } else { rise };
         let points = [(cx - half, cy - tip), (cx, cy + tip), (cx + half, cy - tip)];
-        self.icons.line(canvas, &points, self.s(5).max(2) as f32);
+        self.icons.line(
+            canvas,
+            &points,
+            self.s(HANDLE_THICK).max(HANDLE_LEAST) as f32,
+        );
     }
 }
+
+/// The handle that pulls a panel: its width, how far its ends stand inside
+/// that, its width against its rise, and its stroke, at least in pixels.
+const HANDLE_WIDE: i32 = 110;
+const HANDLE_INSIDE: i32 = 3;
+const HANDLE_SLOPE: f32 = 10.0;
+const HANDLE_THICK: i32 = 5;
+const HANDLE_LEAST: i32 = 2;
+/// The drawing's corners, in percent of its side, and its frame as a part of
+/// its width.
+const ART_CORNER_PERCENT: i32 = 11;
+const PERCENT: i32 = 100;
+const ART_FRAME: (i32, i32) = (7, 400);
 
 /// The drawing, shrunk to the area by averaging, in a frame with slightly
 /// rounded corners.
 fn art(canvas: &mut Canvas, a: Rect) {
     let side = drawing::DRAWING_SIDE;
     let (w, h) = (a.w.max(1) as usize, a.h.max(1) as usize);
-    let radius = a.w.min(a.h) * 11 / 100;
+    let radius = a.w.min(a.h) * ART_CORNER_PERCENT / PERCENT;
     // Nothing of the picture shows outside the corners.
     let inside = |x: i32, y: i32| {
         let dx = (radius - x).max(x - (a.w - 1 - radius)).max(0);
@@ -293,12 +310,12 @@ fn art(canvas: &mut Canvas, a: Rect) {
             }
             let grey = (sum / ((x1 - x0) * (y1 - y0))) as u8;
             if inside(x as i32, y as i32) {
-                canvas.blend(a.x + x as i32, a.y + y as i32, grey, 255);
+                canvas.blend(a.x + x as i32, a.y + y as i32, grey, u8::MAX);
             }
         }
     }
     // As thick against the drawing as its own lines.
-    canvas.round_frame(a, radius, (a.w * 7 / 400).max(1), BLACK);
+    canvas.round_frame(a, radius, (a.w * ART_FRAME.0 / ART_FRAME.1).max(1), BLACK);
 }
 
 /// Where the icon and the words go from `x`: the icon is before the words as

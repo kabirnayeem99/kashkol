@@ -182,7 +182,7 @@ struct ProgressLine: View {
         } else if book.status == .finished {
             Label("Finished", systemImage: "checkmark.circle.fill").font(.caption2).foregroundStyle(.green)
         } else if let progress = book.progress {
-            ProgressView(value: progress, total: 100).controlSize(.mini).help("\(Int(progress.rounded()))% read")
+            ProgressView(value: progress, total: 100).controlSize(.mini).help("\(shownPercent(progress: progress))% read")
         }
     }
 }
@@ -220,7 +220,7 @@ struct BookTable: View {
                 TableColumn("Tags") { Text($0.tags.joined(separator: ", ")) }
                 TableColumn("Formats") { Text($0.formats) }.width(ideal: 80)
                 TableColumn("Pages", sortUsing: SortColumn(field: .pages)) { Text($0.pages.map(String.init) ?? "").monospacedDigit() }.width(ideal: 50)
-                TableColumn("Read so far", sortUsing: SortColumn(field: .progress)) { Text($0.progress.map { "\(Int($0.rounded()))%" } ?? "").monospacedDigit() }.width(ideal: 75)
+                TableColumn("Read so far", sortUsing: SortColumn(field: .progress)) { Text($0.progress.map { "\(shownPercent(progress: $0))%" } ?? "").monospacedDigit() }.width(ideal: 75)
                 TableColumn("Reading Status") { Label($0.status.title, systemImage: $0.status.symbol) }.width(ideal: 90)
             } rows: {
                 ForEach(books, id: \.id) { TableRow($0).draggable(BookID(id: $0.id)) }

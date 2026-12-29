@@ -4,11 +4,10 @@
 use ui::reading::Toolbar;
 
 use crate::counted::NotePages;
+use crate::statistics_words::time_left_words;
 
 /// The position bar's length, in thousandths.
 const WHOLE: u64 = 1000;
-const MINUTE: u64 = 60;
-const HOUR_MINUTES: u64 = 60;
 
 /// Where the book is, as the toolbar shows it.
 pub struct ToolbarState<'a> {
@@ -61,7 +60,7 @@ impl ToolbarState<'_> {
         let left = |pages: u32| {
             // In time where the pace is known, else in pages.
             if let Some(pace) = self.pace {
-                return Some(time_words((f64::from(pages) * pace).round() as u64));
+                return Some(time_left_words((f64::from(pages) * pace).round() as u64));
             }
             let s = if pages == 1 { "" } else { "s" };
             Some(format!("{pages} page{s}"))
@@ -99,17 +98,6 @@ impl ToolbarState<'_> {
             ),
             book_left: left(self.notes.left(self.page, self.pages)),
         }
-    }
-}
-
-/// A length of time, as short as the line under the page needs it.
-pub(crate) fn time_words(seconds: u64) -> String {
-    let minutes = seconds.div_ceil(MINUTE);
-    match (minutes / HOUR_MINUTES, minutes % HOUR_MINUTES) {
-        _ if seconds < MINUTE => "<1m".to_owned(),
-        (0, minutes) => format!("{minutes}m"),
-        (hours, 0) => format!("{hours}h"),
-        (hours, minutes) => format!("{hours}h {minutes}m"),
     }
 }
 

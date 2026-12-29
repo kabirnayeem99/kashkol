@@ -1,7 +1,7 @@
 //! What a tap does, what is at a point, the rows moved by a screenful, and a
 //! book found gone.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ui::screens::ScreenId;
 
@@ -9,18 +9,16 @@ use super::areas::{folder_search, menu_area, none_buttons, search_area, strip_ar
 use super::menu::SortMenu;
 use super::{Chip, LibraryScreen};
 use crate::canvas::Rect;
+use crate::library_filter::{choose_subject, leave_folder, open_folder, open_group};
 use crate::screens::{Context, ScreenName, ScreenRequest, head_back_area, overlay, settings};
-use crate::view::{Filter, Item};
+use crate::view::Item;
+
+/// The title under a cover takes taps too.
+const TITLE_UNDER: i32 = 58;
+/// The clock at the left of the status line.
+const CLOCK_WIDE: i32 = 200;
 
 impl LibraryScreen {
-    /// Asks for the folder to be read again, once, if `book` is not there.
-    pub(super) fn look_again(&mut self, context: &mut Context, book: &Path) {
-        if self.gone.as_deref() != Some(book) && !book.is_file() {
-            self.gone = Some(book.to_owned());
-            context.covers.library.check(false);
-        }
-    }
-
     /// Moves a screenful of rows. False at the end.
     pub(super) fn step(&mut self, context: &Context, down: bool) -> bool {
         let shown = self.shown(context);
@@ -55,7 +53,7 @@ impl LibraryScreen {
             .find(|&(slot, _)| {
                 let mut area = shown.cell(self.top_row, slot, &metrics);
                 if !shown.list {
-                    area.h += metrics.scale(58);
+                    area.h += metrics.scale(TITLE_UNDER);
                 }
                 area.contains(x, y)
             })
@@ -76,7 +74,7 @@ impl LibraryScreen {
     pub(super) fn tap_status(&mut self, x: i32, context: &mut Context) -> ScreenRequest {
         let metrics = context.metrics;
         // The clock goes back to the top; the rest is the panel.
-        if x < metrics.scale(200) && (self.past_head || self.top_row > 0) {
+        if x < metrics.scale(CLOCK_WIDE) && (self.past_head || self.top_row > 0) {
             (self.top_row, self.past_head) = (0, false);
             return self.redraw();
         }
@@ -100,16 +98,12 @@ impl LibraryScreen {
         }
         if context.covers.library.filter.group.is_some() && head_back_area(&metrics).contains(x, y)
         {
-            let library = &mut context.covers.library;
-            library.filter.group = None;
-            library.arrange();
+            open_group(&mut context.covers.library, None);
             return Some(self.redraw());
         }
         let within = !context.covers.library.filter.folder.as_os_str().is_empty();
         if within && head_back_area(&metrics).contains(x, y) {
-            let library = &mut context.covers.library;
-            library.filter.folder.pop();
-            library.arrange();
+            leave_folder(&mut context.covers.library);
             return Some(self.redraw());
         }
         let search = if within {
@@ -140,13 +134,7 @@ impl LibraryScreen {
     pub(super) fn tap_chip(&mut self, chip: Chip, context: &mut Context) -> ScreenRequest {
         let library = &mut context.covers.library;
         match chip {
-            Chip::Subject(subject) => {
-                library.filter = Filter {
-                    folder: library.filter.folder.clone(),
-                    subject,
-                    ..Filter::default()
-                };
-            }
+            Chip::Subject(subject) => choose_subject(library, subject),
             Chip::More => return ScreenRequest::Open(ScreenName::Collections),
             Chip::Sort => {
                 let button = self.chips.iter().find(|c| c.1 == Chip::Sort);
@@ -154,7 +142,6 @@ impl LibraryScreen {
                 return ScreenRequest::Push(Box::new(SortMenu { button }));
             }
         }
-        library.arrange();
         self.redraw()
     }
 
@@ -168,16 +155,16 @@ impl LibraryScreen {
         if let Some(item) = self.item_at(x, y, context)
             && let Some(Item::Folder { path, .. }) = context.covers.library.items.get(item)
         {
-            context.covers.library.filter.folder = path.clone();
-            context.covers.library.arrange();
+            let path = path.clone();
+            open_folder(&mut context.covers.library, &path);
             return Some(self.redraw());
         }
         if let Some(item) = self.item_at(x, y, context)
             && let Some(Item::Group { group, .. }) = context.covers.library.items.get(item)
         {
             self.before_group = Some((self.top_row, self.past_head));
-            context.covers.library.filter.group = Some(group.clone());
-            context.covers.library.arrange();
+            let group = group.clone();
+            open_group(&mut context.covers.library, Some(group));
             return Some(self.redraw());
         }
         None

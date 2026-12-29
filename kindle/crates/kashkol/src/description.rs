@@ -1,14 +1,13 @@
 //! A book's description, HTML from the book or from the user, as paragraphs
 //! with its basic formatting. Everything else in it is left out.
 
-use crate::cover_cache::MOST_ENTITY;
 use ui::rich::{BOLD, ITALIC, Paragraph, Run, SUBSCRIPT, SUPERSCRIPT, Sort, UNDERLINE};
-
-use crate::cover_cache::decode_entity;
 
 /// Lists nested deeper are indented no further
 const DEEPEST_LIST: usize = 3;
 
+/// Such a space may not end a line; here every space may.
+const NO_BREAK: char = '\u{a0}';
 /// The most letters kept.
 const MAX: usize = 6000;
 
@@ -146,6 +145,16 @@ impl Builder {
     }
 }
 
+/// The description without its formatting, a line for each paragraph.
+pub fn plain_text(html: &str) -> String {
+    let lines = paragraphs(html).into_iter().map(|p| {
+        let words: String = p.runs.into_iter().map(|r| r.text).collect();
+        words.trim().to_owned()
+    });
+    let lines: Vec<String> = lines.filter(|l| !l.is_empty()).collect();
+    lines.join("\n")
+}
+
 pub fn paragraphs(html: &str) -> Vec<Paragraph> {
     let mut built = Builder::default();
     // Text without any tag keeps its lines.
@@ -176,16 +185,16 @@ pub fn paragraphs(html: &str) -> Vec<Paragraph> {
             built.tag(&name, closing);
             continue;
         }
-        if c == '&' {
-            let entity = rest
-                .find(';')
-                .filter(|&end| end <= MOST_ENTITY)
-                .and_then(|end| Some((decode_entity(&rest[1..end])?, end)));
-            if let Some((c, end)) = entity {
-                built.push(c);
-                rest = &rest[end + 1..];
-                continue;
+        if c == '&'
+            && let Some(((first, second), length)) = html_characters::reference(rest)
+        {
+            let plain = |c| if c == NO_BREAK { ' ' } else { c };
+            built.push(plain(first));
+            if let Some(second) = second {
+                built.push(plain(second));
             }
+            rest = &rest[length..];
+            continue;
         }
         if plain && c == '\n' {
             built.end_paragraph();
@@ -210,6 +219,16 @@ mod tests {
                 (p.sort, runs)
             })
             .collect()
+    }
+
+    #[test]
+    fn plain_text_is_the_paragraphs_without_their_markup() {
+        let html = "<div><p>One &amp; two&#x2014;</p><P class=x>three &bogus; <b>four</b>";
+        assert_eq!(plain_text(html), "One & two—\nthree &bogus; four");
+        assert_eq!(plain_text("a < b"), "a");
+        let styled = "<style>p{}</style><p>Caf&eacute;&nbsp;Goi&acirc;nia</p>";
+        assert_eq!(plain_text(styled), "Café Goiânia");
+        assert_eq!(plain_text("one\n\ntwo"), "one\ntwo");
     }
 
     #[test]

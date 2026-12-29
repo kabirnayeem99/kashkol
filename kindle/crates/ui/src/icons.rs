@@ -75,6 +75,21 @@ pub fn ink(icon: Icon, side: i32) -> Rect {
     )
 }
 
+/// The battery's levels step by this many percent; below the last it warns.
+const BATTERY_STEP: i64 = 100 / STEPS_OF_BATTERY;
+const STEPS_OF_BATTERY: i64 = 10;
+const NEARLY_EMPTY: i64 = 15;
+const WHOLE: i64 = 100;
+/// The least the small battery shows.
+const LEAST_SHOWN: i64 = 5;
+/// The steps of light above none.
+const LIGHT_STEPS: i64 = 3;
+/// Outlines may reach past the view box by this part of the side.
+const REACH_PART: i32 = 8;
+/// A pixel covered in full, and a pixel's middle from its corner.
+const FULLY: f32 = u8::MAX as f32;
+const PIXEL_MIDDLE: f32 = 0.5;
+
 /// The battery at its level in steps of ten, charging, or nearly empty.
 pub fn battery(percent: i64, charging: bool) -> Icon {
     const STEPS: [&Shape; 10] = [
@@ -82,11 +97,16 @@ pub fn battery(percent: i64, charging: bool) -> Icon {
     ];
     Icon(if charging {
         &BATTCHG
-    } else if percent <= 15 {
+    } else if percent <= NEARLY_EMPTY {
         &BATTERY_WARNING
     } else {
-        STEPS[((percent.min(100) + 5) / 10 - 1) as usize]
+        STEPS[battery_step(percent.min(WHOLE))]
     })
+}
+
+/// The place of the battery picture nearest to `percent`.
+fn battery_step(percent: i64) -> usize {
+    ((percent + BATTERY_STEP / 2) / BATTERY_STEP - 1) as usize
 }
 
 /// The small battery of the reading status line.
@@ -103,7 +123,7 @@ pub fn small_battery(percent: i64) -> Icon {
         &TINY_BATT90,
         &TINY_BATT100,
     ];
-    Icon(STEPS[((percent.clamp(5, 100) + 5) / 10 - 1) as usize])
+    Icon(STEPS[battery_step(percent.clamp(LEAST_SHOWN, WHOLE))])
 }
 
 /// Off, connecting, without internet, or 1 to 3 bars.
@@ -131,7 +151,8 @@ pub fn warmth(level: i64, most: i64) -> Icon {
 
 /// Off, low, middle or high.
 pub fn light(level: i64, max: i64) -> Icon {
-    let third = (level.clamp(0, max.max(1)) * 3 + max.max(1) - 1) / max.max(1);
+    let most = max.max(1);
+    let third = (level.clamp(0, most) * LIGHT_STEPS + most - 1) / most;
     Icon([&LIGHT0, &LIGHT1, &LIGHT2, &LIGHT3][third as usize])
 }
 
@@ -172,7 +193,7 @@ impl Painter {
             for (i, &c) in self.coverage.iter().enumerate() {
                 if c > 0.0 {
                     let (px, py) = ((i % w) as i32, (i / w) as i32);
-                    canvas.blend(x + px, y + py, ink, (c * 255.0).round() as u8);
+                    canvas.blend(x + px, y + py, ink, (c * FULLY).round() as u8);
                 }
             }
         }
@@ -186,7 +207,7 @@ impl Painter {
     /// The same with the black parts in `ink`.
     pub fn draw_in(&mut self, canvas: &mut Canvas, icon: Icon, x: i32, y: i32, side: i32, ink: u8) {
         // Heavy outlines may reach a little past the view box.
-        let margin = side / 8 + 1;
+        let margin = side / REACH_PART + 1;
         let area = Rect::new(x, y, side, side).inset(-margin);
         if area.intersect(canvas.clip()).is_empty() || side <= 0 {
             return;
@@ -219,7 +240,7 @@ impl Painter {
                     }
                 }
                 self.rasterizer.for_each_pixel_2d(|px, py, c| {
-                    let c = (c.abs().min(1.0) * 255.0).round() as u8;
+                    let c = (c.abs().min(1.0) * FULLY).round() as u8;
                     if c > 0 {
                         canvas.blend(area.x + px as i32, area.y + py as i32, grey, c);
                     }
@@ -245,7 +266,7 @@ impl Painter {
                 for (at, &c) in self.coverage.iter().enumerate() {
                     if c > 0.0 {
                         let (px, py) = ((at % w) as i32, (at / w) as i32);
-                        canvas.blend(area.x + px, area.y + py, grey, (c * 255.0).round() as u8);
+                        canvas.blend(area.x + px, area.y + py, grey, (c * FULLY).round() as u8);
                     }
                 }
             }
@@ -264,13 +285,13 @@ fn stroke(into: &mut [f32], w: usize, h: usize, a: (f32, f32), b: (f32, f32), ha
     let length = dx * dx + dy * dy;
     for y in y0..y1 {
         for x in x0..x1 {
-            let (px, py) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
+            let (px, py) = (x as f32 + PIXEL_MIDDLE - a.0, y as f32 + PIXEL_MIDDLE - a.1);
             let t = if length > 0.0 {
                 ((px * dx + py * dy) / length).clamp(0.0, 1.0)
             } else {
                 0.0
             };
-            let c = (half + 0.5 - (px - t * dx).hypot(py - t * dy)).clamp(0.0, 1.0);
+            let c = (half + PIXEL_MIDDLE - (px - t * dx).hypot(py - t * dy)).clamp(0.0, 1.0);
             let pixel = &mut into[y * w + x];
             *pixel = pixel.max(c);
         }

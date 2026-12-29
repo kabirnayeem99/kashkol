@@ -67,7 +67,7 @@ final class SearchIndexer {
         let format = tries < 2 ? toIndex.format : ""
         defaults.set([toIndex.sha256, String(tries + 1)], forKey: marker)
         switch format {
-        case "epub":
+        case "epub", "kepub":
             try? await inBackground { try core.indexEpub(sha256: toIndex.sha256, path: toIndex.path) }
         case "pdf":
             try? await inBackground {

@@ -1,7 +1,7 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use kashkol_library::{
-    Book, CustomValue, DetailsChange, Error, HalfStars, ImportOptions, ImportPhase, Library,
-    Progress, ReadingStatus, SearchQuery, SortBy,
+    shown_percent, Book, CustomValue, DetailsChange, Error, HalfStars, ImportOptions, ImportPhase,
+    Library, Progress, ReadingStatus, SearchQuery, SortBy,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -447,7 +447,9 @@ fn show(library: &Library, id: i64, json: bool, out: &mut impl Write) -> Result<
     };
     field("title", book.title)?;
     field("authors", book.authors.join(" & "))?;
-    let index = book.series_index.map(|i| format!(" [{i}]"));
+    let index = book
+        .series_index
+        .map(|i| format!(" [{}]", kashkol_library::series_number(i)));
     field(
         "series",
         book.series
@@ -476,7 +478,10 @@ fn show(library: &Library, id: i64, json: bool, out: &mut impl Write) -> Result<
     for (label, value) in &book.custom {
         field(label, serde_json::to_string(value)?)?;
     }
-    let progress = book.reading.progress.map(|p| format!(", {p:.0}%"));
+    let progress = book
+        .reading
+        .progress
+        .map(|p| format!(", {}%", shown_percent(p)));
     field(
         "reading",
         format!(

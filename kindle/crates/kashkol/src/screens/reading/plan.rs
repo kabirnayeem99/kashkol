@@ -47,7 +47,7 @@ impl LayoutPlan {
             .as_ref()
             .and_then(|r| r.table().number("cre_dom_version"))
             .map(|v| v as u32);
-        let language = crate::cover_cache::language(book);
+        let language = crate::file_details::language(book);
         let style = style_for(settings, &language, record.as_ref(), metrics);
         let setup = set_up(book, sources).ok()?;
         (!kashkol_engine::has_layout(book, &style)).then(|| LayoutPlan {

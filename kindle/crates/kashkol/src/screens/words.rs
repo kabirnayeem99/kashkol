@@ -2,48 +2,19 @@
 //! screen calls these; `None` leaves a touch to it.
 
 mod card;
-pub mod highlights;
-#[cfg(test)]
-mod made_up;
 pub mod overlay;
 pub mod select;
 
-use kashkol_engine::{Document, PageStyle, Selection};
+use kashkol_engine::PageStyle;
 use reading_data::AnnotationId;
 
-use self::highlights::DrawnHighlights;
-use self::overlay::Choice;
+use self::overlay::{Choice, Question};
 use self::select::{Selecting, Sizes};
 use crate::canvas::{Canvas, Rect};
-use crate::clock::record_time as now;
+use crate::clock::record_time;
+use crate::drawn_highlights::{DrawnHighlight, DrawnHighlights};
 use crate::highlighting::{self, Stamp};
 use crate::screens::{Context, Refresh, ScreenRequest, ShownBook, book_search, note};
-
-/// What selecting and marking need of an open book.
-pub trait PageText {
-    /// The whole words from the one at `from` to the one at `to`.
-    fn select(&self, page: u32, from: (i32, i32), to: (i32, i32)) -> Option<Selection>;
-    /// One box for each line of the range that is on `page`.
-    fn boxes(&self, page: u32, start: &str, end: &str) -> Vec<Rect>;
-    fn page_of_place(&self, place: &str) -> Option<u32>;
-}
-
-impl PageText for Document {
-    fn select(&self, page: u32, from: (i32, i32), to: (i32, i32)) -> Option<Selection> {
-        Document::select(self, page, from, to, true)
-    }
-
-    fn boxes(&self, page: u32, start: &str, end: &str) -> Vec<Rect> {
-        Document::boxes(self, page, start, end)
-            .into_iter()
-            .map(|b| Rect::new(b.x, b.y, b.width, b.height))
-            .collect()
-    }
-
-    fn page_of_place(&self, place: &str) -> Option<u32> {
-        Document::page_of_place(self, place)
-    }
-}
 
 #[derive(Default)]
 pub struct Words {
@@ -70,12 +41,22 @@ pub struct Words {
     offered: Option<(AnnotationId, Rect)>,
 }
 
+/// The square a finger takes a handle by, and the handle's dot and stem.
+const HANDLE_TOUCH: i32 = 110;
+const HANDLE_DOT: i32 = 16;
+const HANDLE_STEM: i32 = 5;
+/// The bar's distance from the top and foot of the screen.
+const BAR_FROM_EDGE: i32 = 32;
+/// Thickness of the lines of a highlight, and the side of the mark of a note.
+const HIGHLIGHT_LINE: i32 = 4;
+const NOTE_MARK: i32 = 28;
+
 fn sizes(context: &Context) -> Sizes {
     let s = |v| context.metrics.scale(v).max(1);
     Sizes {
-        touch: s(110),
-        dot: s(16),
-        stem: s(5),
+        touch: s(HANDLE_TOUCH),
+        dot: s(HANDLE_DOT),
+        stem: s(HANDLE_STEM),
     }
 }
 
@@ -91,12 +72,9 @@ impl Words {
     }
 
     /// Whether the selection is exactly a highlight, and which.
-    fn highlighted(&self) -> Option<&highlights::DrawnHighlight> {
+    fn highlighted(&self) -> Option<&DrawnHighlight> {
         let selection = &self.selecting.as_ref()?.selection;
-        self.highlights
-            .list()
-            .iter()
-            .find(|m| m.start == selection.start && m.end == selection.end)
+        self.highlights.exactly(selection)
     }
 
     /// Where the bar with the choices goes: at the top of the page, or at its
@@ -110,10 +88,11 @@ impl Words {
         let one = self
             .selecting
             .as_ref()
-            .is_some_and(|s| !s.selection.text.trim().contains(char::is_whitespace));
+            .is_some_and(|s| highlighting::one_word(&s.selection.text));
         let s = |v| context.metrics.scale(v);
-        if one && bar.y > page.y + s(32) {
-            bar.y = context.metrics.screen.height - s(word_card::HEIGHT) - s(32) - bar.h;
+        if one && bar.y > page.y + s(BAR_FROM_EDGE) {
+            let above = s(word_card::HEIGHT) + s(BAR_FROM_EDGE);
+            bar.y = context.metrics.screen.height - above - bar.h;
         }
         bar
     }
@@ -241,7 +220,7 @@ impl Words {
         }
         // One word held: its meaning, at once. The bar is under the card.
         let text = &self.selecting.as_ref()?.selection.text;
-        if text.trim().contains(char::is_whitespace) {
+        if !highlighting::one_word(text) {
             return Some(ScreenRequest::Nothing);
         }
         Some(self.look_up(book.language(), book.page_area(), context))
@@ -270,16 +249,20 @@ impl Words {
             }
         }
         if let Some(id) = self.asking.take() {
-            self.damage
-                .push(overlay::question_area(&context.metrics, area));
+            let asked = Question::Delete {
+                has_note: self.highlighted().is_some_and(|m| m.note.is_some()),
+            };
+            self.damage.push(overlay::question_area(
+                &context.metrics,
+                context.fonts,
+                asked,
+            ));
             // Whatever the answer, the page is clean after it.
             self.spoil(area, context);
-            if overlay::delete_button(&context.metrics, area).contains(x, y) {
+            if overlay::buttons(&context.metrics, context.fonts, asked)[1].contains(x, y) {
                 if let Some(record) = book.record() {
                     let data = context.shared.sources.data.as_deref();
-                    let ends = self.highlights.list().iter().find(|m| m.id == id);
-                    let ends = ends.map(|m| (m.start.as_str(), m.end.as_str()));
-                    highlighting::remove(data, record, &id, ends);
+                    highlighting::remove_drawn(data, record, &id, &self.highlights);
                 }
                 // The lines under the highlight are all over the page
                 self.damage.push(area);
@@ -308,12 +291,7 @@ impl Words {
         let page = book.page();
         let document = book.document()?;
         let at = self.highlights.at(document, page, x, y)?;
-        let highlight = &self.highlights.list()[at];
-        let selection = Selection {
-            start: highlight.start.clone(),
-            end: highlight.end.clone(),
-            text: highlight.text.clone(),
-        };
+        let selection = self.highlights.list()[at].selection();
         self.selecting = Selecting::of(document, page, selection, sizes(context));
         self.spoil(area, context);
         Some(ScreenRequest::Update(Refresh::Partial))
@@ -347,7 +325,7 @@ impl Words {
         // No page number while only a part of the book is laid out.
         let page = book.preparing().is_none().then(|| book.page());
         let settings = &context.shared.settings;
-        let now = now(settings);
+        let now = record_time(settings);
         let bar = self.bar(area, context);
         if let (Some(selecting), Some(record)) = (&self.selecting, book.record()) {
             let stamp = Stamp {
@@ -355,9 +333,7 @@ impl Words {
                 color: &settings.highlight_color,
                 now: &now,
             };
-            let chapter = Some(chapter.as_str()).filter(|c| !c.is_empty());
-            let id = highlighting::highlight(record, &selecting.selection, chapter, page, stamp);
-            let _ = record.save();
+            let id = highlighting::mark(record, &selecting.selection, &chapter, page, stamp);
             self.offered = Some((id, bar));
             self.damage.push(overlay::offer(&context.metrics, bar).0);
         }
@@ -376,10 +352,16 @@ impl Words {
             Choice::Highlight => {
                 if let Some(highlight) = self.highlighted() {
                     // Asked first; the question takes the place of the bar.
+                    let asked = Question::Delete {
+                        has_note: highlight.note.is_some(),
+                    };
                     self.asking = Some(highlight.id.clone());
                     self.damage.push(self.bar(area, context));
-                    self.damage
-                        .push(overlay::question_area(&context.metrics, area));
+                    self.damage.push(overlay::question_area(
+                        &context.metrics,
+                        context.fonts,
+                        asked,
+                    ));
                     return ScreenRequest::Update(Refresh::Partial);
                 }
                 self.mark(book, context)
@@ -425,9 +407,9 @@ impl Words {
             Some(record) => self.highlights.refresh(record),
             None => self.highlights = DrawnHighlights::default(),
         }
-        let thick = context.metrics.scale(4).max(1);
+        let thick = context.metrics.scale(HIGHLIGHT_LINE).max(1);
         let margin = book.style().margin_x as i32;
-        let side = context.metrics.scale(28);
+        let side = context.metrics.scale(NOTE_MARK);
         if let Some(document) = book.document() {
             self.highlights.draw(canvas, document, page, thick);
             self.highlights
@@ -441,8 +423,8 @@ impl Words {
         };
         selecting.draw(canvas);
         if self.asking.is_some() {
-            let note = self.highlighted().is_some_and(|m| m.note.is_some());
-            overlay::question(canvas, context, area, note);
+            let has_note = self.highlighted().is_some_and(|m| m.note.is_some());
+            overlay::ask(canvas, context, Question::Delete { has_note });
         } else if !(self.dragging && self.moved) {
             let bar = self.bar(area, context);
             let note = self.highlighted().map(|m| m.note.is_some());

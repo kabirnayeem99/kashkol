@@ -6,11 +6,13 @@ use crate::earlier::{copies_sent, replace_earlier};
 use crate::identify::{identify, Hashes};
 use crate::progress::{read_progress, ProgressReport};
 use crate::{Error, Result};
+use book_files::format;
+use book_files::safe_name::one_part_letters;
 use kashkol_koreader::{
     partial_md5_of, BookToSend, DeviceInfo, EReaderBook, EReaderConnection, ServerConfig,
     SshConfig, SshDevice, SshStopper, WirelessServer, WirelessStopper,
 };
-use kashkol_library::{Book, BookFile, Library, SentCopy};
+use kashkol_library::{Book, Library, SentCopy};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -667,33 +669,27 @@ impl EReaderTask {
     }
 }
 
-fn best_format<'a>(book: &'a Book, accepted: &[String]) -> Option<&'a BookFile> {
-    let mut usable = book
-        .files
-        .iter()
-        .filter(|f| !f.missing && accepted.contains(&f.format));
-    let first = usable.clone().next();
-    usable.find(|f| f.format == "epub").or(first)
-}
-
 fn book_to_send(
     book: &Book,
     on_ereader: &[EReaderBook],
     accepted: &[String],
 ) -> Result<BookToSend> {
-    let file = best_format(book, accepted).ok_or_else(|| Error::Missing {
+    let file = book.best_file(accepted).ok_or_else(|| Error::Missing {
         title: book.title.clone(),
         what: "file that KOReader can open".into(),
     })?;
     // Sending a book again must not change its path, as KOReader finds its
     // progress and highlights by it
-    let suffix = format!(".{}", file.format);
-    let same = on_ereader.iter().find(|b| {
-        b.uuid.as_deref() == Some(&book.uuid) && b.path.to_lowercase().ends_with(&suffix)
-    });
+    let ending = format::split(&file.name).ending;
+    let same = on_ereader
+        .iter()
+        .find(|b| b.uuid.as_deref() == Some(&book.uuid) && format::split(&b.path).ending == ending);
     Ok(BookToSend {
         file: file.path.clone(),
-        path_on_ereader: same.map_or_else(|| file.name.clone(), |b| b.path.clone()),
+        path_on_ereader: same.map_or_else(
+            || one_part_letters(&file.name).into_owned(),
+            |b| b.path.clone(),
+        ),
         uuid: book.uuid.clone(),
         title: book.title.clone(),
         authors: if book.authors.is_empty() {

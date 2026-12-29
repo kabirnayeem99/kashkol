@@ -8,6 +8,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
+html-characters = { path = "../../../shared/crates/html-characters" }
 languages = { path = "../../../shared/crates/languages" }
 kashkol-sdcv-engine = { path = "engine" }
 

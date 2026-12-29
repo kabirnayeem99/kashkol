@@ -3,14 +3,16 @@
 
 use std::path::PathBuf;
 
-use crate::canvas::{Canvas, DARK};
+use ui::icons::{self, Icon};
+use ui::parts::Build;
+
+use crate::canvas::Canvas;
 pub use crate::layout_job::{Job, LAY_OUT, Order, Prepared, STILL, clear, lay_out};
 use crate::screens::busy::Busy;
 use crate::screens::{
     Context, LayoutState, Screen, ScreenRequest, ShownBook, back_area, button_node, components,
-    exit_area, top_bar,
+    exit_area, inbook, top_bar,
 };
-use crate::text::Placing;
 
 /// What is shown instead of a screen that needs the whole book, while there is
 /// only a section of it.
@@ -30,22 +32,29 @@ pub struct Whole {
 }
 
 const OPEN_WHOLE: &str = "Open the whole book";
+/// Where the sign over the words starts.
+const EMPTY_TOP: i32 = 380;
+/// The button is wider than a closing one by this part of it on each side.
+const WIDER_BY: i32 = 4;
 
 impl Screen for Whole {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let metrics = context.metrics;
         top_bar(canvas, context, "", 0, true);
-        let style = context.style(36).ink(DARK);
-        context.fonts.label_centred(
-            canvas,
-            "This needs the whole book.",
-            style,
-            metrics.screen.width / 2,
-            metrics.screen.height * 2 / 5,
-        );
         let area = crate::screens::busy::close_area(&metrics);
-        let wide = crate::canvas::Rect::new(area.x - area.w / 4, area.y, area.w * 3 / 2, area.h);
-        components(canvas, context, vec![button_node(wide, OPEN_WHOLE, false)]);
+        let wide = crate::canvas::Rect::new(
+            area.x - area.w / WIDER_BY,
+            area.y,
+            area.w + 2 * (area.w / WIDER_BY),
+            area.h,
+        );
+        let mut b: Build<()> = Build::new(inbook::screen_size(&metrics), 0);
+        let needs = "This needs the whole book.";
+        b.empty(Some(Icon(&icons::INFO)), needs, "", EMPTY_TOP);
+        let mut open = button_node(wide, OPEN_WHOLE, false);
+        open.icon = Some(Icon(&icons::BOOK));
+        b.nodes.push(open);
+        components(canvas, context, b.nodes);
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {

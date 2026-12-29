@@ -86,60 +86,6 @@ pub(crate) fn timestamp(seconds: i64) -> String {
     )
 }
 
-pub(crate) fn size(bytes: u64) -> String {
-    match bytes {
-        0..1_000 => format!("{bytes} bytes"),
-        1_000..1_000_000 => format!("{} KB", bytes.div_ceil(1000)),
-        _ => format!("{:.1} MB", bytes as f64 / 1e6),
-    }
-}
-
-/// The name of an ISO 639 code, or the code itself
-pub(crate) fn language(code: &str) -> &str {
-    match code {
-        "ara" | "ar" => "Arabic",
-        "ben" | "bn" => "Bengali",
-        "chi" | "zho" | "zh" => "Chinese",
-        "dan" | "da" => "Danish",
-        "dut" | "nld" | "nl" => "Dutch",
-        "eng" | "en" => "English",
-        "fas" | "per" | "fa" => "Persian",
-        "fin" | "fi" => "Finnish",
-        "fre" | "fra" | "fr" => "French",
-        "ger" | "deu" | "de" => "German",
-        "gre" | "ell" | "el" => "Greek",
-        "grc" => "Ancient Greek",
-        "guj" | "gu" => "Gujarati",
-        "heb" | "he" => "Hebrew",
-        "hin" | "hi" => "Hindi",
-        "ind" | "id" => "Indonesian",
-        "ita" | "it" => "Italian",
-        "jpn" | "ja" => "Japanese",
-        "kas" | "ks" => "Kashmiri",
-        "kor" | "ko" => "Korean",
-        "lat" | "la" => "Latin",
-        "mal" | "ml" => "Malayalam",
-        "mar" | "mr" => "Marathi",
-        "may" | "msa" | "ms" => "Malay",
-        "nor" | "no" => "Norwegian",
-        "pan" | "pa" => "Punjabi",
-        "pol" | "pl" => "Polish",
-        "por" | "pt" => "Portuguese",
-        "pus" | "ps" => "Pashto",
-        "rus" | "ru" => "Russian",
-        "san" | "sa" => "Sanskrit",
-        "snd" | "sd" => "Sindhi",
-        "spa" | "es" => "Spanish",
-        "swa" | "sw" => "Swahili",
-        "swe" | "sv" => "Swedish",
-        "tam" | "ta" => "Tamil",
-        "tel" | "te" => "Telugu",
-        "tur" | "tr" => "Turkish",
-        "urd" | "ur" => "Urdu",
-        other => other,
-    }
-}
-
 /// What a file is called to a client. KOReader knows a format by the end of the
 /// name first and by this type second.
 pub(crate) fn media_type(format: &str) -> &'static str {

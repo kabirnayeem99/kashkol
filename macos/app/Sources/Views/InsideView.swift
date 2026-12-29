@@ -135,7 +135,7 @@ private struct InsideHitRow: View {
     private var place: String {
         if let page = hit.page { return "Page \(page)" }
         if !hit.chapter.isEmpty { return hit.chapter }
-        return Int(hit.progress) == 0 ? "At the start" : "\(Int(hit.progress))%"
+        return hit.progress < 1 ? "At the start" : "\(shownPercent(progress: hit.progress))%"
     }
 
     var body: some View {

@@ -5,6 +5,7 @@
 use ui::canvas::PALE;
 use ui::draw::Retained;
 use ui::icons::{self, Icon};
+use ui::size::line;
 use ui::widgets::{Kind, Node, ScreenSize};
 
 use crate::canvas::Canvas;
@@ -16,24 +17,34 @@ use crate::text::Fonts;
 /// The drawing's side, and its height with the star under it, at 300 ppi.
 const SIDE: i32 = 400;
 const TALL: i32 = 460;
+/// The design's dots to an inch.
+const DESIGN_DPI: i32 = 300;
+/// The star's side, where the lines beside it begin, from its middle, and
+/// their length. The star stands this far under the drawing.
+const STAR: i32 = 56;
+const LINE_FROM: i32 = 48;
+const LINE_LONG: i32 = 110;
+const STAR_UNDER: i32 = 48;
 
 /// Two short lines with a star between, its middle at `middle`, `y`.
 pub(super) fn ornament_line(b: &mut Build<()>, middle: i32, y: i32) {
-    b.fill(middle - 158, y - 2, 110, 4, PALE);
-    b.fill(middle + 48, y - 2, 110, 4, PALE);
-    let area = b.area(middle - 28, y - 28, 56, 56);
-    let star = Kind::Icon(Icon(&icons::STAR8), b.screen.s(56));
+    let (top, thick) = (y - line::RULE / 2, line::RULE);
+    let left = middle - LINE_FROM - LINE_LONG;
+    b.fill(left, top, LINE_LONG, thick, PALE);
+    b.fill(middle + LINE_FROM, top, LINE_LONG, thick, PALE);
+    let area = b.area(middle - STAR / 2, y - STAR / 2, STAR, STAR);
+    let star = Kind::Icon(Icon(&icons::STAR8), b.screen.s(STAR));
     b.nodes.push(Node::new(area, star));
 }
 
 fn build(shape: ScreenShape) -> Build<()> {
     let screen = ScreenSize::new(shape.width, shape.height, shape.dpi);
     let mut b = Build::new(screen, 0);
-    let x = (shape.width * 300 / shape.dpi - SIDE) / 2;
-    let y = (shape.height * 300 / shape.dpi - TALL) / 2;
+    let x = (shape.width * DESIGN_DPI / shape.dpi - SIDE) / 2;
+    let y = (shape.height * DESIGN_DPI / shape.dpi - TALL) / 2;
     let area = b.area(x, y, SIDE, SIDE);
     b.nodes.push(Node::new(area, Kind::Art));
-    ornament_line(&mut b, x + SIDE / 2, y + SIDE + 48);
+    ornament_line(&mut b, x + SIDE / 2, y + SIDE + STAR_UNDER);
     b
 }
 

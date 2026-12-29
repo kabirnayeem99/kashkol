@@ -69,7 +69,7 @@ private struct DescriptionWriter {
     }
 
     mutating func add(text raw: Substring) {
-        var text = decodeEntities(String(raw))
+        var text = raw.contains("&") ? decodeHtmlEntities(text: String(raw)) : String(raw)
         if !keepsLines {
             if text.first?.isWhitespace == true { needsSpace = true }
             let endsWithSpace = text.last?.isWhitespace == true
@@ -100,22 +100,4 @@ private struct DescriptionWriter {
     }
 
     func finish() -> AttributedString { ans }
-}
-
-private let entities = [
-    "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{a0}", "mdash": "—", "ndash": "–",
-    "lsquo": "‘", "rsquo": "’", "ldquo": "“", "rdquo": "”", "hellip": "…", "bull": "•", "middot": "·",
-    "eacute": "é", "egrave": "è", "aacute": "á", "agrave": "à", "ccedil": "ç", "ouml": "ö", "uuml": "ü", "auml": "ä",
-    "copy": "©", "trade": "™", "reg": "®",
-]
-
-private func decodeEntities(_ text: String) -> String {
-    guard text.contains("&") else { return text }
-    return text.replacing(#/&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[a-zA-Z]+);/#) { match in
-        let name = match.1
-        guard name.hasPrefix("#") else { return entities[String(name)] ?? String(match.0) }
-        let isHex = name.dropFirst().first?.lowercased() == "x"
-        let code = isHex ? UInt32(name.dropFirst(2), radix: 16) : UInt32(name.dropFirst())
-        return code.flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? String(match.0)
-    }
 }

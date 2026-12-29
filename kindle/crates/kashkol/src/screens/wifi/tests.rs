@@ -4,18 +4,24 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use ui::keyboard::Press;
+use ui::quick::Wifi;
 
 use super::*;
 use crate::app::Event;
 use crate::cover_cache::CoverCache;
 use crate::layout::{ScreenMetrics, ScreenShape as Device};
 use crate::screens::hardware::Tools;
-use crate::screens::{Sources, TestPageFacts, panel};
+use crate::screens::{Post, Shared, Sources, TestPageFacts, panel};
 use crate::text::Fonts;
+use crate::wifi::{self, Joined, Radio, Security};
+use crate::wifi_page::UNFIT;
+use ui::data::{Data, Value};
 
 /// With `gives-up`, the state is read as trying once and then as given up.
 const GET: &str = r#"cat "$D/prop_$2" 2>/dev/null
@@ -568,7 +574,7 @@ fn a_radio_that_is_off_is_switched_on_and_leaving_stops_it() {
 
     kindle.put("hang", "");
     desk.tap(&mut screen, |a| a == Act::Do(Action::ScanNetworks));
-    let cancel = screen.cancel.clone();
+    let cancel = screen.jobs.cancel.clone();
     screen.save_now();
     assert!(cancel.load(Ordering::Relaxed));
     assert!(!screen.view.scanning);

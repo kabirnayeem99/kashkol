@@ -18,6 +18,7 @@ use std::ops::Range;
 use crate::canvas::{Rect, WHITE};
 use crate::data::{Action, Data, Key, Language, List, Purpose};
 use crate::keyboard::{Board, KeyboardLanguage as Script};
+use crate::scroll;
 use crate::text::Fonts;
 use crate::widgets::{Act, Kind, Node, ScreenSize};
 
@@ -80,6 +81,9 @@ impl ScreenId {
         )
     }
 }
+
+/// This much of the scroll bar's strip lies over the page's own margin.
+const UNDER_MARGIN: i32 = 40;
 
 /// Name and what it does.
 /// The first is always on; the others have a switch, [`Key::Gesture`].
@@ -202,7 +206,7 @@ pub fn build(
         fonts,
         data,
         state,
-        screen_size.width - screen_size.s(100 - 40),
+        screen_size.width - screen_size.s(scroll::REACH - UNDER_MARGIN),
     )
 }
 

@@ -14,6 +14,9 @@ path = "src/bin/kashkol.rs"
 
 [dependencies]
 languages = { path = "../../../shared/crates/languages" }
+book-files = { path = "../../../shared/crates/book-files" }
+epub-rules = { path = "../../../shared/crates/epub-rules" }
+kashkol-epub = { path = "../epub" }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 quick-xml = "0.43.0"
 rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }

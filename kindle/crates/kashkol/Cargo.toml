@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+book-files = { path = "../../../shared/crates/book-files" }
+html-characters = { path = "../../../shared/crates/html-characters" }
+file-size = { path = "../../../shared/crates/file-size" }
 book-library = { path = "../book-library" }
 book-meta = { path = "../book-meta" }
 word-card = { package = "kashkol-word-card", path = "../word-card" }
@@ -21,6 +24,7 @@ reading-data = { package = "kashkol-reading-data", path = "../reading-data" }
 languages = { path = "../../../shared/crates/languages" }
 luadata = { path = "../../../shared/crates/luadata" }
 ornament = { path = "../ornament" }
+replace-file = { path = "../replace-file" }
 png = "0.18"
 zune-core = "0.5"
 zune-jpeg = { version = "0.5", default-features = false, features = ["std", "scaled"] }

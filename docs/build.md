@@ -22,12 +22,12 @@ Clippy checks every workspace and refuses every warning. The limits on the size 
 
 The `files`, `numbers`, `words` and `clippy` checks use a small Rust program in `quality/`, a workspace of its own, which `check.sh` builds first. `quality/` also holds the lists of the functions and files that are over the limits today. When you make one smaller, `./check.sh --shrink files clippy` records it. The lists only shrink: split new code instead of adding to them.
 
-`quality/numbers.txt` counts the unnamed numbers in each Rust file of `kindle/`, `macos/` and `shared/` and each Swift file of the Mac app. Name a new number as a constant, or use the shared size and spacing constants. When a file has fewer, `./check.sh --shrink numbers` records it. To write the list for the first time, or anew after branches are joined, delete it and count again; the command does not overwrite a list:
+`quality/numbers.txt` counts the unnamed numbers in each Rust file of `kindle/`, `macos/` and `shared/` and each Swift file of the Mac app, and of each TypeScript file. Name a new number as a constant, or use the shared size and spacing constants. When a file has fewer, `./check.sh --shrink numbers` records it. To write the list for the first time, or anew after branches are joined, delete it and count again; the command does not overwrite a list:
 
     rm quality/numbers.txt
     cargo run --release --quiet --manifest-path quality/Cargo.toml -- numbers --new
 
-A number is named where it stands in a `const` or `static` (Rust), or in a `static let` or a `let` at the top of a file or a type (Swift). Also not counted: 0, 1 and 2; an index (`a[3]`, `a.3`); enum values; attributes; strings and comments; `#[cfg(test)]` and `#[test]` items; `tests/`, `examples/`, `*tests.rs` and `build.rs`; files that say "do not edit" in their first three lines; `extern` blocks and `#[repr(C)]` items. There is no way to except a single line.
+A number is named where it stands in a `const` or `static` (Rust), or in a `static let` or a `let` at the top of a file or a type (Swift), or in a `const` at the top of a file or a `static readonly`, up to where a function starts (TypeScript). Also not counted: 0, 1 and 2; an index (`a[3]`, `a.3`); enum values; attributes; strings and comments; `#[cfg(test)]` and `#[test]` items; `tests/`, `examples/`, `*tests.rs` and `build.rs`; files that say "do not edit" in their first three lines; `extern` blocks and `#[repr(C)]` items. There is no way to except a single line.
 
     (cd quality && cargo test)
 
@@ -59,6 +59,8 @@ You need macOS 15, Xcode, Rust and `brew install xcodegen`.
     macos/app/build.sh    # makes macos/dist/Kashkol.app
     (cd macos && cargo test --workspace)
 
+The test of where the web reader opens a book runs its script with Node.
+
 `KOREADER_CALIBRE_PLUGIN=/path/to/calibre.koplugin` also tests against KOReader's own client, which needs `luajit`. `DROPBEAR=/path/to/dropbear` tests SSH against the server KOReader has, where the folder has `dropbear` and `dropbearkey`.
 
 ## Kindle app
@@ -80,3 +82,12 @@ More on the Kindle tests:
 - `KOREADER_DIR=/path/to/koreader` with `luajit` also compares the book listing, dictionary cleaning and reading statistics with KOReader's; `KOREADER_SOURCE`, likewise, the reading data.
 - SQLite and the TLS library are C. To build the whole workspace for the Kindle, run in `kindle/`: `cargo zigbuild --release --workspace --target armv7-unknown-linux-musleabihf`
 - To draw the screens into PNG files, run in `kindle/`: `cargo run -p kashkol -- --books DIR --fonts fonts --pictures OUT --script "tap 994 55"`
+
+## Pictures in the documents
+
+Renew the pictures after every change that can be seen on a screen, in the same commit.
+
+- [The gallery](gallery.md) shows the Kindle pictures that the tests compare with, in `kindle/crates/ui/tests/golden` and `kindle/crates/kashkol/tests/golden`. `KASHKOL_BLESS=1` renews them, and the gallery with them. Add a new screen to `docs/gallery.md`.
+- `docs/screens/*.png` are drawn with `--pictures`, as above.
+- `docs/screens/mac/*.webp` come from the Swift tests: run them with `TEST_RUNNER_PICTURES=DIR` and turn the PNG files of the same names into WebP.
+- After a change to the library or the Kindle's home screen, run `docs/hero.py` for the picture at the top of the readme.

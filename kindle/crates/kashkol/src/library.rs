@@ -1,7 +1,6 @@
 //! The library as it stands: the saved list, what is picked out of it and the
 //! check for changes running behind the screen.
 
-use crate::PERMILLE;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,9 +8,11 @@ use std::sync::atomic::AtomicUsize;
 
 use kashkol_services::subjects::Subjects;
 use reading_data::RecordFolders;
+use reading_data::store_layout::{HISTORY, STORE};
+use replace_file::{Leftover, Safety, replace};
 
 use crate::catalogue::{
-    Book, Catalogue, Control, ReadingStatus, Scan, ScanError, TouchPause, read_record,
+    Book, BookPath, Catalogue, Control, ReadingStatus, Scan, ScanError, TouchPause, read_record,
 };
 use crate::view::{Filter, Item, Sort, items, subjects_of};
 
@@ -149,7 +150,7 @@ impl Library {
     }
 
     pub fn path(&self, index: usize) -> Option<PathBuf> {
-        Some(self.folder.join(&self.catalogue.books.get(index)?.path))
+        Some(self.catalogue.books.get(index)?.path.full(&self.folder))
     }
 
     fn order_file(&self) -> Option<PathBuf> {
@@ -164,29 +165,28 @@ impl Library {
         if let Some(file) = self.order_file() {
             // Not kept only means choosing again.
             let new = file.with_extension("new");
-            let _ = std::fs::write(&new, word).and_then(|()| std::fs::rename(&new, &file));
+            let _ = replace(&file, &new, Safety::Cache, Leftover::Left, word.as_bytes());
         }
     }
 
-    /// The seconds left in the book at `book` (relative to the folder), as
-    /// last told. Kept, so that the first picture has it.
-    pub fn time_left(&self, book: &Path) -> Option<u64> {
+    /// The seconds left in the book at `book`, as last told. Kept, so that the first picture has it.
+    pub fn time_left(&self, book: &BookPath) -> Option<u64> {
         let (seconds, path) = self.left.as_deref()?.split_once('\t')?;
-        (Path::new(path) == book).then(|| seconds.parse().ok())?
+        (Path::new(path) == book.as_path()).then(|| seconds.parse().ok())?
     }
 
     /// True if that changes what [`Library::time_left`] says.
-    pub fn set_time_left(&mut self, book: &Path, seconds: Option<u64>) -> bool {
+    pub fn set_time_left(&mut self, book: &BookPath, seconds: Option<u64>) -> bool {
         if self.time_left(book) == seconds {
             return false;
         }
-        self.left = seconds.map(|s| format!("{s}\t{}", book.display()));
+        self.left = seconds.map(|s| format!("{s}\t{}", book.as_path().display()));
         if let Some(index) = self.index.as_deref() {
             let file = index.with_file_name(LEFT);
             let new = file.with_extension("new");
             let text = self.left.as_deref().unwrap_or_default();
             // Not kept only means no time until it is told again.
-            let _ = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, &file));
+            let _ = replace(&file, &new, Safety::Cache, Leftover::Left, text.as_bytes());
         }
         true
     }
@@ -200,23 +200,20 @@ impl Library {
         };
         let folder = self.folder.to_string_lossy();
         let folder = PathBuf::from(&*reading_data::canonical(&folder));
-        let opened: HashMap<PathBuf, i64> = reading_data::history(data)
+        let opened: HashMap<BookPath, i64> = reading_data::history(data)
             .into_iter()
-            .filter_map(|(book, time)| {
-                let below = Path::new(&book).strip_prefix(&folder).ok()?;
-                Some((below.to_owned(), time))
-            })
+            .filter_map(|(book, time)| Some((BookPath::below(&folder, Path::new(&book))?, time)))
             .collect();
-        let again: HashSet<PathBuf> = reading_data::read_again(data)
+        let again: HashSet<BookPath> = reading_data::read_again(data)
             .into_iter()
-            .filter_map(|book| Some(Path::new(&book).strip_prefix(&folder).ok()?.to_owned()))
+            .filter_map(|book| BookPath::below(&folder, Path::new(&book)))
             .collect();
         // The places of the books opened since the list was made, and of the
         // one opened last, which may have been saved after it.
         let last = opened.iter().max_by_key(|o| o.1).map(|o| o.0.clone());
         let own = RecordFolders::own(data);
         let refresh = |book: &mut Book| {
-            if let Some(file) = self.folder.join(&book.path).to_str() {
+            if let Some(file) = book.path.full(&self.folder).to_str() {
                 read_record(&own, file, book);
             }
         };
@@ -276,7 +273,7 @@ impl Library {
             book.status = status;
             book.opened &= status != ReadingStatus::Finished;
             if status == ReadingStatus::Finished {
-                book.permille = PERMILLE;
+                book.progress = reading_data::Progress::FULL;
             }
             self.arrange();
             self.check(false);
@@ -299,7 +296,7 @@ impl Library {
     }
 
     fn history_date(&self) -> Option<std::time::SystemTime> {
-        let file = self.data.as_deref()?.join("store/history.lua");
+        let file = self.data.as_deref()?.join(STORE).join(HISTORY);
         std::fs::metadata(file).and_then(|m| m.modified()).ok()
     }
 

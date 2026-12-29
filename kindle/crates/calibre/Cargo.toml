@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 calibre-protocol = { path = "../../../shared/crates/calibre-protocol" }
+replace-file = { path = "../replace-file" }
 rustix = { version = "1", features = ["fs"] }
 serde = "1"
 serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }

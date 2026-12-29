@@ -17,7 +17,7 @@ use crate::statistics::{BookPage, Calendar, Day, Overview, Times};
 use crate::statistics_views::{Figures, View};
 use crate::statistics_words::{
     WEEKDAYS, counted, day_name, duration, duration_short, hour_label, hour_words, in_month,
-    month_name, signed,
+    month_name, signed, time_left_words,
 };
 
 /// The words of a week day under a bar, and over the calendar.
@@ -428,7 +428,7 @@ fn book(b: &mut Sheet, page: &BookPage) {
     let title = ("Time read", &icons::CLOCK);
     value_row(b, title, duration(summary.seconds), BOOK_ROWS);
     if page.seconds_left > 0 {
-        let left = format!("about {}", duration(page.seconds_left));
+        let left = format!("about {}", time_left_words(page.seconds_left));
         value_row(
             b,
             ("Time left", &icons::HOURGLASS),

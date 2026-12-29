@@ -1,23 +1,12 @@
+use book_files::safe_name::{clean, cut};
+use book_files::{format, title};
 use unicode_normalization::UnicodeNormalization;
 
 /// APFS counts UTF-8 bytes, an Urdu letter is two of them
 const MAX_BYTES: usize = 255;
 const MIN_AUTHOR_BYTES: usize = 80;
 
-pub const BOOK_FORMATS: &[&str] = &[
-    "epub", "kepub", "pdf", "mobi", "azw", "azw3", "kfx", "fb2", "djvu", "cbz", "cbr",
-];
-
-pub(crate) fn is_book_format(ext: &str) -> bool {
-    BOOK_FORMATS.contains(&ext)
-}
-
-pub(crate) fn split_ext(name: &str) -> (&str, String) {
-    match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() => (stem, ext.to_lowercase()),
-        _ => (name, String::new()),
-    }
-}
+pub const BOOK_FORMATS: &[&str] = &format::LIBRARY_FORMATS;
 
 pub(crate) fn key(name: &str) -> String {
     name.nfc()
@@ -27,37 +16,13 @@ pub(crate) fn key(name: &str) -> String {
         .collect()
 }
 
+/// What the files of one book share: the name without its ending
 pub(crate) fn file_name_key(name: &str) -> String {
-    key(split_ext(name).0)
+    key(format::split(name).stem)
 }
 
 fn sanitize(text: &str) -> String {
-    let cleaned: String = text
-        .chars()
-        .filter_map(|c| match c {
-            '*' | '?' | '"' => None,
-            '/' | '\\' | ':' | '<' | '>' | '|' => Some(' '),
-            // Invisible direction marks. The zero width non-joiner stays, Urdu needs it.
-            '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{FEFF}' => None,
-            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => None,
-            c if c.is_control() || c.is_whitespace() => Some(' '),
-            c => Some(c),
-        })
-        .nfc()
-        .collect();
-    trim(&crate::model::one_line(&cleaned)).to_owned()
-}
-
-fn trim(text: &str) -> &str {
-    text.trim_matches(|c: char| c == '.' || c.is_whitespace())
-}
-
-fn cut(text: &str, max: usize) -> &str {
-    let mut end = max.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    trim(&text[..end])
+    clean(&text.nfc().collect::<String>())
 }
 
 pub(crate) fn file_name_for(title: &str, authors: &[String], ext: &str, copy: u32) -> String {
@@ -71,41 +36,26 @@ pub(crate) fn file_name_for(title: &str, authors: &[String], ext: &str, copy: u3
     if title.is_empty() {
         title = "Untitled".to_owned();
     }
-    let author = sanitize(&authors.join(" & "));
+    let author = sanitize(&authors.join(title::BETWEEN_AUTHORS));
     if author.is_empty() {
         return format!("{}{suffix}", cut(&title, budget));
     }
-    let budget = budget.saturating_sub(" - ".len());
+    let budget = budget.saturating_sub(title::BEFORE_AUTHORS.len());
     let author = cut(
         &author,
         budget.saturating_sub(title.len()).max(MIN_AUTHOR_BYTES),
     );
     let title = cut(&title, budget.saturating_sub(author.len()));
-    format!("{title} - {author}{suffix}")
+    format!("{title}{}{author}{suffix}", title::BEFORE_AUTHORS)
 }
 
 pub(crate) fn parse_stem(stem: &str) -> (String, Vec<String>) {
     let stem: String = stem.nfc().collect();
-    let stem = without_copy_number(stem.trim());
-    match stem.rsplit_once(" - ") {
-        Some((title, author)) if !title.trim().is_empty() && !author.trim().is_empty() => {
-            let authors = author.split(" & ").map(|a| a.trim().to_owned()).collect();
-            (title.trim().to_owned(), authors)
-        }
-        _ => (stem.to_owned(), Vec::new()),
-    }
-}
-
-fn without_copy_number(stem: &str) -> &str {
-    let Some((rest, number)) = stem.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) else {
-        return stem;
-    };
-    let is_copy = number.len() <= 2 && number.parse::<u8>().is_ok_and(|n| n > 1);
-    if is_copy {
-        rest
-    } else {
-        stem
-    }
+    let (title, authors) = title::title_and_authors(&stem);
+    (
+        title.to_owned(),
+        authors.into_iter().map(str::to_owned).collect(),
+    )
 }
 
 #[cfg(test)]
@@ -171,7 +121,5 @@ mod tests {
             parse_stem("Report (1999)"),
             ("Report (1999)".to_owned(), vec![])
         );
-        assert_eq!(split_ext("a.b.EPUB"), ("a.b", "epub".to_owned()));
-        assert_eq!(split_ext(".hidden"), (".hidden", String::new()));
     }
 }

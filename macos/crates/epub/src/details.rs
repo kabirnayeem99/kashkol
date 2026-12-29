@@ -11,12 +11,14 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use crate::book::EpubPackage;
+use crate::date::date_prefix;
 use crate::details_cover::set_cover;
 use crate::error::{invalid, Result};
 use crate::markup::{decode_entities, local_name, Edits, TokenKind};
 use crate::opf::Opf;
 use crate::report::{Change, Warning};
 use crate::tree::Tree;
+use epub_rules::creators::{is_author_role, is_real_name, keep_authors};
 
 /// What the book should say. Anything empty leaves what the book has.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -452,7 +454,7 @@ fn title(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
 
 fn authors(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
     let mut wanted = tidy(&details.authors);
-    wanted.retain(|a| a != "Unknown");
+    wanted.retain(|a| is_real_name(a));
     if wanted.is_empty() {
         return None;
     }
@@ -465,13 +467,13 @@ fn authors(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
             let role = package
                 .attribute(node, "role")
                 .or_else(|| package.refinement(node, "role"));
-            (!name.is_empty()).then(|| (node, name, role.is_none_or(|r| r == "aut")))
+            (!name.is_empty()).then(|| (node, name, is_author_role(role.as_deref())))
         })
         .collect();
-    let any = creators.iter().any(|c| c.2);
-    let counted: Vec<_> = creators.iter().filter(|c| c.2 || !any).collect();
+    let mut counted: Vec<_> = creators.iter().collect();
+    keep_authors(&mut counted, |c| c.2);
     let mut now = tidy(counted.iter().map(|c| &c.1));
-    now.retain(|a| a != "Unknown");
+    now.retain(|a| is_real_name(a));
     if now == wanted {
         return None;
     }
@@ -669,22 +671,8 @@ fn publisher(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
     single(opf, "publisher", "publisher", &wanted)
 }
 
-/// `YYYY`, `YYYY-MM` or `YYYY-MM-DD` from the start of a date.
-fn date_of(text: &str) -> Option<&str> {
-    let day = text.trim().split(['T', ' ']).next()?;
-    let parts: Vec<&str> = day.split('-').collect();
-    let digits = |s: &str, len| s.len() == len && s.bytes().all(|b| b.is_ascii_digit());
-    let valid = match parts.as_slice() {
-        [y] => digits(y, 4),
-        [y, m] => digits(y, 4) && digits(m, 2),
-        [y, m, d] => digits(y, 4) && digits(m, 2) && digits(d, 2),
-        _ => false,
-    };
-    valid.then_some(day)
-}
-
 fn date(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
-    let wanted = date_of(details.date.as_deref()?)?;
+    let wanted = date_prefix(details.date.as_deref()?)?;
     let mut package = Package::new(opf)?;
     let dates = package.entries("date");
     let event = |n: &&usize| package.attribute(**n, "event");
@@ -695,7 +683,7 @@ fn date(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
         .copied();
     let text = node.map(|n| package.text_of(n)).unwrap_or_default();
     // calibre writes the year 101 for "unknown"
-    let now = date_of(&text).filter(|d| !d.starts_with("0101"));
+    let now = date_prefix(&text).filter(|d| !d.starts_with("0101"));
     if now == Some(wanted) {
         return None;
     }

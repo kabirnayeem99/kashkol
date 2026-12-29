@@ -10,7 +10,7 @@ use ui::ui::{Reply, Ui};
 use ui::widgets::Act;
 
 use super::book_search::Entry;
-use super::words::overlay;
+use super::words::overlay::{self, Question};
 use crate::canvas::{Canvas, Rect};
 use crate::clock::record_time as now;
 use crate::layout::ScreenMetrics;
@@ -66,10 +66,9 @@ pub fn open_in(
     let saved = about.note.unwrap_or_default().to_owned();
     let place = (record.path(), about.start, about.end);
     let (draft, text) = Draft::open(data, place, saved);
-    let words: Vec<&str> = about.words.split_whitespace().collect();
     let mut entry = Entry::new(&language, shared);
     entry.text = text;
-    entry.about = format!("“{}”", words.join(" "));
+    entry.about = notes::quoted(about.words);
     let mut ui = Ui::new(overlay::screen_size(metrics));
     ui.open(ScreenId::TextEntry(Purpose::Note));
     ScreenRequest::Push(Box::new(NoteEditor {
@@ -130,8 +129,7 @@ impl Screen for NoteEditor {
         self.ui.forget();
         self.update(canvas, context);
         if self.asking {
-            let whole = context.whole();
-            overlay::ask_to_discard(canvas, context, whole);
+            overlay::ask(canvas, context, Question::Discard);
         }
     }
 
@@ -148,7 +146,8 @@ impl Screen for NoteEditor {
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         if self.asking {
             self.asking = false;
-            return if overlay::delete_button(&context.metrics, context.whole()).contains(x, y) {
+            let buttons = overlay::buttons(&context.metrics, context.fonts, Question::Discard);
+            return if buttons[1].contains(x, y) {
                 self.end()
             } else {
                 ScreenRequest::Redraw(Refresh::Partial)

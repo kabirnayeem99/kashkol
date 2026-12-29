@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use book_library::{Kind, MetadataFolder, Options, ReadingStatus, SortBy};
+use book_library::{Kind, ListedStatus, MetadataFolder, Options, ReadingStatus, SortBy};
 
 const SORTS: &[(&str, SortBy)] = &[
     ("strcoll", SortBy::Name),
@@ -45,9 +45,9 @@ fn parse() -> Option<(Options, PathBuf)> {
             Some("--details") => (options.with_stat, options.with_progress) = (true, true),
             Some("--unfinished") => {
                 options.statuses = Some(vec![
-                    ReadingStatus::New,
-                    ReadingStatus::Reading,
-                    ReadingStatus::SetAside,
+                    ListedStatus::New,
+                    ListedStatus::Marked(ReadingStatus::Reading),
+                    ListedStatus::Marked(ReadingStatus::SetAside),
                 ]);
             }
             Some("--metadata-folder") => {
@@ -81,7 +81,8 @@ fn run(options: &Options, folder: &std::path::Path) -> io::Result<()> {
         if let Some(status) = entry.status {
             match status {
                 // The name the output has always had
-                ReadingStatus::SetAside => write!(out, "OnHold")?,
+                ListedStatus::Marked(ReadingStatus::SetAside) => write!(out, "OnHold")?,
+                ListedStatus::Marked(word) => write!(out, "{word:?}")?,
                 _ => write!(out, "{status:?}")?,
             }
         }

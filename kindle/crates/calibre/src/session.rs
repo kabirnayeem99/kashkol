@@ -2,7 +2,7 @@
 //! `wireless.lua`.
 
 use crate::proto::{self, network, op};
-use crate::{files, path, CalibreList, Error, ListedBook, Result};
+use crate::{path, CalibreList, Error, ListedBook, Result};
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use std::fs::{self, File};
@@ -589,7 +589,8 @@ impl Session<'_> {
         }
         drop(file);
         fs::rename(&part, &target)?;
-        files::sync_folder(&target);
+        // Some filesystems cannot; the file itself is synced already
+        let _ = replace_file::sync_folder(&target);
 
         let mut record = metadata.clone();
         if let Value::Object(record) = &mut record {

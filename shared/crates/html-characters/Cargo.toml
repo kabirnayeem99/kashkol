@@ -1,0 +1,10 @@
+[package]
+name = "html-characters"
+description = "The characters HTML writes as names and numbers, such as &eacute; and &#233;"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

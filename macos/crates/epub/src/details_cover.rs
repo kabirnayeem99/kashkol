@@ -1,6 +1,7 @@
 //! The cover of a book whose details are written
 
 use crate::book::EpubPackage;
+use crate::cover::{cover_name, CoverSources};
 use crate::details::{declare, NewCover};
 use crate::drm::ENCRYPTION_FILE;
 use crate::error::{invalid, Result};
@@ -9,35 +10,41 @@ use crate::markup::TokenKind;
 use crate::opf::{Item, NewItem, Opf};
 use crate::report::Change;
 use crate::tree::Tree;
-
-fn is_picture(item: &Item) -> bool {
-    item.media_type.starts_with("image/") && item.media_type != "image/svg+xml"
-}
+use epub_rules::cover::ManifestItem;
 
 /// The picture the book shows as its cover, found the way the library finds it.
-fn current_cover(book: &EpubPackage) -> Option<Item> {
+fn current_cover(book: &mut EpubPackage) -> Option<Item> {
+    let first = book
+        .opf
+        .spine
+        .first()
+        .and_then(|s| book.opf.item(&s.idref)?.name.clone())
+        .filter(|name| book.contains(name));
+    let page = first.as_deref().and_then(|name| book.text(name).ok());
     let opf = &book.opf;
-    let pictures: Vec<&Item> = opf
+    let properties: Vec<String> = opf.items.iter().map(|i| i.properties.join(" ")).collect();
+    let items: Vec<ManifestItem> = opf
         .items
         .iter()
-        .filter(|i| is_picture(i) && i.name.as_deref().is_some_and(|n| book.contains(n)))
+        .zip(&properties)
+        .map(|(item, properties)| ManifestItem {
+            id: &item.id,
+            href: item.name.as_deref().unwrap_or_default(),
+            media_type: &item.media_type,
+            properties,
+        })
         .collect();
-    let has_property = |i: &&&Item| i.properties.iter().any(|p| p == "cover-image");
-    let named = |i: &&&Item| {
-        opf.cover_meta
+    let sources = CoverSources {
+        package: &opf.path,
+        cover_meta: opf.cover_meta.as_deref(),
+        epub3: opf.epub3,
+        items: &items,
+        first_page: first
             .as_deref()
-            .is_some_and(|content| i.id == content || href::resolve(&opf.path, content) == i.name)
+            .zip(page.as_ref().map(|page| page.text.as_str())),
     };
-    let looks = |i: &&&Item| {
-        let name = i.name.as_deref().map_or("", href::basename);
-        i.id.to_lowercase().contains("cover") || name.to_lowercase().contains("cover")
-    };
-    pictures
-        .iter()
-        .find(has_property)
-        .or_else(|| pictures.iter().find(named))
-        .or_else(|| pictures.iter().find(looks))
-        .map(|i| (**i).clone())
+    let found = cover_name(&sources, |name| book.contains(name))?;
+    opf.item_named(&found).cloned()
 }
 
 fn kind_of(bytes: &[u8]) -> Option<(&'static str, &'static str)> {

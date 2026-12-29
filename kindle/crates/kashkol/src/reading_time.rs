@@ -5,11 +5,12 @@
 
 use std::path::{Path, PathBuf};
 
+use kashkol_services::reading_data::PageNumber;
 use kashkol_services::stats::{Book, Seen, partial_md5};
 use kashkol_services::{Lane, Recording, Task};
 
 /// The database's name in Kashkol's data folder.
-pub const DATABASE: &str = "statistics.sqlite3";
+pub const DATABASE: &str = reading_data::store_layout::STATISTICS;
 
 /// A clock showing an earlier time than this has never been set, and reading
 /// is not recorded by it.
@@ -102,7 +103,7 @@ pub fn open(
         // A failure leaves the old entry, to be moved another time.
         let moved = r.statistics.adopt(&before, &book, pages);
         let entered = r.enter(book, pages, now);
-        r.turn(page.saturating_add(1), now)
+        r.turn(PageNumber::of_index(page), now)
             .and(left)
             .and(moved.map(drop))
             .and(entered)
@@ -143,7 +144,7 @@ pub fn replay(
         if let Some(open) = unended {
             taken_up = r
                 .enter(book, pages, open.start)
-                .and(r.turn(open.page, open.start));
+                .and(r.turn(PageNumber(open.page), open.start));
             if let (Some(since), Some((_, session))) = (open.paused, r.session()) {
                 session.pause(since);
             }
@@ -162,7 +163,7 @@ pub fn turn(lane: &Lane<Recording>, page: u32, now: i64) -> Done {
         if now < CLOCK_SET {
             return Ok(());
         }
-        r.turn(page.saturating_add(1), now)
+        r.turn(PageNumber::of_index(page), now)
             .map_err(|e| e.to_string())
     })
 }

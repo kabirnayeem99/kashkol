@@ -8,8 +8,8 @@ use kashkol_engine::PageStyle;
 use reading_data::{Alignment, AppSettings, Appearance};
 
 use crate::appearance::{
-    FONTS, Face, GAMMAS, Language, MARGINS, ResolvedAppearance, SIZES, SPACINGS, Value, choice,
-    face, keep_as_defaults, margin_width, page_style, set_face, spacing_percent,
+    BookLanguage, FONTS, Face, GAMMAS, Language, MARGINS, ResolvedAppearance, SIZES, SPACINGS,
+    Value, choice, face, keep_as_defaults, margin_width, page_style, set_face, spacing_percent,
 };
 use crate::screens::Context;
 

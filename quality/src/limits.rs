@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 
-use crate::numbers::{Number, rust_numbers, swift_numbers};
+use crate::numbers::{Number, rust_numbers, swift_numbers, typescript_numbers};
 use crate::repo::{
     Outcome, Result, here, is_made, read_bytes, read_list, read_text, repo_files, root, suffix,
     whole, write_list, write_text,
@@ -15,11 +15,13 @@ const SOURCES: [&str; 7] = ["*.rs", "*.swift", "*.c", "*.cpp", "*.h", "*.py", "*
 /// Data, not code.
 const TABLES: [&str; 1] = ["kindle/crates/lookup/engine/src/unicode_tables.rs"];
 /// Where numbers must be named.
-const NUMBERED: [&str; 4] = [
+const NUMBERED: [&str; 6] = [
     "kindle/crates/*.rs",
     "macos/crates/*.rs",
     "shared/crates/*.rs",
     "macos/app/Sources/*.swift",
+    "macos/crates/*.ts",
+    "quality/*.ts",
 ];
 const NUMBERS_HEADER: &str =
     "# Unnamed numbers in each file, counted by quality numbers. It may only shrink.";
@@ -149,10 +151,10 @@ fn unnamed_numbers() -> Result<BTreeMap<String, Vec<Number>>> {
         if !is_counted(&name, &source) {
             continue;
         }
-        let numbers = if suffix(&name) == ".swift" {
-            swift_numbers(&source)
-        } else {
-            rust_numbers(&source)
+        let numbers = match suffix(&name) {
+            ".swift" => swift_numbers(&source),
+            ".ts" => typescript_numbers(&source),
+            _ => rust_numbers(&source),
         };
         let numbers = numbers.map_err(|error| {
             // Where the code cannot be read, say of which file

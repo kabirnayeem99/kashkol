@@ -26,6 +26,11 @@ use crate::screens::settings_data::LIGHT_MAX;
 use crate::settings::Writer;
 use crate::sleep_pictures::{PreparedSleepPicture, SleepPictureRequest};
 
+/// How long a search may hold its first picture back: as long as a short one
+/// takes.
+const SEARCH_WAIT: Duration = Duration::from_millis(250);
+/// The bars of the Wi-Fi sign at full.
+const ALL_BARS: u8 = 3;
 /// Minutes without use of the network after which Wi-Fi is switched off.
 const WIFI_UNUSED: u32 = 10;
 
@@ -188,7 +193,7 @@ impl Shared {
         Shared {
             settings: load_settings(&sources),
             sources,
-            search_wait: Duration::from_millis(250),
+            search_wait: SEARCH_WAIT,
             ..Shared::default()
         }
     }
@@ -196,8 +201,8 @@ impl Shared {
     /// The signal to draw, of 3; all of them while it is not known.
     pub fn bars(&self) -> u8 {
         match self.wifi_bars {
-            0 => 3,
-            bars => bars.min(3),
+            0 => ALL_BARS,
+            bars => bars.min(ALL_BARS),
         }
     }
 

@@ -4,8 +4,6 @@
 
 /// Nesting beyond this is ignored.
 const MAX_DEPTH: usize = 64;
-/// No tag or entity name of interest is longer.
-const MAX_ENTITY: usize = 10;
 
 /// The writing system of a run, which decides the font and shaping.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -236,9 +234,12 @@ impl Builder {
                         used = text.len();
                     }
                 }
-                '&' => match entity(text) {
-                    Some((plain, length)) => {
+                '&' => match html_characters::reference(text) {
+                    Some(((plain, second), length)) => {
                         self.push(plain);
+                        if let Some(second) = second {
+                            self.push(second);
+                        }
                         used = length;
                     }
                     None => self.push(c),
@@ -337,43 +338,6 @@ fn attribute(attributes: &str, wanted: &str) -> Option<String> {
         }
         rest = after;
     }
-}
-
-/// The character an entity at the start of `text` stands for, and its length.
-fn entity(text: &str) -> Option<(char, usize)> {
-    const HEX: u32 = 16;
-    let end = text.bytes().take(MAX_ENTITY + 2).position(|b| b == b';')?;
-    let name = &text[1..end];
-    let plain = if let Some(number) = name.strip_prefix('#') {
-        let code = match number.strip_prefix(['x', 'X']) {
-            Some(hex) => u32::from_str_radix(hex, HEX).ok()?,
-            None => number.parse().ok()?,
-        };
-        char::from_u32(code).filter(|&c| c != '\0')?
-    } else {
-        match name {
-            "amp" => '&',
-            "lt" => '<',
-            "gt" => '>',
-            "quot" => '"',
-            "apos" => '\'',
-            "nbsp" => '\u{a0}',
-            "ndash" => '–',
-            "mdash" => '—',
-            "hellip" => '…',
-            "lsquo" => '‘',
-            "rsquo" => '’',
-            "ldquo" => '“',
-            "rdquo" => '”',
-            "middot" => '·',
-            "times" => '×',
-            "deg" => '°',
-            "zwnj" => '\u{200c}',
-            "zwj" => '\u{200d}',
-            _ => return None,
-        }
-    };
-    Some((plain, end + 1))
 }
 
 /// The blocks of an article, from its fields and their StarDict type letters.

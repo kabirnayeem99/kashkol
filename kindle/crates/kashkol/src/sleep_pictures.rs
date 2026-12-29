@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use luadata::{Limits, Value};
 use reading_data::AppSettings;
+use replace_file::{Leftover, Safety, replace};
 
 use crate::canvas::{HALF_OPAQUE, OPAQUE};
 use crate::cover_cache::hash;
@@ -426,12 +427,8 @@ fn keep(file: &Path, data: &[u8]) {
     static PARTS: AtomicUsize = AtomicUsize::new(0);
     let part = file.with_extension(format!("part{}", PARTS.fetch_add(1, Ordering::Relaxed)));
     let made = file.parent().map(fs::create_dir_all);
-    if made.is_some_and(|m| m.is_ok())
-        && fs::write(&part, data)
-            .and_then(|()| fs::rename(&part, file))
-            .is_err()
-    {
-        let _ = fs::remove_file(part);
+    if made.is_some_and(|m| m.is_ok()) {
+        let _ = replace(file, &part, Safety::Cache, Leftover::Removed, data);
     }
 }
 

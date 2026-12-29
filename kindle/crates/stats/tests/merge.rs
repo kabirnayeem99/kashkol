@@ -2,6 +2,7 @@
 
 mod common;
 
+use kashkol_reading_data::Progress;
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -316,8 +317,8 @@ fn an_old_file_opened_again_begins_no_new_entry() {
     }
     // The time left is told of an old file too.
     let s = open(&folder);
-    let of_old = s.left_of(&checksum('c'), 0).unwrap();
-    assert_eq!(of_old, s.left_of(&checksum('a'), 0).unwrap());
+    let of_old = s.left_of(&checksum('c'), Progress::NONE).unwrap();
+    assert_eq!(of_old, s.left_of(&checksum('a'), Progress::NONE).unwrap());
     // As the reader tells it when a file at one place is the old one again.
     assert!(!statistics.adopt(&[checksum('b')], &file('a'), 100).unwrap());
     assert_eq!(ids(&db), [b]);

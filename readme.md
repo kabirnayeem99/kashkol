@@ -23,12 +23,29 @@ A reader for Mac and jailbroken Kindles. No account needed, no ads.
 
 ## Kindle app
 
-**Large books. Short waits.** Your chapter shows first, the rest gets ready while you read.
+### It feels like your Kindle
 
-| On a Paperwhite 4 | KOReader | Kashkol | Less waiting |
-|---|---|---|---|
-| Start to library | 4 to 6 s | **1.4 s** | **65 to 77%** |
-| Open a book | about 2 s | **0.6 to 1.8 s** | **11 to 68%** |
+Kashkol keeps close to the look and the gestures of the Kindle you already know, so you find your way at once.
+
+- The same calm look: simple bars, lists, sheets and line icons
+- Tap or swipe to turn a page, hold a word to look it up
+- Swipe down for light, Wi-Fi and other quick settings
+- Your books, KOReader and the Kindle's own reader stay as they are
+
+### Large books, short waits
+
+Your chapter shows first, the rest gets ready while you read.
+
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/charts/speed-dark.svg">
+<img src="docs/charts/speed-light.svg" width="720" alt="Bar chart of the waiting time on a Paperwhite 4. Start to library: KOReader 4 to 6 seconds, Kashkol 1.2 seconds. Open a book: KOReader 2 seconds, Kashkol 0.7 seconds.">
+</picture>
+
+A page turn takes about a quarter of a second.
+
+<sub>Typical times (medians) from both apps' logs on one Kindle. Kashkol: 3 starts, 6 openings, 127 page turns. KOReader, with plugins: 356 openings, measured in whole seconds only; its bar for the start is the middle of 4 to 6 seconds. The books differ. Pausing the Kindle interface is not counted. The very first start takes longer.</sub>
+
+### What it does
 
 - Beautiful English, Bangla and Urdu
 - Covers, search and collections
@@ -36,13 +53,11 @@ A reader for Mac and jailbroken Kindles. No account needed, no ads.
 - Reading statistics and sleep screens
 - Books from calibre over Wi-Fi
 
-<sub>From both apps' logs on one Kindle: 59 openings in KOReader (with plugins, whole seconds only), two so far in Kashkol, and the books may differ. Pausing the Kindle interface is not counted. The very first start takes longer.</sub>
-
-The [user guide](docs/guide/readme.md) explains each part of the Kindle app and the Mac app, page by page.
+**[See all screens in the gallery](docs/gallery.md)** · **[Read the documentation](docs/readme.md)**: user guide, installation, building and more.
 
 ## Install on a Kindle
 
-Your Kindle must be jailbroken, with KUAL and KOReader. There is no download yet: see the [install guide](docs/install.md), or [build it](docs/build.md).
+Your Kindle must be jailbroken, with KUAL and KOReader. A first beta is on the [releases page](https://github.com/kabirnayeem99/kashkol/releases): see the [install guide](docs/install.md), or [build it](docs/build.md).
 
 | Kindle | Status |
 |---|---|
@@ -56,6 +71,6 @@ Kashkol is not connected with Amazon. Kindle is a trademark of Amazon.
 
 ## Thanks
 
-Kashkol owes the most to KOReader and its contributors. Some of its code and ideas come from [Verso](https://github.com/ShaderCompilation/Verso), another reader for the Kindle. All the others are in the [acknowledgements](acknowledgements.md).
+Kashkol owes the most to KOReader and its contributors. Some of its code and ideas come from [Verso](https://github.com/ShaderCompilation/Verso), another reader for the Kindle. All the others are in the [acknowledgements](docs/acknowledgements.md).
 
 [AGPL v3](LICENSE).

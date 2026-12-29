@@ -292,9 +292,9 @@ fn bookmark_screens(desk: &mut Desk, open_book: &dyn Fn(&str, &[u8]) -> OpenBook
     };
     hold(desk, &mut reading, screen.as_mut());
     desk.golden("bookmarks-delete");
-    desk.tap(&mut reading, screen.as_mut(), 325, 817);
+    desk.tap(&mut reading, screen.as_mut(), 346, 628);
     hold(desk, &mut reading, screen.as_mut());
-    desk.tap(&mut reading, screen.as_mut(), 746, 817);
+    desk.tap(&mut reading, screen.as_mut(), 726, 628);
     // The one left leads to its text.
     let gone = desk.tap(&mut reading, screen.as_mut(), 500, mark_row(0));
     assert_eq!(gone, ScreenRequest::Back);

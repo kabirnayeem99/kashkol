@@ -2,13 +2,33 @@
 
 use std::ops::Range;
 
-use super::Painting;
 use super::paint::centre;
+use super::{DESIGN_DPI, Painting};
 use crate::canvas::{BLACK, Canvas, DARK, PALE, Rect, WHITE};
 use crate::data::{Data, Language, Picture};
 use crate::icons::{self, Icon};
 use crate::rich::Flat;
+use crate::size::{icon, line, text};
 use crate::text::Fonts;
+
+const NOTE_LINES: usize = 3;
+/// The bar of the place in a book: its height, its thumb and the thumb's
+/// corners.
+const TRACK_HIGH: i32 = 12;
+const THUMB_WIDE: i32 = 18;
+const THUMB_HIGH: i32 = 52;
+const THUMB_CORNER: i32 = 5;
+/// All of a book, and the most chapters that still get marks of their own.
+const WHOLE: u16 = 1000;
+const MOST_MARKS: usize = 40;
+/// A scroll arrow: half its width and height, its rounding and the least
+/// thickness of its outline.
+const ARROW_HALF: f32 = 13.0;
+const ARROW_HIGH: f32 = 9.0;
+const ARROW_ROUND: f32 = 3.0;
+const OUTLINE_LEAST: f32 = 1.5;
+const STARS: u8 = 5;
+const COVER_CORNER: i32 = 8;
 
 impl Painting<'_> {
     pub(super) fn panel(
@@ -43,13 +63,27 @@ impl Painting<'_> {
             style = style.bold();
         }
         let shaped = self.fonts.wrap(text, style, a.w as f32, lines);
-        self.block(canvas, &shaped, style, a, 1.35 * style.px, centred);
+        self.block(
+            canvas,
+            &shaped,
+            style,
+            a,
+            text::LINE_APART * style.px,
+            centred,
+        );
     }
 
     pub(super) fn note(&mut self, canvas: &mut Canvas, a: Rect, text: &str, centred: bool) {
-        let style = self.screen_size.text(32).ink(DARK);
-        let shaped = self.fonts.wrap(text, style, a.w as f32, 3);
-        self.block(canvas, &shaped, style, a, 1.35 * style.px, centred);
+        let style = self.screen_size.text(text::NOTE).ink(DARK);
+        let shaped = self.fonts.wrap(text, style, a.w as f32, NOTE_LINES);
+        self.block(
+            canvas,
+            &shaped,
+            style,
+            a,
+            text::LINE_APART * style.px,
+            centred,
+        );
     }
 
     pub(super) fn rich(
@@ -95,49 +129,50 @@ impl Painting<'_> {
                 a.x + offset
             }
         };
-        let high = self.s(12);
+        let high = self.s(TRACK_HIGH);
         let top = cy - high / 2;
         canvas.fill(Rect::new(a.x, top, a.w, high), PALE);
-        let along = |p: u16, over: i32| (i32::from(p) * over + 500) / 1000;
+        let along =
+            |p: u16, over: i32| (i32::from(p) * over + i32::from(WHOLE) / 2) / i32::from(WHOLE);
         if let Some(at) = at {
             let done = along(at, a.w);
             canvas.fill(Rect::new(from(0, done), top, done, high), BLACK);
         }
-        if chapters.len() <= 40 {
-            let gap = self.s(4).max(1);
-            for &start in chapters.iter().filter(|&&c| c > 0 && c < 1000) {
+        if chapters.len() <= MOST_MARKS {
+            let gap = self.s(line::RULE).max(1);
+            for &start in chapters.iter().filter(|&&c| c > 0 && c < WHOLE) {
                 let x = from(along(start, a.w) - gap / 2, gap);
                 canvas.fill(Rect::new(x, top, gap, high), WHITE);
             }
         }
         if let Some(at) = at {
-            let (wide, tall) = (self.s(18), self.s(52));
+            let (wide, tall) = (self.s(THUMB_WIDE), self.s(THUMB_HIGH));
             let x = from(along(at, a.w - wide), wide);
             let block = Rect::new(x, cy - tall / 2, wide, tall);
-            canvas.round(block, self.s(5), BLACK);
+            canvas.round(block, self.s(THUMB_CORNER), BLACK);
         }
     }
 
     pub(super) fn arrow(&mut self, canvas: &mut Canvas, a: Rect, up: bool, on: bool) {
         let (cx, cy) = centre(a);
         let screen_size = self.screen_size;
-        let unit = |v: f32| v * screen_size.dpi as f32 / 300.0;
+        let unit = |v: f32| v * screen_size.dpi as f32 / DESIGN_DPI as f32;
         let (x, y) = (cx as f32, cy as f32);
-        let (half, high) = (unit(13.0), unit(9.0));
+        let (half, high) = (unit(ARROW_HALF), unit(ARROW_HIGH));
         let (tip, base) = if up {
             (y - high, y + high)
         } else {
             (y + high, y - high)
         };
         let corners = [(x, tip), (x + half, base), (x - half, base)];
-        let outline = (!on).then_some(unit(3.0).max(1.5));
-        canvas.triangle(corners, unit(3.0).max(1.0), outline);
+        let outline = (!on).then_some(unit(ARROW_ROUND).max(OUTLINE_LEAST));
+        canvas.triangle(corners, unit(ARROW_ROUND).max(1.0), outline);
     }
 
     pub(super) fn stars(&mut self, canvas: &mut Canvas, a: Rect, halves: u8) {
         let cy = a.y + a.h / 2;
-        let side = a.h.min(a.w / 5);
-        for i in 0..5 {
+        let side = a.h.min(a.w / i32::from(STARS));
+        for i in 0..STARS {
             let icon = match halves.saturating_sub(2 * i) {
                 0 => &icons::STAR,
                 1 => &icons::STAR_HALF,
@@ -150,14 +185,14 @@ impl Painting<'_> {
 
     pub(super) fn cover(&mut self, canvas: &mut Canvas, a: Rect, index: usize, data: &dyn Data) {
         let (cx, cy) = centre(a);
-        let border = self.s(4).max(1);
+        let border = self.s(line::RULE).max(1);
         if let Some(grey) = data.picture(Picture::Cover(index), a.w as usize, a.h as usize) {
             canvas.image(a.x, a.y, a.w as u32, grey);
         } else {
-            let side = self.s(64);
+            let side = self.s(icon::ARROW);
             self.icon(canvas, Icon(&icons::CLOSEDBOOK), side, cx - side / 2, cy);
         }
-        canvas.round_frame(a, self.s(8), border, BLACK);
+        canvas.round_frame(a, self.s(COVER_CORNER), border, BLACK);
     }
 
     pub(super) fn sample(

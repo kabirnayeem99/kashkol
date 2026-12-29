@@ -133,7 +133,7 @@ enum ReaderError: LocalizedError {
     }
 }
 
-let readerFormats: Set<String> = ["pdf", "epub", "fb2", "mobi"]
+let readerFormats = Set(appReaderFormats())
 
 @MainActor
 func makeReaderPages(for book: Book, file: BookFile, core: LibraryCore, password: String? = nil) async throws -> (any ReaderPages)? {
@@ -141,7 +141,7 @@ func makeReaderPages(for book: Book, file: BookFile, core: LibraryCore, password
     switch file.format {
     case "pdf":
         return try await PDFPages.open(url, book: book, password: password)
-    case "epub", "fb2", "mobi":
+    case "epub", "kepub", "fb2", "mobi":
         return try await EpubPages.open(url, book: book, format: file.format, core: core)
     default:
         return nil

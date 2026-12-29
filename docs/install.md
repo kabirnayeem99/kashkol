@@ -43,6 +43,7 @@ The script is two files, `kindle/install.py` and `kindle/kashkol_package.py`. If
 - A download is checked against its checksum. The script sends nothing about you or the Kindle. Add `--pre` for a pre-release.
 - `check` reads the model code from the USB serial number. It does not keep or print the number.
 - With `--yes`, it copies Kashkol's files and reading data to `~/kashkol-backups`. Then it copies each file, reads it back and compares it.
+- macOS can list but not open names on a Kindle that hold the Bengali letters য়, ড় or ঢ় as one character each (U+09DF, U+09DC, U+09DD). The script names what it cannot read and marks the backup incomplete; it goes on only if that is reading data which the command does not replace or delete.
 - Add `--untested-model` for a Kindle that is not the main device.
 - It writes only `kashkol/`, `extensions/kashkol/`, `documents/kashkol.sh` and `documents/kashkol-no-framework.sh`.
 - It does not eject the Kindle and starts nothing.

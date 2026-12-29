@@ -18,16 +18,17 @@ struct EmailDraft: Equatable {
         var size: UInt64 = 0
         for book in books {
             let files = book.files.filter { !$0.missing }
-            let preferred = ["epub", "pdf", "azw3", "mobi"].lazy.compactMap { format in files.first { $0.format == format } }.first
+            let preferred = ["epub", "kepub", "pdf", "azw3", "mobi"].lazy.compactMap { format in files.first { $0.format == format } }.first
             guard let file = preferred ?? files.first else {
                 notes.append("“\(book.title)” is left out, as its file is missing.")
                 continue
             }
-            if isKindle, file.format != "epub", file.format != "pdf" {
+            // A kepub.epub goes as the EPUB its name says it is
+            if isKindle, !["epub", "pdf"].contains(file.url.pathExtension.lowercased()) {
                 notes.append("“\(book.title)” is left out: Send to Kindle takes EPUB and PDF, not \(file.format.uppercased()).")
                 continue
             }
-            items.append(URL(fileURLWithPath: file.path))
+            items.append(file.url)
             size += file.size
         }
         if size > Self.mailLimit {
@@ -66,4 +67,8 @@ extension AppModel {
         service.subject = draft.subject
         service.perform(withItems: draft.items)
     }
+}
+
+private extension BookFile {
+    var url: URL { URL(fileURLWithPath: path) }
 }

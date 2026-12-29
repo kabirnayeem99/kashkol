@@ -8,11 +8,31 @@
 use crate::canvas::{PALE, Rect};
 use crate::rich::{self, Paragraph};
 use crate::screens::Block;
+use crate::size::{line, space, text};
 use crate::text::Fonts;
 use crate::widgets::{Act, Kind, Node, ScreenSize, height_of};
 
 /// Lines of a closed description.
 const CLOSED: usize = 6;
+/// The row of "Read more" and of a row of chips, and the width of the first.
+const ROW_HIGH: i32 = 100;
+const MORE_WIDE: i32 = 320;
+/// Between two chips, beside a chip's words and the least a chip is wide.
+const CHIP_GAP: i32 = space::S;
+const CHIP_PAD: i32 = 30;
+const CHIP_LEAST: i32 = 100;
+/// A fact: its least height, the room round its lines, between its name and
+/// value, and how many lines the value may take.
+const FACT_LEAST: i32 = 72;
+const FACT_ROOM: i32 = 20;
+const FACT_BETWEEN: i32 = 28;
+const FACT_LINES: usize = 2;
+/// The stars: how many, their side, and the room over and under them.
+const STARS: i32 = 5;
+const STAR_SIDE: i32 = 48;
+const STAR_ROOM: i32 = space::XS;
+/// The most half stars.
+const HALVES: u8 = 10;
 
 fn block(height: i32, nodes: Vec<Node>) -> Block {
     Block { height, nodes }
@@ -44,10 +64,10 @@ pub fn description(
     let (mut blocks, cut) = rich::blocks(screen_size, fonts, text, x, width, limit);
     let long = cut || (open && blocks.len() > CLOSED);
     if long {
-        let height = screen_size.s(100);
+        let height = screen_size.s(ROW_HIGH);
         let label = if open { "Less" } else { "Read more" };
-        let area = Rect::new(x, 0, screen_size.s(320), height);
-        let node = Node::new(area, words(label, 40, true)).act(act);
+        let area = Rect::new(x, 0, screen_size.s(MORE_WIDE), height);
+        let node = Node::new(area, words(label, text::BODY, true)).act(act);
         blocks.push(block(height, vec![node]));
     }
     blocks
@@ -65,11 +85,12 @@ pub fn chips(
     all: bool,
     act: Act,
 ) -> Block {
-    let (height, gap, pad) = (screen_size.s(100), screen_size.s(16), screen_size.s(30));
-    let style = screen_size.text(34);
+    let height = screen_size.s(ROW_HIGH);
+    let (gap, pad) = (screen_size.s(CHIP_GAP), screen_size.s(CHIP_PAD));
+    let style = screen_size.text(text::CHIP);
     let mut wide = |label: &str| {
         let text = fonts.single(label, style).width.ceil() as i32;
-        (text + 2 * pad).max(screen_size.s(100)).min(width)
+        (text + 2 * pad).max(screen_size.s(CHIP_LEAST)).min(width)
     };
     let widths: Vec<i32> = labels.iter().map(|l| wide(l)).collect();
     let chip = |label: &str, at: Rect| Node::new(at, Kind::Chip(label.into()));
@@ -106,28 +127,33 @@ pub fn fact(
     x: i32,
     width: i32,
 ) -> Block {
-    let rule = screen_size.s(4).max(1);
-    let style = screen_size.text(34);
+    let rule = screen_size.s(line::RULE).max(1);
+    let style = screen_size.text(text::CHIP);
     let name = fonts.single(label, style).width.ceil() as i32 + 1;
     let name = name.min(width / 2);
-    let free = width - name - screen_size.s(28);
+    let free = width - name - screen_size.s(FACT_BETWEEN);
     // The value is set bold.
-    let lines = fonts.wrap(value, style.bold(), free as f32, 2);
-    let high = height_of(&lines, 1.35 * style.px).ceil() as i32;
-    let height = screen_size.s(72).max(high + screen_size.s(20));
+    let lines = fonts.wrap(value, style.bold(), free as f32, FACT_LINES);
+    let high = height_of(&lines, text::LINE_APART * style.px).ceil() as i32;
+    let height = screen_size
+        .s(FACT_LEAST)
+        .max(high + screen_size.s(FACT_ROOM));
     let inner = height - rule;
     let value_wide = lines.iter().map(|l| l.width.ceil() as i32 + 1).max();
     let value_wide = value_wide.unwrap_or(0).min(free);
     let nodes = vec![
-        Node::new(Rect::new(x, 0, name, inner), words(label, 34, false)),
+        Node::new(
+            Rect::new(x, 0, name, inner),
+            words(label, text::CHIP, false),
+        ),
         Node::new(
             Rect::new(x + width - value_wide, 0, value_wide, inner),
             Kind::Text {
                 text: value.into(),
-                px: 34,
+                px: text::CHIP,
                 bold: true,
                 centred: false,
-                lines: 2,
+                lines: FACT_LINES,
             },
         ),
         Node::new(Rect::new(x, inner, width, rule), Kind::Fill(PALE)),
@@ -137,8 +163,9 @@ pub fn fact(
 
 /// Five stars showing `halves` of ten. It only shows.
 pub fn rating(screen_size: ScreenSize, halves: u8, x: i32) -> Block {
-    let side = screen_size.s(48);
-    let area = Rect::new(x, screen_size.s(8), 5 * side, side);
-    let node = Node::new(area, Kind::Stars(halves.min(10)));
-    block(side + screen_size.s(16), vec![node])
+    let side = screen_size.s(STAR_SIDE);
+    let room = screen_size.s(STAR_ROOM);
+    let area = Rect::new(x, room, STARS * side, side);
+    let node = Node::new(area, Kind::Stars(halves.min(HALVES)));
+    block(side + 2 * room, vec![node])
 }

@@ -4,75 +4,36 @@
 //! Kashkol's data folder. The one folder written to here is the cache, and
 //! nothing but the current screen is held in memory.
 
-mod plain_text;
-pub use plain_text::plain_text;
-pub(crate) use plain_text::{MOST_ENTITY, decode_entity};
+mod kept;
+mod reading;
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::{sync::Arc, time::SystemTime};
+use std::sync::atomic::AtomicUsize;
 
-use luadata::{Limits, Value};
-
-use crate::picture::GREY_STEP;
-use crate::{layout::ScreenMetrics, library::Library, picture};
 use kashkol_services::calibre::CalibreList;
 
-/// The most the cover cache holds; the oldest entries go first.
-const CACHE_BYTES: u64 = 48 << 20;
-const MAGIC: &[u8; 4] = b"KKC1";
-/// Longest title or author list kept.
-const MAX_TEXT: usize = 600;
+pub(crate) use self::kept::hash;
+pub use self::kept::keep_cover;
+use self::kept::{CACHE_BYTES, PRUNE_EVERY, encode, parse, prune, received_file, replace, stamp};
+use self::reading::load;
+pub use self::reading::{CoverJob, CoverPreload};
+use crate::catalogue::authors_line;
+use crate::description::plain_text;
+use crate::file_details::{
+    Custom, TitleAndAuthors, clip, custom, custom_props, from_file_name, read_meta,
+};
+use crate::layout::ScreenMetrics;
+use crate::library::Library;
+use crate::picture;
+
 const MAX_DESCRIPTION: usize = 6000;
 /// The longest a character is in UTF-8
 const MOST_UTF8_BYTES: usize = 4;
-// FNV-1a, 64 bits
-const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0100_0000_01b3;
-/// A file's size and time
-const STAMP_BYTES: usize = 2 * size_of::<u64>();
-/// A key is a hash in hex
-const KEY_HEX_DIGITS: usize = 2 * size_of::<u64>();
-/// Two pixels of a kept cover share a byte
-const NIBBLE: u32 = 4;
-const HIGH_NIBBLE: u8 = 0xf0;
-const LOW_NIBBLE: u8 = 0x0f;
-/// The cache is looked through after this many new covers, and then cut to
-/// three quarters of what it may hold, so that it is not soon again
-const PRUNE_EVERY: u32 = 100;
-const KEPT: (u64, u64) = (3, 4);
-/// The title, authors and description of custom_props
-const CUSTOM_PROPS: usize = 3;
 /// The sizes covers are shown at
 const COVER_SIZES: usize = 5;
-/// `O_NOATIME` on ARM, so that reading a book does not change KOReader's "last read" order.
-#[cfg(target_os = "linux")]
-const O_NOATIME: i32 = 0o1000000;
-
-pub fn open_quietly(path: &Path) -> io::Result<File> {
-    // Opening a pipe would block, so look first.
-    if !fs::metadata(path)?.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a file"));
-    }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(target_os = "linux")]
-    options.custom_flags(O_NOATIME);
-    #[cfg(not(target_os = "linux"))]
-    options.custom_flags(0);
-    // Refused unless the caller owns the file.
-    options.open(path).or_else(|_| File::open(path))
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TitleAndAuthors {
-    pub title: String,
-    pub authors: String,
-}
 
 pub struct BookPreview {
     pub titles: TitleAndAuthors,
@@ -89,270 +50,6 @@ pub struct CoverCache {
     /// Kashkol's data folder.
     data: Option<PathBuf>,
     written: u32,
-}
-
-/// What the user keeps for a book that replaces the book's own details.
-#[derive(Default)]
-struct Custom {
-    cover: Option<PathBuf>,
-    metadata: Option<PathBuf>,
-}
-
-fn custom(folder: Option<PathBuf>) -> Custom {
-    let mut custom = Custom::default();
-    let Some(Ok(entries)) = folder.map(fs::read_dir) else {
-        return custom;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name == "custom_metadata.lua" {
-            custom.metadata = Some(entry.path());
-        } else if name.as_bytes().starts_with(b"cover.") {
-            custom.cover = Some(entry.path());
-        }
-    }
-    custom
-}
-
-/// `title`, `authors` and `description` set by hand.
-pub(crate) fn custom_props(path: &Path) -> [Option<String>; CUSTOM_PROPS] {
-    let limits = Limits::default();
-    let mut data = Vec::new();
-    let read = open_quietly(path)
-        .and_then(|file| file.take(limits.max_bytes as u64).read_to_end(&mut data));
-    let parsed = read
-        .ok()
-        .and_then(|_| luadata::parse_selected(&data, limits, |k| k == b"custom_props").ok());
-    let props = parsed
-        .as_ref()
-        .and_then(|d| d.table.get("custom_props"))
-        .and_then(Value::as_table);
-    ["title", "authors", "description"].map(|key| {
-        props
-            .and_then(|p| p.get(key))
-            .and_then(Value::as_bytes)
-            .map(|v| String::from_utf8_lossy(v).into_owned())
-            .filter(|v| !v.trim().is_empty())
-    })
-}
-
-/// `Title - Author.epub`, as downloaded books are often named.
-pub(crate) fn from_file_name(book: &Path) -> TitleAndAuthors {
-    let stem = book.file_stem().unwrap_or_default().to_string_lossy();
-    let (title, authors) = stem.rsplit_once(" - ").unwrap_or((&stem, ""));
-    TitleAndAuthors {
-        title: title.trim().to_owned(),
-        authors: authors.trim().to_owned(),
-    }
-}
-
-fn clip(mut text: String, limit: usize) -> String {
-    let mut end = limit.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.truncate(end);
-    text
-}
-
-fn read_meta(book: &Path) -> Result<book_meta::Book, bool> {
-    let epub = book
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("epub"));
-    if !epub {
-        return Err(false);
-    }
-    // `true` marks a failure that may not happen again.
-    let file = open_quietly(book).map_err(|_| true)?;
-    let name = book.file_name().unwrap_or_default().to_string_lossy();
-    book_meta::read(file, &name).map_err(|e| matches!(e, book_meta::NotSure::Io(_)))
-}
-
-/// The language a book says it is in, or nothing.
-pub fn language(book: &Path) -> String {
-    read_meta(book)
-        .ok()
-        .and_then(|m| m.language)
-        .unwrap_or_default()
-}
-
-/// The title a book gives itself, else the one in its file name.
-pub fn title(book: &Path) -> String {
-    read_meta(book)
-        .ok()
-        .and_then(|m| m.title)
-        .filter(|t| !t.trim().is_empty())
-        .map_or_else(|| from_file_name(book).title, |t| clip(t, MAX_TEXT))
-}
-
-/// Details and cover pixels, and whether the answer is worth keeping.
-fn load(book: &Path, custom: &Custom, size: (usize, usize)) -> (BookPreview, bool) {
-    let mut titles = from_file_name(book);
-    let mut keep = fs::metadata(book).is_ok();
-    let meta = read_meta(book).map_err(|transient| keep &= !transient);
-    let mut refused = false;
-    let mut decode = |data: &[u8]| {
-        let picture = picture::decode_for(data, size.0, size.1);
-        refused |= picture
-            .as_ref()
-            .is_err_and(|e| *e == picture::Failure::TooLarge);
-        picture.ok()
-    };
-    let mut picture = custom.cover.as_deref().and_then(|path| {
-        let mut data = Vec::new();
-        let file = open_quietly(path).ok()?;
-        // One byte more shows a file that is too large.
-        file.take(picture::MAX_FILE_BYTES + 1)
-            .read_to_end(&mut data)
-            .ok()?;
-        decode(&data)
-    });
-    let mut refused_in_book = false;
-    if let Ok(meta) = meta {
-        if picture.is_none() {
-            refused_in_book = meta.cover_refused;
-            picture = meta.cover.and_then(|c| decode(&c.data));
-        }
-        if let Some(title) = meta.title.filter(|t| !t.trim().is_empty()) {
-            titles.title = title;
-            titles.authors = String::new();
-        }
-        if let Some(authors) = meta.authors {
-            titles.authors = authors.replace('\n', ", ");
-        }
-    }
-    if let Some(path) = &custom.metadata {
-        let [title, authors, _] = custom_props(path);
-        titles.title = title.unwrap_or(titles.title);
-        titles.authors = authors.map_or(titles.authors, |a| a.replace('\n', ", "));
-    }
-    // Once for each state of the book: the preview without a cover is kept.
-    if (refused || refused_in_book) && picture.is_none() {
-        eprintln!("a cover is too large to show");
-    }
-    titles.title = clip(titles.title, MAX_TEXT);
-    titles.authors = clip(titles.authors, MAX_TEXT);
-    let cover = picture.map(|p| picture::cover(&p, size.0, size.1));
-    (BookPreview { titles, cover }, keep)
-}
-
-/// FNV-1a.
-pub(crate) fn hash(parts: &[&[u8]]) -> u64 {
-    let mut hash = FNV_OFFSET_BASIS;
-    for part in parts {
-        for &byte in part.iter().chain(&[0]) {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
-        }
-    }
-    hash
-}
-
-fn stamp(path: Option<&Path>) -> [u8; STAMP_BYTES] {
-    let mut stamp = [0; STAMP_BYTES];
-    if let Some(meta) = path.and_then(|p| fs::metadata(p).ok()) {
-        stamp[..size_of::<u64>()].copy_from_slice(&meta.size().to_le_bytes());
-        stamp[size_of::<u64>()..].copy_from_slice(&meta.mtime().to_le_bytes());
-    }
-    stamp
-}
-
-fn encode(preview: &BookPreview, (width, height): (usize, usize)) -> Vec<u8> {
-    let mut out = MAGIC.to_vec();
-    for text in [&preview.titles.title, &preview.titles.authors] {
-        out.extend_from_slice(&(text.len() as u16).to_le_bytes());
-        out.extend_from_slice(text.as_bytes());
-    }
-    let (w, h) = if preview.cover.is_some() {
-        (width, height)
-    } else {
-        (0, 0)
-    };
-    out.extend_from_slice(&(w as u16).to_le_bytes());
-    out.extend_from_slice(&(h as u16).to_le_bytes());
-    if let Some(pixels) = &preview.cover {
-        // Two of the 16 greys to a byte.
-        out.extend(
-            pixels
-                .chunks(2)
-                .map(|p| (p[0] & HIGH_NIBBLE) | (p.get(1).copied().unwrap_or(0) >> NIBBLE)),
-        );
-    }
-    out
-}
-
-fn parse(mut data: &[u8], size: (usize, usize)) -> Option<BookPreview> {
-    fn take<'a>(data: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
-        let (head, tail) = data.split_at_checked(n)?;
-        *data = tail;
-        Some(head)
-    }
-    fn number(data: &mut &[u8]) -> Option<usize> {
-        let b = take(data, size_of::<u16>())?;
-        Some(usize::from(u16::from_le_bytes([b[0], b[1]])))
-    }
-    if take(&mut data, MAGIC.len())? != MAGIC {
-        return None;
-    }
-    let mut texts = [String::new(), String::new()];
-    for text in &mut texts {
-        let length = number(&mut data)?;
-        *text = String::from_utf8(take(&mut data, length)?.to_vec()).ok()?;
-    }
-    let found = (number(&mut data)?, number(&mut data)?);
-    let cover = if found == (0, 0) {
-        None
-    } else {
-        if found != size || data.len() != (size.0 * size.1).div_ceil(2) {
-            return None;
-        }
-        let mut pixels: Vec<u8> = data
-            .iter()
-            .flat_map(|&b| [b >> NIBBLE, b & LOW_NIBBLE].map(|half| half * GREY_STEP as u8))
-            .collect();
-        pixels.truncate(size.0 * size.1);
-        Some(pixels)
-    };
-    let [title, authors] = texts;
-    Some(BookPreview {
-        titles: TitleAndAuthors { title, authors },
-        cover,
-    })
-}
-
-/// Whether a file in the cache is one this program made.
-fn ours(name: &[u8]) -> bool {
-    name.split_at_checked(KEY_HEX_DIGITS)
-        .is_some_and(|(key, end)| {
-            key.iter().all(u8::is_ascii_hexdigit) && matches!(end, b".kkc" | b".tmp")
-        })
-}
-
-/// Removes the oldest cache files until they take at most `limit` bytes.
-fn prune(folder: &Path, limit: u64) {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return;
-    };
-    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
-        .flatten()
-        .filter(|e| ours(e.file_name().as_bytes()))
-        .filter_map(|e| {
-            let meta = e.metadata().ok()?;
-            Some((meta.modified().ok()?, meta.len(), e.path()))
-        })
-        .collect();
-    let mut total: u64 = files.iter().map(|f| f.1).sum();
-    if total <= limit {
-        return;
-    }
-    files.sort();
-    for (_, length, path) in files {
-        if total <= limit * KEPT.0 / KEPT.1 {
-            break;
-        }
-        if fs::remove_file(path).is_ok() {
-            total -= length;
-        }
-    }
 }
 
 impl CoverCache {
@@ -617,9 +314,15 @@ impl CoverCache {
         ) {
             (Some(book), _) => TitleAndAuthors {
                 title: book.title.to_string(),
-                authors: book.authors.to_string(),
+                authors: authors_line(&book.authors),
             },
-            (None, Some(file)) => from_file_name(file),
+            (None, Some(file)) => {
+                let named = from_file_name(file);
+                TitleAndAuthors {
+                    authors: authors_line(&named.authors),
+                    ..named
+                }
+            }
             (None, None) => TitleAndAuthors::default(),
         }
     }
@@ -659,7 +362,7 @@ impl CoverCache {
         let custom = self
             .custom(book)
             .metadata
-            .and_then(|m| custom_props(&m)[2].take());
+            .and_then(|m| custom_props(&m).description);
         let text = custom.or_else(|| read_meta(book).ok()?.description)?;
         Some(clip(text, MAX_DESCRIPTION * MOST_UTF8_BYTES))
     }
@@ -680,114 +383,6 @@ pub enum CachedCover {
     NoCover,
     /// The book has not been looked into.
     Unknown,
-}
-
-/// See [`Library::cover_job`].
-pub struct CoverJob {
-    book: PathBuf,
-    custom: Custom,
-    file: Option<PathBuf>,
-    cache: Option<PathBuf>,
-    size: (usize, usize),
-}
-
-impl CoverJob {
-    /// The cover, if the book has one.
-    pub fn run(self) -> Option<Vec<u8>> {
-        self.make().0.cover
-    }
-
-    /// Reads the book and keeps what was found; true if it was written.
-    fn make(self) -> (BookPreview, bool) {
-        let (mut preview, keep) = load(&self.book, &self.custom, self.size);
-        let saved = encode(&preview, self.size);
-        let mut written = false;
-        if let Some(file) = self
-            .file
-            .filter(|_| keep && saved.len() <= picture::MAX_SAVED_BYTES)
-        {
-            // A failure only means the work is done again.
-            written = replace(&file, &saved).is_ok();
-        }
-        // From calibre, where the book itself has none.
-        if preview.cover.is_none() {
-            let received = self
-                .cache
-                .as_deref()
-                .and_then(|c| File::open(received_file(c, &self.book)).ok());
-            let mut data = Vec::new();
-            if received.is_some_and(|f| {
-                f.take(picture::MAX_FILE_BYTES)
-                    .read_to_end(&mut data)
-                    .is_ok()
-            }) {
-                preview.cover = picture::decode_for(&data, self.size.0, self.size.1)
-                    .ok()
-                    .map(|g| picture::cover(&g, self.size.0, self.size.1));
-            }
-        }
-        (preview, written)
-    }
-}
-
-/// Covers being read before they are asked for, on a thread of low priority.
-/// Dropping it stops it after the cover in hand.
-pub struct CoverPreload(Arc<AtomicBool>);
-
-impl Drop for CoverPreload {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-}
-
-impl CoverPreload {
-    pub fn start(jobs: Vec<CoverJob>) -> Option<CoverPreload> {
-        if jobs.is_empty() {
-            return None;
-        }
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
-        let spawned = std::thread::Builder::new()
-            .name("ahead".into())
-            .spawn(move || {
-                // Linux gives each thread its own niceness.
-                #[cfg(target_os = "linux")]
-                let _ = rustix::process::nice(crate::BACKGROUND_NICENESS);
-                for job in jobs {
-                    if stopped.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    job.make();
-                }
-            });
-        spawned.ok().map(|_| CoverPreload(stop))
-    }
-}
-
-/// Writes `data` as `file`, leaving no half file.
-fn replace(file: &Path, data: &[u8]) -> io::Result<()> {
-    let temporary = file.with_extension("tmp");
-    let written = File::create(&temporary)
-        .and_then(|mut f| f.write_all(data))
-        .and_then(|()| fs::rename(&temporary, file));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written
-}
-
-/// Where a cover sent by calibre for `book` is kept.
-fn received_file(cache: &Path, book: &Path) -> PathBuf {
-    let key = hash(&[book.as_os_str().as_bytes()]);
-    cache.join(format!("{key:016x}.cal"))
-}
-
-/// Keeps the cover calibre sent for `book`; too large a one is left out.
-pub fn keep_cover(cache: &Path, book: &Path, jpeg: &[u8]) {
-    if jpeg.len() as u64 <= picture::MAX_FILE_BYTES {
-        // Without it the book only shows a drawn cover.
-        let _ = fs::create_dir_all(cache).and_then(|()| replace(&received_file(cache, book), jpeg));
-    }
 }
 
 #[cfg(test)]
@@ -819,55 +414,6 @@ mod tests {
         let covers = CoverCache::open(&folder, None);
         assert_eq!(covers.books, [folder.join("A Book.epub")]);
         fs::remove_dir_all(&folder).unwrap();
-    }
-
-    #[test]
-    fn a_cache_entry_comes_back_and_a_damaged_one_does_not() {
-        let preview = BookPreview {
-            titles: TitleAndAuthors {
-                title: "উপন্যাস".into(),
-                authors: "A".into(),
-            },
-            cover: Some(vec![0, 17, 255, 34, 51, 68]),
-        };
-        let data = encode(&preview, (2, 3));
-        let back = parse(&data, (2, 3)).unwrap();
-        assert_eq!((back.titles, back.cover), (preview.titles, preview.cover));
-        for end in 0..data.len() {
-            assert!(parse(&data[..end], (2, 3)).is_none(), "{end}");
-        }
-        assert!(parse(&data, (3, 2)).is_none());
-    }
-
-    #[test]
-    fn the_cache_is_bounded() {
-        let folder = std::env::temp_dir().join(format!("kashkol-prune-{}", std::process::id()));
-        fs::create_dir_all(&folder).unwrap();
-        for i in 0..10 {
-            fs::write(folder.join(format!("{i:016x}.kkc")), [0; 100]).unwrap();
-        }
-        fs::write(folder.join("mine.kkc"), [0; 100]).unwrap();
-        fs::write(folder.join("keep.txt"), [0; 100]).unwrap();
-        prune(&folder, 500);
-        let left = fs::read_dir(&folder).unwrap().count();
-        // Three of ours, and the two that are not.
-        assert_eq!(left, 5);
-        prune(&folder, 0);
-        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
-        fs::remove_dir_all(&folder).unwrap();
-    }
-
-    #[test]
-    fn names_from_files() {
-        let info = from_file_name(Path::new("/b/The End - A. Writer.epub"));
-        assert_eq!((&*info.title, &*info.authors), ("The End", "A. Writer"));
-    }
-
-    #[test]
-    fn descriptions_lose_their_markup() {
-        let html = "<div><p>One &amp; two&#x2014;</p><P class=x>three &bogus; <b>four</b>";
-        assert_eq!(plain_text(html), "One & two—\nthree &bogus; four");
-        assert_eq!(plain_text("a < b"), "a");
     }
 }
 

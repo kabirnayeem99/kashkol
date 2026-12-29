@@ -5,14 +5,23 @@ use crate::layout::ScreenMetrics;
 use crate::screens::{Context, Screen, ScreenRequest, button_node, components, exit_area, top_bar};
 use crate::text::Placing;
 
+/// The button's size and how far down the screen it is.
+const BUTTON: (i32, i32) = (360, 100);
+const BUTTON_DOWN: (i32, i32) = (3, 5);
+/// The words start this part of the way down.
+const WORDS_DOWN: i32 = 4;
+/// Where the title starts, and the words' size.
+const TITLE_LEFT: i32 = 36;
+const WORDS: i32 = 40;
+
 #[derive(Default)]
 pub struct Untested;
 
 pub fn continue_area(metrics: &ScreenMetrics) -> Rect {
-    let (width, height) = (metrics.scale(360), metrics.scale(100));
+    let (width, height) = (metrics.scale(BUTTON.0), metrics.scale(BUTTON.1));
     Rect::new(
         (metrics.screen.width - width) / 2,
-        metrics.screen.height * 3 / 5,
+        metrics.screen.height * BUTTON_DOWN.0 / BUTTON_DOWN.1,
         width,
         height,
     )
@@ -21,13 +30,13 @@ pub fn continue_area(metrics: &ScreenMetrics) -> Rect {
 impl Screen for Untested {
     fn draw(&mut self, canvas: &mut Canvas, context: &mut Context) {
         let metrics = context.metrics;
-        top_bar(canvas, context, "Kashkol", metrics.scale(36), false);
-        let style = context.style(40);
+        top_bar(canvas, context, "Kashkol", metrics.scale(TITLE_LEFT), false);
+        let style = context.style(WORDS);
         context.fonts.paragraph(
             canvas,
             "Kashkol has not been tested on this Kindle.\nTap Continue to try it, or Exit to go back.",
             style,
-            (metrics.margin(), metrics.screen.height / 4),
+            (metrics.margin(), metrics.screen.height / WORDS_DOWN),
             (metrics.screen.width - 2 * metrics.margin(), continue_area(&metrics).y),
             true,
         );

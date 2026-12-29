@@ -1,0 +1,13 @@
+[package]
+name = "replace-file"
+description = "Replacing a file: written beside it and renamed over it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3"

@@ -11,7 +11,7 @@ use kashkol::canvas::{Canvas, Rect};
 use kashkol::cover_cache::CoverCache;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::screens::reading::OpenBook;
-use kashkol::screens::words::overlay;
+use kashkol::screens::words::overlay::{self, Question};
 use kashkol::screens::{
     Context, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
 };
@@ -32,6 +32,9 @@ fn book() -> Vec<u8> {
         ("a.xhtml", chapter.as_bytes()),
     ])
 }
+
+/// Asked before a highlight with a note goes.
+const REMOVE: Question = Question::Delete { has_note: true };
 
 struct Desk {
     fonts: Fonts,
@@ -269,7 +272,7 @@ fn a_note_is_typed_kept_changed_and_removed() {
     let mut editor = desk.editor(&mut screen, request);
     let asked = desk.type_on(&mut screen, &mut editor, &[BACKSPACE, CANCEL]);
     assert_eq!(asked, ScreenRequest::Redraw(Refresh::Partial));
-    let delete = overlay::delete_button(&desk.metrics, Rect::new(0, 0, 1072, 1448));
+    let delete = overlay::buttons(&desk.metrics, &mut desk.fonts, Question::Discard)[1];
     let discard = (delete.x + 20, delete.y + 20);
     let gone = desk.type_on(&mut screen, &mut editor, &[discard]);
     assert_eq!(gone, ScreenRequest::Back);
@@ -310,7 +313,7 @@ fn a_note_is_typed_kept_changed_and_removed() {
     desk.tap(&mut screen, word);
     let bar = overlay::bar(&desk.metrics, area, &[], true);
     desk.tap(&mut screen, (bar.x + bar.w / 4, bar.y + bar.h / 4));
-    let delete = overlay::delete_button(&desk.metrics, area);
+    let delete = overlay::buttons(&desk.metrics, &mut desk.fonts, REMOVE)[1];
     desk.tap(&mut screen, (delete.x + 20, delete.y + 20));
     assert!(!desk.kept().contains("underscore"), "{}", desk.kept());
     assert!(desk.drafts().is_empty(), "{:?}", desk.drafts());

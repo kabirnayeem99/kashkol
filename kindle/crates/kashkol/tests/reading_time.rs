@@ -293,7 +293,10 @@ fn a_replaced_file_stays_one_book_in_the_statistics() {
             before: record.renew_fingerprint().unwrap(),
             ..BookDetails::default()
         };
-        record.set_place(&reading_data::Place::Page(1), 0.01);
+        record.set_place(
+            &reading_data::Place::Page(reading_data::PageNumber(1)),
+            0.01,
+        );
         record.save().unwrap();
         for task in [
             reading_time::open(lane, book.clone(), details, 100, 0, now),

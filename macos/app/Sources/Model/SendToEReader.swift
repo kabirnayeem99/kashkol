@@ -9,8 +9,13 @@ private final class StopFlag: @unchecked Sendable {
 
 extension EReader {
     func file(of book: Book) -> BookFile? {
+        let present = book.files.filter { !$0.missing }
         for format in kind.formats(koreader: hasKOReader) {
-            if let file = book.files.first(where: { $0.format == format && !$0.missing }) { return file }
+            // A kepub.epub is an EPUB to an e-reader that knows no KEPUB
+            if let file = present.first(where: { $0.format == format })
+                ?? present.first(where: { ($0.name as NSString).pathExtension.lowercased() == format }) {
+                return file
+            }
         }
         return nil
     }
@@ -22,8 +27,9 @@ extension EReader {
         }
         let source = URL(fileURLWithPath: file.path)
         // Kobo knows its own kind of EPUB by the double ending
-        let stem = (file.name as NSString).deletingPathExtension
-        let ext = file.format == "kepub" ? "kepub.epub" : file.format
+        let isKepub = file.format == "kepub"
+        let stem = isKepub ? bookFileName(name: file.name).stem : (file.name as NSString).deletingPathExtension
+        let ext = isKepub ? "kepub.epub" : file.format
         let result = try EReaderCopy.copy(
             source, into: booksFolder, stem: stem, ext: ext, root: root, device: device, cancelled: cancelled, progress: progress)
         var lines: [String] = []
@@ -32,7 +38,7 @@ extension EReader {
         case .alreadyThere: lines.append("Already there")
         case .renamed(let name): lines.append("A different file had its name, so it was saved as “\(name)”")
         }
-        if kind == .kindle, !hasKOReader, file.format == "epub" {
+        if kind == .kindle, !hasKOReader, ext.hasSuffix("epub") {
             lines.append("The Kindle’s own reader cannot open EPUB. Send it with Send by Email instead.")
             return .init(lines: lines, symbol: "exclamationmark.triangle")
         }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Cuts Rust or Swift code into words, numbers and signs.
+//! Cuts Rust, Swift or TypeScript code into words, numbers and signs.
 
 use std::sync::LazyLock;
 
@@ -28,6 +28,7 @@ pub struct Token<'a> {
 pub enum Language {
     Rust,
     Swift,
+    TypeScript,
 }
 
 fn pattern(text: &str) -> Regex {
@@ -69,6 +70,23 @@ static SWIFT_SIGN: LazyLock<Regex> = LazyLock::new(|| {
 // A Swift regex written /so/; what may not follow the first "/" is tested apart
 static BARE_REGEX: LazyLock<Regex> = LazyLock::new(|| pattern(r"\A/(?:\\.|[^/\\\n])+/"));
 static COMMENT_EDGE: LazyLock<Regex> = LazyLock::new(|| pattern(r"/\*|\*/"));
+static TS_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?x)\A(?: 0[xXbBoO][0-9a-fA-F_]+n?
+                  | (?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?n? )",
+    )
+});
+static TS_WORD: LazyLock<Regex> = LazyLock::new(|| pattern(r"\A#?[\p{L}\p{Nl}_$][\p{L}\p{N}_$]*"));
+static TS_SIGN: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?s)\A(?:\.\.\.|===|!==|=>|==|!=|<=|>=|&&|\|\||\?\?|\?\.|\+\+|--|\+=|-=|\*=|/=|.)")
+});
+static TS_STRING: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r#"\A(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')"#));
+// Its "/" may stand in [ ] as it is
+static TS_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"\A/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/[a-z]*"));
+/// Words after which "/" opens a regex, though a word stands before it.
+const TS_BEFORE_REGEX: [&str; 6] = ["return", "typeof", "case", "of", "in", "yield"];
 static DIGITS: LazyLock<Regex> = LazyLock::new(|| pattern(r"\A\d+"));
 
 /// Where an expression starts, so that "/" opens a regex.
@@ -178,11 +196,69 @@ impl<'a> Lexer<'a> {
             at += escape.len() + next.len_utf8();
             if next == '(' {
                 self.advance(at);
-                self.code(true)?;
+                self.code(Some(("(", ")")))?;
                 at = self.pos;
             }
         }
         Err(format!("line {}: a string has no end", self.line))
+    }
+
+    /// Passes a template string of TypeScript; what it puts into itself is code.
+    fn template(&mut self) -> Result<()> {
+        self.add(Kind::Other, 1);
+        while let Some(next) = self.rest().chars().next() {
+            if next == '`' {
+                self.advance(self.pos + 1);
+                return Ok(());
+            }
+            if self.rest().starts_with("${") {
+                self.advance(self.pos + "${".len());
+                self.code(Some(("{", "}")))?;
+                continue;
+            }
+            // An escape takes the character after it too
+            let taken = if next == '\\' { 2 } else { 1 };
+            let passed: usize = self.rest().chars().take(taken).map(char::len_utf8).sum();
+            self.advance(self.pos + passed);
+        }
+        Err(format!("line {}: a string has no end", self.line))
+    }
+
+    /// A TypeScript regex, where one may start.
+    fn typescript_regex(&self) -> Option<usize> {
+        let divides = self.tokens.last().is_some_and(|last| match last.kind {
+            Kind::Number | Kind::Other => true,
+            Kind::Word => !TS_BEFORE_REGEX.contains(&last.text),
+            Kind::Sign => matches!(last.text, ")" | "]"),
+        });
+        let rest = self.rest();
+        if divides || rest.starts_with("//") || rest.starts_with("/*") {
+            return None;
+        }
+        length(&TS_REGEX, rest)
+    }
+
+    /// Reads the next token, comment or string of TypeScript.
+    fn typescript_step(&mut self) -> Result<()> {
+        let rest = self.rest();
+        if rest.starts_with("/*") {
+            self.comment()?;
+        } else if rest.starts_with('`') {
+            self.template()?;
+        } else if let Some(end) = length(&TS_STRING, rest) {
+            self.add(Kind::Other, end);
+        } else if rest.starts_with(['"', '\'']) {
+            return Err(format!("line {}: a string has no end", self.line));
+        } else if let Some(end) = self.typescript_regex() {
+            self.add(Kind::Other, end);
+        } else if let Some(end) = length(&TS_NUMBER, rest) {
+            self.add(Kind::Number, end);
+        } else if let Some(end) = length(&TS_WORD, rest) {
+            self.add(Kind::Word, end);
+        } else {
+            self.add(Kind::Sign, length(&TS_SIGN, rest).unwrap_or(rest.len()));
+        }
+        Ok(())
     }
 
     /// A Swift regex written /so/, where one may start.
@@ -243,8 +319,8 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
-    /// Reads to the end, or to the ")" that goes back into a string.
-    fn code(&mut self, in_string: bool) -> Result<()> {
+    /// Reads to the end, or to the bracket that goes back into a string.
+    fn code(&mut self, in_string: Option<(&str, &str)>) -> Result<()> {
         let mut depth = 0;
         while self.pos < self.source.len() {
             if let Some(end) = self.bare_regex() {
@@ -266,25 +342,26 @@ impl<'a> Lexer<'a> {
             match self.language {
                 Language::Rust => self.rust_step()?,
                 Language::Swift => self.swift_step()?,
+                Language::TypeScript => self.typescript_step()?,
             }
             let added = self.tokens.get(count).filter(|t| t.kind == Kind::Sign);
-            if let (true, Some(sign)) = (in_string, added) {
-                if sign.text == ")" && depth == 0 {
+            if let (Some((open, close)), Some(sign)) = (in_string, added) {
+                if sign.text == close && depth == 0 {
                     self.tokens.pop();
                     return Ok(());
                 }
-                depth += match sign.text {
-                    "(" => 1,
-                    ")" => -1,
-                    _ => 0,
-                };
+                if sign.text == open {
+                    depth += 1;
+                } else if sign.text == close {
+                    depth -= 1;
+                }
             }
         }
         Ok(())
     }
 }
 
-/// The tokens of Rust or Swift code.
+/// The tokens of Rust, Swift or TypeScript code.
 pub fn tokens_of(source: &str, language: Language) -> Result<Vec<Token<'_>>> {
     let mut lexer = Lexer {
         source,
@@ -293,6 +370,6 @@ pub fn tokens_of(source: &str, language: Language) -> Result<Vec<Token<'_>>> {
         pos: 0,
         line: 1,
     };
-    lexer.code(false)?;
+    lexer.code(None)?;
     Ok(lexer.tokens)
 }

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use kashkol_fixed::{Drawn, Failure, LAST, PageFit, Screenful, Viewer};
 
+use crate::counted::page_of_share;
 use crate::layout::ScreenMetrics;
 use crate::picture;
 use crate::screens::busy::Busy;
@@ -169,7 +170,7 @@ impl FixedBook {
         let count = viewer.pages();
         let page = page
             .map(|p| p.saturating_sub(1))
-            .or_else(|| Some((fraction? * f64::from(count)) as u32))
+            .or_else(|| Some(page_of_share(fraction?, count)))
             .unwrap_or(0)
             .min(count.saturating_sub(1));
         let mut pages = FixedBook {

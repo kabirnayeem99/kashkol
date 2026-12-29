@@ -10,19 +10,21 @@ use reading_data::Appearance;
 use reading_data::{Alignment, AppSettings, Margins, Spacing, TextAlignment};
 
 /// The languages that each have an appearance of their own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Language {
-    English,
-    Bangla,
-    Urdu,
-}
+pub use ui::data::Language;
 
-impl Language {
+/// What a book's language code says of it.
+pub trait BookLanguage: Sized {
     /// Every language, in the order figures are given in
-    pub const ALL: [Language; 3] = [Language::English, Language::Bangla, Language::Urdu];
+    const ALL: [Self; 3];
 
     /// From a book's language code; anything unknown reads as English.
-    pub fn of(code: &str) -> Language {
+    fn of(code: &str) -> Self;
+}
+
+impl BookLanguage for Language {
+    const ALL: [Self; 3] = [Language::English, Language::Bangla, Language::Urdu];
+
+    fn of(code: &str) -> Self {
         match languages::two_letter_code(code).as_str() {
             "bn" => Language::Bangla,
             "ur" => Language::Urdu,

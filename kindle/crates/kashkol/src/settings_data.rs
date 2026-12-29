@@ -2,16 +2,23 @@
 //! changes. The frame keeps one [`SettingsData`] and asks it first; a key it
 //! does not know (the clock, Wi-Fi and so on) is the frame's own.
 
-use kashkol_services::lookup::{Choice, Language as Script, Listed, listed};
+use std::path::Path;
+
+use kashkol_services::lookup::{Cancel, Choice, Language as Script, Listed, listed};
+use kashkol_services::{Task, Workers};
+use reading_data::zone;
 use reading_data::{AppSettings, HighlightStyle, LibraryView, SleepScreen, TextAlignment};
 use ui::data::{Action, Key, Shows, Value};
 use ui::keyboard::KeyboardLanguage;
 use ui::screens::{SLEEP_SCREENS, ScreenId};
 
 use crate::appearance::{FONTS, Language, face, set_face};
+use crate::clock::{change_zone, now};
 use crate::goal;
 pub use crate::hardware::storage_free;
 use crate::identity::Identity;
+use crate::light;
+use crate::sleep_pictures;
 
 /// What does not work yet and so is not shown. A row appears when its line
 /// here goes; a test then asks who reads its setting.
@@ -110,8 +117,8 @@ fn dictionary_note(language: Script) -> &'static str {
     }
 }
 
-/// The most either light can be set to.
-pub const LIGHT_MAX: u32 = 24;
+/// As the settings hold it.
+pub const LIGHT_MAX: u32 = light::LIGHT_MAX as u32;
 const SLEEP_AFTER: [u32; 4] = [5, 10, 15, 30];
 const BATTERY_AT: [u32; 4] = [20, 30, 40, 100];
 /// Shown where a saved value is none of the choices, or a row none of them.
@@ -271,13 +278,70 @@ fn font_words(settings: &AppSettings) -> [String; LANGUAGE_COUNT] {
     })
 }
 
-/// The interface's name for a language, in the app's.
-pub(crate) fn language_of(language: ui::data::Language) -> Language {
-    match language {
-        ui::data::Language::English => Language::English,
-        ui::data::Language::Bangla => Language::Bangla,
-        ui::data::Language::Urdu => Language::Urdu,
+const MINUTES_AN_HOUR: i32 = 60;
+const SECONDS_A_MINUTE: i32 = 60;
+
+/// What the rows call the chosen picture and its folder.
+pub(crate) fn picture_words(setting: &str, own: Option<&Path>) -> (String, String) {
+    let (picture, folder) = sleep_pictures::chosen(setting, own);
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let picture = picture.as_deref().map(sleep_pictures::shown_name);
+    let folder = match folder {
+        Some(folder) if Some(folder.as_path()) != own => name(&folder),
+        _ => None,
+    };
+    (
+        picture.unwrap_or_default(),
+        folder.unwrap_or_else(|| "Kashkol's pictures".to_owned()),
+    )
+}
+
+/// The time zone at `time`, as its row says it.
+pub(crate) fn zone_words(settings: &AppSettings, time: i64) -> String {
+    let zone = settings.offset_minutes(time);
+    let sign = if zone < 0 { '-' } else { '+' };
+    let auto = if settings.time_automatic {
+        "Automatic, "
+    } else {
+        ""
+    };
+    let (hours, minutes) = (zone.abs() / MINUTES_AN_HOUR, zone.abs() % MINUTES_AN_HOUR);
+    format!("{auto}UTC{sign}{hours}:{minutes:02}")
+}
+
+/// Goes on to the next time zone, after the one the e-reader's own files say.
+pub(crate) fn next_zone(settings: &mut AppSettings) {
+    let found = zone::ZoneFiles::default().find();
+    let own = found.map_or(zone::FALLBACK_MINUTES, |(z, _)| {
+        z.offset(now()) / SECONDS_A_MINUTE
+    });
+    change_zone(settings, own);
+    settings.use_zone();
+}
+
+/// A light level as the slider sets it.
+pub(crate) fn light_level(chosen: u32) -> u8 {
+    chosen.min(LIGHT_MAX) as u8
+}
+
+/// The slider starts where the light is, as last known.
+pub(crate) fn follow_light(settings: &mut AppSettings, light: Option<u8>) {
+    if let Some(level) = light {
+        settings.light = level.into();
     }
+}
+
+/// Looks for the dictionaries off the event loop.
+pub(crate) fn look_for_dictionaries(
+    workers: Option<&Workers>,
+) -> Option<Task<Vec<String>, Cancel>> {
+    workers.map(|workers| {
+        workers.dictionary.run(|dictionaries, _| {
+            let names = dictionaries.names();
+            dictionaries.release();
+            names
+        })
+    })
 }
 
 impl SettingsData {
@@ -329,11 +393,11 @@ impl SettingsData {
             // Ignoring the publisher's style, as KOReader may have been told
             // to, leaves the book's fonts out too.
             Key::BookFonts => Value::Bool(s.book_fonts && !s.ignore_publisher_style),
-            Key::Font(l) => Value::Text(&self.fonts[language_of(l) as usize]),
+            Key::Font(l) => Value::Text(&self.fonts[l as usize]),
             Key::FontCount(_) => Value::Int(FONTS.len() as i64),
             Key::FontName(_, i) => Value::Text(FONTS.get(i).copied().unwrap_or_default()),
             Key::FontChosen(l) => {
-                let font = face(s, language_of(l)).font;
+                let font = face(s, l).font;
                 choice(FONTS.iter().position(|&name| name == font))
             }
             Key::KeyboardLanguageOn(i) => KeyboardLanguages::of(s).on(i),
@@ -468,7 +532,7 @@ impl SettingsData {
                 return true;
             }
             Key::FontChosen(l) => {
-                self.choose_font(language_of(l), n);
+                self.choose_font(l, n);
                 return true;
             }
             _ => {}

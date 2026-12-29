@@ -3,20 +3,20 @@
 //! told on a thread of its own, which ends soon after the panel closes.
 
 use std::any::Any;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::Sender;
 
 use ui::draw::{Refresh as Ink, Retained};
-use ui::quick::{self, Light, Panel, Tap, Toggle, Wifi};
+use ui::quick::{self, Panel, Tap};
 use ui::screens::ScreenId;
 use ui::widgets::{Node, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
 use crate::layout::ScreenMetrics;
 pub(crate) use crate::quick_panel::stepped;
-use crate::quick_panel::{LIGHT_MAX, Order, THREAD_STACK, serve, wifi_after_tap};
+use crate::quick_panel::{Order, answered, light_to, night_tapped, opened, wifi_tapped};
+use crate::screens::hardware::Report;
 pub use crate::screens::hardware::Tools;
-use crate::screens::hardware::{CONNECTED, Report};
-use crate::screens::settings::{self, battery, clock_and_date, now};
+use crate::screens::settings;
 use crate::screens::ssh::PanelTap;
 use crate::screens::{
     Context, Refresh, Screen, ScreenName, ScreenRequest, Shared, WorkerAnswered, draw_with_ui,
@@ -40,61 +40,13 @@ pub fn open(context: &mut Context) -> QuickPanel {
 
 pub fn open_with(context: &mut Context, tools: Tools) -> QuickPanel {
     let shape = context.metrics.screen;
-    let settings = &context.shared.settings;
-    let (at, charge) = match context.shared.fixed {
-        Some(fixed) => (fixed.time, fixed.battery),
-        None => (now(), battery()),
-    };
-    let (time, date) = clock_and_date(at, settings);
-    let (percent, charging) = charge.unwrap_or((0, false));
-    let night = if settings.night_mode {
-        Toggle::On
-    } else {
-        Toggle::Off
-    };
-    if context.shared.ssh_may_run() {
-        context.shared.ssh_refresh();
-    }
-    let ssh = context
-        .shared
-        .ssh
-        .as_ref()
-        .map(|_| context.shared.ssh_panel());
-    let (commands, received) = mpsc::channel();
-    let post = context.shared.post.clone();
-    let changes = context.shared.changes;
-    // The Wi-Fi is asked beside the light: neither waits for the other.
-    tools.check_wifi(&post, changes);
-    context.shared.ask_light();
-    let started = std::thread::Builder::new()
-        .name("panel".into())
-        .stack_size(THREAD_STACK)
-        .spawn(move || serve(&tools, &received, &post));
+    let (panel, commands) = opened(context.shared, tools);
     QuickPanel {
-        panel: Panel {
-            time,
-            date,
-            battery: u8::try_from(percent.min(100)).unwrap_or(100),
-            charging,
-            night,
-            // What was last known; the check behind changes what differs.
-            wifi: context.shared.wifi_state.unwrap_or(if context.shared.wifi {
-                CONNECTED
-            } else {
-                Wifi::Unknown
-            }),
-            light: Light {
-                level: context.shared.light,
-                max: LIGHT_MAX,
-            },
-            usb: Some(Toggle::Off),
-            ssh,
-            ..Panel::default()
-        },
+        panel,
         screen: ScreenSize::new(shape.width, shape.height, shape.dpi),
         drawn: Retained::default(),
         nodes: Vec::new(),
-        commands: started.is_ok().then_some(commands),
+        commands,
         late: false,
     }
 }
@@ -122,37 +74,25 @@ impl QuickPanel {
     }
 
     fn set_light(&mut self, level: i32, shared: &mut Shared) -> ScreenRequest {
-        let level = stepped(0, level);
-        if self.panel.light.level == Some(level) {
-            return ScreenRequest::Nothing;
+        if light_to(&mut self.panel, shared, level) {
+            ScreenRequest::Update(Refresh::Partial)
+        } else {
+            ScreenRequest::Nothing
         }
-        self.panel.light.level = Some(level);
-        shared.light_set(level);
-        ScreenRequest::Update(Refresh::Partial)
     }
 
     fn act(&mut self, tap: Tap, context: &mut Context) -> ScreenRequest {
         match tap {
             Tap::Close => ScreenRequest::Back,
             Tap::Wifi => {
-                let Some(on) = wifi_after_tap(self.panel.wifi) else {
+                let Some(order) = wifi_tapped(&mut self.panel, context.shared) else {
                     return ScreenRequest::Nothing;
                 };
-                context.shared.wifi_chosen(on, self.panel.wifi);
-                self.panel.wifi = if on {
-                    Wifi::TurningOn
-                } else {
-                    Wifi::TurningOff
-                };
-                context.shared.changes += 1;
-                self.tell(Order::Wifi(on));
+                self.tell(order);
                 ScreenRequest::Update(Refresh::Partial)
             }
             Tap::Night => {
-                let on = !context.shared.settings.night_mode;
-                context.shared.settings.night_mode = on;
-                context.shared.save_settings();
-                self.panel.night = if on { Toggle::On } else { Toggle::Off };
+                night_tapped(&mut self.panel, context.shared);
                 ScreenRequest::Redraw(Refresh::Full)
             }
             Tap::Light(level) => self.set_light(i32::from(level), context.shared),
@@ -277,15 +217,8 @@ impl Screen for QuickPanel {
         let Some(report) = event.downcast_ref::<Report>() else {
             return ScreenRequest::Nothing;
         };
-        // Asked before something was chosen here: it is old news.
-        if !context.shared.accepts(report) {
+        if !answered(&mut self.panel, context.shared, report) {
             return ScreenRequest::Nothing;
-        }
-        if let Some(wifi) = report.wifi {
-            self.panel.wifi = wifi;
-        }
-        if report.light.is_some() {
-            self.panel.light.level = context.shared.light;
         }
         self.late = true;
         ScreenRequest::Update(Refresh::Partial)

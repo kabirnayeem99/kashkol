@@ -5,7 +5,7 @@
 //! [`Ui::render`] says exactly which rectangles differ, and whether they were
 //! and are pure black and white, so that the app can pick the panel's mode.
 
-use crate::canvas::{Canvas, Rect};
+use crate::canvas::{BLACK, Canvas, Rect};
 use crate::quick;
 use crate::widgets::row_button_box;
 use std::ops::Range;
@@ -15,6 +15,7 @@ pub use crate::draw::{Damage, Refresh, Retained};
 use crate::keyboard::{self, KeyboardLanguage as Script, Press, Shift};
 use crate::screens::{PageNodes, ScreenId, State, build, language_on, starting_language};
 use crate::scroll;
+use crate::size::{line, text};
 use crate::text::Fonts;
 use crate::widgets::{Act, Kind, Node, ScreenSize, corner};
 
@@ -59,6 +60,21 @@ fn quick_tap(tap: quick::Tap, area: Rect, x: i32, data: &mut dyn Data) -> Reply 
     data.set(key, Value::Int(level));
     Reply::Changed(key)
 }
+
+/// A short message over the page: room round its words and from the screen's
+/// edges, and its height, more while something is being done.
+const TOAST_PAD: i32 = 60;
+const TOAST_AWAY: i32 = 30;
+const TOAST_HIGH: i32 = 110;
+const BUSY_HIGH: i32 = 160;
+const TOAST_INSIDE: i32 = 20;
+/// How far above the keyboard a tap still means a key.
+const KEY_REACH: i32 = 12;
+/// How far inside its area a pressed key or control turns over.
+const KEY_PRESS: i32 = 2;
+const CONTROL_PRESS: i32 = 6;
+/// The most letters of a field that is not a note.
+const TYPED_MOST: usize = 200;
 
 impl Ui {
     pub fn new(screen_size: ScreenSize) -> Self {
@@ -195,29 +211,29 @@ impl Ui {
             return;
         }
         let size = self.size;
-        let width = fonts.single(text, size.text(40)).width.ceil() as i32;
-        let wide = (width + 2 * size.s(60)).min(size.width - 2 * size.s(30));
-        let tall = size.s(if busy { 160 } else { 110 });
+        let width = fonts.single(text, size.text(text::BODY)).width.ceil() as i32;
+        let wide = (width + 2 * size.s(TOAST_PAD)).min(size.width - 2 * size.s(TOAST_AWAY));
+        let tall = size.s(if busy { BUSY_HIGH } else { TOAST_HIGH });
         let y = if busy {
             (size.height - tall) / 2
         } else {
-            size.height - tall - size.s(30)
+            size.height - tall - size.s(TOAST_AWAY)
         };
         let area = Rect::new((size.width - wide) / 2, y, wide, tall);
         let frame = Kind::Box {
             radius: size.s(corner::BOX),
-            border: size.s(4).max(1),
-            ink: 0,
+            border: size.s(line::RULE).max(1),
+            ink: BLACK,
         };
         nodes.push(Node::new(area, frame));
         let words = Kind::Text {
             text: text.into(),
-            px: 40,
+            px: text::BODY,
             bold: false,
             centred: true,
             lines: 2,
         };
-        nodes.push(Node::new(area.inset(size.s(20)), words));
+        nodes.push(Node::new(area.inset(size.s(TOAST_INSIDE)), words));
     }
 
     /// The topmost thing that can be tapped at (`x`, `y`). The gaps of the
@@ -237,7 +253,7 @@ impl Ui {
                 .filter(|n| matches!(n.kind, Kind::Key { .. }))
         };
         let top = keys().map(|n| n.area.y).min()?;
-        if y < top - self.size.s(12) {
+        if y < top - self.size.s(KEY_REACH) {
             return None;
         }
         keys().min_by_key(|n| {
@@ -289,7 +305,7 @@ impl Ui {
             return None;
         }
         // A key turns over whole; its corners stay white.
-        let inset = if key { 2 } else { 6 };
+        let inset = if key { KEY_PRESS } else { CONTROL_PRESS };
         self.screen
             .press(canvas, area, area.inset(self.size.s(inset)))
     }
@@ -480,7 +496,7 @@ impl Ui {
                 let most = if state.page == ScreenId::TextEntry(crate::data::Purpose::Note) {
                     crate::screens::NOTE_MOST
                 } else {
-                    200
+                    TYPED_MOST
                 };
                 if text.chars().count() >= most {
                     return Reply::Nothing;

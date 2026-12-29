@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-use book_library::{Kind, MetadataFolder, Options, ReadingStatus, SortBy};
+use book_library::{Kind, ListedStatus, MetadataFolder, Options, ReadingStatus, SortBy};
 use common::{scratch, write};
 
 const SORTS: &[(&str, SortBy)] = &[
@@ -306,11 +306,11 @@ fn ours(folder: &Path, options: &Options) -> (Vec<String>, bool) {
         .map(|e| {
             let percent = e.percent.map_or_else(String::new, |p| format!("{p:.6}"));
             let status = match e.status {
-                Some(ReadingStatus::New) => "new",
-                Some(ReadingStatus::Reading) => "reading",
-                Some(ReadingStatus::SetAside) => "abandoned",
-                Some(ReadingStatus::Finished) => "complete",
-                Some(ReadingStatus::Other) => "all",
+                Some(ListedStatus::New) => "new",
+                Some(ListedStatus::Marked(ReadingStatus::Reading)) => "reading",
+                Some(ListedStatus::Marked(ReadingStatus::SetAside)) => "abandoned",
+                Some(ListedStatus::Marked(ReadingStatus::Finished)) => "complete",
+                Some(ListedStatus::Other) => "all",
                 None => "",
             };
             let kind = match e.kind {
@@ -363,9 +363,9 @@ fn matches_koreader_lua() {
                     case_insensitive: bits % 7 != 0,
                     statuses: (bits % 6 == 0).then(|| {
                         vec![
-                            ReadingStatus::New,
-                            ReadingStatus::Reading,
-                            ReadingStatus::SetAside,
+                            ListedStatus::New,
+                            ListedStatus::Marked(ReadingStatus::Reading),
+                            ListedStatus::Marked(ReadingStatus::SetAside),
                         ]
                     }),
                     metadata_folder: if bits % 8 < 5 {

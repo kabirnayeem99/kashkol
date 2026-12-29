@@ -10,7 +10,9 @@ publish = false
 workspace = true
 
 [dependencies]
+book-files = { path = "../../../shared/crates/book-files" }
 koreader-files = { path = "../../../shared/crates/koreader-files" }
+replace-file = { path = "../replace-file" }
 rustix = { version = "1", features = ["fs"] }
 thiserror = "2"
 luadata = { path = "../../../shared/crates/luadata" }

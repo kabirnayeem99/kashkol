@@ -1,8 +1,9 @@
 //! "Sort and filter": the subjects, how far a book is, its language and the
 //! order of the grid. Each choice takes effect at once.
 
-use ui::icons::{self, Icon};
-use ui::widgets::{Kind, Node};
+use ui::parts::{TitleButton, title_nodes};
+use ui::size;
+use ui::widgets::{Kind, Node, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
 use crate::library_filter::{pick_subject, subject_choices};
@@ -19,6 +20,29 @@ const CHIP_ROWS: i32 = 5;
 const AIR: i32 = 27;
 const HEAD: i32 = 58;
 const CHIP_DROP: i32 = 8;
+/// From one row of chips to the next, and between two of them.
+const CHIP_PITCH: i32 = 93;
+const CHIP_GAP: i32 = size::space::S;
+/// A chip's height with the room round it, how far above its row it starts,
+/// its least width and the room round its words.
+const CHIP_HIGH: i32 = 104;
+const CHIP_RISE: i32 = 5;
+const CHIP_LEAST: i32 = 92;
+const CHIP_PAD: i32 = 34;
+/// What a row of chips takes under its top.
+const CHIP_ROW: i32 = 80;
+/// The height of a heading over its choices.
+const HEADING_HIGH: i32 = 56;
+/// From the status line to the first heading, and that heading's width.
+const FIRST_HEADING: i32 = 105;
+const FIRST_HEADING_WIDE: i32 = 400;
+/// The room round a segment's words.
+const SEGMENT_PAD: i32 = 48;
+/// The cross stands this far under the top of the title bar.
+const CLOSE_DOWN: i32 = 3;
+/// Orders side by side, and the room under each row of them.
+const SORTS_ACROSS: usize = 4;
+const SORTS_APART: i32 = 18;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Choice {
@@ -48,7 +72,9 @@ fn theirs(a: Rect) -> ui::canvas::Rect {
 fn close_area(context: &Context) -> Rect {
     let s = |v| context.metrics.scale(v);
     let width = context.metrics.screen.width;
-    Rect::new(width - s(18 + 106), s(STATUS + 3), s(106), s(106))
+    let side = s(size::height::TOUCH);
+    let from_right = s(size::EDGE + size::height::TOUCH);
+    Rect::new(width - from_right, s(STATUS + CLOSE_DOWN), side, side)
 }
 
 fn words(text: &str, px: i32, bold: bool) -> Kind {
@@ -70,12 +96,12 @@ impl SortFilter {
         let now = library.filter.subject.clone();
         let list = subject_choices(&library.subjects);
         let (left, right) = (metrics.margin(), metrics.screen.width - metrics.margin());
-        let (pitch, between) = (s(93), s(16));
+        let (pitch, between) = (s(CHIP_PITCH), s(CHIP_GAP));
         let more = "More ›";
         let mut wide = |text: &str| {
-            let style = context.style(34).bold();
+            let style = context.style(size::text::CHIP).bold();
             let width = context.fonts.single(text, style).width.ceil() as i32;
-            (width + s(34)).clamp(s(92), right - left)
+            (width + s(CHIP_PAD)).clamp(s(CHIP_LEAST), right - left)
         };
         let more_wide = wide(more);
         let first = if self.first < list.len() {
@@ -95,7 +121,7 @@ impl SortFilter {
                 }
                 (x, row) = (left, row + 1);
             }
-            let area = Rect::new(x, y + row * pitch - s(5), w, s(104));
+            let area = Rect::new(x, y + row * pitch - s(CHIP_RISE), w, s(CHIP_HIGH));
             let kind = if *subject == now {
                 Kind::Chosen(label.clone())
             } else {
@@ -112,11 +138,12 @@ impl SortFilter {
             } else {
                 0
             };
-            let area = Rect::new(x, y + row * pitch - s(5), more_wide, s(104));
+            let top = y + row * pitch - s(CHIP_RISE);
+            let area = Rect::new(x, top, more_wide, s(CHIP_HIGH));
             nodes.push(Node::new(theirs(area), Kind::Chip(more.into())));
             self.taps.push((area, Choice::Further(next)));
         }
-        y + row * pitch + s(80)
+        y + row * pitch + s(CHIP_ROW)
     }
 
     /// A heading and its choices side by side; returns where they end.
@@ -133,14 +160,18 @@ impl SortFilter {
         let mut x = metrics.margin();
         let mut y = y;
         if let Some(title) = title {
-            let head = Rect::new(x, y, metrics.screen.width - 2 * x, s(56));
-            nodes.push(Node::new(theirs(head), words(title, 36, false)));
+            let head = Rect::new(x, y, metrics.screen.width - 2 * x, s(HEADING_HIGH));
+            nodes.push(Node::new(
+                theirs(head),
+                words(title, size::text::MINOR, false),
+            ));
             y += s(HEAD);
         }
         for (at, (label, choice, chosen)) in choices.iter().enumerate() {
-            let style = context.style(40);
-            let w = context.fonts.single(label, style).width.ceil() as i32 + s(48);
-            let area = Rect::new(x, y, w.max(s(106)), s(106));
+            let style = context.style(size::text::BODY);
+            let w = context.fonts.single(label, style).width.ceil() as i32 + s(SEGMENT_PAD);
+            let side = s(size::height::TOUCH);
+            let area = Rect::new(x, y, w.max(side), side);
             let kind = Kind::Segment {
                 label: (*label).into(),
                 selected: *chosen,
@@ -151,7 +182,7 @@ impl SortFilter {
             self.taps.push((area, choice.clone()));
             x += area.w;
         }
-        y + s(106)
+        y + s(size::height::TOUCH)
     }
 }
 
@@ -161,15 +192,16 @@ impl Screen for SortFilter {
         let metrics = context.metrics;
         let s = |v| metrics.scale(v);
         self.taps.clear();
-        let title = Rect::new(s(60), s(STATUS), s(800), s(112));
-        let close = Kind::Icon(Icon(&icons::CLOSE), s(56));
-        let mut nodes = vec![
-            Node::new(theirs(title), words("Sort and filter", 48, true)),
-            Node::new(theirs(close_area(context)), close),
-        ];
-        let y = s(STATUS + 105);
-        let head = Rect::new(s(60), y, s(400), s(56));
-        nodes.push(Node::new(theirs(head), words("Subject", 36, false)));
+        let shape = metrics.screen;
+        let screen = ScreenSize::new(shape.width, shape.height, shape.dpi);
+        let cross = Some(TitleButton::Close);
+        let (close, title) = title_nodes(screen, s(STATUS), "Sort and filter", cross, 0);
+        let mut nodes: Vec<Node> = [title].into_iter().chain(close).collect();
+        let y = s(STATUS + FIRST_HEADING);
+        let wide = s(FIRST_HEADING_WIDE);
+        let head = Rect::new(s(size::MARGIN), y, wide, s(HEADING_HIGH));
+        let subject = words("Subject", size::text::MINOR, false);
+        nodes.push(Node::new(theirs(head), subject));
         let y = self.subjects(context, y + s(HEAD - CHIP_DROP), &mut nodes);
         let y = y + s(AIR + CHIP_DROP);
 
@@ -194,9 +226,9 @@ impl Screen for SortFilter {
         // Four side by side, the others under them.
         let choices = SORTS.map(|(v, _, label)| (label, Choice::Sort(v), v == sort));
         let mut y = y;
-        for (at, row) in choices.chunks(4).enumerate() {
+        for (at, row) in choices.chunks(SORTS_ACROSS).enumerate() {
             let title = (at == 0).then_some("Sort by");
-            y = self.segments(context, y, &mut nodes, title, row) + s(18);
+            y = self.segments(context, y, &mut nodes, title, row) + s(SORTS_APART);
         }
         components(canvas, context, nodes);
     }

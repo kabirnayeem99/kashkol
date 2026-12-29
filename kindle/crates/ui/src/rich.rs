@@ -119,12 +119,35 @@ struct Row {
     high: i32,
 }
 
+/// How far a quote's words and a list's are set in, how much further for each
+/// list inside another, and how deep that goes.
+const QUOTE_IN: i32 = 48;
+const LIST_IN: i32 = 56;
+const NESTED_IN: i32 = 44;
+const DEEPEST: u8 = 3;
+/// The room above a paragraph, and between two items of a list.
+const ITEM_GAP: i32 = 6;
+const PARAGRAPH_GAP: i32 = 18;
+/// The height of the space around a dividing line, its part of the width and
+/// its thickness.
+const DIVIDER_HIGH: i32 = 56;
+const DIVIDER_PART: i32 = 3;
+const DIVIDER_THICK: i32 = 4;
+/// The bar beside a quote, never thinner than this many of the screen's pixels.
+const QUOTE_BAR: i32 = 8;
+const QUOTE_BAR_LEAST: i32 = 2;
+/// A line is at least this many times its text's size high, and as guessed
+/// before it is laid out this many hundredths.
+const LINE_APART: f32 = 1.35;
+const LINE_HUNDREDTHS: i32 = 135;
+const HUNDRED: i32 = 100;
+
 /// Where a row's words may go, from its left edge and width.
 fn column(screen_size: ScreenSize, sort: Sort, rtl: bool, x: i32, width: i32) -> (i32, i32) {
     let indent = match sort {
-        Sort::Quote => screen_size.s(48),
+        Sort::Quote => screen_size.s(QUOTE_IN),
         Sort::Bullet { depth } | Sort::Numbered { depth, .. } => {
-            screen_size.s(56) + i32::from(depth.min(3)) * screen_size.s(44)
+            screen_size.s(LIST_IN) + i32::from(depth.min(DEEPEST)) * screen_size.s(NESTED_IN)
         }
         _ => 0,
     };
@@ -192,8 +215,8 @@ fn paragraph_rows(
     let list = |s| matches!(s, Sort::Bullet { .. } | Sort::Numbered { .. });
     let gap = match before {
         None => 0,
-        Some(last) if list(last) && list(sort) => screen_size.s(6),
-        Some(_) => screen_size.s(18),
+        Some(last) if list(last) && list(sort) => screen_size.s(ITEM_GAP),
+        Some(_) => screen_size.s(PARAGRAPH_GAP),
     };
     let flat = Rc::new(flatten(&paragraph.runs));
     if sort == Sort::Divider {
@@ -207,7 +230,7 @@ fn paragraph_rows(
             rtl: false,
             first: true,
             gap: 0,
-            high: screen_size.s(56),
+            high: screen_size.s(DIVIDER_HIGH),
         };
         return wanted.then_some(row).into_iter().collect();
     }
@@ -225,7 +248,7 @@ fn paragraph_rows(
         rtl: line.rtl,
         first: i == 0,
         gap: if i == 0 { gap } else { 0 },
-        high: line.height.max(1.35 * style.px).ceil() as i32,
+        high: line.height.max(LINE_APART * style.px).ceil() as i32,
     });
     rows.collect()
 }
@@ -336,7 +359,7 @@ pub fn window_sized(
     sizes: (i32, i32),
 ) -> (Vec<Block>, Range<usize>) {
     counts.resize(paragraphs.len(), u16::MAX);
-    let line = screen_size.s(sizes.0 * 135 / 100).max(1);
+    let line = screen_size.s(sizes.0 * LINE_HUNDREDTHS / HUNDRED).max(1);
     let screen = (view / line).max(1) as usize;
     let near = top.saturating_sub(screen)..top + 2 * screen;
     let mut blocks = Vec::new();
@@ -423,14 +446,14 @@ fn placed(screen_size: ScreenSize, row: Row, x: i32, width: i32) -> Block {
     let mut nodes = Vec::new();
     match row.sort {
         Sort::Divider => {
-            let wide = width / 3;
-            let thick = screen_size.s(4).max(1);
+            let wide = width / DIVIDER_PART;
+            let thick = screen_size.s(DIVIDER_THICK).max(1);
             let line = Rect::new(x + (width - wide) / 2, row.high / 2, wide, thick);
             nodes.push(Node::new(line, Kind::Fill(PALE)));
         }
         sort => {
             if sort == Sort::Quote {
-                let thick = screen_size.s(8).max(2);
+                let thick = screen_size.s(QUOTE_BAR).max(QUOTE_BAR_LEAST);
                 let edge = if row.rtl { x + width - thick } else { x };
                 // Unbroken from line to line.
                 let top = if row.first { row.gap } else { 0 };
@@ -443,7 +466,7 @@ fn placed(screen_size: ScreenSize, row: Row, x: i32, width: i32) -> Block {
                 _ => None,
             };
             if let Some(marker) = marker.filter(|_| row.first) {
-                let wide = screen_size.s(56);
+                let wide = screen_size.s(LIST_IN);
                 let beside = if row.rtl { left + free } else { left - wide };
                 let flat = Flat {
                     spans: vec![(marker.len(), 0)],

@@ -89,13 +89,19 @@ struct VolumeTraits: Equatable {
 
 struct EReaderBook: Identifiable, Equatable, Sendable {
     let url: URL
-    /// None if macOS lists the file but cannot open it, as with some Bengali names on a Kindle
+    /// None if macOS can neither open the file nor list its length
     let size: Int64?
     var id: URL { url }
     /// Its place on the e-reader's disk
     let path: String
-    var title: String { url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: ".kepub", with: "") }
-    var format: String { url.lastPathComponent.lowercased().hasSuffix(".kepub.epub") ? "kepub" : url.pathExtension.lowercased() }
+    let title: String
+    let format: String
+
+    init(url: URL, size: Int64?, path: String) {
+        (self.url, self.size, self.path) = (url, size, path)
+        let name = bookFileName(name: url.lastPathComponent)
+        (title, format) = (name.stem, name.format)
+    }
 }
 
 struct EReader: Identifiable, Equatable, Sendable {
@@ -137,13 +143,15 @@ struct EReader: Identifiable, Equatable, Sendable {
                 at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
                 options: [.skipsHiddenFiles, .skipsPackageDescendants, .producesRelativePathURLs])
             let start = folder.path == root.path ? "" : folder.lastPathComponent + "/"
+            var listed = ListedSizes()
             while let url = files?.nextObject() as? URL, ereader.books.count < maxBooks {
                 // Kindles keep notes about each book in a .sdr folder
                 if url.pathExtension == "sdr" { files?.skipDescendants() }
                 guard formats.contains(url.pathExtension.lowercased()) else { continue }
                 let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
                 if values?.isRegularFile == false { continue }
-                ereader.books.append(EReaderBook(url: url.absoluteURL, size: values?.fileSize.map(Int64.init), path: start + url.relativePath))
+                let size = values?.fileSize.map(Int64.init) ?? listed.size(of: url.absoluteURL)
+                ereader.books.append(EReaderBook(url: url.absoluteURL, size: size, path: start + url.relativePath))
             }
         }
         ereader.books.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }

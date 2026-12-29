@@ -120,13 +120,28 @@ fn bits_at(spans: &[(usize, u8)], at: usize) -> u8 {
     spans.iter().find(|s| at < s.0).map_or(0, |s| s.1)
 }
 
+/// A raised or lowered letter's share of the size, and how far it sits above
+/// or below the baseline, in sizes.
+const RAISED_SIZE: f32 = 0.65;
+const ABOVE_BASELINE: f32 = 0.36;
+const BELOW_BASELINE: f32 = 0.14;
+/// The height of a line with nothing in it, in sizes.
+const EMPTY_LINE_HIGH: f32 = 1.4;
+/// Words too wide are tried this much smaller each time.
+const SHRINK_STEP: f32 = 0.95;
+/// The underline's thickness and place under the baseline, in sizes.
+const UNDERLINE_THICK: f32 = 0.06;
+const UNDERLINE_DOWN: f32 = 0.14;
+/// From the middle of a line to its baseline, in sizes.
+const MIDDLE_TO_BASELINE: f32 = 0.32;
+
 /// How a raised or lowered letter is set: its share of the size, and how far
 /// below the baseline it sits, in sizes.
 fn raised(bits: u8) -> (f32, f32) {
     if bits & SUPERSCRIPT != 0 {
-        (0.65, -0.36)
+        (RAISED_SIZE, -ABOVE_BASELINE)
     } else if bits & SUBSCRIPT != 0 {
-        (0.65, 0.14)
+        (RAISED_SIZE, BELOW_BASELINE)
     } else {
         (1.0, 0.0)
     }
@@ -373,7 +388,7 @@ impl Fonts {
             width: 0.0,
             overhang: 0.0,
             ascent: style.px,
-            height: style.px * 1.4,
+            height: style.px * EMPTY_LINE_HIGH,
             rtl: false,
             range: range.clone(),
         };
@@ -453,7 +468,7 @@ impl Fonts {
                 .fold(0.0_f32, f32::max)
         };
         while style.px > smallest && widest(self, style) > width {
-            style.px = (style.px * 0.95).max(smallest);
+            style.px = (style.px * SHRINK_STEP).max(smallest);
         }
         let mut lines = Vec::new();
         for paragraph in text.split('\n') {
@@ -642,10 +657,10 @@ impl Fonts {
             let size = Self::size(glyph.script, style.px, glyph.bits) * raised(glyph.bits).0;
             let scale = size / face.units_per_em() as f32;
             if glyph.bits & UNDERLINE != 0 {
-                let thick = (style.px * 0.06).round().max(1.0) as i32;
+                let thick = (style.px * UNDERLINE_THICK).round().max(1.0) as i32;
                 let from = (x + glyph.left).floor() as i32;
                 let to = (x + glyph.right).ceil() as i32;
-                let under = (baseline + style.px * 0.14).round() as i32;
+                let under = (baseline + style.px * UNDERLINE_DOWN).round() as i32;
                 canvas.fill(Rect::new(from, under, to - from, thick), style.ink);
             }
             let origin = (x + glyph.x, baseline + glyph.y);
@@ -654,7 +669,7 @@ impl Fonts {
                 continue;
             };
             rasterizer.for_each_pixel_2d(|px, py, coverage| {
-                let coverage = (coverage.clamp(0.0, 1.0) * 255.0) as u8;
+                let coverage = (coverage.clamp(0.0, 1.0) * f32::from(u8::MAX)) as u8;
                 if coverage > 0 {
                     let (cx, cy) = (left + px as i32, top + py as i32);
                     canvas.blend(cx, cy, style.ink, coverage);
@@ -669,7 +684,7 @@ impl Fonts {
         if line.ascent > line.px {
             y - line.height / 2.0 + line.ascent
         } else {
-            y + 0.32 * line.px.min(style.px)
+            y + MIDDLE_TO_BASELINE * line.px.min(style.px)
         }
     }
 }

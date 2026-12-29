@@ -16,7 +16,7 @@ use kashkol::cover_cache::CoverCache;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
 use kashkol::screens::reading::OpenBook;
-use kashkol::screens::words::overlay::{self, Choice};
+use kashkol::screens::words::overlay::{self, Choice, Question};
 use kashkol::screens::{
     Context, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
 };
@@ -252,7 +252,9 @@ fn each_word_over_the_card_works_at_one_tap() {
         assert!(kept.contains(r#"["note"] = "qq","#), "{name}: {kept}");
 
         // Remove asks, and its Delete takes the highlight away.
-        let delete = overlay::delete_button(&metrics, area);
+        let mut fonts = Fonts::open(&fonts_folder()).unwrap();
+        let asked = Question::Delete { has_note: true };
+        let delete = overlay::buttons(&metrics, &mut fonts, asked)[1];
         let steps = case.run(vec![
             hold(at),
             tap(on(bar(true), true, Choice::Highlight)),

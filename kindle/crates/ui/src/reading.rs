@@ -7,8 +7,38 @@
 
 use crate::canvas::{BLACK, PALE, Rect, WHITE};
 use crate::icons::{self, Icon};
+use crate::size::{self, line};
 use crate::text::{Fonts, Style};
 use crate::widgets::{Act, Kind, Node, ScreenSize, StatusBar};
+
+/// The heights of the two bars, in design pixels.
+pub const TOP_HIGH: i32 = 180;
+pub const BOTTOM_HIGH: i32 = 310;
+/// The status line within the top bar, and how far down a finger still opens
+/// the quick panel.
+const STATUS_HIGH: i32 = 75;
+const PANEL_REACH: i32 = 100;
+/// From the sides of the screen to the buttons, and a button's width, which is
+/// its own height in the bottom bar too.
+const EDGE: i32 = 33;
+pub const BUTTON_WIDE: i32 = size::height::TOUCH;
+/// The top bar's buttons reach down to the line under it.
+const BUTTON_HIGH: i32 = TOP_HIGH - STATUS_HIGH - line::RULE;
+/// "Aa" in the top bar.
+const AA_PX: i32 = 48;
+/// The bottom bar: the room above its first row, the room beside the chapter's
+/// title and the room left and right of the position bar.
+const ROW_TOP: i32 = 16;
+const TITLE_GAP: i32 = 8;
+const POSITION_SIDE: i32 = 60;
+/// The figures under the bar: their line's height, their icons, and the room
+/// after an icon and between two figures.
+const FIGURE_LINE: i32 = 52;
+const FIGURE_ICON: i32 = 40;
+const FIGURE_ICON_GAP: i32 = 12;
+const FIGURES_APART: i32 = 64;
+/// The position bar's length, in thousandths of the book.
+const WHOLE: i32 = 1000;
 
 /// What a tap on the toolbar asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,22 +132,22 @@ fn words(text: &str, px: i32, bold: bool) -> Kind {
 /// The top of the toolbar: the status line, the way back and the book's tools.
 pub fn top(screen_size: ScreenSize, status: StatusBar, bookmarked: bool) -> Vec<Node> {
     let s = |v| screen_size.s(v);
-    let (width, thick) = (screen_size.width, s(4).max(1));
+    let (width, thick) = (screen_size.width, s(line::RULE).max(1));
     let mut nodes = vec![
-        Node::new(Rect::new(0, 0, width, s(180)), Kind::Fill(WHITE)),
+        Node::new(Rect::new(0, 0, width, s(TOP_HIGH)), Kind::Fill(WHITE)),
         Node::new(
-            Rect::new(0, s(180) - thick, width, thick),
+            Rect::new(0, s(TOP_HIGH) - thick, width, thick),
             Kind::Fill(BLACK),
         ),
-        Node::new(Rect::new(0, 0, width, s(75)), Kind::Status(status)),
+        Node::new(Rect::new(0, 0, width, s(STATUS_HIGH)), Kind::Status(status)),
     ];
-    let (edge, side) = (s(33), s(106));
+    let (edge, side) = (s(EDGE), s(BUTTON_WIDE));
     // A finger needs more height than the status line has; the buttons under
     // it come first where they overlap.
-    let reach = Rect::new(edge + side, 0, width - 2 * (edge + side), s(100));
+    let reach = Rect::new(edge + side, 0, width - 2 * (edge + side), s(PANEL_REACH));
     nodes.push(act(Node::new(reach, Kind::Hit), Tap::QuickPanel));
-    let button = |x: i32| Rect::new(x, s(75), side, s(101));
-    let sign = |icon| Kind::Icon(Icon(icon), s(56));
+    let button = |x: i32| Rect::new(x, s(STATUS_HIGH), side, s(BUTTON_HIGH));
+    let sign = |icon| Kind::Icon(Icon(icon), s(size::icon::CONTROL));
     nodes.push(act(Node::new(button(edge), sign(&icons::PREVP)), Tap::Back));
     let mark = if bookmarked {
         &icons::BMON
@@ -125,7 +155,7 @@ pub fn top(screen_size: ScreenSize, status: StatusBar, bookmarked: bool) -> Vec<
         &icons::BMOFF
     };
     let tools = [
-        (words("Aa", 48, false), Tap::Appearance),
+        (words("Aa", AA_PX, false), Tap::Appearance),
         (sign(&icons::TOC), Tap::Contents),
         (sign(&icons::SEARCH), Tap::Search),
         (sign(mark), Tap::Bookmark),
@@ -144,13 +174,16 @@ pub fn top(screen_size: ScreenSize, status: StatusBar, bookmarked: bool) -> Vec<
 pub fn bottom(screen_size: ScreenSize, fonts: &mut Fonts, book: &Toolbar) -> Vec<Node> {
     let s = |v| screen_size.s(v);
     let width = screen_size.width;
-    let y = screen_size.height - s(310);
+    let y = screen_size.height - s(BOTTOM_HIGH);
     let mut nodes = vec![
-        Node::new(Rect::new(0, y, width, s(310)), Kind::Fill(WHITE)),
-        Node::new(Rect::new(0, y, width, s(4).max(1)), Kind::Fill(BLACK)),
+        Node::new(Rect::new(0, y, width, s(BOTTOM_HIGH)), Kind::Fill(WHITE)),
+        Node::new(
+            Rect::new(0, y, width, s(line::RULE).max(1)),
+            Kind::Fill(BLACK),
+        ),
     ];
-    let row = y + s(16);
-    let (edge, side) = (s(33), s(106));
+    let row = y + s(ROW_TOP);
+    let (edge, side) = (s(EDGE), s(BUTTON_WIDE));
     let left = Rect::new(edge, row, side, side);
     let right = Rect::new(width - edge - side, row, side, side);
     // In a book read from the right, the chapter before lies to the right.
@@ -164,19 +197,27 @@ pub fn bottom(screen_size: ScreenSize, fonts: &mut Fonts, book: &Toolbar) -> Vec
         (after, book.next, Tap::Next),
     ] {
         let ink = if on { BLACK } else { PALE };
-        let node = Node::new(area, Kind::Tinted(Icon(icon), s(56), ink));
+        let node = Node::new(area, Kind::Tinted(Icon(icon), s(size::icon::CONTROL), ink));
         nodes.push(if on { act(node, tap) } else { node });
     }
     let title = Rect::new(
-        left.right() + s(8),
+        left.right() + s(TITLE_GAP),
         row,
-        right.x - left.right() - s(16),
+        right.x - left.right() - 2 * s(TITLE_GAP),
         side,
     );
-    nodes.push(Node::new(title, words(&book.chapter, 36, true)));
-    let bar = Rect::new(s(60), row + side, width - s(120), side);
+    nodes.push(Node::new(
+        title,
+        words(&book.chapter, size::text::MINOR, true),
+    ));
+    let bar = Rect::new(
+        s(POSITION_SIDE),
+        row + side,
+        width - 2 * s(POSITION_SIDE),
+        side,
+    );
     let kind = Kind::Position {
-        at: book.position.map(|p| p.min(1000)),
+        at: book.position.map(|p| p.min(WHOLE as u16)),
         chapters: book.chapters.as_slice().into(),
         rtl: book.rtl,
     };
@@ -189,7 +230,7 @@ pub fn bottom(screen_size: ScreenSize, fonts: &mut Fonts, book: &Toolbar) -> Vec
     });
 
     let known = |v: Option<String>| v.unwrap_or_else(|| "…".into());
-    let style = screen_size.text(32);
+    let style = screen_size.text(size::text::NOTE);
     let figure = |icon: Option<Icon>, text, style| Figure { icon, text, style };
     let figures = [
         figure(
@@ -213,16 +254,17 @@ pub fn bottom(screen_size: ScreenSize, fonts: &mut Fonts, book: &Toolbar) -> Vec
             style,
         ),
     ];
-    let (size, line) = (s(40), row + 2 * side);
-    let places = places(fonts, &figures, width / 2, (size, s(12), s(64)));
+    let (size, line) = (s(FIGURE_ICON), row + 2 * side);
+    let gaps = (size, s(FIGURE_ICON_GAP), s(FIGURES_APART));
+    let places = places(fonts, &figures, width / 2, gaps);
     for (figure, (icon_x, text_x, wide)) in figures.into_iter().zip(places) {
         if let Some(icon) = figure.icon {
-            let area = Rect::new(icon_x, line, size, s(52));
+            let area = Rect::new(icon_x, line, size, s(FIGURE_LINE));
             nodes.push(Node::new(area, Kind::Icon(icon, size)));
         }
-        let area = Rect::new(text_x, line, wide, s(52));
+        let area = Rect::new(text_x, line, wide, s(FIGURE_LINE));
         let bold = figure.style.weight == crate::text::Weight::Bold;
-        nodes.push(Node::new(area, words(&figure.text, 32, bold)));
+        nodes.push(Node::new(area, words(&figure.text, size::text::NOTE, bold)));
     }
     nodes
 }
@@ -233,9 +275,9 @@ pub fn hit(nodes: &[Node], x: i32, y: i32) -> Option<Tap> {
     nodes.iter().rev().find_map(|node| match node.act {
         Some(Act::Reading(tap)) if node.area.contains(x, y) => Some(match (tap, &node.kind) {
             (Tap::Seek(_), Kind::Position { rtl, .. }) => {
-                let along = (x - node.area.x) * 1000 / (node.area.w - 1).max(1);
-                let along = along.clamp(0, 1000) as u16;
-                Tap::Seek(if *rtl { 1000 - along } else { along })
+                let along = (x - node.area.x) * WHOLE / (node.area.w - 1).max(1);
+                let along = along.clamp(0, WHOLE) as u16;
+                Tap::Seek(if *rtl { WHOLE as u16 - along } else { along })
             }
             (tap, _) => tap,
         }),

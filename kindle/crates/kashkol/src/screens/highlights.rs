@@ -3,22 +3,47 @@
 
 use std::path::PathBuf;
 
-use ui::widgets::{Kind, Node, ScreenSize};
+use ui::icons::{self, Icon};
+use ui::parts::{Build, Lead};
+use ui::size;
+use ui::widgets::ScreenSize;
 
-use crate::canvas::{Canvas, DARK, LIGHT, Rect};
-use crate::highlight_list::{self, Shown, kept_of, of_all, shown};
+use crate::canvas::{Canvas, LIGHT, Rect};
+use crate::highlight_list::{
+    self, Shown, detail, kept_of, of_all, of_record, screenful_start, turned,
+};
 use crate::layout::ScreenMetrics;
+use crate::page_text::PageText;
 use crate::screens::note;
-use crate::screens::words::PageText;
-use crate::screens::words::highlights::DrawnHighlights;
-use crate::screens::words::overlay;
-use crate::screens::{Context, Refresh, STATUS, Screen, ScreenRequest, components, head_back_area};
+use crate::screens::words::overlay::{self, Question};
+use crate::screens::{Context, Refresh, Screen, ScreenRequest, components};
 use crate::text::Placing;
 
 /// In the design's measure: where the list starts, and the height of a row.
 const LIST: i32 = 252;
 const ROW: i32 = 204;
-const SIDE: i32 = 60;
+const SIDE: i32 = size::MARGIN;
+/// The two choices under the title, wide enough for icon and words.
+const CHOICES_TOP: i32 = 129;
+const CHOICE_WIDE: i32 = 290;
+/// How far the scroll bar's column starts above and left of the list.
+const SCROLL_OVER: i32 = 22;
+const SCROLL_OUT: i32 = 10;
+/// The words of a row and the line under them: size, and how far down.
+const WORDS_PX: i32 = size::text::BODY;
+const WORDS_DOWN: i32 = 16;
+const DETAIL_PX: i32 = size::text::NOTE;
+const DETAIL_DOWN: i32 = 78;
+/// Thickness of the pale line under a row.
+const ROW_LINE: i32 = 3;
+/// Where the icon of an empty list starts.
+const EMPTY_TOP: i32 = 440;
+
+#[derive(Clone, Copy, Debug)]
+enum Tap {
+    Back,
+    All(bool),
+}
 
 #[derive(Default)]
 struct Highlights {
@@ -36,6 +61,7 @@ struct Highlights {
     /// The first one shown
     top: usize,
     asking: Option<usize>,
+    taps: Vec<(ui::canvas::Rect, Tap)>,
 }
 
 /// From the menu: all books, or the open book's.
@@ -58,17 +84,6 @@ fn rows(metrics: &ScreenMetrics) -> usize {
     (room / metrics.scale(ROW).max(1)).max(1) as usize
 }
 
-/// The two choices at the top.
-fn choice(metrics: &ScreenMetrics, all: bool) -> Rect {
-    let s = |v| metrics.scale(v);
-    let (x, w) = if all { (SIDE + 226, 224) } else { (SIDE, 226) };
-    Rect::new(s(x), s(129), s(w), s(106))
-}
-
-fn theirs(a: Rect) -> ui::canvas::Rect {
-    ui::canvas::Rect::new(a.x, a.y, a.w, a.h)
-}
-
 impl Highlights {
     fn read(&mut self, context: &mut Context) {
         self.highlights.clear();
@@ -81,20 +96,13 @@ impl Highlights {
         } else if let Some(book) = context.book.as_deref_mut()
             && let Some(record) = book.record()
         {
-            let highlights = DrawnHighlights::read(record);
-            let each = |m| shown(m, None, None);
-            self.highlights = highlights.list().iter().map(each).collect();
+            self.highlights = of_record(record);
         }
     }
 
     fn turn(&mut self, forward: bool, metrics: &ScreenMetrics) -> ScreenRequest {
         let per = rows(metrics);
-        let to = if forward {
-            Some(self.top + per).filter(|&t| t < self.highlights.len())
-        } else {
-            (self.top > 0).then(|| self.top.saturating_sub(per))
-        };
-        match to {
+        match turned(self.top, self.highlights.len(), per, forward) {
             Some(top) => {
                 self.top = top;
                 ScreenRequest::Redraw(Refresh::Partial)
@@ -112,6 +120,16 @@ impl Highlights {
         let row = (from / metrics.scale(ROW).max(1)) as usize;
         let at = self.top + row;
         (row < rows(metrics) && at < self.highlights.len()).then_some(at)
+    }
+}
+
+/// What holding this row asks.
+fn question(context: &Context, highlight: &Shown) -> Question {
+    let has_note = highlight.note.is_some();
+    if takes_notes(context) {
+        Question::Held { has_note }
+    } else {
+        Question::Delete { has_note }
     }
 }
 
@@ -135,33 +153,23 @@ impl Screen for Highlights {
             self.all = !self.one;
         }
         // The design's page has no status line: its title is at the top.
-        let mut back = head_back_area(&metrics);
-        back.y -= s(STATUS);
-        let title = Kind::Text {
-            text: "Highlights".into(),
-            px: 48,
-            bold: true,
-            centred: false,
-            lines: 1,
-        };
-        let area = ui::canvas::Rect::new(s(115), 0, metrics.screen.width - s(139), s(112));
-        let arrow = Kind::Icon(ui::icons::Icon(&ui::icons::PREVP), s(64));
-        let mut nodes = vec![Node::new(theirs(back), arrow), Node::new(area, title)];
+        let mut b = Build::new(screen, 0);
+        b.title_bar("Highlights", Lead::Back(Tap::Back));
         if self.one {
-            for (label, all) in [("This book", false), ("All books", true)] {
-                let kind = Kind::Segment {
-                    label: label.into(),
-                    selected: self.all == all,
-                    first: !all,
-                    last: all,
-                };
-                nodes.push(Node::new(theirs(choice(&metrics, all)), kind));
-            }
+            let chosen = Some(usize::from(self.all));
+            b.segments(
+                &["This book", "All books"],
+                chosen,
+                SIDE,
+                CHOICES_TOP,
+                CHOICE_WIDE,
+            );
+            b.last_icons(&[Icon(&icons::BOOK), Icon(&icons::BOOKS)]);
+            b.choose(2, |i| Tap::All(i == 1));
         }
         self.read(context);
         let per = rows(&metrics);
-        self.top = self.top.min(self.highlights.len().saturating_sub(1));
-        self.top -= self.top % per;
+        self.top = screenful_start(self.top, self.highlights.len(), per);
         self.pages = vec![None; self.highlights.len()];
         let width = metrics.screen.width - s(2 * SIDE);
         let end = self.highlights.len().min(self.top + per);
@@ -174,17 +182,12 @@ impl Screen for Highlights {
                 self.pages[at] = PageText::page_of_place(document, &self.highlights[at].start);
             }
             let highlight = &self.highlights[at];
-            let parts: Vec<String> = [
-                highlight.title.clone(),
-                highlight.chapter.clone(),
-                self.pages[at].map(|p| format!("page {}", p + 1)),
-                highlight.note.as_ref().map(|n| format!("Note: {n}")),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
+            let detail = detail(highlight, self.pages[at]);
             let y = s(LIST) + (at - self.top) as i32 * s(ROW);
-            for (text, px, down) in [(&highlight.words, 40, 16), (&parts.join(" · "), 32, 78)] {
+            for (text, px, down) in [
+                (&highlight.words, WORDS_PX, WORDS_DOWN),
+                (&detail, DETAIL_PX, DETAIL_DOWN),
+            ] {
                 let style = context.style(px);
                 context.fonts.paragraph_lines(
                     canvas,
@@ -196,61 +199,49 @@ impl Screen for Highlights {
                 );
             }
             canvas.fill(
-                Rect::new(s(SIDE), y + s(ROW - 3), width, s(3).max(1)),
+                Rect::new(s(SIDE), y + s(ROW - ROW_LINE), width, s(ROW_LINE).max(1)),
                 LIGHT,
             );
         }
         let column = ui::canvas::Rect::new(
-            metrics.screen.width - s(70),
-            s(LIST - 22),
-            s(100),
-            metrics.screen.height - s(LIST - 44),
+            metrics.screen.width - s(SIDE + SCROLL_OUT),
+            s(LIST - SCROLL_OVER),
+            s(ui::scroll::REACH),
+            metrics.screen.height - s(LIST - 2 * SCROLL_OVER),
         );
         let steps = vec![1; self.highlights.len()];
         let view = per as i32;
-        nodes.extend(ui::scroll::nodes(screen, column, &steps, view, self.top));
-        components(canvas, context, nodes);
-
         if self.highlights.is_empty() {
-            let style = context.style(36).ink(DARK);
-            let text = if self.all {
-                "No highlights yet."
-            } else {
-                "No highlights in this book yet."
-            };
-            context.fonts.label_centred(
-                canvas,
-                text,
-                style,
-                metrics.screen.width / 2,
-                metrics.screen.height / 3,
+            let line = if self.all { "" } else { "None in this book" };
+            b.empty(
+                Some(Icon(&icons::MARKER)),
+                "No highlights yet",
+                line,
+                EMPTY_TOP,
             );
         }
+        b.nodes
+            .extend(ui::scroll::nodes(screen, column, &steps, view, self.top));
+        components(canvas, context, b.nodes);
+        self.taps = b.taps;
+
         if let Some(highlight) = self.asking.and_then(|i| self.highlights.get(i)) {
-            let whole = context.whole();
-            let has_note = highlight.note.is_some();
-            if takes_notes(context) {
-                overlay::choose_for(canvas, context, whole, has_note);
-            } else {
-                overlay::question(canvas, context, whole, has_note);
-            }
+            let asked = question(context, highlight);
+            overlay::ask(canvas, context, asked);
         }
     }
 
     fn tap(&mut self, x: i32, y: i32, context: &mut Context) -> ScreenRequest {
         let metrics = context.metrics;
         if let Some(at) = self.asking.take() {
-            let notes = takes_notes(context);
-            let [_, write, third] = overlay::three_buttons(&metrics, context.whole());
-            let delete = if notes {
-                third
-            } else {
-                overlay::delete_button(&metrics, context.whole())
+            let Some(highlight) = self.highlights.get(at) else {
+                return ScreenRequest::Redraw(Refresh::Partial);
             };
-            if notes
-                && write.contains(x, y)
-                && let Some(highlight) = self.highlights.get(at)
-            {
+            let asked = question(context, highlight);
+            let buttons = overlay::buttons(&metrics, context.fonts, asked);
+            let on = buttons.iter().position(|b| b.contains(x, y));
+            // The note, where it is offered, lies between the other two.
+            if matches!(asked, Question::Held { .. }) && on == Some(1) {
                 let about = note::About {
                     id: highlight.id.clone(),
                     start: &highlight.start,
@@ -260,8 +251,7 @@ impl Screen for Highlights {
                 };
                 return note::open(about, context);
             }
-            if delete.contains(x, y)
-                && let Some(highlight) = self.highlights.get(at)
+            if on == Some(buttons.len() - 1)
                 && let Some(record) = context.book.as_deref_mut().and_then(|b| b.record())
             {
                 let data = context.shared.sources.data.as_deref();
@@ -269,16 +259,14 @@ impl Screen for Highlights {
             }
             return ScreenRequest::Redraw(Refresh::Partial);
         }
-        if y < metrics.scale(112) && x < metrics.scale(130) {
-            return ScreenRequest::Back;
-        }
-        if self.one {
-            for all in [false, true] {
-                if choice(&metrics, all).contains(x, y) {
-                    (self.all, self.top) = (all, 0);
-                    return ScreenRequest::Redraw(Refresh::Partial);
-                }
+        let tap = self.taps.iter().find(|(area, _)| area.contains(x, y));
+        match tap.map(|t| t.1) {
+            Some(Tap::Back) => return ScreenRequest::Back,
+            Some(Tap::All(all)) => {
+                (self.all, self.top) = (all, 0);
+                return ScreenRequest::Redraw(Refresh::Partial);
             }
+            None => {}
         }
         if x >= metrics.screen.width - metrics.scale(ui::scroll::REACH) && y >= metrics.scale(LIST)
         {

@@ -139,14 +139,18 @@ extension Book {
     var authorText: String { authors.isEmpty ? "Unknown" : authors.joined(separator: ", ") }
 
     var seriesText: String? {
-        series.map { name in seriesIndex.map { "\(name) \($0.formatted())" } ?? name }
+        series.map { name in seriesIndex.map { "\(name) \(seriesNumberText(number: $0))" } ?? name }
     }
 
     var isMissing: Bool { !files.isEmpty && files.allSatisfy(\.missing) }
     var hasOriginals: Bool { files.contains(where: \.hasOriginal) }
     var formats: String { files.map { $0.format.uppercased() }.joined(separator: " ") }
 
-    var fileToRead: BookFile? { files.first { !$0.missing && $0.format == "epub" } ?? files.first { !$0.missing } }
+    /// The one the reader takes, else one for another app
+    var fileToRead: BookFile? {
+        let best = bestBookFile(files: files, accepted: Array(readerFormats))
+        return files.first { $0.id == best } ?? files.first { !$0.missing }
+    }
 
     func has(_ format: String) -> Bool { files.contains { $0.format == format && !$0.missing } }
 }

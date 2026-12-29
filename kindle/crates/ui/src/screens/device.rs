@@ -5,10 +5,22 @@ use super::{Build, SLEEP_SCREENS, ScreenId};
 use crate::canvas::Rect;
 use crate::data::{Action, Key, Shows};
 use crate::icons::{self, Icon};
+use crate::size::height;
 use crate::widgets::{Act, Kind, Node, Row, Tail};
 
 /// The room above and below a line of explanation.
 const NOTE_ROOM: i32 = 24;
+/// The USB page: its sign, the room under it, between its words and above its
+/// button, the words' size and the button's width.
+const SIGN: i32 = 150;
+const SIGN_ABOVE: i32 = 60;
+const SIGN_BELOW: i32 = 40;
+const WORDS: i32 = 40;
+const WORDS_APART: i32 = 30;
+const BUTTON_ABOVE: i32 = 70;
+const BUTTON_WIDE: i32 = 700;
+/// The room above the button that sets the time.
+const SET_ABOVE: i32 = 40;
 
 impl Build<'_> {
     pub(super) fn settings(&mut self) {
@@ -18,7 +30,7 @@ impl Build<'_> {
         let battery = icons::battery(d.get(Key::Battery).int(), false);
         let light = icons::light(d.get(Key::Light).int(), d.get(Key::LightMax).int());
         let folder = d.get(Key::BooksFolder).text();
-        let groups: [(&str, Icon, &str, ScreenId); 11] = [
+        let groups: &[(&str, Icon, &str, ScreenId)] = &[
             (
                 "Wi-Fi",
                 wifi_icon(d),
@@ -51,7 +63,7 @@ impl Build<'_> {
             ("Time sync", Icon(&icons::CLOCK), "", ScreenId::TimeSync),
             ("About", Icon(&icons::INFO), "", ScreenId::About),
         ];
-        for (title, icon, value, page) in groups {
+        for &(title, icon, value, page) in groups {
             if !d.shows(Shows::Group(page)) {
                 continue;
             }
@@ -59,7 +71,7 @@ impl Build<'_> {
             row.icon = Some(icon);
             row.value = value.into();
             row.chevron = true;
-            self.row(row, Some(Act::Open(page)), 110);
+            self.row(row, Some(Act::Open(page)), height::ROW);
         }
     }
 
@@ -103,8 +115,13 @@ impl Build<'_> {
             let labels = ["20%", "30%", "40%", "Always"];
             self.choices(&labels, Key::BatteryShownBelow);
         }
-        self.switch("Warn me at 15%", "", Key::WarnAtLow, 110);
-        self.switch("Sleep when the cover closes", "", Key::SleepOnCover, 110);
+        self.switch("Warn me at 15%", "", Key::WarnAtLow, height::ROW);
+        self.switch(
+            "Sleep when the cover closes",
+            "",
+            Key::SleepOnCover,
+            height::ROW,
+        );
     }
 
     pub(super) fn sleep_picture(&mut self) {
@@ -114,7 +131,7 @@ impl Build<'_> {
         for (i, name) in SLEEP_SCREENS.iter().enumerate() {
             let mut row = Row::new(name);
             row.tail = Tail::Radio(chosen == i as i64);
-            self.row(row, Some(Act::Choose(Key::SleepScreen, i)), 106);
+            self.row(row, Some(Act::Choose(Key::SleepScreen, i)), height::TOUCH);
         }
         let act = Act::Do(Action::ChoosePicture);
         let name = d.get(Key::PictureName);
@@ -125,15 +142,15 @@ impl Build<'_> {
             "A different picture each time",
             &from,
             Key::PictureMode,
-            106,
+            height::TOUCH,
         );
         self.switch(
             "Show statistics on the picture",
             "",
             Key::StatsOnPicture,
-            106,
+            height::TOUCH,
         );
-        self.switch("Show whole picture", "", Key::WholePicture, 106);
+        self.switch("Show whole picture", "", Key::WholePicture, height::TOUCH);
     }
 
     pub(super) fn time_sync(&mut self) {
@@ -141,34 +158,40 @@ impl Build<'_> {
         let d = self.data;
         self.simple("Time now", d.get(Key::Clock).text(), None);
         self.simple("Date", d.get(Key::Date).text(), None);
-        self.switch("Set the clock when Wi-Fi connects", "", Key::SyncClock, 110);
+        self.switch(
+            "Set the clock when Wi-Fi connects",
+            "",
+            Key::SyncClock,
+            height::ROW,
+        );
         let zone = Act::Do(Action::ChangeTimeZone);
         self.simple("Time zone", d.get(Key::TimeZone).text(), Some(zone));
         self.button(
-            "Set the time now",
+            ("Set the time now", Icon(&icons::CLOCK)),
             false,
             None,
             Act::Do(Action::SetTimeNow),
-            40,
+            SET_ABOVE,
         );
     }
 
     pub(super) fn usb(&mut self) {
         self.head("Connect to computer", true);
-        let side = self.scaled(150);
-        let area = Rect::new((self.wide - side) / 2, self.scaled(60), side, side);
+        let side = self.scaled(SIGN);
+        let area = Rect::new((self.wide - side) / 2, self.scaled(SIGN_ABOVE), side, side);
         let icon = Node::new(area, Kind::Icon(Icon(&icons::USB), side));
-        self.push(area.bottom() + self.scaled(40), vec![icon]);
-        self.para("USB is paused while Kashkol is open.", 40, true, 0, 0);
+        self.push(area.bottom() + self.scaled(SIGN_BELOW), vec![icon]);
+        self.para("USB is paused while Kashkol is open.", WORDS, true, 0, 0);
         self.para(
             "Kashkol will first close your book and save your place. Then you can use the USB cable.",
-            40,
+            WORDS,
             true,
-            30,
+            WORDS_APART,
             0,
         );
         let act = Act::Do(Action::AllowUsb);
-        self.button("Close book and allow USB", true, Some(700), act, 70);
+        let words = ("Close book and allow USB", Icon(&icons::USB));
+        self.button(words, true, Some(BUTTON_WIDE), act, BUTTON_ABOVE);
     }
 }
 

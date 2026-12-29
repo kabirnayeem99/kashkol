@@ -3,6 +3,7 @@
 
 use crate::error::Result;
 use crate::fold::{for_search, splits_words};
+use crate::formats;
 use crate::library::Library;
 use crate::values::Progress;
 use rusqlite::{params, Connection, ErrorCode, Transaction, TransactionBehavior};
@@ -14,7 +15,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use unicode_normalization::char::is_combining_mark;
 
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 const PASSAGE_MIN: usize = 500;
 const PASSAGE_MAX: usize = 1000;
 const CONTEXT: usize = 90;
@@ -27,7 +28,7 @@ CREATE TABLE files (id INTEGER PRIMARY KEY, sha256 TEXT NOT NULL UNIQUE, first I
 CREATE TABLE passages (id INTEGER PRIMARY KEY, chapter TEXT NOT NULL, page INTEGER, percent REAL NOT NULL, text TEXT NOT NULL);
 CREATE VIRTUAL TABLE words USING fts5(folded, content='', contentless_delete=1,
     tokenize=\"unicode61 remove_diacritics 0 categories 'L* N* Co M*'\");
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 ";
 
 /// A book whose text is not in the index yet
@@ -451,7 +452,6 @@ fn indexed(db: &Connection) -> rusqlite::Result<HashSet<String>> {
         .collect()
 }
 
-/// The file of a book that the reader opens, see `fileToRead` in the app
 struct Readable {
     to_index: BookToIndex,
     sort_title: String,
@@ -464,9 +464,9 @@ impl Library {
             "SELECT f.book_id, f.sha256, f.format, f.name, b.sort_title
              FROM files f JOIN books b ON b.id = f.book_id
              WHERE NOT f.missing AND (?1 IS NULL OR f.book_id = ?1)
-             ORDER BY f.book_id, f.format <> 'epub', f.id",
+             ORDER BY f.book_id, f.id",
         )?;
-        let mut files: Vec<Readable> = statement
+        let files: Vec<Readable> = statement
             .query_map([book_id], |r| {
                 Ok(Readable {
                     to_index: BookToIndex {
@@ -479,8 +479,9 @@ impl Library {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        files.dedup_by_key(|f| f.to_index.book_id);
-        Ok(files)
+        Ok(formats::one_to_read(files, |f| {
+            (f.to_index.book_id, &f.to_index.format)
+        }))
     }
 
     fn search_path(&self) -> PathBuf {

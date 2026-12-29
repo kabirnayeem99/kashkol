@@ -6,10 +6,12 @@
 
 mod device;
 mod disk;
+mod ereader_folder;
 mod error;
 mod kashkol;
 mod link;
 mod lua;
+mod old_highlights;
 mod protocol;
 mod records;
 mod server;

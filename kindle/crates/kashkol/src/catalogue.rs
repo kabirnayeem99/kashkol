@@ -7,11 +7,10 @@
 mod pause;
 pub use pause::TouchPause;
 
-use crate::PERMILLE;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -19,16 +18,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
-use book_library::{Kind, Options, SortBy};
+use book_files::format::KASHKOL_LISTS_TOO;
+use book_library::{Kind, Listing, Options, SortBy};
 use kashkol_services::calibre::{CalibreList, ListedBook};
-use reading_data::RecordFolders;
+use reading_data::{Progress, RecordFolders, record};
+use replace_file::{Leftover, Safety, replace};
 
-use crate::cover_cache::{custom_props, from_file_name, open_quietly, plain_text};
+use crate::description::plain_text;
+use crate::file_details::{custom_props, from_file_name, is_epub, open_quietly};
 
-const MAGIC: &[u8; 4] = b"KKI3";
-/// The list before it had descriptions and page counts: read, and each book
-/// looked into again.
-const OLD_MAGIC: &[u8; 4] = b"KKI2";
+const MAGIC: &[u8; 4] = b"KKI4";
+/// The list when its authors were in one line, and before that when it had no
+/// descriptions and page counts: read, and each book looked into again.
+const MAGIC_ONE_LINE: &[u8; 4] = b"KKI3";
+const MAGIC_SHORT: &[u8; 4] = b"KKI2";
 /// As much of a description as a row of the list can show.
 const MAX_DESCRIPTION: usize = 200;
 const MAX_FILE: u64 = 32 << 20;
@@ -49,12 +52,61 @@ pub enum ReadingStatus {
     SetAside,
 }
 
+impl ReadingStatus {
+    /// The status of a book with a reading record, from the one kept in it.
+    /// A record without one is of a book being read.
+    fn of_record(kept: Option<reading_data::ReadingStatus>) -> Self {
+        match kept {
+            Some(reading_data::ReadingStatus::Finished) => Self::Finished,
+            Some(reading_data::ReadingStatus::SetAside) => Self::SetAside,
+            Some(reading_data::ReadingStatus::Reading) | None => Self::Reading,
+        }
+    }
+}
+
+/// A book's file as the list knows it: from the books folder, never the full
+/// path that records, history and the engine take.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BookPath(PathBuf);
+
+impl BookPath {
+    /// Of a full path; none for a file that is not in `folder`.
+    pub fn below(folder: &Path, file: &Path) -> Option<BookPath> {
+        file.strip_prefix(folder)
+            .ok()
+            .map(|p| BookPath(p.to_owned()))
+    }
+
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn display(&self) -> std::path::Display<'_> {
+        self.0.display()
+    }
+
+    pub fn to_str(&self) -> Option<&str> {
+        self.0.to_str()
+    }
+
+    /// The full path, in the books folder `folder`.
+    pub fn full(&self, folder: &Path) -> PathBuf {
+        folder.join(&self.0)
+    }
+}
+
+/// For a path already told from the books folder, as calibre's list has it.
+impl<P: Into<PathBuf>> From<P> for BookPath {
+    fn from(path: P) -> Self {
+        BookPath(path.into())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Book {
-    /// From the books folder.
-    pub path: PathBuf,
+    pub path: BookPath,
     pub title: Box<str>,
-    /// Separated by ", ".
+    /// One a line; [`authors_line`] for the reader.
     pub authors: Box<str>,
     pub series: Box<str>,
     pub series_index: f32,
@@ -74,8 +126,7 @@ pub struct Book {
     /// When last read, or else when the file was made.
     pub read: i64,
     pub status: ReadingStatus,
-    /// Of the book, in thousandths.
-    pub permille: u16,
+    pub progress: Progress,
     /// Date of the user's own `custom_metadata.lua`, 0 if there is none.
     pub(crate) custom: i64,
     /// Date of the kept place and marks, 0 if there are none.
@@ -123,9 +174,9 @@ impl<'a> Parser<'a> {
         std::str::from_utf8(self.bytes()?).ok().map(Into::into)
     }
 
-    fn book(&mut self, old: bool) -> Option<Book> {
+    fn book(&mut self, short: bool) -> Option<Book> {
         let mut book = Book {
-            path: PathBuf::from(OsStr::from_bytes(self.bytes()?)),
+            path: OsStr::from_bytes(self.bytes()?).into(),
             title: self.text()?,
             authors: self.text()?,
             series: self.text()?,
@@ -142,7 +193,7 @@ impl<'a> Parser<'a> {
                 SET_ASIDE_CODE => ReadingStatus::SetAside,
                 _ => ReadingStatus::Unread,
             },
-            permille: u16::from_le_bytes(self.number()?),
+            progress: Progress(u16::from_le_bytes(self.number()?)),
             custom: i64::from_le_bytes(self.number()?),
             record: i64::from_le_bytes(self.number()?),
             listed: self.number::<1>()?[0] != 0,
@@ -150,9 +201,7 @@ impl<'a> Parser<'a> {
             opened: false,
             ..Book::default()
         };
-        if old {
-            book.retry = true;
-        } else {
+        if !short {
             book.description = self.text()?;
             book.pages = u32::from_le_bytes(self.number()?);
         }
@@ -165,7 +214,7 @@ impl Catalogue {
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&(self.books.len() as u32).to_le_bytes());
         for book in &self.books {
-            put(&mut out, book.path.as_os_str().as_bytes());
+            put(&mut out, book.path.as_path().as_os_str().as_bytes());
             for text in [&book.title, &book.authors, &book.series] {
                 put(&mut out, text.as_bytes());
             }
@@ -177,7 +226,7 @@ impl Catalogue {
             out.extend_from_slice(&book.modified.to_le_bytes());
             out.extend_from_slice(&book.read.to_le_bytes());
             out.push(book.status as u8);
-            out.extend_from_slice(&book.permille.to_le_bytes());
+            out.extend_from_slice(&book.progress.0.to_le_bytes());
             out.extend_from_slice(&book.custom.to_le_bytes());
             out.extend_from_slice(&book.record.to_le_bytes());
             out.push(book.listed.into());
@@ -191,14 +240,19 @@ impl Catalogue {
     fn parse(data: &[u8]) -> Option<Catalogue> {
         let mut parser = Parser(data);
         let magic = parser.take(MAGIC.len())?;
-        let old = magic == OLD_MAGIC;
+        let short = magic == MAGIC_SHORT;
+        let old = short || magic == MAGIC_ONE_LINE;
         if !old && magic != MAGIC {
             return None;
         }
         let count = u32::from_le_bytes(parser.number()?) as usize;
         let mut books = Vec::with_capacity(count.min(data.len() / SMALLEST_BOOK));
         for _ in 0..count {
-            books.push(parser.book(old)?);
+            let book = parser.book(short)?;
+            books.push(Book {
+                retry: book.retry || old,
+                ..book
+            });
         }
         parser.0.is_empty().then_some(Catalogue { books })
     }
@@ -215,22 +269,18 @@ impl Catalogue {
     /// Replaces the file, or leaves the old one.
     pub fn save(&self, file: &Path) -> io::Result<()> {
         let temporary = file.with_extension("new");
-        let written = File::create(&temporary)
-            .and_then(|mut f| {
-                f.write_all(&self.encode())?;
-                f.sync_all()
-            })
-            .and_then(|()| fs::rename(&temporary, file));
-        if written.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        written
+        let bytes = self.encode();
+        replace(
+            file,
+            &temporary,
+            Safety::DurableFile,
+            Leftover::Removed,
+            &bytes,
+        )
     }
 
-    pub fn position(&self, path: &Path) -> Option<usize> {
-        self.books
-            .binary_search_by(|b| b.path.as_path().cmp(path))
-            .ok()
+    pub fn position(&self, path: &BookPath) -> Option<usize> {
+        self.books.binary_search_by(|b| b.path.cmp(path)).ok()
     }
 
     /// The book to go on with: the one opened last, whatever its mark, unless
@@ -273,6 +323,14 @@ pub struct Control {
     pub names_only: bool,
 }
 
+/// What parts the authors in [`Book::authors`]. Their names can hold commas.
+pub(crate) const AUTHORS_APART: char = '\n';
+
+/// The authors, from one a line, in one line.
+pub(crate) fn authors_line(authors: &str) -> String {
+    authors.replace(AUTHORS_APART, ", ")
+}
+
 fn clip(text: &str) -> Box<str> {
     let mut end = MAX_TEXT.min(text.len());
     while !text.is_char_boundary(end) {
@@ -299,9 +357,7 @@ fn read_details(
     let mut description = None;
     book.language = Box::default();
     book.retry = false;
-    let epub = file
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("epub"));
+    let epub = is_epub(file);
     let mut readable = true;
     if epub {
         let name = file.file_name().unwrap_or_default().to_string_lossy();
@@ -311,7 +367,7 @@ fn read_details(
         match meta {
             Ok(meta) => {
                 title = meta.title.filter(|t| !t.trim().is_empty());
-                authors = meta.authors.map(|a| a.replace('\n', ", "));
+                authors = meta.authors;
                 series = meta.series;
                 index = meta.series_index;
                 tags = meta.keywords;
@@ -327,27 +383,33 @@ fn read_details(
     if let Some(listed) = listed {
         title = title.or_else(|| Some(listed.title.clone()).filter(|t| !t.is_empty()));
         authors =
-            authors.or_else(|| (!listed.authors.is_empty()).then(|| listed.authors.join(", ")));
+            authors.or_else(|| (!listed.authors.is_empty()).then(|| listed.authors.join("\n")));
         if series.is_none() {
             (series, index) = (listed.series.clone(), listed.series_index);
         }
         tags = tags.or_else(|| (!listed.tags.is_empty()).then(|| listed.tags.join("\n")));
     }
     if let Some(custom) = custom {
-        let [own_title, own_authors, own_description] = custom_props(custom);
-        description = own_description.or(description);
-        title = own_title.or(title);
-        authors = own_authors.map(|a| a.replace('\n', ", ")).or(authors);
+        let own = custom_props(custom);
+        description = own.description.or(description);
+        title = own.title.or(title);
+        authors = own.authors.or(authors);
+        // A series of the user's own has their number, or none.
+        if own.series.is_some() {
+            index = None;
+        }
+        series = own.series.or(series);
+        index = own.series_index.or(index);
+        tags = own.keywords.or(tags);
     }
-    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-    let named = stem.rsplit_once(" - ").unwrap_or((&stem, ""));
+    let named = from_file_name(file);
     // A title from the book goes with no author guessed from the file's name.
     let authors = authors.unwrap_or_else(|| match &title {
         Some(_) => String::new(),
-        None => named.1.to_owned(),
+        None => named.authors,
     });
     book.description = description.map_or_else(Box::default, |d| one_line(&d));
-    book.title = clip(title.as_deref().unwrap_or(named.0));
+    book.title = clip(title.as_deref().unwrap_or(&named.title));
     book.authors = clip(&authors);
     book.series = series.map_or_else(Box::default, |s| clip(&s));
     book.series_index = index.unwrap_or(0.0) as f32;
@@ -370,12 +432,8 @@ fn one_line(html: &str) -> Box<str> {
 pub(crate) fn read_record(own: &RecordFolders, path: &str, book: &mut Book) {
     let Ok(kept) = own.open(path) else { return };
     let share = kept.share_without_notes().or(kept.saved_place().fraction);
-    book.permille = (share.unwrap_or(0.0).clamp(0.0, 1.0) * f64::from(PERMILLE)) as u16;
-    book.status = match kept.status() {
-        Some(reading_data::ReadingStatus::Finished) => ReadingStatus::Finished,
-        Some(reading_data::ReadingStatus::SetAside) => ReadingStatus::SetAside,
-        _ => ReadingStatus::Reading,
-    };
+    book.progress = Progress::from_record(share.unwrap_or(0.0));
+    book.status = ReadingStatus::of_record(kept.status());
     book.pages = kept.pages().unwrap_or(0);
     book.chapter = kept
         .table()
@@ -391,13 +449,45 @@ fn record_dates(folder: &Path) -> (i64, i64) {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let date = modified(&entry.path());
-        if name == "custom_metadata.lua" {
+        if name == record::CUSTOM_DETAILS {
             custom = date;
-        } else if name.starts_with("metadata.") {
+        } else if name.starts_with(record::FILE_PREFIX) {
             state = state.max(date);
         }
     }
     (state, custom)
+}
+
+/// The book's name in the list, if the file in `folder` is one to list: not a
+/// folder, and not a script.
+fn book_in(folder: &Path, kind: Kind, file: &Path) -> Option<BookPath> {
+    let script = file
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("sh"));
+    (kind == Kind::Book && !script)
+        .then(|| BookPath::below(folder, file))
+        .flatten()
+}
+
+/// The files to look through. Fails if the storage is not there, as far as can
+/// be told from the books `previous` had.
+fn list_files(folder: &Path, previous: &Catalogue) -> Result<Listing, ScanError> {
+    let options = Options {
+        sort: SortBy::Name,
+        flat: true,
+        with_stat: true,
+        extra_extensions: KASHKOL_LISTS_TOO.map(str::to_owned).into(),
+        ..Options::default()
+    };
+    let listing = book_library::list(folder, &options).map_err(|_| ScanError::Unavailable)?;
+    // Storage that has gone can look like an empty folder.
+    if listing.items.is_empty()
+        && !previous.books.is_empty()
+        && fs::read_dir(folder).map_or(true, |mut d| d.next().is_none())
+    {
+        return Err(ScanError::Unavailable);
+    }
+    Ok(listing)
 }
 
 /// Looks through `folder`. What `previous` knows about unchanged files is kept,
@@ -411,20 +501,7 @@ pub fn scan(
     control: &Control,
 ) -> Result<Scanned, ScanError> {
     control.touch_pause.wait(&control.cancel);
-    let options = Options {
-        sort: SortBy::Name,
-        flat: true,
-        with_stat: true,
-        ..Options::default()
-    };
-    let listing = book_library::list(folder, &options).map_err(|_| ScanError::Unavailable)?;
-    // Storage that has gone can look like an empty folder.
-    if listing.items.is_empty()
-        && !previous.books.is_empty()
-        && fs::read_dir(folder).map_or(true, |mut d| d.next().is_none())
-    {
-        return Err(ScanError::Unavailable);
-    }
+    let listing = list_files(folder, previous)?;
     control.total.store(listing.items.len(), Ordering::Relaxed);
     let mut calibre: HashMap<PathBuf, ListedBook> = CalibreList::open(folder)
         .map(|list| list.books().map(|b| (PathBuf::from(&b.lpath), b)).collect())
@@ -439,7 +516,9 @@ pub fn scan(
     });
     if let Some(own) = own.as_ref().filter(|_| !control.names_only) {
         let paths: Vec<PathBuf> = listing.items.iter().map(|e| listing.path(e)).collect();
-        own.follow_moves(paths.iter().filter_map(|p| p.to_str()));
+        let paths = || paths.iter().filter_map(|p| p.to_str());
+        own.follow_moves(paths());
+        own.copy_records_under_plain_names(paths());
     }
 
     let mut books = Vec::with_capacity(listing.items.len());
@@ -450,10 +529,7 @@ pub fn scan(
         }
         control.done.fetch_add(1, Ordering::Relaxed);
         let file = listing.path(entry);
-        let script = file
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("sh"));
-        let (Kind::Book, false, Ok(path)) = (entry.kind, script, file.strip_prefix(folder)) else {
+        let Some(path) = book_in(folder, entry.kind, &file) else {
             continue;
         };
         if let Some(seen) = &control.seen {
@@ -468,8 +544,8 @@ pub fn scan(
             .zip(name)
             .and_then(|(own, name)| own.own_folder(name));
         let (state, custom) = store.as_deref().map_or((0, 0), record_dates);
-        let listed = calibre.remove(path);
-        let old = previous.position(path).map(|i| &previous.books[i]);
+        let listed = calibre.remove(path.as_path());
+        let old = previous.position(&path).map(|i| &previous.books[i]);
         let same = old.filter(|o| {
             !rebuild
                 && !o.retry
@@ -481,7 +557,7 @@ pub fn scan(
             None => {
                 control.touch_pause.wait(&control.cancel);
                 let mut book = Book {
-                    path: path.to_owned(),
+                    path: path.clone(),
                     size,
                     modified: changed_at,
                     custom,
@@ -496,19 +572,19 @@ pub fn scan(
                     let own_details = store
                         .as_deref()
                         .filter(|_| custom != 0)
-                        .map(|s| s.join("custom_metadata.lua"));
+                        .map(|s| s.join(record::CUSTOM_DETAILS));
                     if !read_details(&file, own_details.as_deref(), listed.as_ref(), &mut book) {
-                        failed.push(path.to_owned());
+                        failed.push(path.as_path().to_owned());
                     }
                 }
                 book
             }
         };
         if old.is_some_and(|o| !rebuild && o.record == state) {
-            let old = old.map(|o| (o.status, o.permille, o.pages, o.chapter.clone()));
-            (book.status, book.permille, book.pages, book.chapter) = old.unwrap_or_default();
+            let old = old.map(|o| (o.status, o.progress, o.pages, o.chapter.clone()));
+            (book.status, book.progress, book.pages, book.chapter) = old.unwrap_or_default();
         } else {
-            (book.status, book.permille, book.pages, book.chapter) = Default::default();
+            (book.status, book.progress, book.pages, book.chapter) = Default::default();
             if let Some((own, name)) = own.as_ref().zip(name).filter(|_| state != 0) {
                 control.touch_pause.wait(&control.cancel);
                 read_record(own, name, &mut book);
@@ -540,7 +616,7 @@ fn name_only(file: &Path, listed: Option<&ListedBook>, book: &mut Book) {
     let name = from_file_name(file);
     let (title, authors) = match listed {
         Some(listed) if !listed.title.trim().is_empty() => {
-            (listed.title.clone(), listed.authors.join(", "))
+            (listed.title.clone(), listed.authors.join("\n"))
         }
         _ => (name.title, name.authors),
     };
@@ -606,186 +682,4 @@ impl Drop for Scan {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use std::time::Instant;
-
-    fn folder(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("kashkol-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        path
-    }
-
-    #[test]
-    fn a_first_look_opens_no_book_and_the_next_reads_them() {
-        let folder = folder("quick");
-        fs::write(folder.join("A Tale - Someone.epub"), "not a zip").unwrap();
-        let control = Control {
-            names_only: true,
-            ..Control::default()
-        };
-        let quick = scan(&folder, None, &Catalogue::default(), false, &control)
-            .ok()
-            .unwrap();
-        let book = &quick.catalogue.books[0];
-        assert_eq!((&*book.title, &*book.authors), ("A Tale", "Someone"));
-        assert_eq!(quick.read, 0);
-        assert_eq!(run(&folder, &quick.catalogue, false).read, 1);
-    }
-
-    fn run(folder: &Path, previous: &Catalogue, rebuild: bool) -> Scanned {
-        scan(
-            folder,
-            Some(&folder.join("data")),
-            previous,
-            rebuild,
-            &Control::default(),
-        )
-        .ok()
-        .unwrap()
-    }
-
-    #[test]
-    fn only_changed_books_are_read_again() {
-        let dir = folder("scan");
-        fs::create_dir_all(dir.join("বই")).unwrap();
-        fs::write(dir.join("A.epub"), "broken").unwrap();
-        fs::write(dir.join("বই/গল্প - লেখক.pdf"), "x").unwrap();
-        fs::write(dir.join("shortcut.sh"), "x").unwrap();
-        let own = RecordFolders::own(&dir.join("data"));
-        let kept = own
-            .own_folder(dir.join("A.epub").to_str().unwrap())
-            .unwrap();
-        fs::create_dir_all(&kept).unwrap();
-        fs::write(
-            kept.join("metadata.epub.lua"),
-            r#"return { ["percent_finished"] = 0.25, ["summary"] = { ["status"] = "reading" } }"#,
-        )
-        .unwrap();
-        let first = run(&dir, &Catalogue::default(), false);
-        assert_eq!(first.read, 2);
-        assert_eq!(first.failed, [PathBuf::from("A.epub")]);
-        let a = &first.catalogue.books[0];
-        assert_eq!(
-            (&*a.title, a.status, a.permille),
-            ("A", ReadingStatus::Reading, 250)
-        );
-        let b = &first.catalogue.books[1];
-        assert_eq!((&*b.title, &*b.authors), ("গল্প", "লেখক"));
-        assert_eq!(first.catalogue.current(), Some(0));
-
-        let again = run(&dir, &first.catalogue, false);
-        assert_eq!(again.read, 0);
-        assert_eq!(run(&dir, &first.catalogue, true).read, 2);
-        fs::write(dir.join("A.epub"), "broken, longer").unwrap();
-        assert_eq!(run(&dir, &first.catalogue, false).read, 1);
-        fs::remove_file(dir.join("A.epub")).unwrap();
-        assert_eq!(run(&dir, &first.catalogue, false).catalogue.books.len(), 1);
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn calibre_names_the_books_on_its_list() {
-        let dir = folder("listed");
-        fs::write(dir.join("x.epub"), "x").unwrap();
-        fs::write(
-            dir.join("metadata.calibre"),
-            r#"[{"lpath":"x.epub","title":"Real Title","authors":["One","Two"],
-                "series":"S","series_index":2,"tags":["t1","t2"]}]"#,
-        )
-        .unwrap();
-        let first = run(&dir, &Catalogue::default(), false);
-        let x = &first.catalogue.books[0];
-        assert_eq!((&*x.title, &*x.authors), ("Real Title", "One, Two"));
-        // What the user set comes before it.
-        let own = RecordFolders::own(&dir.join("data"))
-            .own_folder(dir.join("x.epub").to_str().unwrap())
-            .unwrap();
-        fs::create_dir_all(&own).unwrap();
-        fs::write(
-            own.join("custom_metadata.lua"),
-            r#"return { ["custom_props"] = { ["title"] = "Mine" } }"#,
-        )
-        .unwrap();
-        let mine = run(&dir, &first.catalogue, false);
-        assert_eq!(&*mine.catalogue.books[0].title, "Mine");
-        assert_eq!(&*mine.catalogue.books[0].authors, "One, Two");
-        fs::remove_dir_all(&own).unwrap();
-        assert_eq!((&*x.series, x.series_index, &*x.tags), ("S", 2.0, "t1\nt2"));
-        fs::write(dir.join("metadata.calibre"), "[]").unwrap();
-        let again = run(&dir, &first.catalogue, false);
-        assert_eq!((&*again.catalogue.books[0].title, again.read), ("x", 1));
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_missing_folder_keeps_the_saved_list() {
-        let dir = folder("gone");
-        fs::write(dir.join("a.pdf"), "x").unwrap();
-        let first = run(&dir, &Catalogue::default(), false);
-        fs::remove_file(dir.join("a.pdf")).unwrap();
-        // Emptied, as under a mount that has gone.
-        let result = scan(&dir, None, &first.catalogue, false, &Control::default());
-        assert!(matches!(result, Err(ScanError::Unavailable)));
-        fs::remove_dir_all(&dir).unwrap();
-        let result = scan(&dir, None, &first.catalogue, false, &Control::default());
-        assert!(matches!(result, Err(ScanError::Unavailable)));
-    }
-
-    #[test]
-    fn the_saved_list_comes_back_and_a_damaged_one_does_not() {
-        let dir = folder("saved");
-        let book = Book {
-            path: "d/নাম.epub".into(),
-            title: "নাম".into(),
-            tags: "a\nb".into(),
-            chapter: "One".into(),
-            size: 5,
-            read: -3,
-            status: ReadingStatus::SetAside,
-            permille: 1000,
-            retry: true,
-            ..Book::default()
-        };
-        let catalogue = Catalogue { books: vec![book] };
-        let file = dir.join("list.kki");
-        catalogue.save(&file).unwrap();
-        assert_eq!(Catalogue::load(&file), catalogue);
-        let data = catalogue.encode();
-        for end in 0..data.len() {
-            assert!(Catalogue::parse(&data[..end]).is_none(), "{end}");
-        }
-        // A full disk or a missing folder leaves no half file.
-        assert!(catalogue.save(&dir.join("no/list.kki")).is_err());
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn five_thousand_books_on_disk() {
-        let dir = folder("many");
-        for i in 0..5000 {
-            fs::write(dir.join(format!("Book {i} - Author {}.epub", i % 300)), "x").unwrap();
-        }
-        let started = Instant::now();
-        let first = run(&dir, &Catalogue::default(), false);
-        let cold = started.elapsed();
-        let started = Instant::now();
-        let again = run(&dir, &first.catalogue, false);
-        let warm = started.elapsed();
-        assert_eq!(
-            (first.read, again.read, again.catalogue.books.len()),
-            (5000, 0, 5000)
-        );
-        let file = dir.join("list.kki");
-        first.catalogue.save(&file).unwrap();
-        let started = Instant::now();
-        assert_eq!(Catalogue::load(&file).books.len(), 5000);
-        println!(
-            "5000 books: first {cold:?}, again {warm:?}, saved list {:?}, {} bytes",
-            started.elapsed(),
-            fs::metadata(&file).unwrap().len()
-        );
-        fs::remove_dir_all(&dir).unwrap();
-    }
-}
+pub(crate) mod tests;

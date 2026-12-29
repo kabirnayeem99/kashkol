@@ -1,4 +1,5 @@
 use crate::{Error, Result};
+use book_files::format::EPUB_INSIDE;
 use kashkol_epub::{
     check_details, check_epub, clean_up_book, count_pages_and_words, CleanUpOptions, CleanUpReport,
     DetailsCheck, Finding,
@@ -111,7 +112,7 @@ impl BookTools {
             series_index: book.series_index,
             languages: book.languages.clone(),
         });
-        if let Some(epub) = find_file(&book, "epub") {
+        if let Some(epub) = book.best_file(&EPUB_INSIDE) {
             findings.extend(check_epub(epub.path.clone())?);
         }
         Ok(findings)
@@ -119,7 +120,7 @@ impl BookTools {
 
     pub fn count_pages(&self, book_id: i64) -> Result<Book> {
         let book = self.library.book(book_id)?;
-        let (pages, words) = if let Some(epub) = find_file(&book, "epub") {
+        let (pages, words) = if let Some(epub) = book.best_file(&EPUB_INSIDE) {
             let count = count_pages_and_words(epub.path.clone())?;
             (
                 u32::try_from(count.pages).unwrap_or(u32::MAX),

@@ -11,15 +11,14 @@ mod strip;
 mod top;
 mod touch;
 
-use std::path::PathBuf;
-
-use kashkol_services::Task;
 use reading_data::LibraryView;
 
 use self::areas::{TOP, UNDER_CHIPS, cell, chips_top, spread};
 use crate::canvas::{Canvas, Rect};
 use crate::cover_cache::CoverPreload;
 use crate::layout::ScreenMetrics;
+use crate::library_filter::{grid_items, strip_book};
+use crate::library_watch::{Gone, TimeLeft};
 use crate::screens::{Context, Refresh, ScreenRequest, draw_with_ui, rows};
 use crate::text::{Line, Placing, Style};
 pub use crate::view::SORTS;
@@ -62,12 +61,9 @@ pub struct LibraryScreen {
     before_group: Option<(usize, bool)>,
     /// Covers of the rows around, being read before they are scrolled to.
     preload: Option<CoverPreload>,
-    /// A book found gone, for which the folder was asked to be read again.
-    gone: Option<PathBuf>,
+    gone: Gone,
     chips: Vec<(Rect, Chip)>,
-    /// The time left being asked for, and of which book in which state.
-    left: Option<(PathBuf, Task<Option<u64>, ()>)>,
-    asked: Option<(PathBuf, i64, u16)>,
+    left: TimeLeft,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +79,10 @@ enum Script {
     Bangla,
     Urdu,
 }
+
+/// How far under the middle of a line its baseline is, in the size of the
+/// words.
+const BASELINE_DOWN: f32 = 0.34;
 
 /// The script of a title, which sets the height of its lines.
 fn script(text: &str) -> Script {
@@ -116,7 +116,7 @@ fn set_lines(
 
 /// A line of text, its middle at the middle of `area`.
 fn words(canvas: &mut Canvas, context: &mut Context, text: &str, style: Style, x: i32, area: Rect) {
-    let baseline = area.y + area.h / 2 + (style.px * 0.34) as i32;
+    let baseline = area.y + area.h / 2 + (style.px * BASELINE_DOWN) as i32;
     context.fonts.label(canvas, text, style, x, baseline);
 }
 
@@ -193,9 +193,7 @@ impl LibraryScreen {
     fn shown(&self, context: &Context) -> Shown {
         let metrics = context.metrics;
         let library = &context.covers.library;
-        let current = library.catalogue.current().filter(|_| {
-            library.filter.folder.as_os_str().is_empty() && library.filter.group.is_none()
-        });
+        let current = strip_book(library);
         let head = current.is_some() && !self.past_head;
         let chips_top = chips_top(&metrics, head);
         let list = context.shared.settings.library_view == LibraryView::List;
@@ -204,12 +202,7 @@ impl LibraryScreen {
         } else {
             metrics.columns.max(1) as usize
         };
-        let items: Vec<usize> = (0..library.items.len())
-            .filter(|&at| match library.items[at] {
-                Item::Book(book) => current != Some(book as usize),
-                Item::Folder { .. } | Item::Group { .. } => true,
-            })
-            .collect();
+        let items = grid_items(library, current);
         let rows = items.len().div_ceil(columns);
         let grid_top = chips_top + metrics.scale(UNDER_CHIPS);
         // Rows of the list share the height; those of the grid keep their

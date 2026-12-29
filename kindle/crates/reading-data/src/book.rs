@@ -5,6 +5,8 @@ use crate::folders::{self, Folders, Loaded, RecordFolders};
 use crate::highlight::{self, Highlight, ReadingStatus};
 use crate::lua::{self, Table, Value};
 use crate::merge::{merge, Newer};
+use crate::page::PageNumber;
+use crate::plain_copy;
 use crate::safe::{self, Existing};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,14 +21,14 @@ pub enum Place {
     /// In reflowable books. `dom_version` is the engine's current one, kept
     /// only if the book has none yet.
     Xpointer { xpointer: String, dom_version: u32 },
-    /// From 1, in PDFs and other books with fixed pages
-    Page(u32),
+    /// In PDFs and other books with fixed pages
+    Page(PageNumber),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SavedPlace {
     pub xpointer: Option<String>,
-    pub page: Option<u32>,
+    pub page: Option<PageNumber>,
     /// 0 to 1, as KOReader stores it
     pub fraction: Option<f64>,
 }
@@ -158,7 +160,7 @@ impl ReadingRecord {
                 .table
                 .number("last_page")
                 .filter(|p| (1.0..=f64::from(u32::MAX)).contains(p))
-                .map(|p| p as u32),
+                .map(|p| PageNumber(p as u32)),
             fraction: self.table.number("percent_finished"),
         }
     }
@@ -178,7 +180,7 @@ impl ReadingRecord {
                         .set("cre_dom_version", Some(f64::from(*dom_version).into()));
                 }
             }
-            Place::Page(page) => t.set("last_page", Some(f64::from(*page).into())),
+            Place::Page(page) => t.set("last_page", Some(f64::from(page.0).into())),
         }
         if fraction.is_finite() {
             let fraction = (fraction.clamp(0.0, 1.0) * FRACTION_STEPS).round() / FRACTION_STEPS;
@@ -533,6 +535,7 @@ impl ReadingRecord {
         self.complete(&mut out)?;
 
         let bytes = self.write(&folders, &out)?;
+        plain_copy::keep(&self.folders, &self.path, &bytes);
         if let Some(md5) = out.str("partial_md5_checksum") {
             self.folders.remember(&md5, &self.path);
         }
