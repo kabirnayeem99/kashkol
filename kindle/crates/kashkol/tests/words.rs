@@ -135,6 +135,7 @@ fn words_are_selected_highlighted_and_removed() {
     ] {
         check(&mut desk, &sources, &root, language, sentence);
     }
+    without_the_menu_marked_text_is_highlighted_at_once(&mut desk, &sources, &root);
     drop(desk);
     the_bars_words_are_whole_on_every_screen();
     one_tap_closes_the_dictionary_and_what_is_under_it();
@@ -270,6 +271,75 @@ fn check(desk: &mut Desk, sources: &Sources, root: &Path, language: &str, senten
     // KOReader's place for it stays empty.
     assert!(!root.join(format!("{language}.sdr")).exists());
     look_at_a_highlight(desk, sources, &path, marked_at);
+}
+
+fn without_the_menu_marked_text_is_highlighted_at_once(
+    desk: &mut Desk,
+    sources: &Sources,
+    root: &Path,
+) {
+    let path = root.join("menu.epub");
+    fs::write(&path, book("The keeper counted the ships again. ", "en")).unwrap();
+    let mut screen = OpenBook::open(&path, sources, &AppSettings::default(), &desk.metrics)
+        .unwrap_or_else(|why| panic!("{why}"));
+    let count = |screen: &mut OpenBook| screen.record().expect("a record").annotations().len();
+    desk.draw(&mut screen);
+    let from = word(&screen, 400);
+    let to = word(&screen, from.1 + 130);
+    let drag = |desk: &mut Desk, screen: &mut OpenBook, from: (i32, i32), to: (i32, i32)| {
+        desk.hold(screen, from);
+        desk.with(|_, context| screen.drag(to.0, to.1, context));
+        desk.with(|_, context| screen.lift(to.0, to.1, context))
+    };
+    // With the menu nothing is marked before the choice.
+    drag(desk, &mut screen, from, to);
+    assert_eq!(count(&mut screen), 0);
+    desk.tap(&mut screen, (500, 1300));
+
+    desk.shared.settings.highlight_menu = false;
+    assert_eq!(
+        drag(desk, &mut screen, from, to),
+        Update(Refresh::Partial),
+        "marked at once"
+    );
+    assert_eq!(count(&mut screen), 1);
+    let marked = screen.record().expect("a record").annotations().to_vec();
+    // The offer of a note goes with its cross.
+    desk.draw(&mut screen);
+    let bar = overlay::bar(&desk.metrics, screen.page_area(), &[], false);
+    let cross = overlay::offer(&desk.metrics, bar).1;
+    desk.tap(&mut screen, (cross.x + 20, cross.y + 20));
+    let shown = desk.draw(&mut screen);
+
+    // A tap on it opens the bar; its handle moved leaves no second highlight.
+    desk.tap(&mut screen, (500, from.1 + 90));
+    assert_ne!(desk.draw(&mut screen), shown);
+    let ends = &marked[0].id();
+    assert_eq!(
+        &screen.record().expect("a record").annotations()[0].id(),
+        ends
+    );
+    let last = {
+        let document = screen.document().expect("a book");
+        let words = document
+            .select(screen.page(), from, to, true)
+            .expect("words");
+        *document
+            .boxes(screen.page(), &words.start, &words.end)
+            .last()
+            .expect("a line")
+    };
+    let handle = (last.x + last.width, last.y + last.height + 10);
+    drag(desk, &mut screen, handle, (handle.0, handle.1 + 130));
+    assert_eq!(count(&mut screen), 1, "one more for a moved handle");
+    desk.tap(&mut screen, (500, 1300));
+
+    // One word held still opens its meaning, and marks nothing.
+    let lower = word(&screen, 900);
+    desk.hold(&mut screen, lower);
+    desk.with(|_, context| screen.lift(lower.0, lower.1, context));
+    assert_eq!(count(&mut screen), 1);
+    desk.shared.settings.highlight_menu = true;
 }
 
 /// Going to a highlight of a closed book moves the saved place only once a

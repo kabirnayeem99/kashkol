@@ -50,7 +50,7 @@
 34 kindle/crates/ui/src/reading.rs
 14 kindle/crates/ui/src/rich.rs
 2 kindle/crates/ui/src/screens.rs
-51 kindle/crates/ui/src/screens/about.rs
+47 kindle/crates/ui/src/screens/about.rs
 18 kindle/crates/ui/src/screens/device.rs
 71 kindle/crates/ui/src/screens/entry.rs
 24 kindle/crates/ui/src/screens/library.rs

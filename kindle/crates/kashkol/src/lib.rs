@@ -29,6 +29,7 @@ pub mod goal;
 pub mod hardware;
 pub(crate) mod highlight_list;
 pub(crate) mod highlighting;
+mod identity;
 pub mod idle;
 #[cfg(target_os = "linux")]
 pub mod kindle;

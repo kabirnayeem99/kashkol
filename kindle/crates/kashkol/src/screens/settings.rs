@@ -18,6 +18,7 @@ use crate::canvas::{Canvas, Rect};
 use crate::clock::change_zone;
 pub(crate) use crate::clock::{clock_and_date, now};
 pub(crate) use crate::hardware::{StorageFree, battery};
+use crate::identity::Identity;
 use crate::idle;
 use crate::layout::ScreenMetrics;
 use crate::library::LibraryScanned;
@@ -432,6 +433,7 @@ pub(crate) fn open_at(context: &mut Context, page: ScreenId) -> Box<dyn Screen> 
     let facts = Facts {
         started_with: context.facts.mode.clone(),
         device: "Kindle PaperWhite 4".into(),
+        identity: Identity::read(Path::new("/")),
         screen: format!("{} × {}, {} ppi", shape.width, shape.height, shape.dpi),
         storage_free: context.shared.storage_free.clone().unwrap_or_default(),
         books,
@@ -485,6 +487,7 @@ mod tests {
             Key::SshStopOnExit => ("ssh_off_on_close", SSH),
             Key::KeyboardLanguageOn(_) => ("KeyboardLanguages::of", SEARCH),
             Key::CloseButton => ("show_close_button", BOOK_PAGE),
+            Key::HighlightMenu => ("highlight_menu", WORDS),
             Key::SleepAfter => ("sleep_after_minutes", APP),
             Key::ShowClock => ("status_clock", READER),
             Key::ShowRead => ("status_read_percent", READER),

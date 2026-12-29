@@ -11,6 +11,7 @@ use ui::screens::{SLEEP_SCREENS, ScreenId};
 use crate::appearance::{FONTS, Language, face, set_face};
 use crate::goal;
 pub use crate::hardware::storage_free;
+use crate::identity::Identity;
 
 /// What does not work yet and so is not shown. A row appears when its line
 /// here goes; a test then asks who reads its setting.
@@ -134,6 +135,7 @@ const GESTURE_SLANT: usize = 9;
 pub struct Facts {
     pub started_with: String,
     pub device: String,
+    pub identity: Identity,
     pub screen: String,
     /// Empty until known; see [`storage_free`].
     pub storage_free: String,
@@ -208,6 +210,7 @@ fn switch(settings: &mut AppSettings, key: Key) -> Option<&mut bool> {
         Key::EdgeSwipeLight => &mut settings.swipe_left_edge_light,
         Key::OwnAppearance => &mut settings.ignore_publisher_style,
         Key::CloseButton => &mut settings.show_close_button,
+        Key::HighlightMenu => &mut settings.highlight_menu,
         Key::Hyphenation => &mut settings.hyphenation,
         Key::ShowClock => &mut settings.status_clock,
         Key::ShowRead => &mut settings.status_read_percent,
@@ -385,6 +388,9 @@ impl SettingsData {
             Key::StartedWith => Value::Text(&self.facts.started_with),
             Key::HasTestPage => Value::Bool(true),
             Key::Device => Value::Text(&self.facts.device),
+            Key::Firmware => Value::Text(&self.facts.identity.firmware),
+            Key::SerialNumber => Value::Text(&self.facts.identity.serial_number),
+            Key::WifiAddress => Value::Text(&self.facts.identity.wifi_address),
             Key::Screen => Value::Text(&self.facts.screen),
             Key::StorageFree => Value::Text(&self.facts.storage_free),
             Key::Books => Value::Int(self.facts.books as i64),
@@ -547,6 +553,7 @@ mod tests {
             Key::EdgeSwipeLight,
             Key::OwnAppearance,
             Key::CloseButton,
+            Key::HighlightMenu,
             Key::Hyphenation,
             Key::ShowClock,
             Key::ShowRead,

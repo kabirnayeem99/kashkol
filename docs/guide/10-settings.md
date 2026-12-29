@@ -56,6 +56,7 @@ More on [page 4](04-fonts-and-page.md).
 - **Status line**: opens the page of the status line, below.
 - **Daily goal**: opens the daily goal. See [page 7](07-statistics-and-goal.md).
 - **Highlight style**: changes the style of highlights. See [page 5](05-highlights-notes-bookmarks.md).
+- **Highlight menu**: shows the bar of choices after you mark text. When it is off, the text is highlighted at once, and a tap on the highlight opens the bar. Holding one word opens the dictionary either way. On at first.
 - **Hyphenation**: breaks long words at the end of a line in English books. On at first.
 - **Bold**: 1 to 5. The thickness of the letters. 1 at first.
 - **Alignment**: **Justified** or **Left**. Justified at first.
@@ -128,7 +129,9 @@ Under the list:
 ## About
 
 - **Kashkol**: the version.
-- **Started with**: how Kashkol was started. Its note says "Chosen in the KUAL menu".
+- **Developer**: who makes Kashkol, and their website.
+- **Started with**: how Kashkol was started. Its note says "Chosen in KUAL".
+- **Firmware**, **Serial number** and **Wi-Fi address**: read from the Kindle itself and only shown here. Kashkol never logs or sends them. A row is left out if the Kindle does not tell.
 - **Device**, **Screen**, **Storage free**, **Books** and **Battery**: what Kashkol knows about the Kindle and your library.
 - **Test page**: opens a page to test the screen.
 - **Credits and licences**: the people and the licences of the parts Kashkol uses.
