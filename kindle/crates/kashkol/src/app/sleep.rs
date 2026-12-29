@@ -8,12 +8,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use kashkol_services::Workers;
 
 use super::run::Run;
-use super::{App, Device, Ended, Event};
-use crate::idle;
+use super::{App, Ended};
+use crate::clock::now;
+use crate::device::Device;
+use crate::device::events::Event;
+use crate::device::idle;
+use crate::device::refresh::Refresh;
 use crate::log::clock;
-use crate::reading_time;
-use crate::screens::Refresh;
-use crate::screens::settings::now;
+use crate::reader::reading_time;
 
 /// After waking on a Kindle with ads, when its screen may still be drawn over
 /// the app's: the page is drawn once more, as KOReader does.

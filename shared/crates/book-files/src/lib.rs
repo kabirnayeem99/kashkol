@@ -2,5 +2,7 @@
 //! needs Unicode tables: who wants a normal form makes it before asking.
 
 pub mod format;
+pub mod list;
 pub mod safe_name;
+pub mod series;
 pub mod title;

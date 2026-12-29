@@ -16,10 +16,11 @@ use reading_data::LibraryView;
 use self::areas::{TOP, UNDER_CHIPS, cell, chips_top, spread};
 use crate::canvas::{Canvas, Rect};
 use crate::cover_cache::CoverPreload;
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
 use crate::library_filter::{grid_items, strip_book};
 use crate::library_watch::{Gone, TimeLeft};
-use crate::screens::{Context, Refresh, ScreenRequest, draw_with_ui, rows};
+use crate::screens::{Context, ScreenRequest, draw_with_ui, rows};
 use crate::text::{Line, Placing, Style};
 pub use crate::view::SORTS;
 use crate::view::{Filter, Grid, Item, Sort, SubjectFilter};
@@ -83,6 +84,8 @@ enum Script {
 /// How far under the middle of a line its baseline is, in the size of the
 /// words.
 const BASELINE_DOWN: f32 = 0.34;
+/// The least of a cover worth showing at the foot of the screen.
+const PEEK_LEAST: i32 = 60;
 
 /// The script of a title, which sets the height of its lines.
 fn script(text: &str) -> Script {
@@ -169,6 +172,18 @@ impl Shown {
         let from = (top * self.grid.columns).min(self.grid.items);
         let to = (from + self.rows(top, metrics) * self.grid.columns).min(self.grid.items);
         from..to
+    }
+
+    /// The row after those of the screen, if the tops of its covers fill the
+    /// room left at the foot. They come after the items of `drawn`.
+    fn peeked(&self, top: usize, metrics: &ScreenMetrics) -> std::ops::Range<usize> {
+        let drawn = self.drawn(top, metrics);
+        let below = self.cell(top, drawn.len(), metrics).y;
+        let room = metrics.screen.height - below;
+        if self.list || room < metrics.scale(PEEK_LEAST) {
+            return drawn.end..drawn.end;
+        }
+        drawn.end..(drawn.end + self.grid.columns).min(self.grid.items)
     }
 
     /// Where the item in place `slot` of the screen is.

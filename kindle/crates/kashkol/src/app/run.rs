@@ -4,12 +4,15 @@ use std::io;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
-use super::{App, Device, Ended, Event, Limits, memory, union};
+use super::{App, Ended, Limits, memory, union};
 use crate::canvas::Rect;
-use crate::idle::Idle;
+use crate::device::Device;
+use crate::device::events::Event;
+use crate::device::events::Message;
+use crate::device::idle::Idle;
+use crate::device::refresh::Refresh;
+use crate::device::touch::Gesture;
 use crate::loading::Loading;
-use crate::screens::{Message, Refresh};
-use crate::touch::Gesture;
 
 /// What the main loop keeps from one turn to the next.
 pub(super) struct Run {

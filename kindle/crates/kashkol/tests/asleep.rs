@@ -14,19 +14,21 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use common::{fonts_folder, zip};
-use kashkol::app::{App, Device, Ended, Event, Limits};
+use kashkol::app::{App, Ended, Limits};
 use kashkol::canvas::Canvas;
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::Device;
+use kashkol::device::events::Event;
+use kashkol::device::events::{Message, Post};
+use kashkol::device::hardware::Tools;
+use kashkol::device::refresh::Refresh;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::loading::Loading;
 use kashkol::log::Log;
-use kashkol::screens::panel::Tools;
 use kashkol::screens::reading::OpenBook;
-use kashkol::screens::{
-    Context, Message, Post, Refresh, Screen, ScreenRequest, Sources, TestPageFacts,
-};
+use kashkol::screens::{Context, Screen, ScreenRequest, Sources, TestPageFacts};
 use kashkol::text::Fonts;
-use kashkol::touch::Gesture;
 
 fn app() -> App {
     App::new(

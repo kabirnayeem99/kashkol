@@ -5,14 +5,16 @@ use reading_data::AppSettings;
 use ui::reading::Tap;
 
 use super::OpenBook;
-use crate::counted::NotePages;
+use crate::clock::now;
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
+use crate::reader::counted::NotePages;
+use crate::reader::toolbar_state::ToolbarState;
 use crate::screens::book_search::Bar;
 use crate::screens::bookmarks::{self, PlaceFinder};
 use crate::screens::links;
-use crate::screens::settings::now;
 use crate::screens::words::Words;
-use crate::screens::{Context, Refresh, ScreenName, ScreenRequest, ShownBook, toolbar};
+use crate::screens::{Context, ScreenName, ScreenRequest, ShownBook, toolbar};
 
 impl OpenBook {
     /// The words on the card of a note or an address. For the tests.
@@ -27,8 +29,8 @@ impl OpenBook {
         self.links.card_text()
     }
 
-    pub(super) fn toolbar_state<'a>(&'a self, notes: &'a NotePages) -> toolbar::ToolbarState<'a> {
-        toolbar::ToolbarState {
+    pub(super) fn toolbar_state<'a>(&'a self, notes: &'a NotePages) -> ToolbarState<'a> {
+        ToolbarState {
             language: &self.language,
             page: self.page,
             pages: self.pages,

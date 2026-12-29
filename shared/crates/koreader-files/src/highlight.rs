@@ -60,6 +60,12 @@ pub struct Highlight {
     pub style: Option<String>,
 }
 
+/// Whether two positions can be on one page of a PDF. One whose page is not
+/// known can be on any.
+pub fn same_page(one: Option<f64>, other: Option<f64>) -> bool {
+    one.zip(other).is_none_or(|(one, other)| one == other)
+}
+
 /// Whether KOReader wrote the `text` of a bookmark from before 2024 itself:
 /// "Page 3 the highlighted words @ 2023-01-01 10:00:00". If not, it is the
 /// user's note, also where it repeats the highlighted words.

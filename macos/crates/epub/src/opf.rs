@@ -2,10 +2,12 @@
 
 use std::collections::HashSet;
 
+use crate::cover::meta_link;
 use crate::error::{invalid, Result};
 use crate::href;
 use crate::markup::{Edits, TokenKind};
 use crate::tree::Tree;
+use epub_rules::cover::{cover_items, ManifestItem};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Item {
@@ -121,17 +123,38 @@ impl Opf {
         self.items.iter().find(|i| i.name.as_deref() == Some(name))
     }
 
-    pub fn cover_item(&self) -> Option<&Item> {
-        self.items
+    /// Asks with the manifest as the shared cover rule takes it
+    pub fn with_manifest<T>(&self, ask: impl FnOnce(&[ManifestItem]) -> T) -> T {
+        let properties: Vec<String> = self.items.iter().map(|i| i.properties.join(" ")).collect();
+        let items: Vec<ManifestItem> = self
+            .items
             .iter()
-            .find(|i| i.properties.iter().any(|p| p == "cover-image"))
-            .or_else(|| {
-                let content = self.cover_meta.as_deref()?;
-                self.item(content).or_else(|| {
-                    let name = href::resolve(&self.path, content)?;
-                    self.item_named(&name)
-                })
+            .zip(&properties)
+            .map(|(item, properties)| ManifestItem {
+                id: &item.id,
+                href: item.name.as_deref().unwrap_or_default(),
+                media_type: &item.media_type,
+                properties,
             })
+            .collect();
+        ask(&items)
+    }
+
+    /// The pictures the package declares as its cover, the one to take first at
+    /// the front
+    pub fn declared_covers(&self) -> Vec<&Item> {
+        let meta = self.cover_meta.as_deref().unwrap_or_default();
+        let link = meta_link(&self.path, meta);
+        let found = self.with_manifest(|items| cover_items(items, meta, &link, self.epub3));
+        found.declared.iter().map(|&at| &self.items[at]).collect()
+    }
+
+    /// Whether the `cover` meta names no item of the manifest at all
+    pub fn cover_meta_is_lost(&self) -> bool {
+        self.cover_meta.as_deref().is_some_and(|meta| {
+            let named = href::resolve(&self.path, meta);
+            self.item(meta).is_none() && named.and_then(|name| self.item_named(&name)).is_none()
+        })
     }
 
     pub fn without_items(&self, remove: &dyn Fn(&Item) -> bool) -> Option<String> {
@@ -327,7 +350,8 @@ impl Opf {
         {
             return true;
         }
-        tree.attribute(node, "name").as_deref() == Some("cover") && self.cover_item().is_some()
+        tree.attribute(node, "name").as_deref() == Some("cover")
+            && !self.declared_covers().is_empty()
     }
 }
 
@@ -343,4 +367,33 @@ fn words(value: Option<String>) -> Vec<String> {
         .split_whitespace()
         .map(str::to_owned)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn covers(version: &str, manifest: &str) -> Vec<String> {
+        let text = format!(
+            r#"<package version="{version}"><metadata><meta name="cover" content="old"/></metadata>
+            <manifest>{manifest}</manifest><spine/></package>"#
+        );
+        let opf = Opf::parse("o/c.opf", text).unwrap();
+        let declared = opf.declared_covers();
+        declared.iter().map(|item| item.id.clone()).collect()
+    }
+
+    #[test]
+    fn the_tools_take_the_same_declared_cover_as_the_library() {
+        let both = r#"<item id="new" href="new.jpg" media-type="image/jpeg" properties="cover-image"/>
+            <item id="old" href="old.jpg" media-type="image/jpeg"/>"#;
+        assert_eq!(covers("2.0", both), ["old", "new"]);
+        assert_eq!(covers("3.0", both), ["new", "old"]);
+    }
+
+    #[test]
+    fn a_page_is_not_taken_for_the_cover_picture() {
+        let page = r#"<item id="old" href="c.xhtml" media-type="application/xhtml+xml"/>"#;
+        assert!(covers("2.0", page).is_empty());
+    }
 }

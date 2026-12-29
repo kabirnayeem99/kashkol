@@ -232,7 +232,9 @@ impl LibraryScreen {
     /// still to be read.
     pub(super) fn draw_cells(&mut self, canvas: &mut Canvas, context: &mut Context, shown: &Shown) {
         let metrics = context.metrics;
-        for (slot, at) in shown.drawn(self.top_row, &metrics).enumerate() {
+        let whole = shown.drawn(self.top_row, &metrics);
+        let peeked = shown.peeked(self.top_row, &metrics);
+        for (slot, at) in whole.chain(peeked).enumerate() {
             let item = shown.items[at];
             let area = shown.cell(self.top_row, slot, &metrics);
             let book = Self::book_of(context, item);

@@ -9,18 +9,19 @@ use reading_data::{AppSettings, ReadingStatus, RecordFolders};
 use super::mark::MarkInMargin;
 use super::parts::{LayoutProcess, SectionOnly};
 use super::{FORCED_FONTS, OpenBook, reading_line_height};
-use crate::appearance::{BookLanguage, Language, page_style};
 use crate::canvas::Rect;
 use crate::canvas::WHITE;
-use crate::counted::{NotePages, page_of_share};
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
 use crate::log;
-use crate::reading_time;
+use crate::reader::appearance::{BookLanguage, Language, page_style};
+use crate::reader::counted::{NotePages, page_of_share};
+use crate::reader::reading_time;
+use crate::reader::section_log::SectionLog;
 use crate::screens::links::Links;
 use crate::screens::pages::{self, FixedBook};
 use crate::screens::words::Words;
-use crate::screens::{Refresh, ShownBook, Sources, toolbar};
-use crate::section_log::SectionLog;
+use crate::screens::{ShownBook, Sources, toolbar};
 
 /// The endings of the kinds of book the engine may open.
 const OPENABLE: [&str; 14] = [

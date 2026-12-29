@@ -13,10 +13,10 @@ use super::book_search::Entry;
 use super::words::overlay::{self, Question};
 use crate::canvas::{Canvas, Rect};
 use crate::clock::record_time as now;
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
-pub use crate::notes::forget;
-use crate::notes::{self, Draft};
-use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, Shared, draw_with_ui};
+use crate::reader::notes::{self, Draft};
+use crate::screens::{Context, Screen, ScreenName, ScreenRequest, Shared, draw_with_ui};
 
 /// How long the finger rests before the words are put in their file.
 const REST: Duration = Duration::from_secs(1);

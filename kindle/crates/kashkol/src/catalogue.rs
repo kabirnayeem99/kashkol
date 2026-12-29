@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
 use book_files::format::KASHKOL_LISTS_TOO;
+use book_files::{list, series};
 use book_library::{Kind, Listing, Options, SortBy};
 use kashkol_services::calibre::{CalibreList, ListedBook};
 use reading_data::{Progress, RecordFolders, record};
@@ -27,7 +28,9 @@ use replace_file::{Leftover, Safety, replace};
 use crate::description::plain_text;
 use crate::file_details::{custom_props, from_file_name, is_epub, open_quietly};
 
-const MAGIC: &[u8; 4] = b"KKI4";
+const MAGIC: &[u8; 4] = b"KKI5";
+/// The list when a book without a number in its series was numbered 0.
+const MAGIC_ZERO_NONE: &[u8; 4] = b"KKI4";
 /// The list when its authors were in one line, and before that when it had no
 /// descriptions and page counts: read, and each book looked into again.
 const MAGIC_ONE_LINE: &[u8; 4] = b"KKI3";
@@ -241,18 +244,21 @@ impl Catalogue {
         let mut parser = Parser(data);
         let magic = parser.take(MAGIC.len())?;
         let short = magic == MAGIC_SHORT;
-        let old = short || magic == MAGIC_ONE_LINE;
-        if !old && magic != MAGIC {
+        let zero_is_none = short || magic == MAGIC_ONE_LINE || magic == MAGIC_ZERO_NONE;
+        if !zero_is_none && magic != MAGIC {
             return None;
         }
         let count = u32::from_le_bytes(parser.number()?) as usize;
         let mut books = Vec::with_capacity(count.min(data.len() / SMALLEST_BOOK));
         for _ in 0..count {
-            let book = parser.book(short)?;
-            books.push(Book {
-                retry: book.retry || old,
-                ..book
-            });
+            let mut book = parser.book(short)?;
+            if zero_is_none {
+                book.retry = true;
+                if book.series_index == 0.0 {
+                    book.series_index = series::NO_NUMBER;
+                }
+            }
+            books.push(book);
         }
         parser.0.is_empty().then_some(Catalogue { books })
     }
@@ -410,10 +416,10 @@ fn read_details(
     });
     book.description = description.map_or_else(Box::default, |d| one_line(&d));
     book.title = clip(title.as_deref().unwrap_or(&named.title));
-    book.authors = clip(&authors);
+    book.authors = clip(&list::tidy(authors.lines()).join("\n"));
     book.series = series.map_or_else(Box::default, |s| clip(&s));
-    book.series_index = index.unwrap_or(0.0) as f32;
-    book.tags = tags.map_or_else(Box::default, |s| clip(&s));
+    book.series_index = index.map_or(series::NO_NUMBER, |n| n as f32);
+    book.tags = tags.map_or_else(Box::default, |s| clip(&list::tidy(s.lines()).join("\n")));
     readable
 }
 

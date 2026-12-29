@@ -1,13 +1,12 @@
 //! What the library says of a book: its number in its series, the line of who
 //! wrote it and how far it is read.
 
+use book_files::series;
 use reading_data::Progress;
 
 use crate::catalogue::{Book, ReadingStatus, authors_line};
 use crate::view::counted;
 
-/// A series number is told to two places.
-const PLACES: f32 = 100.0;
 /// The pages that give the shortest bar and the longest.
 const SHORTEST_BOOK: u32 = 50;
 const LONGEST_BOOK: u32 = 1000;
@@ -16,8 +15,8 @@ const UNKNOWN_LENGTH: i32 = Progress::FULL.0 as i32 / 2;
 
 /// "#1", "#1.5", "#12": the book's number in its series.
 pub(crate) fn series_number(book: &Book) -> Option<String> {
-    let index = (book.series_index * PLACES).round() / PLACES;
-    (!book.series.is_empty() && index > 0.0).then(|| format!("#{index}"))
+    let number = series::shown_number(book.series_index)?;
+    (!book.series.is_empty()).then(|| format!("#{number}"))
 }
 
 /// The authors, and after them the series where numbers are asked for.
@@ -101,7 +100,7 @@ mod tests {
         assert_eq!(byline(&book(), true), "A Writer · Made Up #1.5");
         let nameless = Book {
             authors: "".into(),
-            series_index: 0.0,
+            series_index: series::NO_NUMBER,
             ..book()
         };
         assert_eq!(byline(&nameless, true), "Made Up");

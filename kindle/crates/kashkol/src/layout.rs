@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::model;
+use crate::device::model;
 use replace_file::{Leftover, Safety, replace};
 
 /// Raised when the arithmetic below changes, so kept files are worked out again.

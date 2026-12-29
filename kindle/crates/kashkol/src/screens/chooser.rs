@@ -13,11 +13,12 @@ use ui::size::{self, height, line, space, text};
 use ui::widgets::{Row, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
 use crate::picture::Failure;
 use crate::picture_chooser::{self, Decoded, Listing, Maker, Previewed, sleep_on};
 use crate::screens::nodes::{self, Build};
-use crate::screens::{Context, Refresh, Screen, ScreenRequest, Shared};
+use crate::screens::{Context, Screen, ScreenRequest, Shared};
 use crate::sleep_pictures::{self, Previews};
 
 /// Where the list starts and ends; the foot is under it.

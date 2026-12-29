@@ -11,16 +11,20 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use common::{fonts_folder, zip};
-use kashkol::app::{App, Device, Event, Limits};
+use kashkol::app::{App, Limits};
 use kashkol::canvas::{Canvas, Rect, WHITE};
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::Device;
+use kashkol::device::events::Event;
+use kashkol::device::events::Post;
+use kashkol::device::hardware::Tools;
+use kashkol::device::refresh::Refresh;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
-use kashkol::screens::panel::Tools;
 use kashkol::screens::reading::OpenBook;
-use kashkol::screens::{Fixed, Post, Refresh, TestPageFacts};
+use kashkol::screens::{Fixed, TestPageFacts};
 use kashkol::text::Fonts;
-use kashkol::touch::Gesture;
 use reading_data::AppSettings;
 
 fn book() -> Vec<u8> {

@@ -21,8 +21,7 @@ const SIZE_UNITS: [(&str, u64, u32); 4] = [
 /// the end
 pub fn file_size(bytes: u64) -> String {
     if bytes < LEAST_KB {
-        let s = if bytes == 1 { "" } else { "s" };
-        return format!("{bytes} byte{s}");
+        return plurals::counted(bytes, "byte");
     }
     let [smaller @ .., largest] = SIZE_UNITS;
     // macOS goes on to the next unit a little before a thousand of one

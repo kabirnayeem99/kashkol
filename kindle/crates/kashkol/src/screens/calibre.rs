@@ -16,9 +16,10 @@ use ui::widgets::ScreenSize;
 
 use crate::calibre_transfer::{COVER_HIGH, State, Transfer};
 use crate::canvas::{Canvas, Rect};
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
 use crate::screens::nodes::{self, Build};
-use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, WorkerAnswered};
+use crate::screens::{Context, Screen, ScreenName, ScreenRequest, WorkerAnswered};
 
 /// Progress is drawn no more often than this.
 const PACE: Duration = Duration::from_secs(1);
@@ -60,11 +61,7 @@ struct Calibre {
 }
 
 fn counted(n: u32, what: &str) -> String {
-    if n == 1 {
-        format!("1 book {what}")
-    } else {
-        format!("{n} books {what}")
-    }
+    format!("{} {what}", plurals::counted(n.into(), "book"))
 }
 
 impl Calibre {
@@ -165,11 +162,8 @@ fn line(b: &mut Build<Tap>, words: &str, y: i32, px: i32, bold: bool) {
 
 /// The question before books are removed.
 fn removal(b: &mut Build<Tap>, titles: &[String]) {
-    let heading = if titles.len() == 1 {
-        "calibre asks to delete 1 book".to_owned()
-    } else {
-        format!("calibre asks to delete {} books", titles.len())
-    };
+    let books = plurals::counted(titles.len() as u64, "book");
+    let heading = format!("calibre asks to delete {books}");
     line(b, &heading, STATE, text::TITLE, true);
     let row = |i: usize| NAMES + NAME_APART * i as i32;
     for (i, title) in titles.iter().take(NAMED).enumerate() {

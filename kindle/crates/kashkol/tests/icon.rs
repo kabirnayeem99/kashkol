@@ -9,17 +9,19 @@ use std::io::BufReader;
 use std::path::Path;
 
 use common::fonts_folder;
-use kashkol::canvas::{BLACK, Canvas, Rect, WHITE};
-use kashkol::desktop::write_png;
+use kashkol::canvas::{BLACK, Canvas, Rect};
+use kashkol::device::desktop::write_png;
 use kashkol::text::{Fonts, Placing, Style};
 
 const WIDTH: i32 = 400;
 const HEIGHT: i32 = 600;
 /// The frame, and the drawing inside it.
 const FRAME: i32 = 8;
-const SIDE: i32 = 372;
-/// How far each line grows, so that it is still there at a quarter the size.
-const GROWN: i32 = 1;
+const SIDE: i32 = 400;
+/// Where the drawing starts, and the middles of the two names under it.
+const DRAWING_TOP: i32 = 6;
+const URDU_NAME: i32 = 436;
+const NAME: i32 = 540;
 
 fn grey(path: &Path) -> (i32, Vec<u8>) {
     let mut reader = png::Decoder::new(BufReader::new(File::open(path).unwrap()))
@@ -35,33 +37,23 @@ fn grey(path: &Path) -> (i32, Vec<u8>) {
     (info.width as i32, pixels)
 }
 
-/// Black and white only: the drawing with thicker lines, the name below and a
+/// The drawing, the name below in Urdu and English and a
 /// frame around.
 fn icon() -> Canvas {
     let drawing = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/assets/drawing.png");
     let (side, source) = grey(&drawing);
-    // The darkest near each point.
-    let grown = |x: i32, y: i32| {
-        let near = (-GROWN..=GROWN).flat_map(|dy| (-GROWN..=GROWN).map(move |dx| (x + dx, y + dy)));
-        near.filter(|&(x, y)| (0..side).contains(&x) && (0..side).contains(&y))
-            .map(|(x, y)| source[(y * side + x) as usize])
-            .min()
-            .unwrap_or(WHITE)
-    };
     let mut canvas = Canvas::new(WIDTH, HEIGHT);
     let left = (WIDTH - SIDE) / 2;
     for y in 0..SIDE {
         for x in 0..SIDE {
-            let value = grown(x * side / SIDE, y * side / SIDE);
-            canvas.pixels[((y + 40) * WIDTH + x + left) as usize] = value;
+            let value = source[(y * side / SIDE * side + x * side / SIDE) as usize];
+            canvas.pixels[((y + DRAWING_TOP) * WIDTH + x + left) as usize] = value;
         }
     }
     let mut fonts = Fonts::open(&fonts_folder()).unwrap();
+    fonts.label_centred(&mut canvas, "کشکول", Style::new(56.0), WIDTH / 2, URDU_NAME);
     let style = Style::new(86.0).bold();
-    fonts.label_centred(&mut canvas, "Kashkol", style, WIDTH / 2, 490);
-    for value in &mut canvas.pixels {
-        *value = if *value < 140 { BLACK } else { WHITE };
-    }
+    fonts.label_centred(&mut canvas, "Kashkol", style, WIDTH / 2, NAME);
     for side in [
         Rect::new(0, 0, WIDTH, FRAME),
         Rect::new(0, HEIGHT - FRAME, WIDTH, FRAME),

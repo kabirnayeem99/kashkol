@@ -12,6 +12,7 @@ workspace = true
 languages = { path = "../../../shared/crates/languages" }
 book-files = { path = "../../../shared/crates/book-files" }
 file-size = { path = "../../../shared/crates/file-size" }
+plurals = { path = "../../../shared/crates/plurals" }
 kashkol-epub = { path = "../epub" }
 kashkol-library = { path = "../library" }
 kashkol-tools = { path = "../tools" }

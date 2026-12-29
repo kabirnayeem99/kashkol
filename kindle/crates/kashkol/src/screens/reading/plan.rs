@@ -6,10 +6,11 @@ use kashkol_engine::{PageStyle, Setup};
 use reading_data::{AppSettings, RecordFolders};
 
 use super::open::{set_up, style_for};
+use crate::device::events::Post;
 use crate::layout::ScreenMetrics;
-use crate::screens::preparing::{Job, Order};
-use crate::screens::{Post, Sources};
-use crate::section_log::SectionLog;
+use crate::reader::layout_job::{Job, Order};
+use crate::reader::section_log::SectionLog;
+use crate::screens::Sources;
 
 pub(crate) struct LayoutPlan {
     book: PathBuf,

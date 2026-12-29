@@ -9,11 +9,11 @@ use reading_data::{AppSettings, PageNumber, Place as Saved};
 
 use super::{OpenBook, reading_line_height};
 use crate::canvas::{Canvas, Rect};
-use crate::counted::NotePages;
-use crate::reading_time;
+use crate::clock::now;
+use crate::reader::counted::NotePages;
+use crate::reader::reading_time;
+use crate::reader::section_log::LogEntry;
 use crate::screens::Context;
-use crate::screens::settings::now;
-use crate::section_log::LogEntry;
 
 /// An answer from the statistics later than this is not waited for.
 const ANSWER_WAIT: Duration = Duration::from_secs(2);

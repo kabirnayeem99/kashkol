@@ -8,14 +8,17 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use common::fonts_folder;
-use kashkol::app::{App, Device, Event, Limits};
+use kashkol::app::{App, Limits};
 use kashkol::canvas::{BLACK, Canvas, Rect};
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::Device;
+use kashkol::device::events::Event;
+use kashkol::device::refresh::Refresh;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
-use kashkol::screens::{Context, Refresh, Screen, ScreenRequest, TestPageFacts};
+use kashkol::screens::{Context, Screen, ScreenRequest, TestPageFacts};
 use kashkol::text::Fonts;
-use kashkol::touch::Gesture;
 
 type Calls = Arc<Mutex<Vec<String>>>;
 

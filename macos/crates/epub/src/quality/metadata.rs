@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use book_files::list;
 use serde::{Deserialize, Serialize};
 
 use super::{Finding, FindingKind, Severity};
@@ -97,7 +98,7 @@ fn check_authors(details: &DetailsCheck, findings: &mut Vec<Finding>) {
             add("One of the authors is empty or unknown.".into());
             continue;
         }
-        if !seen.insert(author.to_lowercase()) {
+        if !seen.insert(list::key(author)) {
             add(format!("The author {author} is listed twice."));
         }
         if is_garbled(author) {
@@ -140,7 +141,7 @@ fn check_tags(details: &DetailsCheck, findings: &mut Vec<Finding>) {
                 FindingKind::SuspiciousTags,
                 "One of the tags is empty.",
             );
-        } else if !seen.insert(tag.to_lowercase()) {
+        } else if !seen.insert(list::key(tag)) {
             let message = format!("The tag {tag} is there twice.");
             suspicious(findings, FindingKind::SuspiciousTags, message);
         }

@@ -9,11 +9,12 @@ use word_card::{Source, WordCard};
 
 use super::overlay::{self, ours, render, screen_size};
 use crate::canvas::{Canvas, Rect};
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
+use crate::reader::word_lookup::{Gated, choose_dictionaries, word};
 use crate::screens::inbook::status_bar;
 use crate::screens::settings_data::dictionary_choice;
-use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, WorkerAnswered};
-use crate::word_lookup::{Gated, choose_dictionaries, word};
+use crate::screens::{Context, Screen, ScreenName, ScreenRequest, WorkerAnswered};
 
 struct WordCardScreen {
     card: WordCard,

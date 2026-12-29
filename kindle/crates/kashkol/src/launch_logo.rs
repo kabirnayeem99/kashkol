@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::canvas::Canvas;
-use crate::screen_info::{Geometry, parse};
+use crate::device::screen_info::{Geometry, parse};
 use crate::screens::logo::{draw, rows_drawn};
 use crate::text::Fonts;
 

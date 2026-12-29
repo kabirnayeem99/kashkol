@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="../macos/docs/icon.png" width="88" alt="Kashkol icon">
+<img src="../macos/docs/kashkol-logo.png" width="88" alt="Kashkol logo">
 
 # Kashkol documentation
 

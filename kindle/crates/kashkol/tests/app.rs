@@ -9,14 +9,17 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use kashkol::app::{App, Device, Ended, Event, Limits};
+use kashkol::app::{App, Ended, Limits};
 use kashkol::canvas::Canvas;
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::Device;
+use kashkol::device::events::Event;
+use kashkol::device::refresh::Refresh;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
-use kashkol::screens::{Refresh, TestPageFacts};
+use kashkol::screens::TestPageFacts;
 use kashkol::text::Fonts;
-use kashkol::touch::Gesture;
 
 /// The menu, "Exit Kashkol" and "Exit to Kindle".
 const EXIT: [Event; 3] = [

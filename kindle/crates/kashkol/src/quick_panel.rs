@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use ui::quick::{Light, Panel, Toggle, Wifi};
 
 use crate::clock::{clock_and_date, now};
-use crate::hardware::{CONNECTED, POWERD, Report, Tools, WIFID, battery};
-use crate::light::LIGHT_MAX;
-use crate::screens::{Post, Shared};
+use crate::device::events::Post;
+use crate::device::hardware::{CONNECTED, POWERD, Report, Tools, WIFID, battery};
+use crate::device::light::LIGHT_MAX;
+use crate::screens::Shared;
 
 /// The stack of a thread that only starts programs.
 const THREAD_STACK: usize = 128 << 10;

@@ -177,7 +177,7 @@ fn the_saved_list_keeps_its_bytes() {
         pages: 3,
         ..Book::default()
     };
-    let bytes: &[u8] = b"KKI4\x01\0\0\0\
+    let bytes: &[u8] = b"KKI5\x01\0\0\0\
         \x06\0a.epub\x01\0T\x01\0A\x01\0S\0\0\0\x40\x05\0ur-PK\x01\0g\x01\0c\
         \x05\0\0\0\0\0\0\0\x07\0\0\0\0\0\0\0\x09\0\0\0\0\0\0\0\
         \x03\xfa\0\x0b\0\0\0\0\0\0\0\x0d\0\0\0\0\0\0\0\x01\0\x01\0d\x03\0\0\0";

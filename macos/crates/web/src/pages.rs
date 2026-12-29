@@ -127,11 +127,7 @@ fn sort_menu(chosen: &str) -> String {
 }
 
 pub(crate) fn book_count(n: u32) -> String {
-    if n == 1 {
-        "1 book".into()
-    } else {
-        format!("{n} books")
-    }
+    plurals::counted(n.into(), "book")
 }
 
 /// The sorting of this name, if there is one

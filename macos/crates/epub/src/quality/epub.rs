@@ -157,14 +157,15 @@ fn check_files(book: &EpubPackage, findings: &mut Vec<Finding>) {
 fn check_marked_cover(book: &EpubPackage, findings: &mut Vec<Finding>) {
     let opf = &book.opf;
     let guide = opf.guide.iter().find(|g| g.kind == "cover");
-    let cover = opf.cover_item();
+    let covers = opf.declared_covers();
     let exists = |name: &Option<String>| {
         name.as_deref()
             .is_none_or(|name| book.find_similar(name).is_some())
     };
-    let problem = if cover.is_some_and(|item| !exists(&item.name)) {
+    let gone = !covers.is_empty() && covers.iter().all(|item| !exists(&item.name));
+    let problem = if gone {
         Some("The cover image listed in the book does not exist.")
-    } else if cover.is_none() && opf.cover_meta.is_some() {
+    } else if covers.is_empty() && opf.cover_meta_is_lost() {
         Some("The book names a cover image that is not in its manifest.")
     } else if guide.is_some_and(|reference| !exists(&reference.name)) {
         Some("The cover page listed in the guide does not exist.")
@@ -177,7 +178,7 @@ fn check_marked_cover(book: &EpubPackage, findings: &mut Vec<Finding>) {
             Severity::Error,
             message,
         ));
-    } else if cover.is_none() && guide.is_none() {
+    } else if covers.is_empty() && guide.is_none() {
         findings.push(Finding::new(
             FindingKind::MissingCover,
             Severity::Warning,

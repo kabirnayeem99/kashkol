@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use book_files::series;
 use kashkol_services::subjects::Subjects;
 use languages::{author_key, title_key, two_letter_code};
 
@@ -176,7 +177,7 @@ fn order(catalogue: &Catalogue, books: &mut [u32], filter: &Filter, sort: Sort) 
                 b.authors.is_empty(),
                 first_author_key(&b.authors),
                 fold(&b.series),
-                b.series_index.to_bits(),
+                (b.series_index - series::NO_NUMBER).to_bits(),
                 title_key(&fold(&b.title)),
                 i,
             )
@@ -358,11 +359,7 @@ fn first_author_key(authors: &str) -> String {
 }
 
 pub fn counted(count: usize, one: &str) -> String {
-    if count == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{count} {one}s")
-    }
+    plurals::counted(count as u64, one)
 }
 
 /// A list of `items` in rows of `columns`, of which `rows` fit on the screen.

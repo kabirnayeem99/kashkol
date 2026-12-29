@@ -269,7 +269,7 @@ fn old_bookmarks_migrate_as_in_koreader() {
         t.set("pageno", None);
         t
     };
-    let theirs: Vec<Table> = theirs
+    let mut theirs: Vec<Table> = theirs
         .list()
         .map(|v| match v {
             Value::Table(t) => plain(t.clone()),
@@ -277,5 +277,9 @@ fn old_bookmarks_migrate_as_in_koreader() {
         })
         .collect();
     let ours: Vec<Table> = ours.into_iter().map(|a| plain(a.0)).collect();
+    // Without `highlights_imported` KOReader takes a highlight that is in both
+    // tables a second time, as a copy or without its text. Kashkol takes it once
+    theirs.dedup();
+    theirs.retain(|t| t.get("text").is_some());
     assert_eq!(ours, theirs);
 }

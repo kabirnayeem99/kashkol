@@ -12,15 +12,15 @@ use ui::ui::{Reply, Ui};
 use ui::widgets::{Act, Kind, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
+use crate::clock::{clock_and_date, now};
+use crate::device::hardware::battery;
+use crate::device::refresh::Refresh;
+use crate::reader::search_parts::History;
 use crate::screens::details::BookDetailsScreen;
 use crate::screens::inbook;
-use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::settings_data::KeyboardLanguages;
-use crate::screens::{
-    Context, Refresh, Screen, ScreenName, ScreenRequest, components, draw_with_ui,
-};
+use crate::screens::{Context, Screen, ScreenName, ScreenRequest, components, draw_with_ui};
 use crate::search::Found;
-use crate::search_parts::History;
 
 /// What changes while the page is up: the time, the keyboard's languages and
 /// the books.

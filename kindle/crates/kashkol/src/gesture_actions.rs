@@ -4,8 +4,8 @@
 
 use reading_data::AppSettings;
 
+use crate::device::touch::Gesture;
 use crate::layout::ScreenMetrics;
-use crate::touch::Gesture;
 
 /// A swipe down that starts in this share of the screen's height, in percent,
 /// is from the top edge.

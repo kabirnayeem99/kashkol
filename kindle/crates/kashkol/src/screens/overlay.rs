@@ -6,8 +6,9 @@ use ui::ui::{Reply, Ui};
 use ui::widgets::ScreenSize;
 
 use crate::canvas::{Canvas, Rect};
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
-use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, draw_with_ui, registry};
+use crate::screens::{Context, Screen, ScreenName, ScreenRequest, draw_with_ui, registry};
 use ui::screens::ScreenId;
 
 struct Facts;

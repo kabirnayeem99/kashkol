@@ -299,16 +299,18 @@ fn import(
     }
     writeln!(
         out,
-        "{} books in calibre: {} imported, {} imported before, {} matched with books here",
-        report.books_found,
+        "{} in calibre: {} imported, {} imported before, {} matched with books here",
+        plurals::counted(report.books_found as u64, "book"),
         report.books_imported,
         report.books_already_imported,
         report.books_matched
     )?;
     writeln!(
         out,
-        "{} files, {} covers and {} custom columns",
-        report.files_copied, report.covers_copied, report.custom_columns
+        "{}, {} and {}",
+        plurals::counted(report.files_copied as u64, "file"),
+        plurals::counted(report.covers_copied as u64, "cover"),
+        plurals::counted(report.custom_columns as u64, "custom column")
     )?;
     if !report.skipped.is_empty() {
         writeln!(out, "Skipped:")?;

@@ -58,6 +58,7 @@
 - [Tiro Bangla](https://github.com/TiroTypeworks/Indigo): Bengali text
 - [Gulzar](https://github.com/googlefonts/gulzar): Urdu text, modified
 - [Noto Nastaliq Urdu](https://github.com/notofonts/nastaliq): Rare Urdu letters
+- [Aref Ruqaa](https://github.com/aliftype/aref-ruqaa): The letter in the logo
 - [Phosphor Icons](https://phosphoricons.com): Icons
 - [tex-hyphen](https://github.com/hyphenation/tex-hyphen): Hyphenation patterns
 

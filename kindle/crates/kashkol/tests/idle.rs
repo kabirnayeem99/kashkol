@@ -12,16 +12,20 @@ use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use common::fonts_folder;
-use kashkol::app::{App, Device, Event, Limits};
+use kashkol::app::{App, Limits};
 use kashkol::canvas::{Canvas, Rect};
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::Device;
+use kashkol::device::events::Event;
+use kashkol::device::events::Post;
+use kashkol::device::hardware::Tools;
+use kashkol::device::light::Light;
+use kashkol::device::refresh::Refresh;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
-use kashkol::light::Light;
 use kashkol::log::Log;
-use kashkol::screens::panel::Tools;
-use kashkol::screens::{Context, Post, Refresh, Screen, ScreenRequest, Shared, TestPageFacts};
+use kashkol::screens::{Context, Screen, ScreenRequest, Shared, TestPageFacts};
 use kashkol::text::Fonts;
-use kashkol::touch::Gesture;
 use ui::quick::Wifi;
 
 const MINUTE: Duration = Duration::from_millis(100);

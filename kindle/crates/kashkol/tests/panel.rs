@@ -11,16 +11,19 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use common::fonts_folder;
-use kashkol::app::{App, Device, Event, Limits};
+use kashkol::app::{App, Limits};
 use kashkol::canvas::{BLACK, Canvas, Rect};
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::Device;
+use kashkol::device::events::Event;
+use kashkol::device::events::Post;
+use kashkol::device::hardware::Tools;
+use kashkol::device::refresh::Refresh;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
-use kashkol::screens::{
-    Context, Fixed, Post, Refresh, Screen, ScreenRequest, TestPageFacts, panel,
-};
+use kashkol::screens::{Context, Fixed, Screen, ScreenRequest, TestPageFacts, panel};
 use kashkol::text::Fonts;
-use kashkol::touch::Gesture;
 
 struct Page;
 
@@ -347,7 +350,7 @@ fn a_level_on_its_way_is_not_overtaken_by_a_question() {
     let kept = root.join("level");
     fs::write(&kept, "22").unwrap();
     let kept_at = kept.display();
-    let tools = panel::Tools {
+    let tools = Tools {
         get: script(
             &root,
             "get",
@@ -405,7 +408,7 @@ fn a_hung_kindle_program_delays_nothing() {
     let root = std::env::temp_dir().join(format!("kashkol-panel-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let hangs = script(&root, "hangs", "exec sleep 30");
-    let tools = panel::Tools {
+    let tools = Tools {
         get: hangs.clone(),
         set: hangs,
         link: root.join("link"),
@@ -456,10 +459,10 @@ fn panel_shows(app: &mut App, wait: Duration) -> Vec<Vec<u8>> {
 }
 
 /// Programs that answer after `seconds`: the light is `light`, Wi-Fi is off.
-fn answering(root: &Path, name: &str, seconds: u32, light: &str) -> panel::Tools {
+fn answering(root: &Path, name: &str, seconds: u32, light: &str) -> Tools {
     let get =
         format!("sleep {seconds}\ncase $2 in flIntensity) echo '{light}';; enable) echo 0;; esac");
-    panel::Tools {
+    Tools {
         get: script(root, name, &get),
         set: script(root, "set", "exit 0"),
         link: root.join("no-link"),
@@ -468,7 +471,7 @@ fn answering(root: &Path, name: &str, seconds: u32, light: &str) -> panel::Tools
 }
 
 /// An app that last heard of this light, with the Wi-Fi off.
-fn knowing(tools: &panel::Tools, light: u8) -> App {
+fn knowing(tools: &Tools, light: u8) -> App {
     let mut app = app();
     app.shared.tools = Some(tools.clone());
     app.shared.light = Some(light);

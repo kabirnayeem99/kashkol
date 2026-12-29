@@ -114,7 +114,7 @@ impl Build<'_> {
         let mut keys = Row::new("Allowed keys");
         keys.sub = d.get(Key::SshKeysNote).text().into();
         let count = d.get(Key::SshKeys).int();
-        keys.value = format!("{count} key{}", if count == 1 { "" } else { "s" });
+        keys.value = plurals::counted(count as u64, "key");
         self.row(keys, None, height::ROW);
         self.switch(
             "Turn off when the app closes",

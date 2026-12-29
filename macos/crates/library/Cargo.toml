@@ -13,6 +13,7 @@ name = "kashkol"
 path = "src/bin/kashkol.rs"
 
 [dependencies]
+plurals = { path = "../../../shared/crates/plurals" }
 languages = { path = "../../../shared/crates/languages" }
 book-files = { path = "../../../shared/crates/book-files" }
 epub-rules = { path = "../../../shared/crates/epub-rules" }

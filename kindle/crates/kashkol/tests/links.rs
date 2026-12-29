@@ -10,11 +10,12 @@ use std::time::Duration;
 use common::{fonts_folder, zip};
 use kashkol::canvas::Canvas;
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::refresh::Refresh;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
-use kashkol::screens::preparing::Prepared;
+use kashkol::reader::layout_job::Prepared;
 use kashkol::screens::reading::OpenBook;
 use kashkol::screens::{
-    Context, Refresh, Screen, ScreenName, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
+    Context, Screen, ScreenName, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
 };
 use kashkol::text::Fonts;
 use kashkol_engine::{Link, Target};

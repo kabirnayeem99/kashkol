@@ -3,7 +3,8 @@
 device kindle/crates/ Device the Kindle's hardware (screen, touch, power), and the key of its model
 device kindle/crates/ device the Kindle's hardware, and the number of a disk device
 device kindle/crates/kashkol/tests/ DEVICE the model name of the hardware in the tests
-device kindle/crates/kashkol/src/app/ device.rs holds the trait of the Kindle's hardware
+device kindle/crates/kashkol/src/device.rs device.rs the part that knows the Kindle's hardware
+device kindle/crates/kashkol/src/device/ * the files of the part that knows the Kindle's hardware
 device kindle/crates/ui/src/screens/ device.rs left over: it holds the settings screens
 device kindle/crates/ GET_DEVICE_INFORMATION calibre's protocol
 device kindle/crates/calibre/tests/with_mac.rs WirelessDevice a type of the Mac's koreader crate

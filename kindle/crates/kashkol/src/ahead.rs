@@ -18,12 +18,13 @@ use reading_data::AppSettings;
 use reading_data::Progress;
 
 use crate::catalogue::{Book, ReadingStatus};
+use crate::device::events::Post;
+use crate::device::hardware::battery;
 use crate::layout::ScreenMetrics;
 use crate::log;
-use crate::screens::preparing::Job;
+use crate::reader::layout_job::Job;
+use crate::screens::Sources;
 use crate::screens::reading::{LayoutPlan, available_memory_kb, is_laid_out};
-use crate::screens::settings::battery;
-use crate::screens::{Post, Sources};
 
 /// Books looked at in one go.
 const MAX_BOOKS: usize = 8;

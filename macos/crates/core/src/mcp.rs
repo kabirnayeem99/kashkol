@@ -424,10 +424,16 @@ impl McpServer {
         let mut answer = json!({ "books": list });
         let left = self.library.books_not_indexed().map_err(message)?;
         if left > 0 {
-            answer["note"] = format!(
-                "{left} books are not indexed yet and were not searched. Kashkol reads them while it is open."
-            )
-            .into();
+            let books = plurals::counted(left as u64, "book");
+            let were = plurals::word(
+                left as u64,
+                "is not indexed yet and was",
+                "are not indexed yet and were",
+            );
+            let them = plurals::word(left as u64, "it", "them");
+            answer["note"] =
+                format!("{books} {were} not searched. Kashkol reads {them} while it is open.")
+                    .into();
         }
         Ok(answer)
     }

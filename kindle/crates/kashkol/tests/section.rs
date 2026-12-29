@@ -19,14 +19,15 @@ const WIDTH: usize = 1072;
 use common::{fonts_folder, zip};
 use kashkol::canvas::Canvas;
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::refresh::Refresh;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
-use kashkol::reading_time;
+use kashkol::reader::layout_job::Prepared;
+use kashkol::reader::reading_time;
 use kashkol::screens::Fixed;
-use kashkol::screens::preparing::Prepared;
 use kashkol::screens::reading::OpenBook;
 use kashkol::screens::sleep;
 use kashkol::screens::{
-    Context, LayoutState, Refresh, Screen, ScreenName, ScreenRequest, Shared, ShownBook, Sources,
+    Context, LayoutState, Screen, ScreenName, ScreenRequest, Shared, ShownBook, Sources,
     TestPageFacts, registry,
 };
 use kashkol::statistics;

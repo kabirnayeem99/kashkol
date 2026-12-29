@@ -5,10 +5,10 @@ use std::fs;
 
 use kashkol::catalogue::ReadingStatus;
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::screens::details::Delete;
 use kashkol::screens::library::cover_area;
-use kashkol::touch::Gesture;
 
 use crate::books::*;
 

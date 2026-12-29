@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="macos/docs/icon.png" width="128" alt="Kashkol icon">
+<img src="macos/docs/kashkol-logo.png" width="128" alt="Kashkol logo">
 
 # Kashkol (کشکول)
 
@@ -9,8 +9,6 @@
 A reader for Mac and jailbroken Kindles. No account needed, no ads.
 
 <img src="docs/hero-mac-kindle.png" width="830" alt="Kashkol on a Mac and on a Kindle: the same library of books">
-
-<img src="macos/docs/reader-tolstoy.webp" height="210" alt="Reading War and Peace on a Mac"> <img src="macos/docs/reader-ghazal.webp" height="210" alt="Reading Ghalib in Nastaliq on a Mac"> <img src="docs/screens/paperwhite-page.png" height="210" alt="A page of a book on a Kindle"> <img src="docs/screens/paperwhite-week.png" height="210" alt="Reading statistics on a Kindle">
 
 </div>
 

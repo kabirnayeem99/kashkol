@@ -5,16 +5,17 @@ use std::fs;
 use std::sync::mpsc;
 use std::time::Instant;
 
-use kashkol::app::{Ended, Event, Limits};
+use kashkol::app::{Ended, Limits};
 use kashkol::canvas::Canvas;
 use kashkol::cover_cache::{CachedCover, CoverCache};
+use kashkol::device::events::Event;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::screens::head_back_area;
 use kashkol::screens::library::{
     SORTS, cover_area, menu_area, menu_entries, menu_row, none_buttons,
 };
 use kashkol::screens::untested::continue_area;
-use kashkol::touch::Gesture;
 use kashkol::view::Sort;
 use ui::data::{Data, Key as Key_, Purpose, Value};
 use ui::widgets::{Act, ScreenSize};
@@ -144,6 +145,11 @@ fn a_book_being_read_and_a_folder() {
             y: 1200,
             dy: -600,
         }],
+    );
+    // The tops of the third row's covers show at the foot, and take a tap.
+    shot(
+        "library-scrolled",
+        &[tap((metrics.margin() + 20, metrics.screen.height - 30))],
     );
     shot(
         "library-folder",

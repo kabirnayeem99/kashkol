@@ -4,8 +4,8 @@
 use kashkol_engine::Selection;
 
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
-use crate::drawn_highlights::shade;
-use crate::page_text::PageText;
+use crate::reader::drawn_highlights::shade;
+use crate::reader::page_text::PageText;
 
 /// The handles, in pixels of the screen.
 #[derive(Clone, Copy, Debug)]

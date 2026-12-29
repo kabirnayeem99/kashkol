@@ -9,13 +9,13 @@
     </filter>
   </defs>
 
-  <!-- Laptop: the screen is 620 x 409.6, the shape of library.webp -->
+  <!-- Laptop: the screen is 620 x 390, the shape of library.webp -->
   <g filter="url(#shadow)">
-    <rect x="30" y="6" width="640" height="431" rx="16" fill="#17181a" stroke="#6b6f77" stroke-width="1.5"/>
+    <rect x="30" y="26" width="640" height="411" rx="16" fill="#17181a" stroke="#6b6f77" stroke-width="1.5"/>
     <path d="M4 435H696V440Q694 453 678 453H22Q6 452 4 440Z" fill="url(#deck)"/>
   </g>
   <path d="M302 435H398V437Q396 443 388 443H312Q304 443 302 437Z" fill="#767a82"/>
-  <image x="40" y="16.5" width="620" height="409.6" href="../macos/docs/library.webp"/>
+  <image x="40" y="36.3" width="620" height="390" href="../macos/docs/library.webp"/>
 
   <!-- E-reader: 116 x 167 mm, screen 1072 x 1448, the lower bezel the thicker one -->
   <g filter="url(#shadow)">

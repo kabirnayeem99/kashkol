@@ -108,7 +108,7 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            BowlScene(picture: "bowl-plain", isDragging: isDragging).padding(.bottom, -14)
+            BowlScene(isDragging: isDragging)
             if let firstTime { WrittenName(write: firstTime, height: 76) } else { Color.clear.frame(height: 76) }
             Text("Kashkol keeps your books as plain files in one folder.")
                 .font(.title3).foregroundStyle(.secondary)

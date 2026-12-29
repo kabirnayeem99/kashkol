@@ -18,10 +18,11 @@ use ui::widgets::ScreenSize;
 use self::books::{BOOKS_SHOWN, COVER_TOP, DAY_SHOWN, cover_size, rows_of};
 use self::pages::square_at;
 use crate::canvas::{Canvas, Rect};
+use crate::device::refresh::Refresh;
 use crate::goal;
 use crate::layout::ScreenMetrics;
 use crate::screens::nodes::{self, Build};
-use crate::screens::{Context, Refresh, Screen, ScreenRequest, draw_with_ui};
+use crate::screens::{Context, Screen, ScreenRequest, draw_with_ui};
 use crate::statistics::{BookRow, after};
 use crate::statistics_views::{self, Figures, Found, View, ask, kept_covers};
 

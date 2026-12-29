@@ -9,12 +9,11 @@ use std::path::{Path, PathBuf};
 use common::{fonts_folder, zip};
 use kashkol::canvas::{Canvas, Rect};
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::refresh::Refresh;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::screens::reading::OpenBook;
 use kashkol::screens::words::overlay::{self, Question};
-use kashkol::screens::{
-    Context, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
-};
+use kashkol::screens::{Context, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts};
 use kashkol::text::Fonts;
 use reading_data::AppSettings;
 

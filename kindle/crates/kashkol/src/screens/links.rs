@@ -12,8 +12,8 @@ use ui::widgets::{Act as Touch, Kind, Node, corner};
 use super::words::overlay::{ours, render, screen_size, theirs};
 use crate::canvas::{Canvas, Rect};
 use crate::layout::ScreenMetrics;
-pub use crate::link_following::Linked;
-use crate::link_following::{Opens, WayBack, external, hit, opens};
+use crate::reader::link_following::Linked;
+use crate::reader::link_following::{Opens, WayBack, external, hit, opens};
 use crate::screens::Context;
 
 pub const BROKEN: &str = "This link does not lead anywhere.";

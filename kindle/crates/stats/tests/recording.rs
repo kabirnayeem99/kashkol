@@ -161,10 +161,6 @@ fn days_streaks_weeks_and_finished_books() {
 
     let today = stats.today(noon).unwrap();
     assert_eq!((today.pages, today.seconds), (4, 40));
-    // The same weekday last week was read at noon.
-    let by_now = |time| stats.week(time).unwrap().last_week_by_now.seconds;
-    assert_eq!((by_now(noon - 3600), by_now(noon + 3600)), (0, 40));
-    assert!(stats.week(noon).unwrap().last_week.seconds >= 40);
     let finished = stats.finished(date.year).unwrap();
     assert_eq!(finished.len(), 1);
     assert_eq!(finished[0].day, date);

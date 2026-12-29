@@ -175,10 +175,7 @@ fn overview(b: &mut Sheet, o: &Overview, minutes: bool, goal: Option<GoalProgres
     );
     week(b, o, minutes);
     b.heading("Compared with last week", BEFORE_HEADING);
-    let total = Totals {
-        pages: o.week.iter().map(|d| d.1.pages).sum(),
-        seconds: o.week.iter().map(|d| d.1.seconds).sum(),
-    };
+    let total = crate::sleep_screen::week(o);
     let pages = signed(total.pages, o.week_before.pages, |n| n.to_string());
     value_row(b, ("Pages", &icons::PAGE), pages, BEFORE_ROWS);
     let time = signed(total.seconds, o.week_before.seconds, duration);

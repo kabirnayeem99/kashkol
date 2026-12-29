@@ -12,9 +12,10 @@ use self::overlay::{Choice, Question};
 use self::select::{Selecting, Sizes};
 use crate::canvas::{Canvas, Rect};
 use crate::clock::record_time;
-use crate::drawn_highlights::{DrawnHighlight, DrawnHighlights};
-use crate::highlighting::{self, Stamp};
-use crate::screens::{Context, Refresh, ScreenRequest, ShownBook, book_search, note};
+use crate::device::refresh::Refresh;
+use crate::reader::drawn_highlights::{DrawnHighlight, DrawnHighlights};
+use crate::reader::highlighting::{self, Stamp};
+use crate::screens::{Context, ScreenRequest, ShownBook, book_search, note};
 
 #[derive(Default)]
 pub struct Words {

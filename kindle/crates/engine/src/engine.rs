@@ -175,6 +175,11 @@ pub struct KkWatch {
     pub cancel: AtomicU32,
 }
 
+pub fn failed() -> bool {
+    // SAFETY: only called under the lock
+    unsafe { kk_take_failure() != 0 }
+}
+
 pub fn take(text: *mut c_char) -> Option<String> {
     if text.is_null() {
         return None;

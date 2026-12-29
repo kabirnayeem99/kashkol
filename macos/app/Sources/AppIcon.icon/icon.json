@@ -3,8 +3,8 @@
     {
       "value": {
         "linear-gradient": [
-          "srgb:0.975,0.940,0.880,1.0",
-          "srgb:0.890,0.810,0.690,1.0"
+          "srgb:0.200,0.290,0.880,1.0",
+          "srgb:0.160,0.235,0.800,1.0"
         ]
       }
     },
@@ -12,8 +12,8 @@
       "appearance": "dark",
       "value": {
         "linear-gradient": [
-          "srgb:0.310,0.235,0.170,1.0",
-          "srgb:0.150,0.105,0.075,1.0"
+          "srgb:0.090,0.110,0.360,1.0",
+          "srgb:0.065,0.080,0.290,1.0"
         ]
       }
     }
@@ -22,61 +22,26 @@
     {
       "layers": [
         {
-          "name": "bowl",
+          "name": "paper",
           "glass": false,
           "image-name-specializations": [
             {
-              "value": "bowl.png"
+              "value": "paper.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "paper-dark.png"
             },
             {
               "appearance": "tinted",
-              "value": "line-bowl.png"
+              "value": "line.png"
             }
           ]
         }
       ],
       "shadow": {
-        "kind": "neutral",
-        "opacity": 0.7
-      },
-      "specular": false,
-      "translucency": {
-        "enabled": false,
-        "value": 0.3
-      }
-    },
-    {
-      "layers": [
-        {
-          "name": "books",
-          "glass": false,
-          "image-name-specializations": [
-            {
-              "value": "books.png"
-            },
-            {
-              "appearance": "tinted",
-              "value": "line-books.png"
-            }
-          ]
-        },
-        {
-          "name": "inside",
-          "glass": false,
-          "image-name-specializations": [
-            {
-              "value": "inside.png"
-            },
-            {
-              "appearance": "tinted",
-              "value": "line-none.png"
-            }
-          ]
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.5
+        "kind": "none",
+        "opacity": 0
       },
       "specular": false,
       "translucency": {

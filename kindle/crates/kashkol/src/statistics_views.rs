@@ -4,11 +4,11 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
+use crate::clock::now;
 use crate::cover_cache::{CachedCover, CoverCache};
 use crate::decorations;
 use crate::layout::ScreenMetrics;
 use crate::screens::Shared;
-use crate::screens::settings::now;
 use crate::statistics::{self, BookPage, BookRow, Books, Calendar, Day, Overview, Times};
 use kashkol_services::stats::Date;
 

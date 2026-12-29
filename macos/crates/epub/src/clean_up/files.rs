@@ -287,7 +287,8 @@ impl ImageUses {
             .items
             .iter()
             .filter_map(|i| opf.item(i.fallback.as_deref()?));
-        let marked = opf.cover_item().into_iter().chain(spine).chain(fallbacks);
+        let covers = opf.declared_covers().into_iter();
+        let marked = covers.chain(spine).chain(fallbacks);
         let names: Vec<String> = marked
             .filter_map(|item| item.name.clone())
             .chain(opf.guide.iter().filter_map(|g| g.name.clone()))

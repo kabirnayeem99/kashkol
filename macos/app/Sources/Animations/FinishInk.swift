@@ -143,7 +143,7 @@ struct InkScene {
             // One path, so that drops that meet run together
             context.setAlpha(wet * fade)
             context.addPath(path)
-            context.setFillColor(Self.mix(ink, FinishedSeal.red, Motion.smooth(0.44, 0.66, progress)))
+            context.setFillColor(Self.mix(ink, FinishedSeal.coral, Motion.smooth(0.44, 0.66, progress)))
             context.fillPath()
         }
         if pressed > 0 {

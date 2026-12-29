@@ -9,12 +9,12 @@ use reading_data::Place as Saved;
 
 use super::OpenBook;
 use super::open::{chapters_of, count};
+use crate::device::events::Post;
+use crate::device::hardware::battery;
 use crate::log;
-use crate::reading_page::nearly_empty;
-use crate::screens::Post;
-use crate::screens::preparing::{Job, Order};
-use crate::screens::settings::battery;
-use crate::section_log::STRIKES;
+use crate::reader::layout_job::{Job, Order};
+use crate::reader::reading_page::nearly_empty;
+use crate::reader::section_log::STRIKES;
 
 /// Below this much free memory no page is prepared.
 const SPARE_NEEDS_KB: u64 = 32 << 10;

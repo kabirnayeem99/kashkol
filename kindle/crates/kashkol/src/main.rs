@@ -6,14 +6,18 @@ use std::process::ExitCode;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-use kashkol::app::{App, Device, Ended, Event, Limits, memory};
+use kashkol::app::{App, Ended, Limits, memory};
 use kashkol::cover_cache::CoverCache;
-use kashkol::desktop::{self, Pictures};
+use kashkol::device::Device;
+use kashkol::device::desktop::{self, Pictures};
+use kashkol::device::events::Event;
+use kashkol::device::events::Post;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::loading;
 use kashkol::log::Log;
+use kashkol::reader::layout_job;
 use kashkol::screens::logo;
-use kashkol::screens::{Post, Shared, Sources, TestPageFacts, WorkerAnswered, preparing, reading};
+use kashkol::screens::{Shared, Sources, TestPageFacts, WorkerAnswered, reading};
 use kashkol::text::Fonts;
 use kashkol_services::ssh::{Places, Programs};
 use kashkol_services::{Config, Ssh, Workers};
@@ -213,7 +217,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
     let before = since_launch();
     let limits = Limits::default();
     if let Some(pages) = &arguments.pages {
-        preparing::clear(pages);
+        layout_job::clear(pages);
     }
     let fonts = Fonts::open(&arguments.fonts)
         .map_err(|e| std::io::Error::new(e.kind(), format!("fonts cannot be read: {e}")))?;
@@ -286,7 +290,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
 
     #[cfg(target_os = "linux")]
     {
-        use kashkol::kindle::{Kindle, PowerEvents};
+        use kashkol::device::kindle::{Kindle, PowerEvents};
         let mut device = Kindle::open(
             std::path::Path::new("/dev/fb0"),
             arguments.fbink,
@@ -307,7 +311,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
         let mut app = app(files, import, shape, fonts, facts, log, sender);
         places(&mut app);
         app.shared.sources.preparer = std::env::current_exe().ok();
-        app.shared.tools = Some(kashkol::screens::panel::Tools::default());
+        app.shared.tools = Some(kashkol::device::hardware::Tools::default());
         app.facts.screen = screen;
         if !tested {
             app.warn_untested();
@@ -341,7 +345,7 @@ fn run(arguments: Arguments, log: Log) -> std::io::Result<Ended> {
 fn check_screen(fbink: Option<PathBuf>) -> ExitCode {
     #[cfg(target_os = "linux")]
     if let Some(fbink) = fbink {
-        return match kashkol::kindle::screen(&fbink) {
+        return match kashkol::device::kindle::screen(&fbink) {
             Ok(_) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("kashkol: {error}");
@@ -374,9 +378,9 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     // The second process of a book's first opening.
-    if std::env::args().nth(1).as_deref() == Some(preparing::LAY_OUT) {
+    if std::env::args().nth(1).as_deref() == Some(layout_job::LAY_OUT) {
         let rest: Vec<_> = std::env::args_os().skip(2).collect();
-        kashkol_engine::end_process(preparing::lay_out(&rest, reading::LAYOUT_CACHE));
+        kashkol_engine::end_process(layout_job::lay_out(&rest, reading::LAYOUT_CACHE));
     }
     // The launcher asks this before it pauses anything.
     if std::env::args().nth(1).as_deref() == Some("--check-screen") {

@@ -12,12 +12,11 @@ use ui::data::{Action, Key, Shows, Value};
 use ui::keyboard::KeyboardLanguage;
 use ui::screens::{SLEEP_SCREENS, ScreenId};
 
-use crate::appearance::{FONTS, Language, face, set_face};
 use crate::clock::{change_zone, now};
+use crate::device::identity::Identity;
+use crate::device::light;
 use crate::goal;
-pub use crate::hardware::storage_free;
-use crate::identity::Identity;
-use crate::light;
+use crate::reader::appearance::{FONTS, Language, face, set_face};
 use crate::sleep_pictures;
 
 /// What does not work yet and so is not shown. A row appears when its line
@@ -144,7 +143,7 @@ pub struct Facts {
     pub device: String,
     pub identity: Identity,
     pub screen: String,
-    /// Empty until known; see [`storage_free`].
+    /// Empty until known; see [`crate::device::hardware::storage_free`].
     pub storage_free: String,
     pub books: usize,
     /// Only a device with a warm light has one.
@@ -585,7 +584,7 @@ impl SettingsData {
             set_face(
                 &mut self.settings,
                 language,
-                crate::appearance::Face { font, ..face },
+                crate::reader::appearance::Face { font, ..face },
             );
             self.fonts = font_words(&self.settings);
             self.looks = looks(&self.settings);

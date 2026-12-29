@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use zeroize::Zeroizing;
 
-use crate::screens::Post;
-use crate::wifi::{self, Joined, Network, Radio, Security, WifiState};
+use crate::device::events::Post;
+use crate::device::wifi::{self, Joined, Network, Radio, Security, WifiState};
 
 /// The stack of the thread of a job: the Kindle has little memory.
 const THREAD_STACK: usize = 128 << 10;

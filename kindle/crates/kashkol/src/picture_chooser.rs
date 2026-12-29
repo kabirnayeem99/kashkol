@@ -9,8 +9,9 @@ use std::thread;
 
 use reading_data::SleepScreen;
 
+use crate::device::events::Post;
 use crate::picture::Failure;
-use crate::screens::{Context, Post, Shared};
+use crate::screens::{Context, Shared};
 use crate::sleep_pictures::{self, Preview, Previews};
 
 /// The words said when a picture has become the sleep screen.

@@ -2,7 +2,7 @@
 
 [Documentation](readme.md) · [Kindle app](#kindle-app) · [Mac app](#mac-app)
 
-Click a picture to see it in full size. The books and names in the test pictures are made up.
+Click a picture to see it in full size. The books and names in the test pictures are made up; the libraries on the Kindle and the Mac are samples.
 
 ## Kindle app
 
@@ -14,12 +14,13 @@ Click a picture to see it in full size. The books and names in the test pictures
 <tr>
 <td align="center" valign="top"><a href="screens/paperwhite-home.png"><img src="screens/paperwhite-home.png" width="195" alt="Your books"></a><br><sub>Your books</sub></td>
 <td align="center" valign="top"><a href="../kindle/crates/kashkol/tests/golden/sort-sheet.png"><img src="../kindle/crates/kashkol/tests/golden/sort-sheet.png" width="195" alt="Sort and filter"></a><br><sub>Sort and filter</sub></td>
-<td align="center" valign="top"><a href="../kindle/crates/kashkol/tests/golden/details-urdu.png"><img src="../kindle/crates/kashkol/tests/golden/details-urdu.png" width="195" alt="Book details"></a><br><sub>Book details</sub></td>
+<td align="center" valign="top"><a href="screens/paperwhite-details.png"><img src="screens/paperwhite-details.png" width="195" alt="Book details"></a><br><sub>Book details</sub></td>
 <td align="center" valign="top"><a href="../kindle/crates/ui/tests/golden/search.png"><img src="../kindle/crates/ui/tests/golden/search.png" width="195" alt="Search"></a><br><sub>Search</sub></td>
 </tr>
 <tr>
 <td align="center" valign="top"><a href="../kindle/crates/kashkol/tests/golden/library-none.png"><img src="../kindle/crates/kashkol/tests/golden/library-none.png" width="195" alt="No books yet"></a><br><sub>No books yet</sub></td>
 <td align="center" valign="top"><a href="../kindle/crates/ui/tests/golden/usb.png"><img src="../kindle/crates/ui/tests/golden/usb.png" width="195" alt="Connect to a computer"></a><br><sub>Connect to a computer</sub></td>
+<td align="center" valign="top"><a href="../kindle/crates/kashkol/tests/golden/details-urdu.png"><img src="../kindle/crates/kashkol/tests/golden/details-urdu.png" width="195" alt="Details of an Urdu book"></a><br><sub>Details of an Urdu book</sub></td>
 </tr>
 </table>
 
@@ -28,9 +29,13 @@ Click a picture to see it in full size. The books and names in the test pictures
 <table>
 <tr>
 <td align="center" valign="top"><a href="screens/paperwhite-page.png"><img src="screens/paperwhite-page.png" width="195" alt="A page"></a><br><sub>A page</sub></td>
-<td align="center" valign="top"><a href="../kindle/crates/kashkol/tests/golden/bookmark-toolbar.png"><img src="../kindle/crates/kashkol/tests/golden/bookmark-toolbar.png" width="195" alt="Toolbar over the page"></a><br><sub>Toolbar over the page</sub></td>
+<td align="center" valign="top"><a href="screens/paperwhite-toolbar.png"><img src="screens/paperwhite-toolbar.png" width="195" alt="Toolbar over the page"></a><br><sub>Toolbar over the page</sub></td>
 <td align="center" valign="top"><a href="../kindle/crates/kashkol/tests/golden/contents.png"><img src="../kindle/crates/kashkol/tests/golden/contents.png" width="195" alt="Contents"></a><br><sub>Contents</sub></td>
 <td align="center" valign="top"><a href="../kindle/crates/kashkol/tests/golden/contents-urdu.png"><img src="../kindle/crates/kashkol/tests/golden/contents-urdu.png" width="195" alt="Contents of an Urdu book"></a><br><sub>Contents of an Urdu book</sub></td>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="screens/paperwhite-text-settings.png"><img src="screens/paperwhite-text-settings.png" width="195" alt="Text settings"></a><br><sub>Text settings</sub></td>
+<td align="center" valign="top"><a href="../kindle/crates/kashkol/tests/golden/bookmark-toolbar.png"><img src="../kindle/crates/kashkol/tests/golden/bookmark-toolbar.png" width="195" alt="A page with a bookmark"></a><br><sub>A page with a bookmark</sub></td>
 </tr>
 <tr>
 <td align="center" valign="top"><a href="../kindle/crates/kashkol/tests/golden/bookmarks.png"><img src="../kindle/crates/kashkol/tests/golden/bookmarks.png" width="195" alt="Bookmarks"></a><br><sub>Bookmarks</sub></td>
@@ -103,7 +108,7 @@ Click a picture to see it in full size. The books and names in the test pictures
 <table>
 <tr>
 <td align="center" valign="top"><a href="../macos/docs/library.webp"><img src="../macos/docs/library.webp" width="265" alt="Library"></a><br><sub>Library</sub></td>
-<td align="center" valign="top"><a href="../macos/docs/reader-tolstoy.webp"><img src="../macos/docs/reader-tolstoy.webp" width="265" alt="Reading in English"></a><br><sub>Reading in English</sub></td>
+<td align="center" valign="top"><a href="screens/mac/reader-karamazov.webp"><img src="screens/mac/reader-karamazov.webp" width="265" alt="Reading in English"></a><br><sub>Reading in English</sub></td>
 <td align="center" valign="top"><a href="../macos/docs/reader-ghazal.webp"><img src="../macos/docs/reader-ghazal.webp" width="265" alt="Reading in Urdu"></a><br><sub>Reading in Urdu</sub></td>
 </tr>
 <tr>

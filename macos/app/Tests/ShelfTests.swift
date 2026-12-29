@@ -117,16 +117,16 @@ final class ShelfTests: XCTestCase {
     }
 
     func testBowlPicturesAndRest() async throws {
-        let view = BowlView(picture: "bowl-named")
+        let view = BowlView()
         XCTAssertNotNil(view.bowl.contents)
         view.drift(true)
-        XCTAssertEqual(view.motes.count, BowlView.moteCount)
+        XCTAssertEqual(view.scraps.count, BowlView.scrapCount)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            XCTAssertNotNil(view.motes[0].animation(forKey: "drift"))
+            XCTAssertNotNil(view.scraps[0].animation(forKey: "drift"))
         }
         view.stop()
         XCTAssertFalse(view.isDrifting)
-        XCTAssertTrue(view.motes.allSatisfy { $0.animationKeys() == nil })
+        XCTAssertTrue(view.scraps.allSatisfy { $0.animationKeys() == nil })
         XCTAssertLessThan(BowlView.tiltAngle(pointer: 300, centre: 100, reach: 100), 0, "clockwise, to the right")
         XCTAssertEqual(abs(BowlView.tiltAngle(pointer: -900, centre: 100, reach: 100)), BowlView.maxTilt, accuracy: 0.0001)
 
@@ -137,7 +137,7 @@ final class ShelfTests: XCTestCase {
             try await picture("welcome-done", WelcomeView(), width: 860, height: 500, dark: dark, wait: 1900)
         }
         for (number, phase) in [0, 0.25, 0.5, 0.75, 1].enumerated() {
-            try await picture("dust-\(number)", BowlScene(), width: 420, height: 280) { host in
+            try await picture("scraps-\(number)", BowlScene(), width: 420, height: 280) { host in
                 let bowl = self.bowls(in: host)[0]
                 bowl.drift(false)
                 bowl.show(phase: phase)
@@ -146,8 +146,8 @@ final class ShelfTests: XCTestCase {
         }
     }
 
-    /// What the app itself spends while the dust drifts; the compositing is the window server's
-    func testDustCostsNextToNothing() async throws {
+    /// What the app itself spends while the scraps drift; the compositing is the window server's
+    func testScrapsCostNextToNothing() async throws {
         let (window, host) = window(BowlScene(), width: 420, height: 280)
         window.orderFront(nil)
         try await Task.sleep(for: .seconds(2))
@@ -170,7 +170,7 @@ final class ShelfTests: XCTestCase {
             view.drift(true)
             drifting = min(drifting, try await spent())
         }
-        print(String(format: "DUST CPU still %.2f%%, drifting %.2f%%, visible %d", still, drifting, window.occlusionState.contains(.visible) ? 1 : 0))
+        print(String(format: "SCRAPS CPU still %.2f%%, drifting %.2f%%, visible %d", still, drifting, window.occlusionState.contains(.visible) ? 1 : 0))
         XCTAssertLessThan(drifting - still, 3)
         window.close()
     }

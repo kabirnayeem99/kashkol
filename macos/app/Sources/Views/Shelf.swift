@@ -1,29 +1,43 @@
 import SwiftUI
 
-/// The empty library: the painted bowl of the icon in a shaft of light, with a little dust.
-/// Core Animation moves the dust, so the app itself does nothing while it drifts.
+/// The empty library: the paper bowl of the icon, with a few scraps of coloured paper rising from it.
+/// Core Animation moves the scraps, so the app itself does nothing while they drift.
 struct BowlScene: NSViewRepresentable {
-    var picture = "bowl-named"
     var isDragging = false
 
     static let size = CGSize(width: 380, height: 252)
 
-    func makeNSView(context: Context) -> BowlView { BowlView(picture: picture) }
+    func makeNSView(context: Context) -> BowlView { BowlView() }
     func updateNSView(_ view: BowlView, context: Context) { view.isDragging = isDragging }
     func sizeThatFits(_ suggestion: ProposedViewSize, nsView: BowlView, context: Context) -> CGSize? { Self.size }
     static func dismantleNSView(_ view: BowlView, coordinator: ()) { view.stop() }
 }
 
 final class BowlView: NSView {
-    static let moteCount = 22
+    struct Scrap {
+        let point: CGPoint
+        let turn: Double
+        let opacity: Float
+    }
+
+    static let scrapCount = 9
+    /// The part of the height a scrap rises through, and the width they are spread over
+    private static let scrapsFrom = 0.5
+    private static let scrapsTo = 0.95
+    private static let scrapsWidth = 250.0
+    private static let scrapSway = 8.0
+    private static let bowlWidth: CGFloat = 232
+    /// The inks of the logo that show on a light and on a dark window
+    private static let inks = [
+        NSColor(srgbRed: 1, green: 0.72, blue: 0.11, alpha: 1), NSColor(srgbRed: 1, green: 0.30, blue: 0.21, alpha: 1),
+        NSColor(srgbRed: 0.23, green: 0.33, blue: 0.93, alpha: 1), NSColor(srgbRed: 1, green: 0.52, blue: 0.68, alpha: 1),
+    ]
     static let maxTilt = 5 * CGFloat.pi / 180
-    /// How long the dust goes on after the window stops being the key one
+    /// How long the scraps go on after the window stops being the key one
     static let patience: TimeInterval = 20
 
-    private let light = CALayer()
-    private let ground = CALayer()
     let bowl = CALayer()
-    private(set) var motes: [CALayer] = []
+    private(set) var scraps: [CAShapeLayer] = []
     private(set) var isDrifting = false
     private var rest: DispatchWorkItem?
     private var follow: Timer?
@@ -44,30 +58,26 @@ final class BowlView: NSView {
         }
     }
 
-    init(picture: String) {
+    init() {
         super.init(frame: NSRect(origin: .zero, size: BowlScene.size))
         wantsLayer = true
         let size = BowlScene.size
-        light.frame = CGRect(origin: .zero, size: size)
-        light.contents = Self.shaft
-        ground.frame = CGRect(x: size.width / 2 - 90, y: 3, width: 180, height: 28)
-        ground.contents = Self.shadow
-        let image = NSImage(named: picture)
-        bowl.contents = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let image = NSImage(named: "bowl")?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        bowl.contents = image
+        let shape = image.map { CGFloat($0.height) / CGFloat($0.width) } ?? 1
         bowl.anchorPoint = CGPoint(x: 0.5, y: 0.1)
-        bowl.bounds = CGRect(x: 0, y: 0, width: 204, height: 204 * 394 / 520)
-        bowl.position = CGPoint(x: size.width / 2, y: 14 + bowl.bounds.height * 0.1)
-        for child in [light, ground, bowl] { layer?.addSublayer(child) }
-        for index in 0..<Self.moteCount {
-            let mote = CALayer()
-            let side = 2.4 + CGFloat(index % 4) * 0.8
-            mote.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            mote.contents = Self.speck
-            layer?.addSublayer(mote)
-            motes.append(mote)
+        bowl.bounds = CGRect(x: 0, y: 0, width: Self.bowlWidth, height: Self.bowlWidth * shape)
+        bowl.position = CGPoint(x: size.width / 2, y: 6 + bowl.bounds.height * 0.1)
+        for index in 0..<Self.scrapCount {
+            let scrap = CAShapeLayer()
+            scrap.path = Self.torn(side: 7 + CGFloat(index % 3) * 2.5, leaning: CGFloat(index % 4) * 0.12)
+            scrap.fillColor = Self.inks[index % Self.inks.count].cgColor
+            layer?.addSublayer(scrap)
+            scraps.append(scrap)
         }
+        // In front, so that the scraps come out of it
+        layer?.addSublayer(bowl)
         show(phase: 0)
-        colour()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -77,13 +87,16 @@ final class BowlView: NSView {
     override var intrinsicContentSize: NSSize { BowlScene.size }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func viewDidChangeEffectiveAppearance() { colour() }
-
-    private var isDark: Bool { effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
-
-    private func colour() {
-        light.opacity = isDark ? 0.55 : 0.4
-        ground.opacity = isDark ? 1 : 0.7
+    /// A small piece of paper with four uneven sides, around its own middle
+    private static func torn(side: CGFloat, leaning: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let half = side / 2
+        path.addLines(between: [
+            CGPoint(x: -half, y: -half * (0.7 + leaning)), CGPoint(x: half * (0.8 + leaning), y: -half),
+            CGPoint(x: half, y: half * (0.9 - leaning)), CGPoint(x: -half * (0.6 + leaning), y: half),
+        ])
+        path.closeSubpath()
+        return path
     }
 
     override func viewDidMoveToWindow() {
@@ -115,27 +128,29 @@ final class BowlView: NSView {
         drift(false)
     }
 
-    /// Where a speck of dust is at a phase from 0 to 1 of its round, and how bright
-    static func mote(_ index: Int, at phase: Double) -> (point: CGPoint, opacity: Float) {
+    /// Where a scrap of paper is at a phase from 0 to 1 of its round, how far it has turned, and how much of it shows
+    static func scrap(_ index: Int, at phase: Double) -> Scrap {
         func random(_ salt: Int) -> Double {
             let x = sin(Double(index * 97 + salt * 41) * 12.9898) * 43758.5453
             return x - floor(x)
         }
-        let p = (phase + random(1)).truncatingRemainder(dividingBy: 1)
+        let p = (phase + Double(index) / Double(scrapCount)).truncatingRemainder(dividingBy: 1)
         let size = BowlScene.size
-        let y = size.height * (0.96 - 0.46 * (random(2) * 0.5 + p * 0.5))
-        let x = shaftCentre(y) + (random(3) - 0.5) * 110 + 9 * sin(2 * .pi * (p + random(4)))
+        let y = size.height * (scrapsFrom + (scrapsTo - scrapsFrom) * p)
+        let across = Double(index) / Double(scrapCount - 1) - 0.5
+        let x = size.width * 0.5 + across * scrapsWidth * (0.7 + 0.5 * p) + scrapSway * sin(2 * .pi * (p + random(4)))
         // Fades in and out, so that the end of a round does not show
-        let bright = sin(.pi * p) * (0.45 + 0.55 * random(5))
-        return (CGPoint(x: x, y: y + 4 * sin(4 * .pi * (p + random(6)))), Float(bright))
+        return Scrap(point: CGPoint(x: x, y: y), turn: .pi * (random(3) + 0.6 * sin(2 * .pi * p)), opacity: Float(min(1, 1.6 * sin(.pi * p))))
     }
 
     func show(phase: Double) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for (index, layer) in motes.enumerated() {
-            let mote = Self.mote(index, at: phase)
-            (layer.position, layer.opacity) = (mote.point, reduceMotion ? 0 : mote.opacity)
+        for (index, layer) in scraps.enumerated() {
+            let scrap = Self.scrap(index, at: phase)
+            layer.position = scrap.point
+            layer.opacity = scrap.opacity
+            layer.transform = CATransform3DMakeRotation(scrap.turn, 0, 0, 1)
         }
         CATransaction.commit()
     }
@@ -143,24 +158,26 @@ final class BowlView: NSView {
     func drift(_ on: Bool) {
         guard on != isDrifting, !(on && reduceMotion) else { return }
         isDrifting = on
-        for (index, layer) in motes.enumerated() {
+        for (index, layer) in scraps.enumerated() {
             guard on else {
                 if let seen = layer.presentation() {
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
-                    (layer.position, layer.opacity) = (seen.position, seen.opacity)
+                    (layer.position, layer.opacity, layer.transform) = (seen.position, seen.opacity, seen.transform)
                     CATransaction.commit()
                 }
                 layer.removeAllAnimations()
                 continue
             }
-            let steps = (0...40).map { Self.mote(index, at: Double($0) / 40) }
+            let steps = (0...40).map { Self.scrap(index, at: Double($0) / 40) }
             let path = CAKeyframeAnimation(keyPath: "position")
             path.values = steps.map { NSValue(point: $0.point) }
             let fade = CAKeyframeAnimation(keyPath: "opacity")
             fade.values = steps.map(\.opacity)
+            let turn = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+            turn.values = steps.map(\.turn)
             let group = CAAnimationGroup()
-            group.animations = [path, fade]
+            group.animations = [path, fade, turn]
             group.duration = 16 + Double(index % 7) * 2
             group.repeatCount = .infinity
             group.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 30, preferred: 20)
@@ -185,46 +202,12 @@ final class BowlView: NSView {
         CATransaction.commit()
     }
 
-    private static func shaftCentre(_ y: CGFloat) -> CGFloat {
-        BowlScene.size.width * 0.5 - (y - BowlScene.size.height * 0.4) * 0.55
-    }
-
-    private static func painted(width: Int, height: Int, _ colour: (Double, Double) -> (Double, Double, Double, Double)) -> CGImage? {
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        for y in 0..<height {
-            for x in 0..<width {
-                let (r, g, b, a) = colour(Double(x) + 0.5, Double(height - y) - 0.5)
-                let i = (y * width + x) * 4
-                for (k, v) in [r * a, g * a, b * a, a].enumerated() { bytes[i + k] = UInt8(max(0, min(255, v * 255))) }
-            }
-        }
-        return image(bytes, width: width, height: height)
-    }
-
     static func image(_ bytes: [UInt8], width: Int, height: Int) -> CGImage? {
         CGDataProvider(data: Data(bytes) as CFData).flatMap {
             CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                     provider: $0, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         }
-    }
-
-    private static let shaft = painted(width: Int(BowlScene.size.width), height: Int(BowlScene.size.height)) { x, y in
-        let height = BowlScene.size.height
-        let half = 66 + (height - y) * 0.24
-        let across = max(0, 1 - pow((x - shaftCentre(y)) / half, 2))
-        // Nothing at the edges of the picture, so that no edge of the light is ever cut
-        let along = smooth(height * 0.05, height * 0.45, y) * smooth(height, height * 0.72, y)
-        return (0.97, 0.71, 0.28, 0.46 * pow(across, 1.5) * along)
-    }
-
-    private static let shadow = painted(width: 180, height: 28) { x, y in
-        let d = hypot((x - 90) / 90, (y - 14) / 14)
-        return (0.16, 0.09, 0.04, 0.4 * pow(max(0, 1 - d), 1.3))
-    }
-
-    private static let speck = painted(width: 12, height: 12) { x, y in
-        (0.76, 0.53, 0.22, smooth(6, 2, hypot(x - 6, y - 6)))
     }
 }
 

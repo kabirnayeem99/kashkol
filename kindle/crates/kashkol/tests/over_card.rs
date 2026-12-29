@@ -10,18 +10,19 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{fonts_folder, zip};
-use kashkol::app::{App, Device, Event, Limits};
+use kashkol::app::{App, Limits};
 use kashkol::canvas::{Canvas, Rect};
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::Device;
+use kashkol::device::events::Event;
+use kashkol::device::refresh::Refresh;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
 use kashkol::screens::reading::OpenBook;
 use kashkol::screens::words::overlay::{self, Choice, Question};
-use kashkol::screens::{
-    Context, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
-};
+use kashkol::screens::{Context, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts};
 use kashkol::text::Fonts;
-use kashkol::touch::Gesture;
 use kashkol_services::{Config, Workers};
 
 fn book() -> Vec<u8> {

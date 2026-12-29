@@ -5,13 +5,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use kashkol::app::{App, Device, Ended, Event, Limits};
+use kashkol::app::{App, Ended, Limits};
 use kashkol::canvas::{Canvas, Rect};
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::Device;
+use kashkol::device::events::Event;
+use kashkol::device::refresh::Refresh;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::loading::Loading;
-use kashkol::screens::{Refresh, exit_area};
-use kashkol::touch::Gesture;
+use kashkol::screens::exit_area;
 
 use crate::books::*;
 

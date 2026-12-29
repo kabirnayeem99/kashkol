@@ -11,9 +11,10 @@ use super::grid::covers_of;
 use super::top::{draw_header, draw_no_books};
 use super::{LibraryScreen, Wanted};
 use crate::canvas::{Canvas, Rect};
+use crate::device::refresh::Refresh;
 use crate::library::LibraryScanned;
 use crate::screens::details::BookDetailsScreen;
-use crate::screens::{Context, Refresh, STATUS, Screen, ScreenRequest, WorkerAnswered};
+use crate::screens::{Context, STATUS, Screen, ScreenRequest, WorkerAnswered};
 use crate::text::Placing;
 use crate::view::books_count;
 
@@ -208,6 +209,10 @@ impl Screen for LibraryScreen {
             .map(|c| c.1.clone());
         if let Some(chip) = chip {
             return self.tap_chip(chip, context);
+        }
+        // Brings the whole of that row, whose titles do not show yet.
+        if self.on_peeked(x, y, context) {
+            return self.swipe(-1, context);
         }
         if let Some(request) = self.tap_tile(x, y, context) {
             return request;

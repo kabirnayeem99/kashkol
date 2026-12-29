@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+book-files = { path = "../../../shared/crates/book-files" }
 languages = { path = "../../../shared/crates/languages" }
 encoding_rs = "0.8"
 epub-rules = { path = "../../../shared/crates/epub-rules" }

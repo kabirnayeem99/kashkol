@@ -10,11 +10,12 @@ use ui::quick::Wifi;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::clock::{clock_and_date, now};
-use crate::hardware::battery;
-use crate::screens::hardware::Report;
-use crate::screens::{Post, Shared};
+use crate::device::events::Post;
+use crate::device::hardware::Report;
+use crate::device::hardware::battery;
+use crate::device::wifi::{self, Joined, Network, Radio, Security};
+use crate::screens::Shared;
 use crate::settings_data::{self, KeyboardLanguages};
-use crate::wifi::{self, Joined, Network, Radio, Security};
 use crate::wifi_networks::{self, Answer, Job, Row, Said, Seen, Tapped, rows};
 
 /// The longest text the password field takes.

@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 
 use kashkol_fixed::{Drawn, Failure, LAST, PageFit, Screenful, Viewer};
 
-use crate::counted::page_of_share;
+use crate::device::events::Post;
 use crate::layout::ScreenMetrics;
 use crate::picture;
+use crate::reader::counted::page_of_share;
+use crate::reader::link_following::Linked;
+use crate::screens::Screen;
 use crate::screens::busy::Busy;
-use crate::screens::links::Linked;
-use crate::screens::{Post, Screen};
 
 /// How long the first screenful is waited for while the book opens.
 const FIRST: Duration = Duration::from_secs(8);

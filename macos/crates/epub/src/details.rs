@@ -6,6 +6,7 @@
 //! as obfuscated fonts depend on it, and no page is added, as that would move
 //! the places and highlights that reading apps have saved.
 
+use book_files::list::{self, one_line};
 use languages::two_letter_code;
 use std::collections::HashSet;
 use std::path::Path;
@@ -376,19 +377,6 @@ fn escape(text: &str) -> String {
     escaped
 }
 
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// On one line, without empty ones and repeats, as the library keeps lists.
-fn tidy<'a>(list: impl IntoIterator<Item = &'a String>) -> Vec<String> {
-    let mut seen = HashSet::new();
-    list.into_iter()
-        .map(|item| one_line(item))
-        .filter(|item| !item.is_empty() && seen.insert(item.to_lowercase()))
-        .collect()
-}
-
 fn filled(text: &Option<String>) -> Option<String> {
     text.as_deref()
         .map(|t| t.replace("\r\n", "\n").trim().to_owned())
@@ -453,7 +441,7 @@ fn title(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
 }
 
 fn authors(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
-    let mut wanted = tidy(&details.authors);
+    let mut wanted = list::tidy(details.authors.iter().map(String::as_str));
     wanted.retain(|a| is_real_name(a));
     if wanted.is_empty() {
         return None;
@@ -472,7 +460,7 @@ fn authors(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
         .collect();
     let mut counted: Vec<_> = creators.iter().collect();
     keep_authors(&mut counted, |c| c.2);
-    let mut now = tidy(counted.iter().map(|c| &c.1));
+    let mut now = list::tidy(counted.iter().map(|c| c.1.as_str()));
     now.retain(|a| is_real_name(a));
     if now == wanted {
         return None;
@@ -607,14 +595,14 @@ fn description(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
 }
 
 fn tags(opf: &Opf, details: &EpubDetails) -> Option<(String, String)> {
-    let wanted = tidy(&details.tags);
+    let wanted = list::tidy(details.tags.iter().map(String::as_str));
     if wanted.is_empty() {
         return None;
     }
     let mut package = Package::new(opf)?;
     let old = package.entries("subject");
     let texts: Vec<String> = old.iter().map(|&n| package.text_of(n)).collect();
-    let now = tidy(&texts);
+    let now = list::tidy(texts.iter().map(String::as_str));
     if now == wanted {
         return None;
     }

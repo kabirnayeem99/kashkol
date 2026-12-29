@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use reading_data::{AnnotationId, ReadingRecord, RecordFolders};
 
 use crate::catalogue::Book;
-use crate::drawn_highlights::{DrawnHighlight, DrawnHighlights};
-use crate::highlighting;
-use crate::notes;
+use crate::reader::drawn_highlights::{DrawnHighlight, DrawnHighlights};
+use crate::reader::highlighting;
+use crate::reader::notes;
 
 pub(crate) struct Shown {
     /// The book, if it is not the open one.

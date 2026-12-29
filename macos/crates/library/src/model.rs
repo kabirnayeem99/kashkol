@@ -1,4 +1,5 @@
 use crate::values::{HalfStars, KoreaderStars, Progress};
+use book_files::list::{self, one_line};
 use epub_rules::creators::is_real_name;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -404,17 +405,8 @@ impl BookDetails {
     }
 }
 
-pub(crate) fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 fn tidy_list(list: &mut Vec<String>) {
-    let mut seen = std::collections::HashSet::new();
-    *list = list
-        .iter()
-        .map(|item| one_line(item))
-        .filter(|item| !item.is_empty() && seen.insert(item.to_lowercase()))
-        .collect();
+    *list = list::tidy(list.iter().map(String::as_str));
 }
 
 /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD` from the start of a date, `None` if it isn't one

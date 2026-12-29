@@ -14,14 +14,15 @@ use ui::ui::{Reply, Ui};
 use ui::widgets::{Act, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
-pub(crate) use crate::clock::{clock_and_date, now};
+use crate::clock::{clock_and_date, now};
+use crate::device::hardware::{self, Report};
+use crate::device::hardware::{StorageFree, battery};
+use crate::device::identity::Identity;
+use crate::device::idle;
+use crate::device::refresh::Refresh;
 use crate::font_samples;
-pub(crate) use crate::hardware::{StorageFree, battery};
-use crate::identity::Identity;
-use crate::idle;
 use crate::layout::ScreenMetrics;
 use crate::library::LibraryScanned;
-use crate::screens::hardware::{self, Report};
 use crate::screens::library_update::{LibraryUpdate, Tick};
 use crate::screens::settings_data::{
     Facts, SettingsData, follow_light, light_level, look_for_dictionaries, next_zone,
@@ -30,8 +31,8 @@ use crate::screens::settings_data::{
 use crate::screens::ssh::SshShown;
 use crate::screens::test_page::TestPage;
 use crate::screens::{
-    Context, Fixed, Refresh, Screen, ScreenName, ScreenRequest, Shared, WorkerAnswered, appearance,
-    chooser, draw_with_ui,
+    Context, Fixed, Screen, ScreenName, ScreenRequest, Shared, WorkerAnswered, appearance, chooser,
+    draw_with_ui,
 };
 use crate::sleep_pictures;
 use crate::text::Fonts;
@@ -417,13 +418,13 @@ mod tests {
     const STATISTICS: &str = include_str!("statistics.rs");
     const READER: &str = concat!(
         include_str!("reading.rs"),
-        include_str!("../reading_page.rs")
+        include_str!("../reader/reading_page.rs")
     );
     const BOOK_PAGE: &str = include_str!("reading/screen.rs");
     const SLEEP: &str = include_str!("sleep.rs");
     const SLEEP_PLAN: &str = include_str!("../sleep_plan.rs");
     const PICTURES: &str = include_str!("../sleep_pictures.rs");
-    const APPEARANCE: &str = include_str!("../appearance.rs");
+    const APPEARANCE: &str = include_str!("../reader/appearance.rs");
     const WORDS: &str = include_str!("words.rs");
     const LIBRARY: &str = include_str!("library.rs");
     const ROWS: &str = include_str!("rows.rs");
@@ -585,7 +586,7 @@ mod tests {
             }
             if let Some(folder) = std::env::var_os("KASHKOL_SHOTS") {
                 let file = PathBuf::from(folder).join(format!("fonts-{language:?}.png"));
-                crate::desktop::write_png(&file, &canvas).unwrap();
+                crate::device::desktop::write_png(&file, &canvas).unwrap();
             }
         }
     }

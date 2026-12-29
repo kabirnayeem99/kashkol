@@ -6,11 +6,12 @@ use std::time::Instant;
 
 use ui::quick::Wifi;
 
-use super::{App, Device};
+use super::App;
 use crate::canvas::Rect;
-use crate::hardware::{Report, ask_space};
+use crate::device::Device;
+use crate::device::hardware::{Report, ask_space};
+use crate::device::refresh::Refresh;
 use crate::log::clock;
-use crate::screens::Refresh;
 
 /// Minutes Wi-Fi may search for a network before it is switched off.
 const SEARCHES: u32 = 2;

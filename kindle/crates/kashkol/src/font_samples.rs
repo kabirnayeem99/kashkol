@@ -4,7 +4,7 @@ use std::path::Path;
 
 use ui::data::Language;
 
-/// The regular file of each of [`crate::appearance::FONTS`], in its order.
+/// The regular file of each of [`crate::reader::appearance::FONTS`], in its order.
 const FONT_FILES: [&str; 2] = ["Mutala-Regular.ttf", "MutalaNastaliq-Regular.ttf"];
 
 /// The greys of one line per font, `width` by `height`. A font without the

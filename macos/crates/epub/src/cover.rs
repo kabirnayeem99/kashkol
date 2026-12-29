@@ -22,11 +22,7 @@ pub struct CoverSources<'a> {
 /// the archive counts.
 pub fn cover_name(sources: &CoverSources, contains: impl Fn(&str) -> bool) -> Option<String> {
     let meta = sources.cover_meta.unwrap_or_default();
-    // The items are names in the archive, so the meta's link becomes one too
-    let link = href::resolve(sources.package, meta)
-        .filter(|_| !meta.is_empty())
-        .map(|name| href::encode(&name))
-        .unwrap_or_default();
+    let link = meta_link(sources.package, meta);
     let found = cover_items(sources.items, meta, &link, sources.epub3);
     let there = |places: &[usize]| {
         places
@@ -43,6 +39,15 @@ pub fn cover_name(sources: &CoverSources, contains: impl Fn(&str) -> bool) -> Op
     there(&found.declared)
         .or_else(shown)
         .or_else(|| there(&found.named))
+}
+
+/// The `cover` meta as a link to compare with the items, which are names in the
+/// archive; empty without one
+pub(crate) fn meta_link(package: &str, meta: &str) -> String {
+    href::resolve(package, meta)
+        .filter(|_| !meta.is_empty())
+        .map(|name| href::encode(&name))
+        .unwrap_or_default()
 }
 
 /// The link of the picture of a page that is a cover

@@ -85,8 +85,8 @@ impl Build<'_> {
         }
         let failed = d.get(Key::FailedCount).count();
         if failed > 0 && scanning == 0 && d.shows(Shows::Group(ScreenId::Unreadable)) {
-            let words = if failed == 1 { "book" } else { "books" };
-            let title = format!("{failed} {words} could not be read");
+            let books = plurals::counted(failed as u64, "book");
+            let title = format!("{books} could not be read");
             self.open(&title, "", Act::Open(ScreenId::Unreadable));
         }
     }
@@ -170,7 +170,7 @@ impl Build<'_> {
             row.one_line = true;
             row.chevron = true;
             if let Value::Int(n) = d.get(Key::SubfolderBooks(i)) {
-                row.value = format!("{n} book{}", if n == 1 { "" } else { "s" });
+                row.value = plurals::counted(n as u64, "book");
             }
             b.row(row, act, height::ROW);
         });

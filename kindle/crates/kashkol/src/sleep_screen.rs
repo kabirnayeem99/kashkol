@@ -71,15 +71,11 @@ pub(crate) fn figures(workers: Option<&Workers>, now: i64) -> Option<Overview> {
 }
 
 pub(crate) fn counted(count: u64, what: &str) -> String {
-    let s = if count == 1 { "" } else { "s" };
-    format!("{count} {what}{s}")
+    plurals::counted(count, what)
 }
 
 pub(crate) fn week(overview: &Overview) -> Totals {
-    Totals {
-        pages: overview.week.iter().map(|d| d.1.pages).sum(),
-        seconds: overview.week.iter().map(|d| d.1.seconds).sum(),
-    }
+    overview.week.iter().map(|d| d.1).sum()
 }
 
 #[cfg(test)]

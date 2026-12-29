@@ -10,7 +10,6 @@ use crate::markup::TokenKind;
 use crate::opf::{Item, NewItem, Opf};
 use crate::report::Change;
 use crate::tree::Tree;
-use epub_rules::cover::ManifestItem;
 
 /// The picture the book shows as its cover, found the way the library finds it.
 fn current_cover(book: &mut EpubPackage) -> Option<Item> {
@@ -22,28 +21,18 @@ fn current_cover(book: &mut EpubPackage) -> Option<Item> {
         .filter(|name| book.contains(name));
     let page = first.as_deref().and_then(|name| book.text(name).ok());
     let opf = &book.opf;
-    let properties: Vec<String> = opf.items.iter().map(|i| i.properties.join(" ")).collect();
-    let items: Vec<ManifestItem> = opf
-        .items
-        .iter()
-        .zip(&properties)
-        .map(|(item, properties)| ManifestItem {
-            id: &item.id,
-            href: item.name.as_deref().unwrap_or_default(),
-            media_type: &item.media_type,
-            properties,
-        })
-        .collect();
-    let sources = CoverSources {
-        package: &opf.path,
-        cover_meta: opf.cover_meta.as_deref(),
-        epub3: opf.epub3,
-        items: &items,
-        first_page: first
-            .as_deref()
-            .zip(page.as_ref().map(|page| page.text.as_str())),
-    };
-    let found = cover_name(&sources, |name| book.contains(name))?;
+    let found = opf.with_manifest(|items| {
+        let sources = CoverSources {
+            package: &opf.path,
+            cover_meta: opf.cover_meta.as_deref(),
+            epub3: opf.epub3,
+            items,
+            first_page: first
+                .as_deref()
+                .zip(page.as_ref().map(|page| page.text.as_str())),
+        };
+        cover_name(&sources, |name| book.contains(name))
+    })?;
     opf.item_named(&found).cloned()
 }
 

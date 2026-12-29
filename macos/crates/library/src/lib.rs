@@ -25,6 +25,7 @@ mod store;
 mod values;
 mod wording;
 
+pub use book_files::series::number_text as series_number;
 pub use calibre::{
     ImportOptions, ImportPhase, ImportProgress, ImportProgressFn, ImportReport, SkipKind,
     SkippedItem,
@@ -44,4 +45,4 @@ pub use model::{
 pub use names::BOOK_FORMATS;
 pub use outside::{cover_in_file, title_and_authors};
 pub use values::{EditionId, HalfStars, HardcoverId, KoreaderStars, Progress};
-pub use wording::{series_number, shown_percent};
+pub use wording::shown_percent;

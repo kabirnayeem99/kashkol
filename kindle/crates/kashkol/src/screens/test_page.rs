@@ -3,10 +3,9 @@
 use ui::size::line;
 
 use crate::canvas::{BLACK, Canvas, Rect};
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
-use crate::screens::{
-    Context, Refresh, Screen, ScreenRequest, back_area, button_node, components, top_bar,
-};
+use crate::screens::{Context, Screen, ScreenRequest, back_area, button_node, components, top_bar};
 use crate::text::Placing;
 
 /// Design pixels: the margin, the title's start, the facts, the button, the

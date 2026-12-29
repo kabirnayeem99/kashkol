@@ -9,14 +9,13 @@
 
 pub mod appearance;
 pub mod book_search;
-use crate::bookmarks;
+use crate::reader::bookmarks;
 pub mod busy;
 pub mod calibre;
 pub mod chooser;
 pub mod collections;
 pub mod contents;
 pub mod details;
-pub use crate::hardware;
 pub mod highlights;
 mod inbook;
 pub mod library;
@@ -53,7 +52,7 @@ use std::time::{Duration, Instant};
 
 pub use registry::ScreenName;
 pub(crate) use shared::draw_with_ui;
-pub use shared::{Fixed, LayoutState, Message, Post, Shared, ShownBook, Sources, WorkerAnswered};
+pub use shared::{Fixed, LayoutState, Shared, ShownBook, Sources, WorkerAnswered};
 
 use ui::icons::{self, Icon};
 use ui::parts::{TitleButton, title_nodes};
@@ -61,26 +60,13 @@ use ui::size::{self, line, text};
 use ui::widgets::{Kind, Node, ScreenSize, StatusBar};
 
 use crate::canvas::{BLACK, Canvas, Rect};
+use crate::clock::{clock_and_date, now};
 use crate::cover_cache::CoverCache;
+use crate::device::hardware::battery;
+use crate::device::refresh::Refresh;
 use crate::gesture_actions::{Action, InFront};
 use crate::layout::ScreenMetrics;
-use crate::screens::settings::{battery, clock_and_date, now};
 use crate::text::{Fonts, Style};
-
-/// How the panel should show a new picture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refresh {
-    /// Quick, for the interface.
-    Partial,
-    /// A turned page.
-    Page,
-    /// Flashing, clears ghosts.
-    Full,
-    /// DU: quick, but it can only show black and white, and grey comes out
-    /// broken. Never for an area with grey in it, so never for one with text,
-    /// whose edges are grey.
-    Fast,
-}
 
 /// What a touch or an event asks for.
 pub enum ScreenRequest {
@@ -292,8 +278,9 @@ pub trait Screen {
         ScreenRequest::Nothing
     }
 
-    /// A result from another thread: see [`Post`] and [`WorkerAnswered`].
-    /// Screens below the top one get it too, but what they ask for is ignored.
+    /// A result from another thread: see [`crate::device::events::Post`] and
+    /// [`WorkerAnswered`]. Screens below the top one get it too, but what they
+    /// ask for is ignored.
     fn event(&mut self, _event: &dyn Any, _context: &mut Context) -> ScreenRequest {
         ScreenRequest::Nothing
     }

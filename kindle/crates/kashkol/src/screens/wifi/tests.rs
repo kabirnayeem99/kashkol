@@ -13,13 +13,14 @@ use ui::keyboard::Press;
 use ui::quick::Wifi;
 
 use super::*;
-use crate::app::Event;
 use crate::cover_cache::CoverCache;
+use crate::device::events::Event;
+use crate::device::events::Post;
+use crate::device::hardware::Tools;
+use crate::device::wifi::{self, Joined, Radio, Security};
 use crate::layout::{ScreenMetrics, ScreenShape as Device};
-use crate::screens::hardware::Tools;
-use crate::screens::{Post, Shared, Sources, TestPageFacts, panel};
+use crate::screens::{Shared, Sources, TestPageFacts, panel};
 use crate::text::Fonts;
-use crate::wifi::{self, Joined, Radio, Security};
 use crate::wifi_page::UNFIT;
 use ui::data::{Data, Value};
 

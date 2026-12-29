@@ -6,7 +6,7 @@
 
 use crate::lua::Lua;
 use crate::sidecar::{boxes, text, SidecarHighlight};
-use koreader_files::highlight::is_automatic_text;
+use koreader_files::highlight::{is_automatic_text, same_page};
 
 /// The style of a highlight whose drawing was lost
 const USUAL_STYLE: &str = "lighten";
@@ -44,6 +44,27 @@ fn same_place(a: Option<&Lua>, b: Option<&Lua>) -> bool {
         }
         _ => a == b,
     }
+}
+
+/// Whether the drawing `h`, listed under `page`, is that of the bookmark: the
+/// same time, the same positions and, in a PDF, the same page
+fn is_drawing_of(page: f64, h: &Lua, bm: &Bookmark) -> bool {
+    // A position says its page; an old one has the page it is listed under
+    let position = |place: Option<&Lua>| match place {
+        Some(place @ Lua::Table(_)) => place.number("page"),
+        _ => None,
+    };
+    let noted = match bm.page {
+        Some(Lua::Number(n)) => Some(n),
+        _ => None,
+    };
+    (bm.datetime.is_none() || h.get("datetime").is_none() || bm.datetime == h.get("datetime"))
+        && same_place(h.get("pos0"), bm.pos0)
+        && same_place(h.get("pos1"), bm.pos1)
+        && same_page(
+            position(h.get("pos0")).or(Some(page)),
+            position(bm.pos0).or(noted),
+        )
 }
 
 /// `/body/DocFragment[2]/body/p/text().5` as 2, 1, 1, 1, 5: a step without a
@@ -92,9 +113,21 @@ pub(crate) fn migrate(root: &Lua) -> Vec<SidecarHighlight> {
         .first()
         .is_some_and(|b| matches!(b.page, Some(Lua::Number(_))))
         || root.get("last_page").is_some();
-    // Before 2014 highlights were not in the bookmarks
+    // Before 2014 highlights were not in the bookmarks. One that is there all
+    // the same is not taken a second time.
     if root.get("highlights_imported").is_none() {
+        let written = bookmarks.len();
         for (page, h) in &drawn {
+            // Without a position only the time can tell that it is the same one
+            let known = |bm: &Bookmark| {
+                bm.highlighted
+                    && (h.get("pos0").is_some()
+                        || h.get("datetime").is_some() && h.get("datetime") == bm.datetime)
+                    && is_drawing_of(*page, h, bm)
+            };
+            if bookmarks[..written].iter().any(known) {
+                continue;
+            }
             let at = if paging {
                 Some(Lua::Number(*page))
             } else {
@@ -118,13 +151,7 @@ pub(crate) fn migrate(root: &Lua) -> Vec<SidecarHighlight> {
         .rev()
         .filter(|bm| bm.highlighted)
         .filter_map(|bm| {
-            let drawing = drawn.iter().find(|(_, h)| {
-                (bm.datetime.is_none()
-                    || h.get("datetime").is_none()
-                    || bm.datetime == h.get("datetime"))
-                    && same_place(h.get("pos0"), bm.pos0)
-                    && same_place(h.get("pos1"), bm.pos1)
-            });
+            let drawing = drawn.iter().find(|(page, h)| is_drawing_of(*page, h, bm));
             let style = match drawing {
                 // Not drawn, so no highlight
                 Some((_, h)) => Some(text(h, "drawer")?),
@@ -213,11 +240,59 @@ mod tests {
             got,
             [
                 one("one", None, "invert", 2),
-                one("one", None, "invert", 2),
                 one("before 2014", None, "lighten", 7),
-                one("", None, "underscore", 9),
                 one("three", Some("my own note"), "underscore", 9),
             ]
+        );
+    }
+
+    fn listed(record: &str) -> Vec<(String, String, Option<i64>)> {
+        parse_sidecar(record.as_bytes())
+            .unwrap()
+            .highlights
+            .into_iter()
+            .map(|h| (h.text, h.style.unwrap_or_default(), h.page))
+            .collect()
+    }
+
+    #[test]
+    fn equal_words_on_two_pdf_pages_keep_their_own_page_and_style() {
+        let record = r#"return {
+    ["bookmarks"] = {
+        [1] = { ["highlighted"] = true, ["notes"] = "same words", ["page"] = 9,
+            ["pos0"] = { ["page"] = 9, ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["page"] = 9, ["x"] = 3, ["y"] = 2 } },
+        [2] = { ["highlighted"] = true, ["notes"] = "same words", ["page"] = 3,
+            ["pos0"] = { ["page"] = 3, ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["page"] = 3, ["x"] = 3, ["y"] = 2 } },
+    },
+    ["highlight"] = {
+        [3] = { [1] = { ["drawer"] = "lighten",
+            ["pos0"] = { ["page"] = 3, ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["page"] = 3, ["x"] = 3, ["y"] = 2 } } },
+        [9] = { [1] = { ["drawer"] = "underscore",
+            ["pos0"] = { ["page"] = 9, ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["page"] = 9, ["x"] = 3, ["y"] = 2 } } },
+    },
+    ["highlights_imported"] = true,
+}"#;
+        let on = |style: &str, page| ("same words".to_owned(), style.to_owned(), Some(page));
+        assert_eq!(listed(record), [on("lighten", 3), on("underscore", 9)]);
+    }
+
+    #[test]
+    fn a_highlight_of_an_older_record_is_there_once() {
+        let record = r#"return {
+    ["bookmarks"] = {
+        [1] = { ["datetime"] = "d2", ["notes"] = "marked page", ["page"] = "/p[5].0", ["pos0"] = "/p[5].0", ["pos1"] = "/p[5].4" },
+        [2] = { ["datetime"] = "d1", ["highlighted"] = true, ["notes"] = "in both", ["page"] = "/p[2].0",
+            ["pos0"] = "/p[2].0", ["pos1"] = "/p[2].4" },
+    },
+    ["highlight"] = {
+        [2] = { [1] = { ["datetime"] = "d1", ["drawer"] = "invert", ["pos0"] = "/p[2].0", ["pos1"] = "/p[2].4", ["text"] = "in both" } },
+        [5] = { [1] = { ["datetime"] = "d2", ["drawer"] = "lighten", ["pos0"] = "/p[5].0", ["pos1"] = "/p[5].4", ["text"] = "drawn only" } },
+    },
+}"#;
+        let one = |text: &str, style: &str, page| (text.to_owned(), style.to_owned(), Some(page));
+        assert_eq!(
+            listed(record),
+            [one("in both", "invert", 2), one("drawn only", "lighten", 5)]
         );
     }
 }

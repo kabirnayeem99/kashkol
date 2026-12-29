@@ -142,7 +142,7 @@ fn searching_inside_books() {
     assert!(answer["note"]
         .as_str()
         .unwrap()
-        .starts_with("1 books are not indexed"));
+        .starts_with("1 book is not indexed"));
 
     let job = library.books_to_index().unwrap().remove(0);
     let section = kashkol_library::TextSection {

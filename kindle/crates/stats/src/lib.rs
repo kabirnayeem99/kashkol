@@ -28,9 +28,7 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 pub use book::{Book, partial_md5};
 pub use error::Error;
 pub use merge::Merged;
-pub use questions::{
-    BookShare, BookSummary, BookTime, Date, Finished, Streak, Totals, WeekComparison,
-};
+pub use questions::{BookShare, BookSummary, BookTime, Date, Finished, Streak, Totals};
 pub use replay::{Seen, Unended, Visit};
 pub use session::Session;
 

@@ -68,7 +68,6 @@ fn main() -> Result<(), kashkol_stats::Error> {
     };
     let (january, next) = (date(today.year, 1), date(today.year + 1, 1));
     timed("today", || stats.today(NOW))?;
-    timed("week compared", || stats.week(NOW))?;
     timed("streak", || stats.streak(NOW))?;
     timed("days of this year", || stats.days(january, next))?;
     timed("months of three years", || {

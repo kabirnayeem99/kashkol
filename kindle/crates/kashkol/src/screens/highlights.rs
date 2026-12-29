@@ -9,14 +9,15 @@ use ui::size;
 use ui::widgets::ScreenSize;
 
 use crate::canvas::{Canvas, LIGHT, Rect};
+use crate::device::refresh::Refresh;
 use crate::highlight_list::{
     self, Shown, detail, kept_of, of_all, of_record, screenful_start, turned,
 };
 use crate::layout::ScreenMetrics;
-use crate::page_text::PageText;
+use crate::reader::page_text::PageText;
 use crate::screens::note;
 use crate::screens::words::overlay::{self, Question};
-use crate::screens::{Context, Refresh, Screen, ScreenRequest, components};
+use crate::screens::{Context, Screen, ScreenRequest, components};
 use crate::text::Placing;
 
 /// In the design's measure: where the list starts, and the height of a row.

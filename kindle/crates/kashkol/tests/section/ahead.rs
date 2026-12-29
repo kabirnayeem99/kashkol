@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use kashkol::ahead;
+use kashkol::reader::section_log::SectionLog;
 use kashkol::screens::ShownBook;
-use kashkol::section_log::SectionLog;
 
 use super::{Desk, book};
 

@@ -11,9 +11,10 @@ use kashkol_engine::{Opening as Watch, Stage};
 use reading_data::AppSettings;
 
 use crate::cover_cache::CoverJob;
+use crate::device::events::Post;
 use crate::layout::ScreenMetrics;
+use crate::screens::Sources;
 use crate::screens::reading::OpenBook;
-use crate::screens::{Post, Sources};
 
 /// Laying a book out goes deep, and a new thread's stack is small.
 const STACK: usize = 8 << 20;

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use common::{fonts_folder, zip};
 use kashkol::canvas::Canvas;
 use kashkol::cover_cache::CoverCache;
-use kashkol::desktop::write_png;
+use kashkol::device::desktop::write_png;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::picture;
 use kashkol::screens::reading::OpenBook;

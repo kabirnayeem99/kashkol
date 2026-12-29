@@ -13,9 +13,9 @@ use ui::draw::{Refresh as Ink, Retained};
 use ui::waiting;
 use ui::widgets::ScreenSize;
 
-use crate::app::Event;
 use crate::canvas::{Canvas, Rect};
 use crate::cover_cache::CoverCache;
+use crate::device::events::Event;
 use crate::screens::{Context, Screen, ScreenRequest, draw_with_ui, exit_area, logo, top_bar};
 
 /// Where the bar stands while books are read, of 1000, and how much more of
@@ -192,8 +192,7 @@ impl Loading {
         } else {
             let found = match self.found.load(Ordering::Relaxed) {
                 0 => String::new(),
-                1 => "1 book found".into(),
-                found => format!("{found} books found"),
+                found => format!("{} found", plurals::counted(found as u64, "book")),
             };
             (READING, found, READING_FAR)
         };

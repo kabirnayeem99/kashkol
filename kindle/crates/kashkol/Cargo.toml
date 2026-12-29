@@ -25,6 +25,7 @@ languages = { path = "../../../shared/crates/languages" }
 luadata = { path = "../../../shared/crates/luadata" }
 ornament = { path = "../ornament" }
 replace-file = { path = "../replace-file" }
+plurals = { path = "../../../shared/crates/plurals" }
 png = "0.18"
 zune-core = "0.5"
 zune-jpeg = { version = "0.5", default-features = false, features = ["std", "scaled"] }

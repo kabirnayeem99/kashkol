@@ -18,6 +18,7 @@ use crate::book_details::{
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
 use crate::catalogue::Book;
 use crate::cover_cache::BookPreview;
+use crate::device::refresh::Refresh;
 use crate::file_details::TitleAndAuthors;
 use crate::layout::ScreenMetrics;
 use crate::library_filter::show_only;
@@ -25,7 +26,7 @@ use crate::screens::highlights;
 use crate::screens::library::draw_cover;
 use crate::screens::nodes;
 use crate::screens::{
-    Context, PAGE_TOP, Refresh, STATUS, Screen, ScreenName, ScreenRequest, button_node, components,
+    Context, PAGE_TOP, STATUS, Screen, ScreenName, ScreenRequest, button_node, components,
     draw_with_ui, head_back_area, page_head,
 };
 use crate::text::{Fonts, Placing};

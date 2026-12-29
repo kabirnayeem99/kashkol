@@ -2,6 +2,7 @@
 //! hour; ranges go through the index on the start time.
 
 use std::fmt;
+use std::iter::Sum;
 
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -60,12 +61,15 @@ pub struct Totals {
     pub pages: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WeekComparison {
-    pub this_week: Totals,
-    /// Last week up to the same time of the same weekday.
-    pub last_week_by_now: Totals,
-    pub last_week: Totals,
+/// The one sum of several spans, such as the days of a week. A page read on two
+/// of them counts on each, as in [`Totals`].
+impl Sum for Totals {
+    fn sum<I: Iterator<Item = Totals>>(spans: I) -> Totals {
+        spans.fold(Totals::default(), |a, b| Totals {
+            seconds: a.seconds + b.seconds,
+            pages: a.pages + b.pages,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -177,28 +181,6 @@ impl Statistics {
 
     pub fn today(&self, now: i64) -> Result<Totals, Error> {
         self.between(self.start_of(self.date_of(now)?)?, i64::MAX)
-    }
-
-    /// The Monday on or before `date`.
-    fn monday(&self, date: Date) -> Result<Date, Error> {
-        self.date_after(self.date_after(date, "-6 days")?, "weekday 1")
-    }
-
-    /// This week, from Monday, against the one before.
-    pub fn week(&self, now: i64) -> Result<WeekComparison, Error> {
-        let today = self.date_of(now)?;
-        let monday = self.monday(today)?;
-        let start = self.start_of(monday)?;
-        let last = self.start_of(self.date_after(monday, "-7 days")?)?;
-        // The same clock time a week ago, across a change of the clocks too.
-        let zone = zone::current();
-        const WEEK_SECONDS: i64 = 7 * 86_400;
-        let then = zone.utc(zone.local(now) - WEEK_SECONDS);
-        Ok(WeekComparison {
-            this_week: self.between(start, i64::MAX)?,
-            last_week_by_now: self.between(last, then)?,
-            last_week: self.between(last, start)?,
-        })
     }
 
     /// Totals per day or month, for those with any reading.
@@ -510,5 +492,17 @@ impl Statistics {
         }
         finished.sort_by_key(|book| (book.day, book.id));
         Ok(finished)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_week_adds_up_the_pages_and_time_of_its_days() {
+        let day = |pages, seconds| Totals { pages, seconds };
+        let week: Totals = [day(3, 60), day(0, 0), day(4, 30)].into_iter().sum();
+        assert_eq!(week, day(7, 90));
     }
 }

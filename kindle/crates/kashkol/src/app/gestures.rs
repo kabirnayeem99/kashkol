@@ -6,10 +6,13 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use super::run::Run;
-use super::{App, Device, Ended, Event};
+use super::{App, Ended};
+use crate::device::Device;
+use crate::device::events::Event;
+use crate::device::refresh::Refresh;
+use crate::device::touch::Gesture;
 use crate::gesture_actions::{self, Action, InFront};
-use crate::screens::{Refresh, ScreenName, ScreenRequest};
-use crate::touch::Gesture;
+use crate::screens::{ScreenName, ScreenRequest};
 
 pub(super) struct Press {
     /// When the finger counts as held.

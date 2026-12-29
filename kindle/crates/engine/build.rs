@@ -176,6 +176,19 @@ fn text_libraries() {
         .compile("kashkol_utf8proc");
 }
 
+/// The files of the bridge to the engine, in cpp/
+const BRIDGE: [&str; 9] = [
+    "contents",
+    "layout",
+    "link",
+    "opening",
+    "page",
+    "page_style",
+    "search",
+    "selection",
+    "setup",
+];
+
 fn engine() {
     const SOURCES: &[&str] = &[
         "qimagescale/qimagescale.cpp",
@@ -243,7 +256,7 @@ fn engine() {
         .std("c++17")
         .define("UTF8PROC_STATIC", None)
         .includes(&folders)
-        .file("cpp/bridge.cpp")
+        .files(BRIDGE.map(|name| format!("cpp/{name}.cpp")))
         .compile("kashkol_bridge");
     build.compile("kashkol_crengine");
 }

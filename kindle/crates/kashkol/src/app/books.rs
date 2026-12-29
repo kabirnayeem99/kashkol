@@ -6,16 +6,18 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::run::Run;
-use super::{App, Device, memory};
+use super::{App, memory};
 use crate::ahead;
+use crate::clock::now;
+use crate::device::Device;
+use crate::device::refresh::Refresh;
 use crate::loading::Loading;
-use crate::reading_time;
+use crate::reader::reading_time;
 use crate::screens::busy::Busy;
 use crate::screens::opening;
 use crate::screens::reading::{NOT_OPENABLE, openable};
 use crate::screens::registry;
-use crate::screens::settings::now;
-use crate::screens::{Context, Refresh, ScreenName};
+use crate::screens::{Context, ScreenName};
 
 impl App {
     pub(super) fn open_screen(

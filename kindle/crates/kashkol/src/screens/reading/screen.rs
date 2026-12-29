@@ -12,18 +12,19 @@ use super::parts::{ReopenFailed, SETTLE, SectionOnly, WakeUp, memory_is_low, wak
 use super::place::Timed;
 use super::{OpenBook, PATIENCE, reading_line_height};
 use crate::canvas::{BLACK, Canvas, Rect, WHITE};
+use crate::clock::now;
 use crate::decorations::chapter_star;
+use crate::device::hardware::Report;
+use crate::device::refresh::Refresh;
 use crate::gesture_actions::{self, Action, InFront};
 use crate::layout::ScreenMetrics;
-use crate::reading_page::tap_turns_forward;
-use crate::reading_time;
-use crate::screens::hardware::Report;
-use crate::screens::links::Linked;
+use crate::reader::layout_job::Prepared;
+use crate::reader::link_following::Linked;
+use crate::reader::reading_page::tap_turns_forward;
+use crate::reader::reading_time;
+use crate::reader::section_log::LogEntry;
 use crate::screens::pages;
-use crate::screens::preparing::Prepared;
-use crate::screens::settings::now;
-use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, ShownBook, toolbar};
-use crate::section_log::LogEntry;
+use crate::screens::{Context, Screen, ScreenName, ScreenRequest, ShownBook, toolbar};
 use crate::text::Placing;
 
 impl OpenBook {

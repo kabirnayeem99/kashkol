@@ -287,6 +287,11 @@ const FONTS: &[Entry] = &[
         "OFL 1.1",
         "noto-nastaliq.txt",
     ),
+    link(
+        "Aref Ruqaa",
+        "The letter in the logo",
+        "https://github.com/aliftype/aref-ruqaa",
+    ),
     text(
         "Phosphor Icons",
         "Icons",

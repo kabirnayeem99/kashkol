@@ -7,11 +7,12 @@ use ui::reading::{self, Tap};
 use ui::widgets::{Act, Kind, Node, ScreenSize, StatusBar};
 
 use crate::canvas::{Canvas, Rect};
+use crate::clock::{clock_and_date, now};
+use crate::device::hardware::battery;
 use crate::layout::ScreenMetrics;
+use crate::reader::toolbar_state::ToolbarState;
 use crate::screens::inbook::FULL_BARS;
-use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::{Context, draw_with_ui};
-pub use crate::toolbar_state::ToolbarState;
 
 fn screen_size(metrics: &ScreenMetrics) -> ScreenSize {
     let shape = metrics.screen;

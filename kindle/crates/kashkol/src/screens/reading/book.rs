@@ -7,9 +7,10 @@ use kashkol_engine::{Document, PageStyle};
 use super::OpenBook;
 use super::open::{black_on_white, chapters_of, count};
 use crate::canvas::Rect;
+use crate::device::refresh::Refresh;
 use crate::screens::book_search::Found;
 use crate::screens::pages::BookPageFit;
-use crate::screens::{LayoutState, Refresh, ShownBook};
+use crate::screens::{LayoutState, ShownBook};
 
 impl ShownBook for OpenBook {
     fn path(&self) -> &Path {

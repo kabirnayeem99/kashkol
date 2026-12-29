@@ -2,12 +2,10 @@
 //! `ui` crate's fonts, the book being read and a way to post results from
 //! another thread.
 
+use crate::device::wifi::Radio;
 use crate::screens::wifi::Seen;
 use crate::text::Fonts;
-use crate::wifi::Radio;
-use std::any::Any;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,10 +15,10 @@ use reading_data::{AppSettings, Loaded, SleepScreen};
 use ui::quick::Wifi;
 
 use crate::ahead::LayoutAhead;
-use crate::app::Event;
 use crate::canvas::{Canvas, Rect};
-use crate::light_line::LightLine;
-use crate::screens::hardware::{Report, Tools};
+use crate::device::events::Post;
+use crate::device::hardware::{Report, Tools};
+use crate::device::light_line::LightLine;
 use crate::screens::pages::BookPageFit;
 use crate::screens::settings_data::LIGHT_MAX;
 use crate::settings::Writer;
@@ -54,48 +52,8 @@ pub struct Sources {
     pub at: Option<String>,
 }
 
-/// A result from another thread, given to [`crate::screens::Screen::event`].
-pub struct Message(pub Box<dyn Any + Send>);
-
-impl std::fmt::Debug for Message {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Message")
-    }
-}
-
-/// No two messages are the same.
-impl PartialEq for Message {
-    fn eq(&self, _: &Message) -> bool {
-        false
-    }
-}
-
-impl Eq for Message {}
-
 /// The message sent when one of [`Workers`] has an answer to take.
 pub struct WorkerAnswered;
-
-/// Sends results from any thread to the screens.
-#[derive(Clone, Default)]
-pub struct Post(Option<Sender<Event>>);
-
-impl Post {
-    pub fn new(events: Sender<Event>) -> Post {
-        Post(Some(events))
-    }
-
-    /// Whether there is anyone to send to.
-    pub fn is_set(&self) -> bool {
-        self.0.is_some()
-    }
-
-    pub fn send<T: Any + Send>(&self, result: T) {
-        if let Some(events) = &self.0 {
-            // Nobody is left to tell once the app has ended.
-            let _ = events.send(Event::Message(Message(Box::new(result))));
-        }
-    }
-}
 
 /// The app's pixels while the `ui` crate has them. They come back also when
 /// drawing panics.

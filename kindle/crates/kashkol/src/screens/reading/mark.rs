@@ -7,7 +7,7 @@ use reading_data::ReadingMark;
 use super::OpenBook;
 use crate::canvas::{BLACK, Canvas, Rect};
 use crate::layout::ScreenMetrics;
-use crate::page_text::PageText;
+use crate::reader::page_text::PageText;
 
 /// The width of the margin that can be held, at least.
 const NARROWEST: i32 = 40;

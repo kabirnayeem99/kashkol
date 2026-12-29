@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use kashkol::reading_time::{self, BookDetails, DATABASE};
+use kashkol::reader::reading_time::{self, BookDetails, DATABASE};
 use kashkol::settings::Writer;
 use kashkol::statistics;
 use kashkol_services::stats::{Date, Seen, Settings};

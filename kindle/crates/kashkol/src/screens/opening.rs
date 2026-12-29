@@ -17,12 +17,13 @@ use crate::book_opening::{self, Done, Job, Looked, Result, Tick, look_for_cover,
 use crate::canvas::{BLACK, Canvas, DARK, LIGHT, Rect, WHITE};
 use crate::cover_cache::CachedCover;
 use crate::decorations;
-use crate::idle;
+use crate::device::events::Post;
+use crate::device::idle;
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
 use crate::screens::busy::Busy;
 use crate::screens::{
-    Context, Post, Refresh, Screen, ScreenRequest, Sources, back_area, button_node, components,
-    exit_area, top_bar,
+    Context, Screen, ScreenRequest, Sources, back_area, button_node, components, exit_area, top_bar,
 };
 use crate::text::Placing;
 

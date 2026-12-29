@@ -1,0 +1,10 @@
+[package]
+name = "plurals"
+description = "A count and the word for it, as a reader is told them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

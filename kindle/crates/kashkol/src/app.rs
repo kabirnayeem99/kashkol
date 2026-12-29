@@ -2,8 +2,8 @@
 //! the hardware, so the desktop backend drives the same code as the Kindle.
 
 mod books;
-mod device;
 mod gestures;
+mod limits;
 mod network;
 mod run;
 mod sleep;
@@ -12,20 +12,22 @@ mod stack;
 use std::io;
 use std::time::{Duration, Instant, SystemTime};
 
-pub use device::{Device, Ended, Event, Limits};
 use gestures::{Followed, LightFinger, Press};
+pub use limits::{Ended, Limits};
 
 use crate::canvas::{Canvas, Rect};
 use crate::cover_cache::CoverCache;
-use crate::idle::Idle;
+use crate::device::Device;
+use crate::device::idle::Idle;
+use crate::device::light::Light;
+use crate::device::refresh;
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
-use crate::light::Light;
 use crate::loading::Loading;
 use crate::log::{Log, clock};
-use crate::refresh;
 use crate::screens::library::LibraryScreen;
 use crate::screens::untested::Untested;
-use crate::screens::{Context, Refresh, Screen, Shared, Sources, TestPageFacts};
+use crate::screens::{Context, Screen, Shared, Sources, TestPageFacts};
 use crate::text::Fonts;
 
 pub struct App {

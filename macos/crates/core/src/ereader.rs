@@ -487,8 +487,9 @@ impl EReaderTask {
         books: &[EReaderBook],
     ) -> Result<()> {
         let mut progress = |done: usize, total: usize| {
+            let books = plurals::counted(total as u64, "book");
             self.shared.busy(
-                format!("Reading progress and highlights, {done} of {total} books"),
+                format!("Reading progress and highlights, {done} of {books}"),
                 Some(done as f64 / total.max(1) as f64),
             );
         };

@@ -11,16 +11,16 @@ use ui::screens::ScreenId;
 use ui::widgets::{Node, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
+use crate::device::hardware::Report;
+use crate::device::hardware::Tools;
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
 pub(crate) use crate::quick_panel::stepped;
 use crate::quick_panel::{Order, answered, light_to, night_tapped, opened, wifi_tapped};
-use crate::screens::hardware::Report;
-pub use crate::screens::hardware::Tools;
 use crate::screens::settings;
 use crate::screens::ssh::PanelTap;
 use crate::screens::{
-    Context, Refresh, Screen, ScreenName, ScreenRequest, Shared, WorkerAnswered, draw_with_ui,
-    registry,
+    Context, Screen, ScreenName, ScreenRequest, Shared, WorkerAnswered, draw_with_ui, registry,
 };
 
 pub struct QuickPanel {

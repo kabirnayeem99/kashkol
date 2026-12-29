@@ -1,3 +1,1 @@
 # Lines allowed for each file over 800 lines. It may only shrink.
-1252 kindle/crates/engine/src/lib.rs
-864 kindle/crates/engine/cpp/bridge.cpp

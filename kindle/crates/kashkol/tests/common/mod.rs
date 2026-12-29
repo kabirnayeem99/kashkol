@@ -6,7 +6,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use kashkol::canvas::Canvas;
-use kashkol::desktop::write_png;
+use kashkol::device::desktop::write_png;
 
 pub fn fonts_folder() -> PathBuf {
     std::env::var_os("KASHKOL_FONTS").map_or_else(

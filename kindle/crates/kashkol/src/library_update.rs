@@ -9,8 +9,8 @@ use ui::data::{Key, Value};
 
 use crate::catalogue::Control;
 use crate::cover_cache::CoverCache;
+use crate::device::events::Post;
 use crate::library::LibraryScanned;
-use crate::screens::Post;
 use crate::view::books_count;
 
 /// Time to show how far the check is.

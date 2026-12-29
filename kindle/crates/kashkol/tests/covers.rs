@@ -9,13 +9,12 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use common::{fonts_folder, zip};
-use kashkol::app::Event;
 use kashkol::canvas::Canvas;
 use kashkol::cover_cache::{CachedCover, CoverCache};
+use kashkol::device::events::Event;
+use kashkol::device::events::Post;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
-use kashkol::screens::{
-    Context, Post, Screen, ScreenRequest, Shared, Sources, TestPageFacts, opening,
-};
+use kashkol::screens::{Context, Screen, ScreenRequest, Shared, Sources, TestPageFacts, opening};
 use kashkol::text::Fonts;
 
 /// A made-up book; `cover` is the file of its cover picture, if it has one.
@@ -52,7 +51,7 @@ fn picture(root: &Path) -> Vec<u8> {
     let mut canvas = Canvas::new(400, 600);
     canvas.pixels[..400 * 300].fill(0);
     let file = root.join("picture.png");
-    kashkol::desktop::write_png(&file, &canvas).unwrap();
+    kashkol::device::desktop::write_png(&file, &canvas).unwrap();
     fs::read(file).unwrap()
 }
 
@@ -102,7 +101,7 @@ fn the_opening_screen_has_the_books_own_cover_or_says_it_has_none() {
         let shot = |canvas: &Canvas, step: &str| {
             if let Some(folder) = std::env::var_os("KASHKOL_SHOTS") {
                 let file = PathBuf::from(folder).join(format!("opening-{name}-{step}.png"));
-                kashkol::desktop::write_png(&file, canvas).unwrap();
+                kashkol::device::desktop::write_png(&file, canvas).unwrap();
             }
         };
 

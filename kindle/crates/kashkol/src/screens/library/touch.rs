@@ -43,6 +43,15 @@ impl LibraryScreen {
         true
     }
 
+    /// Whether a point is on the row that only shows the tops of its covers.
+    pub(super) fn on_peeked(&self, x: i32, y: i32, context: &Context) -> bool {
+        let metrics = context.metrics;
+        let shown = self.shown(context);
+        let first = shown.drawn(self.top_row, &metrics).len();
+        let peeked = shown.peeked(self.top_row, &metrics).len();
+        (first..first + peeked).any(|slot| shown.cell(self.top_row, slot, &metrics).contains(x, y))
+    }
+
     /// The item of the grid at a point.
     pub(super) fn item_at(&self, x: i32, y: i32, context: &Context) -> Option<usize> {
         let metrics = context.metrics;

@@ -22,16 +22,18 @@ use ui::ui::{Reply, Ui};
 use ui::widgets::{Act, Kind, Node, Row, ScreenSize, corner};
 
 use crate::canvas::{Canvas, Rect};
+use crate::clock::{clock_and_date, now};
+use crate::device::hardware::battery;
+use crate::device::refresh::Refresh;
+use crate::reader::search_parts::{History, Progress, count_words, excerpt, page_of, place_words};
 use crate::screens::inbook::{self, List};
 use crate::screens::nodes::{self, Build};
 use crate::screens::preparing;
-use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::settings_data::KeyboardLanguages;
 use crate::screens::words::overlay;
 use crate::screens::{
-    Context, Refresh, STATUS, Screen, ScreenName, ScreenRequest, Shared, ShownBook, draw_with_ui,
+    Context, STATUS, Screen, ScreenName, ScreenRequest, Shared, ShownBook, draw_with_ui,
 };
-use crate::search_parts::{History, Progress, count_words, excerpt, page_of, place_words};
 
 /// Where the results start, and how high each is at least, in the design's
 /// measure. Six fill the screen; a script with taller lines has fewer.

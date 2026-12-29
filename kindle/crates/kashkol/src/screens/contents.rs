@@ -10,13 +10,14 @@ use ui::parts::{Arrange, Choice, dialog, sign};
 use ui::widgets::Row;
 
 use crate::canvas::{Canvas, Rect};
-use crate::contents_list::{current, first_shown, nesting, remove_bookmark};
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
+use crate::reader::contents_list::{current, first_shown, nesting, remove_bookmark};
 use crate::screens::bookmarks::{self, Bookmark};
 use crate::screens::inbook::{self, List, UNDER_TABS};
 use crate::screens::nodes::{self, Build};
 use crate::screens::preparing;
-use crate::screens::{Context, Refresh, STATUS, Screen, ScreenName, ScreenRequest, highlights};
+use crate::screens::{Context, STATUS, Screen, ScreenName, ScreenRequest, highlights};
 use crate::text::Fonts;
 
 /// How far a chapter inside another is set in.

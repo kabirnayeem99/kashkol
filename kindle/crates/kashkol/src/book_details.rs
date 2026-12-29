@@ -4,16 +4,17 @@
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use book_files::series;
 use file_size::file_size;
 use languages::own_name;
 use reading_data::{AppSettings, RecordFolders};
 use ui::rich::Paragraph;
 
 use crate::catalogue::{AUTHORS_APART, Book, ReadingStatus};
+use crate::clock::clock_and_date;
 use crate::cover_cache::CoverCache;
 use crate::description;
-use crate::drawn_highlights::DrawnHighlights;
-use crate::screens::settings::clock_and_date;
+use crate::reader::drawn_highlights::DrawnHighlights;
 use crate::view::{Filter, SubjectFilter};
 use kashkol_services::subjects::Subjects;
 
@@ -36,8 +37,10 @@ pub(crate) fn day_of(time: i64, settings: &AppSettings) -> Option<String> {
 
 /// "Book 2 of The Series", or the series alone; empty without one.
 pub(crate) fn series_of(book: &Book) -> String {
-    if book.series_index > 0.0 {
-        format!("Book {} of {}", book.series_index, book.series)
+    if book.series.is_empty() {
+        String::new()
+    } else if let Some(number) = series::shown_number(book.series_index) {
+        format!("Book {number} of {}", book.series)
     } else {
         book.series.to_string()
     }
@@ -205,6 +208,7 @@ mod tests {
     fn progress_series_and_the_button_say_where_the_book_is() {
         let mut book = Book {
             series: "Made Up".into(),
+            series_index: series::NO_NUMBER,
             authors: "One Writer\nAnother".into(),
             ..Book::default()
         };

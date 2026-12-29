@@ -10,16 +10,16 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{fonts_folder, golden};
-use kashkol::app::Event;
-use kashkol::appearance::Language;
 use kashkol::canvas::{Canvas, Rect};
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::events::Event;
+use kashkol::device::events::Post;
+use kashkol::device::refresh::Refresh;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
-use kashkol::reading_time::{self, BookDetails, DATABASE};
+use kashkol::reader::appearance::Language;
+use kashkol::reader::reading_time::{self, BookDetails, DATABASE};
 use kashkol::screens::registry::{self, ScreenName};
-use kashkol::screens::{
-    Context, Post, Refresh, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
-};
+use kashkol::screens::{Context, Screen, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts};
 use kashkol::screens::{WorkerAnswered, appearance, calibre, sleep};
 use kashkol::text::Fonts;
 use kashkol_engine::{Document, PageStyle};
@@ -129,7 +129,7 @@ impl Frame {
     fn shot(&self, name: &str) {
         if let Some(folder) = std::env::var_os("KASHKOL_SHOTS") {
             let file = PathBuf::from(folder).join(format!("{name}.png"));
-            kashkol::desktop::write_png(&file, &self.canvas).unwrap();
+            kashkol::device::desktop::write_png(&file, &self.canvas).unwrap();
         }
     }
 
@@ -424,7 +424,7 @@ fn every_sleep_screen_draws_something_and_is_kept() {
     // A picture, and one that is damaged and passed over.
     let mut own = Canvas::new(300, 400);
     own.fill(Rect::new(50, 50, 200, 200), 0);
-    kashkol::desktop::write_png(&root.join("sleep/b.png"), &own).unwrap();
+    kashkol::device::desktop::write_png(&root.join("sleep/b.png"), &own).unwrap();
     std::fs::write(root.join("sleep/a.jpg"), b"not a picture").unwrap();
     let mut frame = Frame::new(&root);
     frame.shared.sources.cache = Some(root.join("cache"));

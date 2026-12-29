@@ -137,7 +137,7 @@ pub fn signed(now: u64, before: u64, show: impl Fn(u64) -> String) -> String {
 
 /// `one` for a count of one, else `many`.
 pub fn counted<'a>(count: u64, one: &'a str, many: &'a str) -> &'a str {
-    if count == 1 { one } else { many }
+    plurals::word(count, one, many)
 }
 
 #[cfg(test)]

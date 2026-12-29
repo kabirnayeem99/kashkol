@@ -6,9 +6,10 @@ use ui::size;
 use ui::widgets::{Kind, Node, ScreenSize};
 
 use crate::canvas::{Canvas, Rect};
+use crate::device::refresh::Refresh;
 use crate::library_filter::{pick_subject, subject_choices};
 use crate::screens::{
-    Context, Refresh, STATUS, Screen, ScreenName, ScreenRequest, components, draw_status_bar,
+    Context, STATUS, Screen, ScreenName, ScreenRequest, components, draw_status_bar,
 };
 use crate::view::{Language, SORTS, Show, Sort, SubjectFilter};
 

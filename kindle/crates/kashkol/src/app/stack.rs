@@ -4,11 +4,14 @@ use std::io;
 use std::time::Instant;
 
 use super::network::Searched;
-use super::{App, Device, Layer};
+use super::{App, Layer};
 use crate::canvas::Rect;
-use crate::screens::hardware::Report;
-use crate::screens::settings::StorageFree;
-use crate::screens::{Message, Refresh, Screen, ScreenRequest};
+use crate::device::Device;
+use crate::device::events::Message;
+use crate::device::hardware::Report;
+use crate::device::hardware::StorageFree;
+use crate::device::refresh::Refresh;
+use crate::screens::{Screen, ScreenRequest};
 
 impl App {
     /// Puts a screen in front.

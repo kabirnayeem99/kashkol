@@ -10,10 +10,11 @@ use ui::size;
 use ui::widgets::{Row, ScreenSize, Tail};
 
 use crate::canvas::{Canvas, Rect};
+use crate::device::refresh::Refresh;
 use crate::layout::ScreenMetrics;
 use crate::screens::nodes::{self, Build};
 use crate::screens::pages::{BookPageFit, Paged};
-use crate::screens::{Context, Refresh, Screen, ScreenRequest};
+use crate::screens::{Context, Screen, ScreenRequest};
 use crate::text::Fonts;
 
 /// The sheet's height, for 300 ppi.

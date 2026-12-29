@@ -9,9 +9,10 @@ use ui::scroll;
 use ui::size;
 use ui::widgets::{Kind, Node, Row, ScreenSize, StatusBar};
 
+use crate::clock::{clock_and_date, now};
+use crate::device::hardware::battery;
 use crate::layout::ScreenMetrics;
 use crate::screens::nodes::Build;
-use crate::screens::settings::{battery, clock_and_date, now};
 use crate::screens::{Context, STATUS};
 
 /// Where a list starts under the title, and under the tabs.

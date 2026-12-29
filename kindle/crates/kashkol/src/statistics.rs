@@ -11,7 +11,7 @@ use reading_data::{
 };
 
 use crate::PERCENT;
-use crate::appearance::{BookLanguage, Language};
+use crate::reader::appearance::{BookLanguage, Language};
 
 type Answer<T> = Result<T, Error>;
 
@@ -87,13 +87,6 @@ pub fn month_after(of: Date, months: i32) -> Date {
     }
 }
 
-fn sum(totals: impl Iterator<Item = Totals>) -> Totals {
-    totals.fold(Totals::default(), |a, b| Totals {
-        seconds: a.seconds + b.seconds,
-        pages: a.pages + b.pages,
-    })
-}
-
 /// The totals of `days` days from `first`, with the empty ones.
 fn run_of_days(statistics: &Statistics, first: Date, days: i64) -> Answer<Vec<(Date, Totals)>> {
     let read = statistics.days(first, after(first, days))?;
@@ -133,7 +126,7 @@ pub fn overview(statistics: &Statistics, now: i64) -> Answer<Overview> {
         streak: statistics.streak(now)?.current,
         books_this_year: statistics.finished(today.year)?.len(),
         week,
-        week_before: sum(before.into_iter().map(|d| d.1)),
+        week_before: before.into_iter().map(|d| d.1).sum(),
     })
 }
 
@@ -310,7 +303,7 @@ pub fn day(statistics: &Statistics, date: Date) -> Answer<Day> {
     let books = book_rows(statistics, date, after(date, 1))?;
     Ok(Day {
         date,
-        totals: sum(books.iter().map(|b| b.totals)),
+        totals: books.iter().map(|b| b.totals).sum(),
         books,
     })
 }

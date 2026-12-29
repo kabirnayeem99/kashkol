@@ -6,7 +6,7 @@
 mod common;
 
 use common::{fonts_folder, zip};
-use kashkol::appearance::{BookLanguage, Language, page_style};
+use kashkol::reader::appearance::{BookLanguage, Language, page_style};
 use kashkol_engine::{Document, PageStyle, Setup, set_up};
 use kashkol_services::lookup::{Article, Block, How, Kind, Language as Words, Script, Span};
 use kashkol_services::wiki::{self, Error, Search, Summary};

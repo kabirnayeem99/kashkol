@@ -9,16 +9,20 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use kashkol::app::{App, Device, Event, Limits};
+use kashkol::app::{App, Limits};
 use kashkol::canvas::{Canvas, Rect};
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::Device;
+use kashkol::device::events::Event;
+use kashkol::device::events::Post;
+use kashkol::device::refresh::Refresh;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
 use kashkol::screens::registry::{self, ScreenName};
-use kashkol::screens::{Context, Post, Refresh, Shared, Sources, TestPageFacts};
+use kashkol::screens::{Context, Shared, Sources, TestPageFacts};
 use kashkol::sleep_pictures::{self, PreparedSleepPicture, Previews, SleepPictureRequest};
 use kashkol::text::Fonts;
-use kashkol::touch::Gesture;
 use reading_data::{AppSettings, SleepScreen};
 
 fn fonts_folder() -> PathBuf {
@@ -35,7 +39,7 @@ fn picture(path: &Path, shade: u8) {
     let at = i32::from(shade);
     canvas.fill(Rect::new(at, at, 40 + at / 2, 60), 0);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    kashkol::desktop::write_png(path, &canvas).unwrap();
+    kashkol::device::desktop::write_png(path, &canvas).unwrap();
 }
 
 /// A storage with Kashkol's folder, KOReader's and one of the reader's own.
@@ -125,7 +129,7 @@ impl Screen {
         let mut canvas = Canvas::new(1072, 1448);
         canvas.pixels.clone_from(&self.0.lock().unwrap());
         let file = PathBuf::from(folder).join(format!("{name}.png"));
-        kashkol::desktop::write_png(&file, &canvas).unwrap();
+        kashkol::device::desktop::write_png(&file, &canvas).unwrap();
     }
 }
 
@@ -599,7 +603,7 @@ fn how_long_it_takes() {
         *pixel = (at / 7 % 251) as u8;
     }
     fs::create_dir_all(&folder).unwrap();
-    kashkol::desktop::write_png(&folder.join("big.png"), &big).unwrap();
+    kashkol::device::desktop::write_png(&folder.join("big.png"), &big).unwrap();
     for n in 0..1000 {
         fs::write(folder.join(format!("{n}.jpg")), b"x").unwrap();
     }

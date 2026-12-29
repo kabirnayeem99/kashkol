@@ -2,7 +2,7 @@
 //! `bookmarks` and `highlight` tables it used before 2024.
 
 use crate::lua::{self, Key, Table, Value};
-use koreader_files::highlight::is_automatic_text;
+use koreader_files::highlight::{is_automatic_text, same_page};
 
 /// One entry of `annotations`, with every field kept
 #[derive(Debug, Clone, PartialEq)]
@@ -180,9 +180,21 @@ fn migrate(root: &Table) -> Vec<Annotation> {
         .first()
         .is_some_and(|b| matches!(b.get("page"), Some(Value::Number(_))))
         || root.get("last_page").is_some();
-    // Before 2014 highlights were not in the bookmarks
+    // Before 2014 highlights were not in the bookmarks. One that is there all
+    // the same is not taken a second time.
     if root.get("highlights_imported").is_none() {
+        let written = bookmarks.len();
         for (page, h) in &drawn {
+            // Without a position only the time can tell that it is the same one
+            let known = |bm: &Table| {
+                bm.bool("highlighted") == Some(true)
+                    && (h.get("pos0").is_some()
+                        || h.get("datetime").is_some() && h.get("datetime") == bm.get("datetime"))
+                    && is_drawing_of(page, h, bm)
+            };
+            if bookmarks[..written].iter().any(known) {
+                continue;
+            }
             let at = match (paging, page) {
                 (true, Key::Number(n)) => Some(Value::Number(*n)),
                 _ => h.get("pos0").cloned(),
@@ -198,25 +210,14 @@ fn migrate(root: &Table) -> Vec<Annotation> {
             bookmarks.push(item);
         }
     }
-    let same = |a: Option<&Value>, b: Option<&Value>| match (a, b) {
-        (Some(Value::Table(a)), Some(Value::Table(b))) => {
-            a.get("x") == b.get("x") && a.get("y") == b.get("y")
-        }
-        _ => a == b,
-    };
     let mut ans: Vec<Annotation> = bookmarks
         .iter()
         .rev()
         .map(|bm| {
             let highlighted = bm.bool("highlighted") == Some(true);
-            let found = drawn.iter().find(|(_, h)| {
-                highlighted
-                    && (bm.get("datetime").is_none()
-                        || h.get("datetime").is_none()
-                        || bm.get("datetime") == h.get("datetime"))
-                    && same(h.get("pos0"), bm.get("pos0"))
-                    && same(h.get("pos1"), bm.get("pos1"))
-            });
+            let found = drawn
+                .iter()
+                .find(|(page, h)| highlighted && is_drawing_of(page, h, bm));
             let mut t = Table::default();
             for name in ["datetime", "chapter", "page", "pos0", "pos1"] {
                 t.set(name, bm.get(name).cloned());
@@ -251,6 +252,36 @@ fn migrate(root: &Table) -> Vec<Annotation> {
     ans
 }
 
+/// Whether the drawing `h`, listed under `page`, is that of the bookmark: the
+/// same time, the same positions and, in a PDF, the same page
+fn is_drawing_of(page: &Key, h: &Table, bm: &Table) -> bool {
+    let same = |name| match (h.get(name), bm.get(name)) {
+        (Some(Value::Table(a)), Some(Value::Table(b))) => {
+            a.get("x") == b.get("x") && a.get("y") == b.get("y")
+        }
+        (a, b) => a == b,
+    };
+    // A position says its page; an old one has the page it is listed under
+    let position = |t: &Table| match t.get("pos0") {
+        Some(Value::Table(position)) => position.number("page"),
+        _ => None,
+    };
+    let listed = match page {
+        Key::Number(n) => Some(*n),
+        _ => None,
+    };
+    let noted = match bm.get("page") {
+        Some(Value::Number(n)) => Some(*n),
+        _ => None,
+    };
+    (bm.get("datetime").is_none()
+        || h.get("datetime").is_none()
+        || bm.get("datetime") == h.get("datetime"))
+        && same("pos0")
+        && same("pos1")
+        && same_page(position(h).or(listed), position(bm).or(noted))
+}
+
 /// The old `text` field is the user's note, or a description KOReader made:
 /// "Page 3 the highlighted words @ 2023-01-01 10:00:00"
 fn own_note(bm: &Table) -> Option<Value> {
@@ -268,4 +299,69 @@ fn own_note(bm: &Table) -> Option<Value> {
         }
     }
     Some(Value::String(note.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listed(record: &str) -> Vec<(String, String, Option<f64>)> {
+        let root = lua::parse(record.as_bytes()).unwrap();
+        let text = |a: &Annotation, name| match a.0.get(name) {
+            Some(Value::String(s)) => String::from_utf8_lossy(s).into_owned(),
+            _ => String::new(),
+        };
+        of(&root)
+            .iter()
+            .filter(|a| a.is_highlight())
+            .map(|a| (text(a, "text"), text(a, "drawer"), a.0.number("pageno")))
+            .collect()
+    }
+
+    fn one(text: &str, style: &str, page: f64) -> (String, String, Option<f64>) {
+        (text.to_owned(), style.to_owned(), Some(page))
+    }
+
+    #[test]
+    fn equal_words_on_two_pdf_pages_keep_their_own_page_and_style() {
+        let record = r#"return {
+    ["bookmarks"] = {
+        [1] = { ["highlighted"] = true, ["notes"] = "same words", ["page"] = 9,
+            ["pos0"] = { ["page"] = 9, ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["page"] = 9, ["x"] = 3, ["y"] = 2 } },
+        [2] = { ["highlighted"] = true, ["notes"] = "same words", ["page"] = 3,
+            ["pos0"] = { ["page"] = 3, ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["page"] = 3, ["x"] = 3, ["y"] = 2 } },
+    },
+    ["highlight"] = {
+        [3] = { [1] = { ["drawer"] = "lighten",
+            ["pos0"] = { ["page"] = 3, ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["page"] = 3, ["x"] = 3, ["y"] = 2 } } },
+        [9] = { [1] = { ["drawer"] = "underscore",
+            ["pos0"] = { ["page"] = 9, ["x"] = 1, ["y"] = 2 }, ["pos1"] = { ["page"] = 9, ["x"] = 3, ["y"] = 2 } } },
+    },
+    ["highlights_imported"] = true,
+}"#;
+        let on = |style, page| one("same words", style, page);
+        assert_eq!(listed(record), [on("lighten", 3.0), on("underscore", 9.0)]);
+    }
+
+    #[test]
+    fn a_highlight_of_an_older_record_is_there_once() {
+        let record = r#"return {
+    ["bookmarks"] = {
+        [1] = { ["datetime"] = "d2", ["notes"] = "marked page", ["page"] = "/p[5].0", ["pos0"] = "/p[5].0", ["pos1"] = "/p[5].4" },
+        [2] = { ["datetime"] = "d1", ["highlighted"] = true, ["notes"] = "in both", ["page"] = "/p[2].0",
+            ["pos0"] = "/p[2].0", ["pos1"] = "/p[2].4" },
+    },
+    ["highlight"] = {
+        [2] = { [1] = { ["datetime"] = "d1", ["drawer"] = "invert", ["pos0"] = "/p[2].0", ["pos1"] = "/p[2].4", ["text"] = "in both" } },
+        [5] = { [1] = { ["datetime"] = "d2", ["drawer"] = "lighten", ["pos0"] = "/p[5].0", ["pos1"] = "/p[5].4", ["text"] = "drawn only" } },
+    },
+}"#;
+        assert_eq!(
+            listed(record),
+            [
+                one("in both", "invert", 2.0),
+                one("drawn only", "lighten", 5.0)
+            ]
+        );
+    }
 }

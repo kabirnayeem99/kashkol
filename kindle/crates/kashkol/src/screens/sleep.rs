@@ -10,11 +10,11 @@ use ui::size::{line, text};
 use ui::widgets::{ScreenSize, corner};
 
 use crate::canvas::{Canvas, WHITE};
+use crate::clock::now;
 use crate::decorations;
 use crate::screens::Context;
 use crate::screens::logo::{self, ornament_line};
 use crate::screens::nodes::{self, Build, Flat};
-use crate::screens::settings::now;
 use crate::screens::statistics::WEEKDAYS;
 use crate::sleep_pictures::{parts, paste};
 use crate::sleep_plan::{self, Figures, Plan};

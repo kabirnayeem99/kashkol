@@ -11,10 +11,11 @@ use ui::widgets::{Act, ScreenSize};
 use zeroize::Zeroize;
 
 use crate::canvas::{Canvas, Rect};
-use crate::idle;
-use crate::screens::hardware::Report;
-use crate::screens::{Context, Refresh, Screen, ScreenName, ScreenRequest, draw_with_ui};
-use crate::wifi::Network;
+use crate::device::hardware::Report;
+use crate::device::idle;
+use crate::device::refresh::Refresh;
+use crate::device::wifi::Network;
+use crate::screens::{Context, Screen, ScreenName, ScreenRequest, draw_with_ui};
 pub use crate::wifi_networks::Seen;
 use crate::wifi_networks::{Answer, Job, Tapped};
 use crate::wifi_page::{Jobs, View};

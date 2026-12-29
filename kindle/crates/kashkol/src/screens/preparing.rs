@@ -1,5 +1,5 @@
 //! What a screen that needs the whole book shows while the second process of
-//! [`crate::layout_job`] still lays it out, or after it failed.
+//! [`crate::reader::layout_job`] still lays it out, or after it failed.
 
 use std::path::PathBuf;
 
@@ -7,7 +7,7 @@ use ui::icons::{self, Icon};
 use ui::parts::Build;
 
 use crate::canvas::Canvas;
-pub use crate::layout_job::{Job, LAY_OUT, Order, Prepared, STILL, clear, lay_out};
+use crate::reader::layout_job::STILL;
 use crate::screens::busy::Busy;
 use crate::screens::{
     Context, LayoutState, Screen, ScreenRequest, ShownBook, back_area, button_node, components,

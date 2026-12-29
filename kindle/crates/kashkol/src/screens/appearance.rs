@@ -16,19 +16,20 @@ use ui::screens::ScreenId;
 use ui::size::{self, height, icon, line, space, text};
 use ui::widgets::{Row, ScreenSize, Tail};
 
-use crate::appearance::{
+use crate::appearance_choices::{Choices, Pick, Stepper, THEMES, TapsStopped, Target};
+use crate::canvas::{Canvas, Rect};
+use crate::device::refresh::Refresh;
+use crate::layout::ScreenMetrics;
+use crate::reader::appearance::{
     FONTS, GAMMAS, Language, MARGINS, ResolvedAppearance, SIZES, SPACINGS, Value, WEIGHTS,
     margin_width, shaped, spacing_percent,
 };
-use crate::appearance_choices::{Choices, Pick, Stepper, THEMES, TapsStopped, Target};
-use crate::canvas::{Canvas, Rect};
-use crate::layout::ScreenMetrics;
 use crate::screens::ScreenRequest::{self, Push};
 use crate::screens::nodes::{self, Build};
 use crate::screens::reading::FORCED_FONTS;
 use crate::screens::settings_data::shows;
 use crate::screens::view_sheet;
-use crate::screens::{Context, Refresh, Screen, settings};
+use crate::screens::{Context, Screen, settings};
 
 /// Holding a stepper goes this many steps.
 const HELD: i32 = 10;

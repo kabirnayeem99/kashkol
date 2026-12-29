@@ -10,21 +10,24 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use common::{fonts_folder, zip};
-use kashkol::app::{App, Device, Event, Limits};
-use kashkol::appearance::{BookLanguage, Language, page_style};
+use kashkol::app::{App, Limits};
 use kashkol::canvas::Canvas;
 use kashkol::cover_cache::CoverCache;
+use kashkol::device::Device;
+use kashkol::device::events::Event;
+use kashkol::device::events::Post;
+use kashkol::device::refresh::Refresh;
+use kashkol::device::touch::Gesture;
 use kashkol::layout::{ScreenMetrics, ScreenShape};
 use kashkol::log::Log;
+use kashkol::reader::appearance::{BookLanguage, Language, page_style};
 use kashkol::screens::library::cover_area;
 use kashkol::screens::opening;
 use kashkol::screens::reading::{OpenBook, openable};
 use kashkol::screens::{
-    Context, Post, Refresh, Screen, ScreenName, ScreenRequest, Shared, ShownBook, Sources,
-    TestPageFacts,
+    Context, Screen, ScreenName, ScreenRequest, Shared, ShownBook, Sources, TestPageFacts,
 };
 use kashkol::text::Fonts;
-use kashkol::touch::Gesture;
 use kashkol_services::{Config, Workers};
 use kashkol_stats::Statistics;
 use reading_data::{AppSettings, SleepScreen, Spacing};

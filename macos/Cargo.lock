@@ -678,6 +678,9 @@ dependencies = [
 [[package]]
 name = "file-size"
 version = "0.1.0"
+dependencies = [
+ "plurals",
+]
 
 [[package]]
 name = "find-msvc-tools"
@@ -1042,6 +1045,7 @@ dependencies = [
  "kashkol-koreader",
  "kashkol-library",
  "kashkol-tools",
+ "plurals",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1061,6 +1065,7 @@ dependencies = [
 name = "kashkol-epub"
 version = "0.1.0"
 dependencies = [
+ "book-files",
  "encoding_rs",
  "epub-rules",
  "html-escape",
@@ -1125,6 +1130,7 @@ dependencies = [
  "epub-rules",
  "kashkol-epub",
  "languages",
+ "plurals",
  "quick-xml",
  "rusqlite",
  "rustix",
@@ -1179,6 +1185,7 @@ dependencies = [
  "oxc_span",
  "oxc_transformer",
  "percent-encoding",
+ "plurals",
  "roxmltree",
  "serde_json",
  "tempfile",
@@ -1818,6 +1825,10 @@ name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
+
+[[package]]
+name = "plurals"
+version = "0.1.0"
 
 [[package]]
 name = "png"
